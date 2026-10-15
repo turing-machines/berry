@@ -27,7 +27,7 @@ export default async function run(session:DesktopSession) {
     await account.start();await account.send({action:'signin',email:peer.email,password:peer.state.password},session.signal)
     const url=await host.listen();await f.warm();await f.update();const source=await f.ask()
     await session.connectRemote({url,token,sameHost:true});await startupView(page)
-    await page.locator('#workspace-dock').getByRole('button',{name:'Close auxiliary panel',exact:true}).click()
+    await page.locator('#workspace-dock').getByRole('button',{name:'Close side panel',exact:true}).click()
     await expect(page.locator('iframe[title="Attached form"]')).toHaveCount(0)
     const first=page.getByRole('radio',{name:tracedQuestion.options[0]!.label,exact:true})
     await expect(first).toBeVisible()

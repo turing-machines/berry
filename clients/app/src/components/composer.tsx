@@ -65,8 +65,12 @@ export function Composer({ conversation, state, environment, onHeight, newConver
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not attach files') }
     finally { pickingRef.current = false; setPicking(false); setTransfer('') }
   }
-  return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14, pointerEvents: 'box-none' }}>
-    <View style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
+  // An opaque band ends the feed at the composer. On web it stops before the
+  // list's scrollbar, which stays reachable down to the end of the feed.
+  const scrollbar = Platform.OS === 'web' ? 8 : 0
+  return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: scrollbar, alignItems: 'center',
+    paddingLeft: 16 + scrollbar, paddingRight: 16, paddingBottom: 14, backgroundColor: color.ground, pointerEvents: 'box-none' }}>
+    <View {...{dataSet: {composer: ''}}} style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
       paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
       {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
         <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>

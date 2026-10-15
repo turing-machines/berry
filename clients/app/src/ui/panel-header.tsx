@@ -4,7 +4,7 @@ import {Button} from './button.tsx'
 import {useTheme} from './theme.tsx'
 
 /** One in-panel heading and dismiss control, independent of the opening trigger. */
-export function PanelHeader({title, detail, actions, close, closeLabel = 'Close auxiliary panel'}: {
+export function PanelHeader({title, detail, actions, close, closeLabel = 'Close side panel'}: {
   title: ReactNode; detail?: ReactNode; actions?: ReactNode; close?: (() => void) | undefined; closeLabel?: string
 }) {
   const {color} = useTheme()

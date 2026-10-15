@@ -365,8 +365,9 @@ export class Agents {
         : '').filter(Boolean).join(' '))
     } else {
       // Structured input is opaque application data. Do not stringify media
-      // bytes or guess a task title from arbitrary nested fields.
-      preview = Array.isArray(value) ? 'Structured input (array)' : isObject(value) ? 'Structured input (object)' : String(value)
+      // bytes or guess a task title from arbitrary nested fields; it has no
+      // textual preview, so clients name the work by its agent.
+      preview = Array.isArray(value) || isObject(value) ? '' : String(value)
     }
     return {...instance, outcome, preview}
   }

@@ -72,11 +72,7 @@ export default async function run(session: DesktopSession) {
     // Installed means authorized: a bundle receives what it requires, without an access step.
     await session.step('Choose a bundle file', async () => {
       await choose(installableBundle())
-      await expect(page.getByRole('button', {name: 'Review installation', exact: true})).toBeEnabled()
-    })
-    await session.step('Review the installation', async () => {
-      await page.getByRole('button', {name: 'Review installation', exact: true}).click()
-      await expect(page.getByRole('dialog', {name: 'Confirm installation'})).toBeVisible()
+      await expect(page.getByRole('button', {name: 'Install', exact: true})).toBeEnabled()
     })
     assert.equal(f.machine.selections.length, 1)
     await session.evidence.save('install.png', await page.screenshot(), 'image/png')
@@ -101,7 +97,6 @@ export default async function run(session: DesktopSession) {
       await expect(page.getByText(/This is a reusable library/)).toBeVisible()
     })
     await session.step('Install the library', async () => {
-      await page.getByRole('button', {name: 'Review installation', exact: true}).click()
       await page.getByRole('button', {name: 'Install', exact: true}).click()
       await expect(page.getByRole('dialog', {name: 'Installed', exact: true})).toBeVisible()
     })
@@ -113,24 +108,23 @@ export default async function run(session: DesktopSession) {
     await session.step('Choose a bundle that needs setup', async () => {
       await page.getByRole('button', {name: 'Done', exact: true}).click()
       await choose(installableBundle(true))
-      await expect(page.getByText(/You can add this bundle now/)).toBeVisible()
+      await expect(page.getByText(/You can add it now/)).toBeVisible()
     })
     await session.step('Leave and resume the pending installation', async () => {
       await page.getByRole('button', {name: 'Close install a bundle', exact: true}).click()
       await page.getByRole('button', {name: 'Home', exact: true}).click()
       await allAgents(page)
       await page.getByRole('button', {name: 'Finish installation', exact: true}).click()
-      await expect(page.getByText(/You can add this bundle now/)).toBeVisible()
+      await expect(page.getByText(/You can add it now/)).toBeVisible()
     })
     const beforeDeferred = f.machine.executions.length
     await session.step('Install with setup pending', async () => {
-      await page.getByRole('button', {name: 'Review installation', exact: true}).click()
       await page.getByRole('button', {name: 'Install', exact: true}).click()
-      await expect(page.getByText('Added · needs setup', {exact: true})).toBeVisible()
+      await expect(page.getByRole('dialog', {name: 'One more step', exact: true})).toBeVisible()
     })
     await session.step('Return to the agent list', async () => {
-      await page.getByRole('button', {name: 'Done', exact: true}).click()
-      await expect(page.getByRole('button', {name: 'Review setup for Personal notes', exact: true})).toBeVisible()
+      await page.getByRole('button', {name: 'Later', exact: true}).click()
+      await expect(page.getByRole('button', {name: 'Review setup for Research assistant', exact: true})).toBeVisible()
     })
     assert.equal(f.machine.executions.length, beforeDeferred)
     const pending = f.machine.pendingInstallations
@@ -308,7 +302,7 @@ export default async function run(session: DesktopSession) {
       assert.equal(await diagrams.nth(2).frameLocator('iframe').locator('a[href], script, img').count(), 2, 'Only the two trusted document scripts are present')
       await diagrams.nth(3).scrollIntoViewIfNeeded()
       await expect(diagrams.nth(3).frameLocator('iframe').getByRole('status')).toContainText('could not be rendered')
-      await expect(diagrams.nth(4).getByText('The diagram will appear when its code block is complete.')).toBeVisible()
+      await expect(diagrams.nth(4).getByText('The diagram will appear when the answer is complete.')).toBeVisible()
     })
     const jump = page.getByRole('button', {name: 'Latest messages', exact: true})
     await session.step('Return to the end of the diagrams', async () => {

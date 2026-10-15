@@ -47,7 +47,7 @@ export function Diagram({source, complete}: {source: string; complete: boolean})
       {complete && <Button label="Expand diagram" compact icon="expand-outline" onPress={() => setExpanded(true)} />}
     </View>
     {showSource || !complete ? <ScrollView horizontal contentContainerStyle={{padding: 14}}><Text selectable style={{fontFamily: 'monospace', color: color.ink}}>{source}</Text></ScrollView> : <Preview source={source} />}
-    {!complete && <Text style={{padding: 14, color: color.secondary}}>The diagram will appear when its code block is complete.</Text>}
+    {!complete && <Text style={{padding: 14, color: color.secondary}}>The diagram will appear when the answer is complete.</Text>}
     {expanded && <Dialog title="Diagram" wide close={() => setExpanded(false)}><Preview source={source} dismiss={() => setExpanded(false)} /></Dialog>}
   </View>
 }

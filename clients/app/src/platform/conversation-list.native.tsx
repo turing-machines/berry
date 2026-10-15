@@ -123,7 +123,7 @@ export function ConversationList({ref, conversation, state, inset, header, foote
       onContentSizeChange={(_width, height) => {size.current.height = height; settle()}}
       onLayout={event => {size.current.viewport = event.nativeEvent.layout.height; settle()}}
       ListHeaderComponent={header} ListFooterComponent={footer} ListEmptyComponent={empty}
-      renderItem={({item, index}) => renderItem(item, index)} />
+      renderItem={({item}) => renderItem(item)} />
     </Layouts.Provider>
   )
 }

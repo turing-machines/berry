@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useState, useSyncExternalStore} from 'react'
 import {Text, TextInput, View} from 'react-native'
+import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -7,7 +8,7 @@ import {BundleInstaller} from '../bundle-installer.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
 import {Button} from '../ui/button.tsx'
-import {Details, StatusLabel} from '../ui/collection.tsx'
+import {Details, StatusLabel, listText} from '../ui/collection.tsx'
 import {useResource} from '../resource.ts'
 
 function publishedBundles(value: unknown): readonly string[] {
@@ -25,14 +26,22 @@ export function BundleInstall({api, state, environment, refresh, open, configure
   const catalog = useResource(api, 'configuration', shown && !!state.resources?.includes('configuration'), publishedBundles)
   useEffect(() => {void installer.load(); return () => installer.close()}, [installer])
   const {proposal, inspection, installed, busy} = form, connected = state.status === 'connected'
-  const needsSetup = inspection && (inspection.problems.length > 0 || inspection.permissions.some(item => !item.available && !item.optional))
+  const missing = inspection?.permissions.filter(item => !item.available && !item.optional).map(item => item.id) ?? []
+  const needsSetup = inspection && (inspection.problems.length > 0 || missing.length > 0)
   const allowed = inspection && !inspection.problems.length
-  const agents = Object.entries(inspection?.package.agents ?? {})
+  const agents = Object.entries(inspection?.package.agents ?? {}), titles = agents.map(([, agent]) => agent.title)
+  // A proposal left with the dialog closed is unfinished; an open one is simply in progress.
+  const unfinished = !!proposal && !installed && !shown
+  const pendingSetup = !!proposal && installed && !proposal.prepared && agents.length > 0
+  const openable = proposal && installed ? state.agents?.filter(agent => agent.selection?.id === proposal.id) ?? [] : []
+  const setUp = () => {setShown(false); configure(missing)}
+  const done = () => {setShown(false); void installer.discard()}
+  const actions = {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 4} as const
   return <View style={{gap: 8}}>
-    <Button label={proposal && !installed ? 'Finish installation' : 'Install a bundle'} icon="add-outline" disabled={!form.ready || !connected}
+    <Button label={unfinished ? 'Finish installation' : 'Install a bundle'} icon={unfinished ? 'arrow-forward' : 'add-outline'} disabled={!form.ready || !connected}
       onPress={() => {setShown(true)}} />
-    {proposal && !installed && <Text style={{color: color.secondary, fontSize: 12}}>Unfinished: {inspection?.package.name ?? proposal.name}</Text>}
-    {shown && <Dialog title={installed ? 'Installed' : proposal?.review ? 'Confirm installation' : 'Install a bundle'} close={() => setShown(false)}>
+    {unfinished && <Text style={{color: color.secondary, fontSize: 12}}>Unfinished: {inspection?.package.name ?? proposal.name}</Text>}
+    {shown && <Dialog title={pendingSetup ? 'One more step' : installed ? 'Installed' : 'Install a bundle'} close={() => setShown(false)}>
       {!proposal ? <>
         <Text style={{color: color.secondary, lineHeight: 22}}>Choose a Berry bundle to add agents or a reusable library. You will review its contents before installing.</Text>
         {!!catalog.value?.length && <View style={{gap: 8}}>
@@ -43,46 +52,52 @@ export function BundleInstall({api, state, environment, refresh, open, configure
         {!!catalog.error && <Text style={{color: color.danger}}>{catalog.error}</Text>}
         <Button label="Choose bundle file" primary disabled={busy || !connected || !environment.pickBundle} onPress={() => {void installer.choose()}} />
         <Text style={{color: color.muted, fontSize: 12}}>Bundle or JSON file · up to 64 MiB</Text>
+      </> : installed ? <>
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
+          <Ionicons name={pendingSetup ? 'time-outline' : 'checkmark-circle'} size={28} color={color.accent} />
+          <Text style={{flex: 1, color: color.ink, fontSize: 16, lineHeight: 23}}>{pendingSetup
+            ? `${listText(titles)} ${titles.length > 1 ? 'need' : 'needs'} a connection before ${titles.length > 1 ? 'they' : 'it'} can work.`
+            : titles.length ? `${listText(titles)} ${titles.length > 1 ? 'are' : 'is'} ready.` : 'The library is ready for your agents to use.'}</Text>
+        </View>
+        <View style={actions}>
+          {pendingSetup ? <><Button label="Later" onPress={done} />
+            <Button label="Set up now" primary onPress={() => {void installer.discard(); setUp()}} /></>
+            : openable.length === 1 ? <><Button label="Done" onPress={done} />
+              <Button label={`Open ${openable[0]!.title ?? openable[0]!.name}`} primary disabled={!openable[0]!.available || !connected || busy}
+                onPress={() => {setShown(false); void installer.discard(); open(openable[0]!.id)}} /></>
+            : <Button label="Done" primary onPress={done} />}
+        </View>
       </> : <>
-        <Text accessibilityRole="header" style={{fontSize: 20, fontWeight: '600', color: color.ink}}>{inspection?.package.name ?? proposal.name}</Text>
-        {inspection && <Text style={{color: color.secondary}}>Version {inspection.package.version}</Text>}
-        {!!inspection?.package.description && <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.package.description}</Text>}
+        {!!inspection?.package.description && <Text style={{color: color.ink, fontSize: 16, lineHeight: 23}}>{inspection.package.description}</Text>}
         {agents.map(([id, agent]) => <View key={id} style={{padding: 12, gap: 6, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
           <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>{agent.title}</Text>
           <Text style={{color: color.secondary, lineHeight: 21}}>{agent.description}</Text>
         </View>)}
-        {inspection && !agents.length && <Text style={{color: color.secondary, lineHeight: 22}}>This is a reusable library. Its exported operations and content can be used by agents and supported component views.</Text>}
-        {!installed && <>
-          <Text style={{color: color.secondary, lineHeight: 22}}>Install only bundles you trust. Package names and descriptions are supplied by their authors.</Text>
-          {!!inspection?.requirements?.length && <Text style={{color: color.ink, fontWeight: '600', marginTop: 8}}>Connections</Text>}
+        {inspection && !agents.length && <Text style={{color: color.secondary, lineHeight: 22}}>This is a reusable library. It adds no agents of its own; your agents can use what it provides.</Text>}
+        {needsSetup && <View style={{gap: 6}}>
+          <StatusLabel label="Needs setup" />
+          <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.problems.length
+            ? 'This file has problems to fix before it can be installed.'
+            : 'You can add it now and finish setting it up afterwards.'}</Text>
+        </View>}
+        {proposal.uncertain && <Text accessibilityRole="alert" style={{color: color.noticeInk, backgroundColor: color.notice, padding: 12}}>Installation has not been confirmed. Check its status; your choice is saved.</Text>}
+        <Text style={{color: color.muted, fontSize: 13, lineHeight: 20}}>Only install files from people you trust.</Text>
+        {/* Identity, problems and connection choices are for diagnosis, not for the ordinary path. */}
+        <Details>
+          <Text selectable style={{color: color.secondary, fontSize: 12}}>{inspection ? `Package: ${inspection.package.name} · Version ${inspection.package.version}\n` : ''}File: {proposal.name}{'\n'}Content: {proposal.root}{'\n'}Installation: {proposal.id}</Text>
+          {inspection?.problems.map((problem, index) => <Text key={index} selectable style={{color: color.secondary, fontSize: 12}}>{problem}</Text>)}
           {inspection?.requirements?.map(item => <BundleConnection key={item.name} name={item.name} binding={item.binding} targets={form.targets ?? []}
             disabled={busy || !connected || !!proposal.uncertain} select={binding => {void installer.connection(item.name, binding)}} />)}
-          {needsSetup && <>
-            <StatusLabel label="Needs setup" attention />
-            <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.problems.length
-              ? 'Resolve the reported setup problems before installing.'
-              : 'You can add this bundle now. Its agents will be available after the required connections are configured and the machine reopens.'}</Text>
-            <Button label="Open component settings" icon="settings-outline" onPress={() => {setShown(false); configure(inspection.permissions.filter(item => !item.available && !item.optional).map(item => item.id))}} />
+        </Details>
+        <View style={actions}>
+          {proposal.uncertain ? <Button label="Check installation status" primary disabled={busy || !connected} onPress={() => {void installer.refresh().then(refresh)}} /> : <>
+            <Button label="Don't install" disabled={busy} onPress={() => {void installer.discard()}} />
+            {!!inspection?.problems.length && <Button label="Set up connections" onPress={setUp} />}
+            {!!inspection?.problems.length && <Button label="Check again" disabled={busy || !connected} onPress={() => {void installer.refresh()}} />}
+            <Button label={busy ? 'Installing…' : 'Install'} primary disabled={busy || !connected || !allowed}
+              onPress={() => {void (proposal.review ? installer.confirm() : installer.review().then(() => installer.confirm())).then(refresh)}} />
           </>}
-          {!!inspection?.problems.length && <Details>{inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.secondary, fontSize: 12}}>{problem}</Text>)}</Details>}
-          {proposal.uncertain && <Text accessibilityRole="alert" style={{color: color.noticeInk, backgroundColor: color.notice, padding: 12}}>Installation has not been confirmed. Check its status; your original proposal is saved.</Text>}
-          {proposal.review && !proposal.uncertain && <Text style={{color: color.secondary, lineHeight: 22}}>{agents.length ? `Install ${agents.map(([, agent]) => agent.title).join(', ')}?` : 'Install this library?'} This does not start a conversation.</Text>}
-          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
-            {proposal.uncertain ? <Button label="Check installation status" primary disabled={busy || !connected} onPress={() => {void installer.refresh().then(refresh)}} />
-              : proposal.review ? <Button label={busy ? 'Installing…' : 'Install'} primary disabled={busy || !connected} onPress={() => {void installer.confirm().then(refresh)}} />
-                : <Button label={busy ? 'Preparing…' : 'Review installation'} primary disabled={busy || !connected || !allowed} onPress={() => {void installer.review()}} />}
-            <Button label="Check setup again" disabled={busy || !connected || !!proposal.uncertain} onPress={() => {void installer.refresh()}} />
-          </View>
-        </>}
-        {installed && <>
-          <StatusLabel label={!proposal.prepared && agents.length ? 'Added · needs setup' : 'Installed'} attention={!proposal.prepared && agents.length > 0} />
-          {!proposal.prepared && agents.length > 0 && <Text style={{color: color.secondary, lineHeight: 22}}>Find these agents in All agents. Finish their connection setup and reopen the machine when you are ready.</Text>}
-          {state.agents?.filter(agent => agent.selection?.id === proposal.id).map(agent => <Button key={agent.id} label={`Open ${agent.title ?? agent.name}`} primary
-            disabled={!agent.available || !connected || busy} onPress={() => {setShown(false); void installer.discard(); open(agent.id)}} />)}
-          <Button label="Done" onPress={() => {setShown(false); void installer.discard()}} />
-        </>}
-        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>File: {proposal.name}{'\n'}Content: {proposal.root}{'\n'}Installation: {proposal.id}</Text></Details>
-        {!installed && <Button label="Discard proposal" disabled={busy || !!proposal.uncertain} onPress={() => {void installer.discard()}} />}
+        </View>
       </>}
       {!!form.error && <View accessibilityRole="alert" style={{gap: 5}}><Text style={{color: color.danger}}>Installation needs attention.</Text>
         <Text selectable style={{color: color.secondary, fontSize: 13}}>{form.error}</Text>
@@ -101,8 +116,8 @@ function BundleConnection({name, binding, targets, disabled, select}: {
     .some(value => value?.toLowerCase().includes(search.trim().toLowerCase())))
   return <View style={{gap: 6, padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
     <Text style={{color: color.ink, fontWeight: '600'}}>{name}</Text>
-    <Text selectable style={{color: color.secondary}}>{target?.definition.title ?? target?.definition.name ?? binding}</Text>
-    <Details label={`Choose connection for ${name}`}>
+    <Text selectable style={{color: color.secondary}}>{target ? target.definition.title ?? target.definition.name : 'Not connected yet'}</Text>
+    <Details label="Choose a connection">
       <TextInput accessibilityLabel={`Search connections for ${name}`} placeholder="Search installed capabilities" placeholderTextColor={color.muted}
         value={search} onChangeText={setSearch} editable={!disabled} style={{color: color.ink, padding: 10, borderWidth: 1, borderColor: color.border, borderRadius: 8}} />
       {matches.slice(0, 20).map(item => <Button key={item.id} label={`${item.definition.title ?? item.definition.name} · ${item.id}`}

@@ -1,4 +1,4 @@
-import {memo, useMemo, useState} from 'react'
+import {memo, useEffect, useMemo, useState} from 'react'
 import hljs from 'highlight.js/lib/common'
 import {codeLines, displayCode} from '../rendering.ts'
 import {metrics} from '../ui/tokens.ts'
@@ -7,6 +7,12 @@ import {setStringAsync} from './clipboard.ts'
 
 export const Code = memo(function Code({text, language = '', title, embedded = false}: {text: string; language?: string; title?: string; embedded?: boolean}) {
   const {color, scheme} = useTheme(), [expanded, setExpanded] = useState(false), [message, setMessage] = useState('')
+  // The copy button reports its own outcome briefly, then offers copying again.
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(''), 2000)
+    return () => clearTimeout(timer)
+  }, [message])
   const lines = useMemo(() => codeLines(displayCode(text)), [text]), folded = !embedded && (lines.length > 18 || text.length > 12000)
   const preview = !expanded && folded ? lines.slice(0, 12).map(line => line.slice(0, 1000)).join('\n') : displayCode(text)
   const highlighted = useMemo(() => {
@@ -17,13 +23,13 @@ export const Code = memo(function Code({text, language = '', title, embedded = f
   return <figure data-code-block="" style={{margin: embedded ? 0 : '10px 0', minWidth: 0, maxWidth: '100%', borderRadius: embedded ? 0 : 12, overflow: 'hidden', border: embedded ? undefined : `1px solid ${color.border}`, background: embedded ? undefined : color.panel, color: color.ink,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'}}>
     <figcaption style={{display: 'flex', alignItems: 'center', justifyContent: embedded ? 'flex-end' : 'space-between', gap: 8, padding: embedded ? 0 : '2px 8px 2px 14px', color: color.secondary, fontSize: 12, borderBottom: embedded ? undefined : `1px solid ${color.border}`}}>
-      {!embedded && <span style={{minWidth: 0, overflowWrap: 'anywhere'}}>{title || language || 'Plain text'} <span style={{color: color.muted}}>· {lines.length} {lines.length === 1 ? 'line' : 'lines'}</span></span>}
+      {!embedded && <span style={{minWidth: 0, overflowWrap: 'anywhere'}}>{title || language || 'Plain text'}</span>}
       <span style={{display: 'flex', alignItems: 'center', flexShrink: 0}}>
         {folded && <button type="button" aria-expanded={expanded} aria-label={expanded ? 'Collapse code' : lines.length > 18 ? `Show all ${lines.length} lines` : 'Show full code'}
           onClick={() => setExpanded(value => !value)} style={{...button, width: 74, color: color.accent}}>{expanded ? 'Collapse' : 'Expand'}</button>}
-        <span role="status">{message}</span><button type="button" aria-label="Copy code" onClick={() => {
+        <button type="button" aria-label="Copy code" aria-live="polite" onClick={() => {
         void setStringAsync(text).then(ok => setMessage(ok ? 'Copied' : 'Could not copy')).catch(() => setMessage('Could not copy'))
-      }} style={button}>Copy</button></span>
+      }} style={button}>{message || 'Copy'}</button></span>
     </figcaption>
     <div tabIndex={0} role="region" aria-label={`${language || 'Plain text'} code`} data-code-theme={scheme}
       style={{display: 'flex', overflow: 'auto', maxHeight: embedded ? 480 : undefined, padding: embedded ? '4px 0' : '12px 0', fontFamily: 'monospace', fontSize: metrics.codeSize, lineHeight: '21px'}}>

@@ -48,16 +48,16 @@ export function diffPreview(rows: readonly DiffLine[]): readonly (DiffLine | num
   return result
 }
 
-/** Preview the parsed tree, never a sliced fence: code copy always receives its original source. */
+/** Preview the parsed tree, never a sliced fence: code copy always receives its original source.
+ * Code and diagram blocks bound their own height, so only narrative consumes the preview. */
 export function prosePreview(tree: readonly ProseNode[]): {nodes: readonly ProseNode[]; folded: boolean} {
   let budget = 1000, lines = 14, folded = false
   const visit = (nodes: readonly ProseNode[]): ProseNode[] => {
     const result: ProseNode[] = []
     for (const node of nodes) {
       if (budget <= 0 || lines <= 0) {folded = true; break}
-      if (node.type === 'fence' || node.type === 'code_block') {
-        budget -= Math.min(node.content.length, 400); lines -= 4; result.push(node)
-      } else if (node.children.length) result.push({...node, children: visit(node.children)})
+      if (node.type === 'fence' || node.type === 'code_block') result.push(node)
+      else if (node.children.length) result.push({...node, children: visit(node.children)})
       else {
         const source = node.type === 'softbreak' || node.type === 'hardbreak' ? '\n' : node.content
         const chunks = source.split('\n'), allowed = chunks.slice(0, lines).join('\n').slice(0, budget)

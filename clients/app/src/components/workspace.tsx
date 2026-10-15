@@ -135,7 +135,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) showHome()}
   const entries: OpenView[] = [
     ...(state.instances ?? []).filter(item => item.id !== homeId).map(item => {
-      const title = item.title ?? item.name, peers = (state.instances ?? []).filter(other => (other.title ?? other.name) === title)
+      // Home has its own button, so only listed conversations share a numbered title.
+      const title = item.title ?? item.name, peers = (state.instances ?? []).filter(other => other.id !== homeId && (other.title ?? other.name) === title)
       const suffix = peers.length > 1 ? ` ${peers.findIndex(other => other.id === item.id) + 1}` : ''
       return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), label: `Switch to ${title}${suffix}`,
         status: instanceStatus(item), attention: !item.available || item.status === 'unknown' || item.outcome?.status === 'failed',

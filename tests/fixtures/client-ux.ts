@@ -33,7 +33,9 @@ conversation: true
 port: {input: true, output: true, limits: {messages: 64, bytes: 1048576, pending: 8}}
 ${missing ? 'tools: [missing_capability]\n' : ''}---
 Return a short answer.`}], 'portable', [], missing ? ['missing_capability'] : []),
-{name: missing ? 'test/missing' : library ? 'test/library' : 'test/portable', version: '1', description: 'Two public agents in one Berry bundle.'}, library ? undefined : {
+{name: missing ? 'test/missing' : library ? 'test/library' : 'test/portable', version: '1',
+  description: missing ? 'A research agent that uses a search connection.' : library ? 'Shared helpers your agents can use.' : 'Personal notes and a learning companion.'},
+library ? undefined : missing ? {research: {title: 'Research assistant', description: 'Find sources with a connected search tool.', entry: 'portable'}} : {
   first: {title: 'Personal notes', description: 'Keep a conversation for your notes.', entry: 'portable'},
   second: {title: 'Learning companion', description: 'Explore a topic with questions.', entry: 'portable'},
 })

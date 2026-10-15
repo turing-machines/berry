@@ -41,9 +41,9 @@ export function Resources({api, tab, navigate, state, environment, componentView
     && (filter === 'all' || (filter === 'working' ? item.status === 'running' : attention(item))))
   const card = {padding: 20, gap: 14, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface} as const
   return <CollectionPage title={{recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[tab]}
-    description={{recent: 'Return to your conversations and results, even after closing a view or removing an agent.', tools: 'Open the tools, saved views and services available on your machine.', scheduled: 'Your reminders and recurring activities.'}[tab]}>
+    description={{recent: 'Your conversations and results.', tools: 'Open the tools, saved views and services available on your machine.', scheduled: 'Your reminders and recurring activities.'}[tab]}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 12, borderBottomWidth: 1, borderColor: color.border}}>
-      <Button label="History" icon="time-outline" selected={tab === 'recent'} onPress={() => navigate('recent')} />
+      <Button label="Recent" icon="time-outline" selected={tab === 'recent'} onPress={() => navigate('recent')} />
       <Button label="Tools" icon="construct-outline" selected={tab === 'tools'} onPress={() => navigate('tools')} />
       <Button label="Scheduled" icon="calendar-outline" selected={tab === 'scheduled'} onPress={() => navigate('scheduled')} />
     </View>

@@ -7,16 +7,22 @@ export function ConversationWelcome({state, conversation}: {state: Snapshot; con
   const {color} = useTheme(), agent = state.agent
   if (state.status === 'connecting' || state.selecting) return null
   if (!agent?.conversation) return <Text style={{color: color.secondary, textAlign: 'center', padding: 24}}>{agent ? 'View this agent’s result in Activity.' : 'Open an agent to begin.'}</Text>
-  const disabled = !agent.available || state.status !== 'connected' || !!state.draft.text || !!state.draft.attachments.length || !!state.pending
-  if (!agent.welcome?.text && !agent.welcome?.suggestions?.length) return null
+  // A chosen suggestion is only a draft: another suggestion may replace it, typed text may not.
+  const suggestions = agent.welcome?.suggestions ?? []
+  const replaceable = (draft: Snapshot['draft']) => !draft.attachments.length && (!draft.text || suggestions.includes(draft.text))
+  const disabled = !agent.available || state.status !== 'connected' || !replaceable(state.draft) || !!state.pending
+  const welcome = agent.welcome
+  if (!welcome?.text && !suggestions.length) return agent.description ? <View testID="conversation-start" style={{width: '100%', alignItems: 'center', paddingVertical: 48}}>
+    <Text style={{width: '100%', maxWidth: 560, color: color.ink, fontSize: 22, lineHeight: 32, textAlign: 'center'}}>{agent.description}</Text>
+  </View> : null
   return <View testID="conversation-welcome" style={{width: '100%', alignItems: 'center', paddingVertical: 48}}>
     <View testID="conversation-welcome-content" style={{width: '100%', maxWidth: 560, gap: 20, alignItems: 'center'}}>
-    {!!agent.welcome.text && <Text style={{color: color.ink, fontSize: 22, lineHeight: 32, textAlign: 'center'}}>{agent.welcome.text}</Text>}
-    {!!agent.welcome.suggestions?.length && <View style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8}}>
-      {agent.welcome.suggestions.map(text => <View key={text} style={{maxWidth: '100%', borderWidth: 1, borderColor: color.border, borderRadius: 16, backgroundColor: color.surface}}>
+    {!!welcome?.text && <Text style={{color: color.ink, fontSize: 22, lineHeight: 32, textAlign: 'center'}}>{welcome.text}</Text>}
+    {!!suggestions.length && <View style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8}}>
+      {suggestions.map(text => <View key={text} style={{maxWidth: '100%', borderWidth: 1, borderColor: color.border, borderRadius: 16, backgroundColor: color.surface}}>
         <Button label={text} disabled={disabled} onPress={() => {
           const current = conversation.snapshot()
-          if (!current.draft.text && !current.draft.attachments.length && !current.pending) void conversation.edit({...current.draft, text})
+          if (replaceable(current.draft) && !current.pending) void conversation.edit({...current.draft, text})
         }} />
       </View>)}
     </View>}

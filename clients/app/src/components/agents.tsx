@@ -9,7 +9,7 @@ import {BundleInstall} from './bundle-install.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import {AgentUpdate} from './agent-update.tsx'
 import {PendingAgentSetup} from './pending-agent-setup.tsx'
-import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName} from '../ui/collection.tsx'
+import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName, listText} from '../ui/collection.tsx'
 import type {InterfaceOffer} from './surface.tsx'
 import {DiscoveredAgents} from './discovered-agents.tsx'
 
@@ -50,8 +50,8 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       </View>
       <View style={{gap: 12, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{bundled ? 'Remove bundle' : 'Remove agent'}</Text>
-        <Text style={{color: color.secondary, lineHeight: 22}}>Remove {siblings.map(item => item.title).join(', ')} from this machine's configuration. Conversations and results stay in History.</Text>
-        {confirmRemove && <Text style={{color: color.ink}}>Remove {siblings.map(item => item.title).join(', ')} from your agents?</Text>}
+        <Text style={{color: color.secondary, lineHeight: 22}}>Remove {listText(siblings.map(item => item.title))} from this machine's configuration. Conversations and results stay in History.</Text>
+        {confirmRemove && <Text style={{color: color.ink}}>Remove {listText(siblings.map(item => item.title))} from your agents?</Text>}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{confirmRemove ? <>
           <Button label="Confirm removal" disabled={!connected || removing} onPress={() => {
             setRemoving(true); setError('')
@@ -92,7 +92,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       {agent.selection && <View style={{padding: 24, gap: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Connections & tools</Text>
         <Text style={{color: color.secondary, lineHeight: 22}}>After changing components, check whether this agent can use the updated setup.</Text>
-        {bundled && <Text style={{color: color.secondary, lineHeight: 22}}>Installed together with {siblings.map(displayName).join(', ')}. Updates apply to all agents in this bundle.</Text>}
+        {bundled && <Text style={{color: color.secondary, lineHeight: 22}}>Installed together with {listText(siblings.map(displayName))}. Updates apply to all agents in this bundle.</Text>}
         <AgentUpdate api={api} agent={agent} connected={!!connected} updated={refresh} {...(agent.conversation ? {launch: () => launch(agent.id)} : {})} />
       </View>}
       <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>Agent: {agent.id}</Text>
@@ -103,7 +103,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
         <Text style={{color: color.ink, fontWeight: '600'}}>{removeLabel}</Text>
         <Text style={{color: color.secondary, lineHeight: 22}}>{bundled ? 'Remove all agents installed in this bundle.' : 'Remove it from your installed agents.'} Conversations and results stay in History. Open views are kept.</Text>
         {confirmRemove && <Text style={{color: color.ink}}>{bundled
-          ? `Remove ${[agent, ...siblings].map(displayName).join(', ')} from your agents?`
+          ? `Remove ${listText([agent, ...siblings].map(displayName))} from your agents?`
           : `Remove ${displayName(agent)} from your agents?`}</Text>}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{confirmRemove ? <>
           <Button label="Confirm removal" disabled={!connected || removing} onPress={() => {
@@ -129,13 +129,11 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
         <View style={{gap: 8, flexGrow: 1}}>
           <Text style={{color: color.ink, fontSize: 19, fontWeight: '600'}}>{displayName(item)}</Text>
           <Text numberOfLines={3} style={{color: color.secondary, fontSize: 14, lineHeight: 22}}>{item.description}</Text>
+          {(!item.available || !!item.reason) && <StatusLabel label={item.available ? 'Some tools need attention' : 'Needs setup'} attention />}
         </View>
-        {listed.filter(other => (other.title ?? other.name) === (item.title ?? item.name)).length > 1
-          && <Text style={{color: color.muted, fontSize: 12}}>Agent {listed.filter(other => (other.title ?? other.name) === (item.title ?? item.name)).findIndex(other => other.id === item.id) + 1}</Text>}
-        {(!item.available || !!item.reason) && <StatusLabel label={item.available ? 'Some tools need attention' : 'Needs setup'} attention />}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between'}}>
           {actions(item)}
-          {!item.available && <Button label="Review setup" accessibilityLabel={`Review setup for ${item.title ?? item.name}`} onPress={() => navigate(item.id)} />}
+          {!item.available && <Button label="Review setup" primary accessibilityLabel={`Review setup for ${item.title ?? item.name}`} onPress={() => navigate(item.id)} />}
           {!('pending' in item) && !item.conversation && !offers.some(offer => offer.target === item.target) && <Text style={{color: color.muted, fontSize: 12}}>Available through its supported interfaces</Text>}
         </View>
       </View>)}

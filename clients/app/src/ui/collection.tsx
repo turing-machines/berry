@@ -53,6 +53,11 @@ export function StatusLabel({label, attention = false}: {label: string; attentio
   </View>
 }
 
+/** Join names as an English list: "A", "A and B", "A, B and C". */
+export function listText(items: readonly string[]) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
+}
+
 export function displayName({title, name}: {title?: string; name: string}) {
   return title ?? name.replace(/_/g, ' ').replace(/^./, letter => letter.toUpperCase())
 }

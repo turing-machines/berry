@@ -32,6 +32,7 @@ test('long prose preview bounds narrative while preserving fenced source and ori
   assert.equal(JSON.stringify(tree), original)
   assert.equal(prosePreview(parseProse('Short answer.')).folded, false)
   assert.equal(prosePreview(parseProse('```js\n' + presentationCode + '```')).folded, false)
+  assert.equal(prosePreview(parseProse('# Diagrams\n\n' + '```mermaid\nflowchart TD\n  A --> B\n```\n\n'.repeat(5))).folded, false)
   assert.ok(JSON.stringify(prosePreview(parseProse('x'.repeat(300000))).nodes).length < 4000)
 })
 

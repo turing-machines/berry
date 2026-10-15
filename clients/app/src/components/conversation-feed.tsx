@@ -55,6 +55,10 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
       role:'user' as const,content:pending.content,provisional:true}] : [],
   ].sort((a,b)=>a.position-b.position)
   const feedState = {...state, messages}
+  // A virtualizer index can lag a replaced history window. Rows find their
+  // neighbour by identity, never by index arithmetic against another array.
+  const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
+  const last = messages.at(-1)?.id
   const revisions = new Map<string, number>()
   for (const message of state.messages) if (message.role === 'assistant') {
     for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
@@ -70,11 +74,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
       ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
-      renderItem={(message, index) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
+      renderItem={message => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: message.role === 'activity' ? 2 : 8, minWidth: 0}}>
-        {!!message.at && (!index || day(messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
+        {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         <FeedEntry mine={message.role === 'user'} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'progress' ? <Progress lines={message.content} working={working && index === messages.length - 1 && !state.preview} />
+        {message.role === 'progress' ? <Progress lines={message.content} working={working && message.id === last && !state.preview} />
           : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
@@ -96,8 +100,9 @@ export function ConversationFeed({conversation, api, environment, onOpen, onInst
       style={{marginBottom: agent?.conversation ? composerHeight : 0, width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center'}}>
       <AudioPanel state={audioState} mute={audio.mute} close={audio.close} />
     </View>}
-    {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22}}>
-      <Button label="Latest messages" icon="arrow-down" disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
+    {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22,
+      borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadow}`}}>
+      <Button label="Latest messages" icon="arrow-down" compact disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
     </View>}
     {!readOnly && agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight}
       newConversation={newConversation} manage={manage} />}

@@ -10,6 +10,6 @@ export type ConversationListProps = {
   header: ReactElement | null
   footer: ReactElement
   empty: ReactElement
-  renderItem(message: MessageView, index: number): ReactElement
+  renderItem(message: MessageView): ReactElement
   onAtBottom(value: boolean): void
 }

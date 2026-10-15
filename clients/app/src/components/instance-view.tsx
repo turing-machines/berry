@@ -293,7 +293,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}
-      floating={!openAgent && <Button label="Show auxiliary panel" icon="reader-outline" compact
+      floating={!openAgent && <Button label="Show side panel" icon="reader-outline" compact
         onPress={() => setPanel(lastPanel.current ?? {type: interfaceCount || choice ? 'interface' : 'activity'})} />}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
     {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>

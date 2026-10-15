@@ -6,6 +6,8 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
   return <style>{`
     :root { color-scheme: ${dark ? 'dark' : 'light'}; }
     :focus-visible { outline: 2px solid ${focus} !important; outline-offset: 3px; }
+    [data-composer] textarea:focus-visible { outline: none !important; }
+    [data-composer]:has(textarea:focus-visible) { border-color: ${focus} !important; box-shadow: 0 0 0 1px ${focus} !important; }
     dialog::backdrop { background: rgb(0 0 0 / 35%); }
     .berry-action-menu::backdrop { background: transparent; }
     .berry-menu-trigger:hover, .berry-menu-item:hover, .berry-menu-item:focus { background: ${track} !important; }
@@ -23,7 +25,7 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
     [data-code-theme] .hljs-number, [data-code-theme] .hljs-title { color: ${dark ? '#aac9f6' : '#215ea2'}; }
     [data-code-theme] .hljs-addition { color: ${color.added}; background: ${color.addedSoft}; }
     [data-code-theme] .hljs-deletion { color: ${color.removed}; background: ${color.removedSoft}; }
-    * { scrollbar-width: thin; scrollbar-color: ${thumb} ${track}; }
+    @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: ${thumb} ${track}; } }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: ${track}; }
     ::-webkit-scrollbar-thumb { background: ${thumb}; border: 2px solid ${track}; border-radius: 8px; }

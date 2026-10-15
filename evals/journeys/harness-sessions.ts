@@ -65,7 +65,7 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     await page.reload()
     await expect(selectedComposer).toHaveValue('Retained selected-session draft')
     await expect(dock.getByText('Continued Original project after 4 retained messages: Keep working', {exact: true})).toBeVisible()
-    await dock.getByRole('button', {name: 'Close auxiliary panel', exact: true}).click()
+    await dock.getByRole('button', {name: 'Close side panel', exact: true}).click()
     await expect(dock).not.toBeVisible()
     await page.getByRole('button', {name: 'Home', exact: true}).click()
     await send('Open the selected one again')

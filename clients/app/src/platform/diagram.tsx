@@ -50,11 +50,15 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   }, [source, channel, visible, dismiss])
   useEffect(present,[present])
   if (error) return <p role="status" style={{padding: 16}}>{error}</p>
-  return <div ref={host} style={{minHeight: 160}}>{document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document} onLoad={present}
+  return <div ref={host} style={{minHeight: 160, position: 'relative'}}>
+    {!!document && !documentReady && <p role="status" style={{position: 'absolute', margin: 0, padding: 16}}>Drawing diagram…</p>}
+    {document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document} onLoad={present}
     // Before the document installs its gesture handler, let the feed receive
     // input directly; native iframe chaining cannot report reading intent.
+    // Transparent, not visibility:hidden: Chromium may stop rendering a hidden
+    // cross-origin frame, and then the diagram never finishes drawing.
     style={{display: 'block', border: 0, width: '100%', height: expanded ? 'min(65dvh, 720px)' : height,
-      background: color.fill, colorScheme: scheme, visibility: documentReady ? 'visible' : 'hidden',
+      background: color.fill, colorScheme: scheme, opacity: documentReady ? 1 : 0,
       pointerEvents: documentReady ? 'auto' : 'none'}} /> : <p role="status" style={{padding: 16}}>Drawing diagram…</p>}</div>
 }
 
@@ -69,8 +73,8 @@ export function Diagram({source, complete}: {source: string; complete: boolean})
       <button type="button" style={button} aria-label="Copy diagram source" onClick={() => {void setStringAsync(source).then(ok => setMessage(ok ? 'Copied' : 'Select the source to copy it.')).catch(() => setMessage('Select the source to copy it.'))}}>Copy</button>
       {complete && <button type="button" style={button} aria-label="Expand diagram" onClick={() => setExpanded(true)}>Expand</button>}
     </figcaption>
-    {showSource || !complete ? <><pre tabIndex={0} aria-label="Mermaid source" style={{padding: 14, margin: 0, overflowX: 'auto', fontSize: 13, lineHeight: 1.6}}><code>{source}</code></pre>
-      {!complete && <p role="status" style={{padding: '0 14px', fontSize: 12}}>The diagram will appear when its code block is complete.</p>}</> : <Preview source={source} />}
+    {showSource ? <pre tabIndex={0} aria-label="Mermaid source" style={{padding: 14, margin: 0, overflowX: 'auto', fontSize: 13, lineHeight: 1.6}}><code>{source}</code></pre>
+      : complete ? <Preview source={source} /> : <p role="status" style={{padding: 16, margin: 0}}>The diagram will appear when the answer is complete.</p>}
     {expanded && <Dialog title="Diagram" wide close={dismiss}><Preview source={source} expanded dismiss={dismiss} /></Dialog>}
   </figure>
 }

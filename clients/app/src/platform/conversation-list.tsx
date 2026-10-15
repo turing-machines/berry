@@ -216,5 +216,5 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
       else captureReading()
       pageAtEdge()
     }}
-    itemContent={(index, message) => <div style={column}>{renderItem(message, index - firstItemIndex)}</div>} />
+    itemContent={(_index, message) => <div style={column}>{renderItem(message)}</div>} />
 }
