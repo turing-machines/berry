@@ -12,9 +12,13 @@ export function unexpectedConversationDiagnostics(diagnostics: readonly Diagnost
   const duringClose = (item: Diagnostic, kind?: Closure['kind']) => typeof item.at === 'number' && typeof item.url === 'string'
     && closures.some(close => (!kind || close.kind === kind) && close.machineUrl && close.at <= item.at! && item.at! <= close.end
       && new URL(item.url!).origin === new URL(close.machineUrl).origin)
+  // The client replaces its one shared observation stream whenever the set of
+  // observed topics changes, cancelling the previous GET to that same machine.
+  const replaced = (item: Diagnostic) => typeof item.url === 'string' && new URL(item.url).pathname === '/observations'
+    && closures.some(close => close.machineUrl && new URL(item.url!).origin === new URL(close.machineUrl).origin)
   const expected = diagnostics.filter(item => item.type === 'requestfailed' && item.method === 'GET'
     && (item.error === 'net::ERR_CONNECTION_REFUSED' && duringClose(item)
-      || item.error === 'net::ERR_ABORTED' && (duringClose(item, 'disconnect')
+      || item.error === 'net::ERR_ABORTED' && (duringClose(item, 'disconnect') || replaced(item)
         || duringClose(item, 'selection') && ['/machine', '/instances'].includes(new URL(item.url!).pathname))))
   return diagnostics.filter(item => !expected.includes(item) && !(item.type === 'error'
     && item.message === 'Failed to load resource: net::ERR_CONNECTION_REFUSED' && duringClose(item)
@@ -33,7 +37,7 @@ export default scenario({
     const desktop = await DesktopDriver.open(context)
     await desktop.run('evals/journeys/conversation.ts', {prompt, expected, agent})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'visible-answer', version: '2', required: true, async assess(evidence) {
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'visible-answer', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<{expected: string; text: string}>('desktop/result')
     const restart = await evidence.json<{before: string; after: string}>('desktop/restart')
     const diagnostics = await evidence.json<Diagnostic[]>('desktop/diagnostics')
