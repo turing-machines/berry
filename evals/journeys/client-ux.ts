@@ -102,12 +102,12 @@ export default async function run(session: DesktopSession) {
     const installationPassed = await section('Installation', async () => {
       await session.step('Open Agents', async () => {
         await allAgents(page)
-        await expect(page.getByRole('button', {name: 'Install a bundle', exact: true})).toBeVisible()
+        await expect(page.getByRole('button', {name: 'Add agent', exact: true})).toBeVisible()
       })
       const choose = async (bytes: Uint8Array, first = true) => {
-        if (first) await page.getByRole('button', {name: 'Install a bundle', exact: true}).click()
+        if (first) await page.getByRole('button', {name: 'Add agent', exact: true}).click()
         const picker = page.waitForEvent('filechooser')
-        await page.getByRole('button', {name: 'Choose bundle file', exact: true}).click()
+        await page.getByRole('button', {name: 'Choose file', exact: true}).click()
         await (await picker).setFiles({name: 'example.bundle', mimeType: 'application/json', buffer: Buffer.from(bytes)})
       }
       const before = f.machine.executions.length
@@ -168,7 +168,7 @@ export default async function run(session: DesktopSession) {
       })
       await session.step('Return to the agent list', async () => {
         await page.getByRole('button', {name: 'Later', exact: true}).click()
-        await expect(page.getByRole('button', {name: 'Review setup for Research assistant', exact: true})).toBeVisible()
+        await expect(page.getByRole('button', {name: 'Open Research assistant', exact: true})).toBeVisible()
       })
       assert.equal(f.machine.executions.length, beforeDeferred)
       const pending = f.machine.pendingInstallations

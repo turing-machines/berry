@@ -358,16 +358,48 @@ test('HTTP and SSE failures share one retry allowance, including rate limits', {
   })
 })
 
-test('stream interruption after visible text, refusal or a terminal marker is never retried', { timeout: 8000 }, async t => {
-  for (const mode of ['text', 'refusal', 'terminal']) await t.test(mode, async t => {
+// A live build stopped for good when OpenRouter reported 502 after 86 visible
+// characters: the shown text was treated as a final answer. It is not one.
+test('stream interruption after visible text retries the same request and keeps the shown text', { timeout: 8000 }, async t => {
+  for (const mode of ['reset', 'api-error']) await t.test(mode, async t => {
+    const c = await fixture(t, [], source, undefined, undefined, true)
+    const running = c.control.run(c.id)
+    const first = await c.request()
+    const reader = c.reader()
+    await reader.read()
+    c.clock.time += 1000
+    const progress = reader.read()
+    c.event(first.response, chunk({ role: 'assistant', content: 'Visible' }))
+    await progress
+    await flush()
+    if (mode === 'reset') first.response.destroy()
+    else {c.event(first.response, {error: {code: 502, message: 'secret-provider-detail'}}); c.end(first.response)}
+    const next = await c.request()
+    assert.deepEqual(next.body, first.body, 'The retry preserves the accepted request')
+    c.event(next.response, chunk({ role: 'assistant', content: 'Visible answer' }, 'stop'))
+    c.end(next.response)
+    assert.deepEqual(await running, {status: 'completed', content: 'Visible answer'})
+    const failed = (await c.control.details(c.id)).calls[0]!.attempts![0]!.outcome
+    assert.equal(failed.status, 'failed')
+    assert.match(JSON.stringify(failed.content), mode === 'reset' ? /UND_ERR_SOCKET/ : /reported API code 502/)
+    assert.match(JSON.stringify(failed.content), /published_chars=7/)
+    assert.equal((await c.control.read(c.callId)).records[0]!.content, 'Visible')
+    assert.equal(c.requests.length, 2)
+    assert.equal(JSON.stringify(c.history.commits).includes('secret-provider-detail'), false)
+    await reader.cancel()
+  })
+})
+
+test('stream interruption after a refusal or a terminal marker is never retried', { timeout: 8000 }, async t => {
+  for (const mode of ['refusal', 'terminal']) await t.test(mode, async t => {
     const c = await fixture(t, [], source, undefined, undefined, true)
     const { response } = await c.request()
     const reader = c.reader()
     await reader.read()
     c.clock.time += 1000
     const progress = reader.read()
-    c.event(response, chunk({ role: 'assistant', reasoning: 'private', ...(mode === 'text' ? { content: 'Visible' } : {}),
-      ...(mode === 'refusal' ? { refusal: 'Refused' } : {}) }, mode === 'terminal' ? 'stop' : null))
+    c.event(response, chunk({ role: 'assistant', reasoning: 'private', ...(mode === 'refusal' ? { refusal: 'Refused' } : {}) },
+      mode === 'terminal' ? 'stop' : null))
     await progress
     // All writes in this frame finish before the server connection is destroyed.
     await flush()
@@ -376,8 +408,6 @@ test('stream interruption after visible text, refusal or a terminal marker is ne
     assert.equal(outcome.status, 'unknown')
     assert.match(JSON.stringify(outcome), /UND_ERR_SOCKET/)
     assert.equal(c.requests.length, 1)
-    const records = (await c.control.read(c.callId)).records
-    if (mode === 'text') assert.equal(records[0]!.content, 'Visible')
     assert.equal(JSON.stringify(outcome).includes('private'), false)
     await reader.cancel()
   })
@@ -405,13 +435,12 @@ test('pre-publication transport retries stop at the common model retry budget', 
   assert.ok(c.control.view(c.id).calls.every(call => call.outcome?.status === 'failed'))
 })
 
-test('EOF, provider errors and content after terminal evidence cannot become a successful generation', { timeout: 5000 }, async t => {
-  for (const mode of ['eof', 'error', 'after-stop', 'invalid-choice']) {
+test('EOF and content after terminal evidence cannot become a successful generation', { timeout: 5000 }, async t => {
+  for (const mode of ['eof', 'after-stop', 'invalid-choice']) {
     await t.test(mode, async t => {
       const c = await fixture(t)
       const { response } = await c.request()
       c.event(response, chunk({ role: 'assistant', content: 'Partial' }))
-      if (mode === 'error') c.event(response, { error: { message: 'secret-provider-detail', code: 500 } })
       if (mode === 'after-stop') {
         c.event(response, chunk({}, 'stop'))
         c.event(response, chunk({ content: 'late' }))
@@ -420,7 +449,6 @@ test('EOF, provider errors and content after terminal evidence cannot become a s
       c.end(response)
       const outcome = await c.control.run(c.id)
       assert.equal(outcome.status, 'unknown')
-      assert.equal(JSON.stringify(c.history.commits).includes('secret-provider-detail'), false)
       assert.equal(c.requests.length, 1)
     })
   }

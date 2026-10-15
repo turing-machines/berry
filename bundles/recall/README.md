@@ -18,7 +18,7 @@ and `vectors-embedding: localvectors-embedding`. The preparation captures actual
 Targets and permissions. Empty mappings preserve predecessor identity; unavailable
 accepted bindings never fall back to a newer same-name implementation.
 
-Install through All agents → Install a bundle, select connections and review
+Install through All agents → Add agent, select connections and review
 access. A corpus component contributes a Tools view: current counts, word search,
 bounded pages and explicit removal. Its finite-operation form invokes installed
 prepared libraries through the ordinary execution API. Merely displaying a view

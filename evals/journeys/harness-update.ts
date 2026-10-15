@@ -26,8 +26,8 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText('Sign in to Independent peer', {exact: true}).first()).toBeVisible({timeout: 45000})
   // Human authentication must not own the entire agent selector.
   await allAgents(page)
-  await expect(page.getByRole('button', {name: 'Refresh available agents', exact: true})).toBeEnabled()
   const installed = (await scan()).candidates.find(item => item.id === found.id)!.installed!
+  await expect(page.getByTestId('agent-' + installed).getByRole('button', {name: 'Open OpenCode', exact: true})).toBeEnabled()
   await page.getByTestId('agent-' + installed).getByRole('button', {name: 'Open OpenCode', exact: true}).click()
   const question = page.getByRole('button', {name: 'Answer question', exact: true})
   await expect(question.last()).toBeVisible()

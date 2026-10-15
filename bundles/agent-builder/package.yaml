@@ -2,14 +2,13 @@ kind: agent
 name: berry/agent-builder
 version: "1"
 title: Agent Builder
-description: Design, build, test and improve agents, workflows, libraries and
-  applications on this machine.
+description: Describe a helper or app you want, and it makes it for you. It can
+  also improve the ones you have.
 entry: agent_builder
+icons:
+  - src: icon.svg
 welcome:
-  text: What would you like to build?
-  suggestions:
-    - Build an agent for a recurring task
-    - Create an application
+  text: What would you like to make?
 exports:
   - continue_development
   - resume

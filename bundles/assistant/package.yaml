@@ -2,9 +2,10 @@ kind: agent
 name: berry/assistant
 version: "1"
 title: Assistant
-description: Help with ongoing work, questions, notes, and files in the
-  configured workspace.
+description: Answers questions and helps with your plans, notes and files.
 entry: assistant
+icons:
+  - src: icon.svg
 welcome:
   text: What would you like to work on?
   suggestions:

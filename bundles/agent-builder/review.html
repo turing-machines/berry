@@ -6,11 +6,10 @@
   <title>Development review</title>
   <style>
     :root{color-scheme:light dark;--ink:var(--berry-foreground,#172033);--muted:var(--berry-muted-foreground,#647084);--line:var(--berry-border,#dce2eb);--accent:var(--berry-primary,#2457d6)}
-    *{box-sizing:border-box}body{margin:0;padding:20px;color:var(--ink);background:var(--berry-background,#fff);font:14px/1.55 system-ui,sans-serif}header{display:flex;align-items:center;gap:12px;margin-bottom:20px}h1{font-size:18px;margin:0;flex:1}h2{font-size:14px;margin:24px 0 8px}p{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}.muted{color:var(--muted)}button,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 10px}button{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:disabled{opacity:.5}#phase{font-weight:600;color:var(--accent)}#versions{margin-top:16px}#rounds{max-width:100%}details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;display:flex;gap:12px;justify-content:space-between}summary span:first-child{flex:1}.status{font-size:12px;white-space:nowrap;color:var(--muted)}.failed .status,#error{color:var(--berry-destructive,#b52d3b)}.passed .status{color:var(--berry-success,#217a5b)}#error{white-space:pre-wrap}#counts{font-size:12px}.limit{color:var(--muted);border-left:2px solid var(--line);padding-left:10px}[hidden]{display:none!important}
+    *{box-sizing:border-box}body{margin:0;padding:20px;color:var(--ink);background:var(--berry-background,#fff);font:14px/1.55 system-ui,sans-serif}h2{font-size:14px;margin:24px 0 8px}p{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}.muted{color:var(--muted)}button,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 10px}button{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:disabled{opacity:.5}#phase{font-weight:600;color:var(--accent);margin-top:0}#phase.working::before{content:'';display:inline-block;width:9px;height:9px;margin-right:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-1px;animation:turn .9s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}@media (prefers-reduced-motion:reduce){#phase.working::before{animation:none}}#versions{margin-top:16px}#rounds{max-width:100%}details{border-top:1px solid var(--line);padding:12px 0}summary{cursor:pointer;display:flex;gap:12px;justify-content:space-between}summary span:first-child{flex:1}.status{font-size:12px;white-space:nowrap;color:var(--muted)}.failed .status,#error{color:var(--berry-destructive,#b52d3b)}.passed .status{color:var(--berry-success,#217a5b)}#error{white-space:pre-wrap}#counts{font-size:12px}.limit{color:var(--muted);border-left:2px solid var(--line);padding-left:10px}[hidden]{display:none!important}
   </style>
 </head>
 <body>
-  <header><h1>Development review</h1><button id="refresh" aria-label="Refresh development">↻</button></header>
   <p id="error" role="alert" hidden></p>
   <p id="phase" role="status">Connecting…</p>
   <p id="summary">Send a request in the conversation. Progress and checks will appear here.</p>
@@ -19,7 +18,6 @@
   <section id="verification" hidden aria-label="Independent checks">
     <h2>Checks</h2><p id="counts" class="muted"></p><div id="checks"></div><div id="limitations"></div>
   </section>
-  <p id="hint" class="muted" hidden>Discuss changes in the conversation. Open Activity for execution details.</p>
   <script src="api/client.js"></script>
   <script type="module" src="review.js"></script>
 </body>

@@ -25,8 +25,10 @@ export async function workspaceChromeUI(page: Page, expect: typeof Expect) {
       return inner && outer ? Math.abs(inner.x + inner.width / 2 - outer.x - outer.width / 2) : 999
     }).toBeLessThanOrEqual(5)
     const bar = await page.locator('#window-bar').boundingBox(), trigger = await page.getByRole('button', {name: 'Agent menu'}).boundingBox()
+    // The agent's options follow its title at the end of the bar; the taskbar already shows its icon.
     expect(trigger!.y).toBeGreaterThanOrEqual(bar!.y)
-    expect(trigger!.x).toBeLessThan(width / 2)
+    expect(trigger!.x).toBeGreaterThan(width / 2)
+    expect(trigger!.x + trigger!.width).toBeLessThanOrEqual(width)
   }
   await page.setViewportSize({width: 1180, height: 900})
   const menu = page.getByRole('button', {name: 'Agent menu', exact: true})

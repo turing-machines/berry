@@ -147,21 +147,24 @@ test('retry delays validate headers, use exponential backoff and stop before sen
   await assert.rejects(waitForRetry({attempt: 1, delay_ms: first}, { now: () => now, wait: async () => { throw new Error('must not wait') } }, abort.signal), /abort/i)
 })
 
-test('an interrupted stream keeps accepted text and cannot restart inference', async t => {
+test('an interrupted stream keeps its shown text and retries inference within the same call', async t => {
   let requests = 0
+  const stream = (...chunks: unknown[]) => new Response(chunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  const text = (content: string, finish: string | null) => ({ id: 'generation', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: finish }] })
   const f = await fixture(t, async () => {
     requests++
     if (requests === 1) return Response.json({ error: { message: 'limited' } }, { status: 429, headers: { 'retry-after': '0' } })
-    const chunk = { id: 'partial', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: 'Already visible.' }, finish_reason: null }] }
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: {"error":{"code":429,"message":"limited mid-stream"}}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+    if (requests === 2) return stream(text('Already visible.', null), { error: { code: 502, message: 'upstream stopped mid-stream' } })
+    return stream(text('Complete answer.', 'stop'))
   }, 'openrouter', true)
   const id = await f.start()
-  assert.equal((await f.control.run(id)).status, 'unknown')
-  assert.equal(requests, 2)
-  const second = f.control.view(id).calls[0]!
-  const records = (await f.control.read(second.id)).records
-  assert.equal(records.filter(record => record.kind === 'message').length, 1)
-  assert.equal(second.attempts!.length, 1)
+  assert.deepEqual(await f.control.run(id), { status: 'completed', content: 'Complete answer.' })
+  assert.equal(requests, 3)
+  const call = f.control.view(id).calls[0]!
+  assert.equal(call.attempts!.length, 2)
+  const shown = (await f.control.read(call.id)).records.filter(record => record.kind === 'message').map(record => record.content)
+  assert.equal(shown[0], 'Already visible.', 'Text shown before the interruption stays')
+  assert.ok(shown.includes('Complete answer.'))
 })
 
 test('classification uses the same retry admission without sending retry metadata to the provider', async t => {

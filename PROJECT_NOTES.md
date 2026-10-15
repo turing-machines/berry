@@ -3593,9 +3593,12 @@ the API code separately from HTTP status. Normalize its typed evidence before
 sanitization in `components/openrouter/error.ts`; HTTP, JSON and SSE failures use
 the same `api_error` contract and native recorded retry policy. Preserve
 Retry-After, one attempt allowance, exact requests and prior accepted effects.
-No SDK retries, model fallback, deadline renewal or blanket Tool replay. Visible
-publication, cancellation, refusal and terminal evidence retain their existing
-no-retry boundary. Never infer transient status from arbitrary exception text.
+No SDK retries, model fallback, deadline renewal or blanket Tool replay.
+Cancellation, refusal and terminal evidence retain their no-retry boundary.
+Visible text no longer does (2026-10-15, consumer review): a recognized failure
+after shown text retries the same request within the call, exactly like an
+interrupted inference; the shown text stays in the transcript and incomplete
+Tool proposals never execute. Never infer transient status from arbitrary exception text.
 The regression witnesses are `tests/generation-stream.test.ts` and
 `tests/model-retry.test.ts`; [Model Catalog](docs/MODEL_CATALOG.md) owns the contract.
 

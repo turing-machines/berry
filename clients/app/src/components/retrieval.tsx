@@ -178,7 +178,7 @@ export function RetrievalPane({api, view, environment, close}: {
       {page.next !== null && <Button label="Next passages" disabled={busy || page.corpus.version !== corpus?.version} onPress={() => {void run(signal => readPage(page.next!, signal))}} />}
     </View>}
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>Save sources and use semantic search</Text>
-    <Text style={{color: color.secondary, lineHeight: 21}}>Install a publication, indexing or search library from All agents → Install a bundle. Connect it to this corpus and the chosen embedding provider, then review its access. These operations run only when you start them below.</Text>
+    <Text style={{color: color.secondary, lineHeight: 21}}>Install a publication, indexing or search library from All agents → Add agent. Connect it to this corpus and the chosen embedding provider, then review its access. These operations run only when you start them below.</Text>
     <Button label="Load installed operations" disabled={busy} onPress={() => {void run(refreshChoices)}} />
     {choices.map(item => <Button key={`${item.preparation.root}/${item.entry}`} label={item.title} selected={choice === item} disabled={busy || !!operation}
       onPress={() => {setChoice(item); setInput(initialConfiguration(item.schema))}} />)}

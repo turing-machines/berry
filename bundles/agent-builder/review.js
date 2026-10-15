@@ -59,11 +59,12 @@ function render() {
   const delivered = terminal?.status === 'completed' && object(terminal.content) && Array.isArray(terminal.content.agents) && typeof terminal.content.version === 'number'
   const complete = terminal?.status === 'completed' && (delivered || terminal.content?.done === true)
   const phase = work.state.position?.name ?? work.state.entry
-  $('phase').textContent = terminal ? complete ? 'Complete' : 'Needs attention' : labels[phase] ?? work.state.status
+  $('phase').textContent = terminal ? complete ? 'Complete' : 'Stopped' : labels[phase] ?? 'Working'
+  $('phase').classList.toggle('working', !terminal)
   const report = terminal?.content
   $('summary').textContent = typeof report?.summary === 'string' ? report.summary : candidate?.summary ?? value(work.state.input)?.goal ?? 'Development in progress.'
   if (terminal && !complete) $('summary').textContent = typeof report === 'string' ? report
-    : [report?.summary, ...(report?.problems ?? [])].filter(Boolean).join('\n') || `Development ${terminal.status}. See Activity for the recorded error.`
+    : [report?.summary, ...(report?.problems ?? [])].filter(Boolean).join('\n') || 'It stopped before it finished. Nothing was installed.'
   $('installation').hidden = !delivered
   $('installation').textContent = delivered ? terminal.content.preparation === candidate?.selection?.root
     ? `Installed: ${terminal.content.agents.join(', ')}` : 'A later version was installed.' : ''
@@ -71,7 +72,9 @@ function render() {
   $('rounds').replaceChildren(...all.map((item, index) => {const option = node('option', `Version ${index + 1}`); option.value = item.key; return option}))
   if (selected) $('rounds').value = selected.key
   const rows = observation?.coverage ?? []
-  $('verification').hidden = !candidate
+  // Checks belong to a candidate that is still on its way or was checked; a
+  // build that stopped without either has nothing here to wait for.
+  $('verification').hidden = !candidate || terminal && !complete && !rows.length
   $('counts').textContent = rows.length ? `${rows.filter(row => row.status === 'passed').length} passed · ${rows.filter(row => row.status === 'failed').length} failed · ${rows.filter(row => row.status === 'not_observed').length} not checked`
     : 'Waiting for independent checks.'
   const opened = new Set([...$('checks').querySelectorAll('details[open]')].map(element => element.dataset.requirement))
@@ -84,11 +87,10 @@ function render() {
     return item
   }))
   $('limitations').replaceChildren(...[...new Set([...(candidate?.limitations ?? []), ...(observation?.limitations ?? [])])].map(text => node('p', text, 'limit')))
-  $('hint').hidden = false
 }
 async function refresh() {
   if (busy || document.hidden || !visible) return
-  busy = true; $('refresh').disabled = true
+  busy = true
   try {
     // Keep the root cursor too; polling must not replay its first journal page.
     rootId = accept(await berryUI.events({after: runs.get(rootId)?.cursor ?? 0})).id
@@ -103,10 +105,9 @@ async function refresh() {
     const revision = JSON.stringify([...runs.values()].map(item => [item.id, item.cursor, item.more, item.state?.status, item.state?.position?.target, !!item.state?.outcome]))
     if (revision !== rendered) {render(); rendered = revision}
   } catch (error) { $('error').textContent = `${error.message} Saved results remain visible.`; $('error').hidden = false }
-  finally {busy = false; $('refresh').disabled = false; clearTimeout(timer); if (visible) timer = setTimeout(refresh, 2500)}
+  finally {busy = false; clearTimeout(timer); if (visible) timer = setTimeout(refresh, 2500)}
 }
 $('rounds').onchange = () => {selectedCandidate = $('rounds').value; render()}
-$('refresh').onclick = refresh
 addEventListener('visibilitychange', () => {if (!document.hidden) refresh()})
 new IntersectionObserver(entries => {
   visible = entries.some(entry => entry.isIntersecting)

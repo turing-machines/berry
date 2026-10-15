@@ -16,11 +16,11 @@ export type ButtonProps = {
   selected?: boolean
 }
 export type MenuAction = {label: string; icon: IconName; onPress(): void; disabled?: boolean; selected?: boolean}
-export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]; trigger?: ReactNode}
+export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]}
 export type CheckboxProps = {label: string; accessibilityLabel: string; checked: boolean; disabled: boolean; change(): void}
 export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; maxWidth?: number; edge?: 'left' | 'right' | 'top' | 'bottom'}
 export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void}
-export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; menu?: ReactNode; actions?: ReactNode}
+export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode}
 export type ThemeStylesProps = {dark: boolean; thumb: string; hover: string; track: string; focus: string}
 export type TextFieldProps = Omit<TextInputProps, 'accessibilityLabel'> & {
   accessibilityLabel: string

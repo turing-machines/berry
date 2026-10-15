@@ -28,10 +28,12 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   const listed = [...agents, ...pendingAgents], pending = pendingAgents.find(item => item.id === selected)
   const connected = state.status === 'connected' && !state.resetting && !state.launching
   const navigate = (id?: string) => {setSelected(id); setConfirmRemove(false); setError('')}
+  // A card offers one way in. An agent that still needs something opens its
+  // page, which walks through what it needs; the list itself carries no chores.
   const actions = (item: Agent | PendingAgent) => {
-    if ('pending' in item) return null
     const label = item.title ?? item.name
-    return item.conversation ? <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" disabled={!item.available || !connected}
+    if ('pending' in item || !item.available) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" onPress={() => navigate(item.id)} />
+    return item.conversation ? <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" disabled={!connected}
       onPress={() => open(item.id)} /> : <>
         {item.acceptsEmptyInput && <Button label="Start" accessibilityLabel={`Start ${label}`} primary icon="play-outline" disabled={!item.available || !connected}
           onPress={() => launch(item.id)} />}
@@ -119,7 +121,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   const matching = listed.filter(item => [item.title, item.name, item.description].some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
   const standalone = offers.filter(offer => !agents.some(agent => agent.target === offer.target && (!agent.selection || agent.selection.id === offer.selection?.id)))
     .filter(offer => (offer.title + ' ' + offer.fallback).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-  return <CollectionPage title="All agents" description="Your agents and their setup." actions={<BundleInstall api={api} state={state} environment={environment} refresh={refresh} open={open} configure={configure} />}>
+  return <CollectionPage title="All agents" description="Your agents and what they can do." actions={<BundleInstall api={api} state={state} environment={environment} refresh={refresh} open={open} configure={configure} />}>
     {listed.length > 4 && <CollectionSearch label="Search agents" value={search} onChange={setSearch} />}
     <CollectionGrid>
       {matching.map(item => <View key={item.id} testID={`agent-${item.id}`} style={{flexGrow: 1, padding: 24, gap: 16, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
@@ -130,12 +132,9 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
         <View style={{gap: 8, flexGrow: 1}}>
           <Text style={{color: color.ink, fontSize: 19, fontWeight: '600'}}>{displayName(item)}</Text>
           <Text numberOfLines={3} style={{color: color.secondary, fontSize: 14, lineHeight: 22}}>{item.description}</Text>
-          {(!item.available || !!item.reason) && <StatusLabel label={item.available ? 'Some tools need attention' : 'Needs setup'} attention />}
         </View>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between'}}>
           {actions(item)}
-          {!item.available && <Button label="Review setup" primary accessibilityLabel={`Review setup for ${item.title ?? item.name}`} onPress={() => navigate(item.id)} />}
-          {!('pending' in item) && !item.conversation && !offers.some(offer => offer.target === item.target) && <Text style={{color: color.muted, fontSize: 12}}>Available through its supported interfaces</Text>}
         </View>
       </View>)}
     </CollectionGrid>

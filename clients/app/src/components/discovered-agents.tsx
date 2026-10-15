@@ -39,18 +39,15 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
   const pending = snapshot.value?.candidates.filter(item => item.installed && item.pending) ?? []
   const updating = review?.operation === 'update'
   const activate = async (id?: string) => {setApplying(true); await apply?.(id)}
+  // The machine looks again by itself whenever this list is read. The section
+  // appears only once it has found something to add; searching, partial scans
+  // and empty results are the machine's business, not the person's.
+  if (!review && !candidates.length && !pending.length && !error) return null
   return <View testID="discovered-agents" style={{gap: 14, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
-    <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
-      <View style={{flex: 1, gap: 5}}>
-        <Text accessibilityRole="header" style={{fontSize: 19, fontWeight: '600', color: color.ink}}>Available on your computer</Text>
-        <Text style={{color: color.secondary, lineHeight: 21}}>Add agents you already use, with their existing sign-in.</Text>
-      </View>
-      <Button label="Refresh available agents" icon="refresh-outline" compact disabled={busy || !connected || !!snapshot.value?.scanning}
-        onPress={() => run(async signal => {await api.resource('harnesses', signal, {action: 'refresh'})})} />
+    <View style={{gap: 5}}>
+      <Text accessibilityRole="header" style={{fontSize: 19, fontWeight: '600', color: color.ink}}>Available on your computer</Text>
+      <Text style={{color: color.secondary, lineHeight: 21}}>Add agents you already use, with their existing sign-in.</Text>
     </View>
-    {snapshot.value?.scanning && <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-      <ActivityIndicator size="small" color={color.muted} /><Text style={{color: color.secondary}}>Looking for installed agents…</Text>
-    </View>}
     {review ? <View style={{padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={review.title} />
         <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : `${updating ? 'Update' : 'Add'} ${review.title}`}</Text>
@@ -122,12 +119,8 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
         <StatusLabel label="Saved · ready to apply" attention />
         {apply && <Button label={applying ? 'Applying update…' : `Apply saved connection for ${item.title}`} disabled={busy || !connected} onPress={() => run(async () => {await activate()})} />}
       </View>)}
-      {!candidates.length && !pending.length && snapshot.value && !snapshot.value.scanning && <Text style={{color: color.secondary, lineHeight: 21}}>
-        {snapshot.value.candidates.length ? 'Your detected agents have already been added.' : 'No supported agents were found in the checked locations.'}
-      </Text>}
     </>}
-    {snapshot.value?.incomplete && <Text style={{color: color.secondary, lineHeight: 21}}>Some locations could not be checked. You can use the agents already found and refresh later.</Text>}
-    {!!error && <View accessibilityRole="alert" style={{gap: 6}}><Text style={{color: color.danger}}>This change could not be completed. Refresh to check what was saved before trying again.</Text>
+    {!!error && <View accessibilityRole="alert" style={{gap: 6}}><Text style={{color: color.danger}}>This change could not be completed. Open Agents again to check what was saved before trying again.</Text>
       <Details label="Details"><Text selectable style={{color: color.secondary}}>{error}</Text></Details></View>}
   </View>
 }

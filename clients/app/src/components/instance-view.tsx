@@ -21,12 +21,12 @@ import {record} from '../../../../server/protocol.ts'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
 import {Details, displayName} from '../ui/collection.tsx'
-import {AgentIcon} from './agent-icon.tsx'
 import {useWindowTitle} from './window-frame.tsx'
 import {FocusRegion} from '../platform/focus-region'
 import {Dialog} from '../platform/dialog'
 import {ActionMenu} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
+import {useRevisionRead} from '../resource.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
@@ -171,18 +171,13 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const browserViews = componentViews.filter(view => view.available && view.profile === 'browser')
   const browser = browserViews.length === 1 ? browserViews[0] : undefined
   const observedCall = useRef<string | undefined | null>(null)
-  const firstOffers = useRef(true)
   useEffect(() => {observedCall.current = null}, [api, browser?.owner, browser?.revision, browser?.resource])
-  useEffect(() => {firstOffers.current = true}, [api, instanceId])
   const recentCalls = useRef(state.execution?.calls)
   recentCalls.current = state.execution?.calls
-  useEffect(() => {
-    if (!browser || !active) return
-    const controller = new AbortController()
-    const observe = async () => {
+  useRevisionRead(browser && active ? async signal => {
       try {
-        const value = readBrowserEvent(await api.resource(browser.resource, controller.signal))
-        if (controller.signal.aborted) return
+        const value = readBrowserEvent(await api.resource(browser.resource, signal))
+        if (signal.aborted) return
         if (value.type === 'state') {
           // Pages of sites this machine serves are shown as those sites.
           setBrowserPages(value.tabs.filter(tab => tab.url !== 'about:blank' && !serviceAt(latestServices.current, tab.url)).length)
@@ -198,35 +193,22 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           observedCall.current = value.callId
         }
       } catch { /* Discovery cannot infer a view from a failed observation. */ }
-    }
-    void observe()
-    return () => controller.abort()
-  }, [api, browser?.owner, browser?.revision, browser?.resource, active, state.revision])
-  useEffect(()=>{
-    const controller=new AbortController()
-    setError('')
-    if(!instanceId||!ui){setOffers([]);return}
-    if(!restored || !active)return
-    const observe=async()=>{
+  } : undefined, state.revision, [api, browser?.owner, browser?.revision, browser?.resource, active])
+  useEffect(()=>{setError(''); if(!instanceId||!ui)setOffers([])},[api,instanceId,ui,attempt])
+  // A declared interface waits for the person to open it: on arrival a
+  // conversation has nothing for it to show, so it never opens by itself.
+  useRevisionRead(instanceId && ui && restored && active ? async signal => {
       try {
-        const value=await api.resource('ui',AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),{operation:'offers',instanceId})
-        if(controller.signal.aborted)return
+        const value=await api.resource('ui',AbortSignal.any([signal,AbortSignal.timeout(15000)]),{operation:'offers',instanceId})
+        if(signal.aborted)return
         const items=readInterfaceOffers(record(value, 'instance offers').items)
         setOffers(items);setError('')
         const usable=items.filter(offer=>!offerUnavailable(offer,formats,api.sameHost))
         setChoice(current => current !== undefined ? current : usable.length===1 ? {kind:'offer',reference:offerReference(usable[0]!)} : undefined)
-        if(firstOffers.current && items.length && conversation && !openAgent && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
-        firstOffers.current=false
       } catch(error) {
-        if(!controller.signal.aborted){
-          setError(error instanceof Error?error.message:'Instance interfaces unavailable')
-          if(firstOffers.current && conversation && !openAgent && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
-        }
+        if(!signal.aborted)setError(error instanceof Error?error.message:'Instance interfaces unavailable')
       }
-    }
-    void observe()
-    return()=>controller.abort()
-  },[api,instanceId,ui,attempt,conversation,restored,active,state.revision])
+  } : undefined, state.revision, [api,instanceId,ui,attempt,restored,active])
   useEffect(() => {
     if (!restored) return
     // A conversation's site counts once it can be shown, not while it starts.
@@ -338,15 +320,17 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(close ? [{label: 'Close agent', icon: 'close-outline' as const, onPress: close}] : []),
     ],
   ]
+  // The taskbar already shows the agent's icon and name; the window names it
+  // once and keeps its options behind one ordinary menu button.
   useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
-    menu: <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu}
-      trigger={<AgentIcon name={agent ? displayName(agent) : 'Berry'} icons={agent?.icons} size={28} round />} />,
-    // Each entry names what it opens and appears only while it has something to show.
+    // Each entry names what it opens and appears only while it has something to show:
+    // the browser while the agent is at work in it or while it is open here.
     actions: <>
       {conversation && (!!interfaceCount || !!choice || !!error) && <Button label={interfaceTitle} icon="albums-outline" selected={panel?.type === 'interface'}
         onPress={() => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})} />}
-      {browser && (browserPages > 0 || component === browser) && <Button label={browser.title} icon="globe-outline" selected={component === browser}
+      {browser && (browserPages > 0 && state.execution?.status === 'running' || component === browser) && <Button label={browser.title} icon="globe-outline" selected={component === browser}
         onPress={() => setPanel(component === browser ? undefined : {type: 'component', view: componentViewReference(browser)})} />}
+      <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu} />
     </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}

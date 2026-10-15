@@ -13,7 +13,7 @@ export function ConversationWelcome({state, conversation}: {state: Snapshot; con
   // Typed text owns the composer: suggestions leave at once instead of standing by
   // disabled; a fade would still show them pale while the person types.
   const hidden = !replaceable(state.draft) || !!state.pending
-  const disabled = hidden || !agent.available || state.status !== 'connected'
+  const disabled = !agent.available || state.status !== 'connected'
   const welcome = agent.welcome
   if (!welcome?.text && !suggestions.length) return agent.description ? <View testID="conversation-start" style={{width: '100%', alignItems: 'center', paddingVertical: 48}}>
     <Text style={{width: '100%', maxWidth: 560, color: color.ink, fontSize: 22, lineHeight: 32, textAlign: 'center'}}>{agent.description}</Text>

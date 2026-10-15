@@ -2,18 +2,23 @@ import {Image, Platform, Pressable, Text, View} from 'react-native'
 import type {Icon} from '../../../../machine/icon.ts'
 import {useTheme} from '../ui/theme.tsx'
 
+// Monogram tiles take a steady colour from the name, as app icons differ.
+const tints = ['#4f7cff', '#7a5cff', '#ff7a45', '#f2557a', '#22b07d', '#1fa2c8']
+
 // An agent's own icon, like an application icon on a desktop taskbar. Without
-// one, its initials. Native image views cannot draw SVG, so they use a raster.
+// one, a monogram tile in its own colour, never a pale placeholder. Native
+// image views cannot draw SVG, so they use a raster.
 export function AgentIcon({name, icons, size = 42, round = false}: {name: string; icons?: readonly Icon[] | undefined; size?: number; round?: boolean}) {
-  const {color, scheme} = useTheme()
+  const {scheme} = useTheme()
   const usable = icons?.filter(icon => Platform.OS === 'web' || !icon.src.startsWith('data:image/svg+xml'))
   const icon = usable?.find(icon => icon.theme === scheme) ?? usable?.find(icon => !icon.theme)
   const radius = round ? size / 2 : Math.round(size * 0.3)
   if (icon) return <Image accessible={false} source={{uri: icon.src}} resizeMode="contain" style={{width: size, height: size, borderRadius: radius, flexShrink: 0}} />
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase()
+  const tint = tints[[...name].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % tints.length]
   return <View accessible={false} style={{width: size, height: size, borderRadius: radius,
-    backgroundColor: color.accentSoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
-    <Text style={{color: color.accent, fontSize: Math.round(size * 0.4), fontWeight: '600'}}>{initials || 'A'}</Text>
+    backgroundColor: tint, alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
+    <Text style={{color: '#fff', fontSize: Math.round(size * 0.4), fontWeight: '600'}}>{initials || 'A'}</Text>
   </View>
 }
 

@@ -39,20 +39,19 @@ export function BundleInstall({api, state, environment, refresh, open, configure
   const done = () => {setShown(false); void installer.discard()}
   const actions = {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 4} as const
   return <View style={{gap: 8}}>
-    <Button label={unfinished ? 'Finish installation' : 'Install a bundle'} icon={unfinished ? 'arrow-forward' : 'add-outline'} disabled={!form.ready || !connected}
+    <Button label={unfinished ? 'Finish installation' : 'Add agent'} icon={unfinished ? 'arrow-forward' : 'add-outline'} disabled={!form.ready || !connected}
       onPress={() => {setShown(true)}} />
     {unfinished && <Text style={{color: color.secondary, fontSize: 12}}>Unfinished: {inspection?.package.name ?? proposal.name}</Text>}
-    {shown && <Dialog title={pendingSetup ? 'One more step' : installed ? 'Installed' : 'Install a bundle'} close={() => setShown(false)}>
+    {shown && <Dialog title={pendingSetup ? 'One more step' : installed ? 'Installed' : 'Add an agent'} close={() => setShown(false)}>
       {!proposal ? <>
-        <Text style={{color: color.secondary, lineHeight: 22}}>Choose a Berry bundle to add agents or a reusable library. You will review its contents before installing.</Text>
+        <Text style={{color: color.secondary, lineHeight: 22}}>Choose an agent file. You will see what it adds before anything is installed.</Text>
         {!!catalog.value?.length && <View style={{gap: 8}}>
           <Text style={{color: color.ink, fontWeight: '600'}}>Included with this machine</Text>
           {catalog.value.map(selector => <Button key={selector} label={selector} disabled={busy || !connected || !catalog.connected}
             onPress={() => {void installer.choosePublished(selector)}} />)}
         </View>}
         {!!catalog.error && <Text style={{color: color.danger}}>{catalog.error}</Text>}
-        <Button label="Choose bundle file" primary disabled={busy || !connected || !environment.pickBundle} onPress={() => {void installer.choose()}} />
-        <Text style={{color: color.muted, fontSize: 12}}>Bundle or JSON file · up to 64 MiB</Text>
+        <Button label="Choose file" primary disabled={busy || !connected || !environment.pickBundle} onPress={() => {void installer.choose()}} />
       </> : installed ? <>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
           <Ionicons name={pendingSetup ? 'time-outline' : 'checkmark-circle'} size={28} color={color.accent} />

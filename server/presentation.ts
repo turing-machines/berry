@@ -7,7 +7,7 @@ import type {Service} from '../machine/services.ts'
 // a URL nor a Tool name can declare the profile or ownership of its input.
 export type InterfaceOffer = Readonly<{root: string; name: string; title: string; fallback: string; format: string;
   target?: string; scope?: 'instance'; instanceId?: string; available: boolean; reason?: string; selection?: InstallationSelection}>
-export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & Readonly<{
+export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & Partial<Pick<Service, 'restore'>> & Readonly<{
   incarnation?: number;
   endpoint?: 'http';
   observation?: Readonly<{presentation?: string; url?: string; stdout?: string; stderr?: string; reason?: string;
@@ -57,7 +57,8 @@ export function readServices(value: unknown): Readonly<{items: readonly ServiceV
   for (const entry of page.items) {
     const item = record(entry, 'service')
     if (![item.id, item.name, item.driver].every(value => text(value) && !!value) || !optional(item.instanceId, text)
-      || !optional(item.reason, text) || !optional(item.incarnation, value => Number.isSafeInteger(value) && Number(value) >= 0)
+      || !optional(item.reason, text) || !optional(item.restore, value => typeof value === 'boolean')
+      || !optional(item.incarnation, value => Number.isSafeInteger(value) && Number(value) >= 0)
       || item.endpoint !== undefined && item.endpoint !== 'http' || !['running', 'stopped'].includes(String(item.desired))
       || !['starting', 'running', 'stopped', 'completed', 'failed', 'unknown'].includes(String(item.status))) throw new Error('Invalid service')
     if (item.observation !== undefined) {

@@ -144,15 +144,17 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         open: () => {void showInstance(client?.selectInstance(item.id))}}
     }),
     ...(services.value?.items ?? []).filter(item => !item.instanceId && serviceHasView(item)).map(item => ({
-      id: item.id, title: item.name, label: `Switch to ${item.name}`, icon: servicePresentation(item) === 'web/1' ? 'globe-outline' as const : servicePresentation(item) === 'terminal/1' ? 'terminal-outline' as const : 'pulse-outline' as const,
+      id: item.id, title: displayName(item), label: `Switch to ${item.name}`, icon: servicePresentation(item) === 'web/1' ? 'globe-outline' as const : servicePresentation(item) === 'terminal/1' ? 'terminal-outline' as const : 'pulse-outline' as const,
       status: {starting: 'Starting', running: 'Running', stopped: 'Stopped', completed: 'Finished', failed: 'Failed', unknown: 'Status unavailable'}[item.status],
       attention: ['failed', 'unknown'].includes(item.status),
       selected: place === 'service' && serviceId === item.id, disabled: false, open: () => showService(item.id),
     })),
   ]
+  // A site joins the taskbar by itself only when it is meant to stay: an
+  // agent's temporary test copy (restore: false) remains under Tools.
   const liveIds = JSON.stringify([
     ...(state.instances ?? []).filter(item => item.id !== homeId && ['idle', 'running'].includes(item.status)).map(item => item.id),
-    ...(services.value?.items ?? []).filter(item => !item.instanceId && serviceHasView(item)).map(item => item.id),
+    ...(services.value?.items ?? []).filter(item => !item.instanceId && item.restore !== false && serviceHasView(item)).map(item => item.id),
   ])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
   const opened = viewState.ready ? entries.filter(item => viewState.opened.includes(item.id)) : []

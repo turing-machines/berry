@@ -197,7 +197,7 @@ export class OpenRouterGeneration extends GenerationResource {
       throw transportError(error)
     }
     // Partial tool proposals never execute. Recognized API/transport failures
-    // before publication/terminal evidence use the common recorded retry policy.
+    // before terminal evidence use the common recorded retry policy.
     const decoder = this.#dialect.text()
     let body: Record<string, Json>
     try { body = request.body.stream

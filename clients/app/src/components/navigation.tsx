@@ -1,7 +1,7 @@
 import type {IconName} from '../ui/contracts.ts'
 import type {Storage} from '../../../shared/storage.ts'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
+import {Pressable, ScrollView, Text, View, useWindowDimensions, type LayoutChangeEvent} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 
 import {AgentIcon} from './agent-icon.tsx'
@@ -34,17 +34,21 @@ export function useTaskbarPosition(storage: Storage) {
 export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; icons?: readonly Icon[] | undefined; status: string;
   attention: boolean; selected: boolean; disabled: boolean; open(): void}>
 
-// Every taskbar entry has one shape: a glyph above a short plain label. Labels
-// longer than a tile end in an ellipsis; the accessible name stays complete.
-export function TaskbarItem({label, accessibilityLabel, icon, glyph, selected = false, attention = false, expanded, hint, title, disabled = false, short = false, onPress}: {
+// Every taskbar entry has one shape: a glyph above a short plain label. A
+// horizontal bar widens a tile to its name, so "Agent Builder" reads whole;
+// a side rail keeps its width and ends longer labels in an ellipsis. The
+// accessible name stays complete.
+export function TaskbarItem({label, accessibilityLabel, icon, glyph, selected = false, attention = false, expanded, hint, title, disabled = false, short = false, wide = false, onPress, onLayout}: {
   label: string; accessibilityLabel?: string; icon?: IconName; glyph?: ReactNode; selected?: boolean; attention?: boolean
-  expanded?: boolean; hint?: string; title?: string; disabled?: boolean; short?: boolean; onPress(): void
+  expanded?: boolean; hint?: string; title?: string; disabled?: boolean; short?: boolean; wide?: boolean; onPress(): void
+  onLayout?(start: number, size: number): void
 }) {
   const {color} = useTheme()
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={hint}
     accessibilityState={{selected, disabled, ...(expanded === undefined ? {} : {expanded})}} {...(title ? {title} : {})}
     aria-current={selected ? 'page' : undefined} disabled={disabled} onPress={onPress}
-    style={({pressed}) => ({flexShrink: 0, width: 56, minHeight: short ? 44 : 56, paddingHorizontal: 2, paddingVertical: short ? 0 : 6,
+    {...(onLayout ? {onLayout: ({nativeEvent: {layout}}: LayoutChangeEvent) => onLayout(wide ? layout.x : layout.y, wide ? layout.width : layout.height)} : {})}
+    style={({pressed}) => ({flexShrink: 0, ...(wide ? {minWidth: 56, maxWidth: 120} : {width: 56}), minHeight: short ? 44 : 56, paddingHorizontal: wide ? 8 : 2, paddingVertical: short ? 0 : 6,
       flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14, opacity: disabled ? 0.4 : 1,
       backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
     <View>{glyph ?? <Ionicons name={icon ?? 'ellipse-outline'} size={21} color={selected ? color.accent : color.secondary} />}
@@ -64,11 +68,12 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
   const {color} = useTheme(), {height} = useWindowDimensions()
   const vertical = position === 'left' || position === 'right', short = vertical && height < 480
   const scroll = useRef<ScrollView>(null), viewport = useRef(0), offset = useRef(0)
-  const selected = items.findIndex(item => item.selected)
-  const stride = 62
+  const placed = useRef(new Map<string, {start: number; size: number}>())
+  const selected = items.find(item => item.selected)?.id
   const revealSelected = () => {
-    if (selected < 0 || !viewport.current) return
-    const start = selected * stride, end = start + stride - 6
+    const tile = selected === undefined ? undefined : placed.current.get(selected)
+    if (!tile || !viewport.current) return
+    const start = tile.start, end = tile.start + tile.size
     const next = start < offset.current ? start : end > offset.current + viewport.current ? end - viewport.current : offset.current
     scroll.current?.scrollTo({x: vertical ? 0 : next, y: vertical ? next : 0, animated: false})
   }
@@ -91,7 +96,8 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
       onScroll={({nativeEvent: {contentOffset}}) => {offset.current = vertical ? contentOffset.y : contentOffset.x}}
       scrollEventThrottle={16}>
       {items.map(item => <TaskbarItem key={item.id} label={item.title} accessibilityLabel={item.label} title={`${item.title} · ${item.status}`}
-        hint={item.status} short={short} selected={item.selected} disabled={item.disabled} attention={item.attention} onPress={item.open}
+        hint={item.status} short={short} wide={!vertical} selected={item.selected} disabled={item.disabled} attention={item.attention} onPress={item.open}
+        onLayout={(start, size) => {placed.current.set(item.id, {start, size}); if (item.selected) revealSelected()}}
         glyph={item.icon ? <Ionicons name={item.icon} size={21} color={item.selected ? color.accent : color.secondary} /> : <AgentIcon name={item.iconLabel ?? item.title} icons={item.icons} size={26} />} />)}
     </ScrollView>
     {trailing && <View testID="taskbar-account" style={group}>{trailing}</View>}

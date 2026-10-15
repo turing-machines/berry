@@ -241,8 +241,11 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       : (failure ?? error) instanceof Error ? (failure ?? error) as Error : new Error('Stream processing failed')
     const cause = response ? Object.assign(new Error(response.error.message, {cause: sanitized}),
       {name: 'APIError', ...(response.error.status === null ? {} : {code: response.error.status})}) : sanitized
-    const unpublished = published === 0 && sequence === 0 && finish === null && !message.refusal
+    // A refusal or terminal marker is the model's answer and stands. Text already
+    // shown is not: like an interrupted inference, it stays in the transcript
+    // and a fresh attempt of the same call answers in full.
+    const answered = finish !== null || !!message.refusal
     throw new StreamError(`Model stream failed during ${failure ? 'publish' : stage}; elapsed_ms=${Math.max(0, clock.now() - started)}, idle_ms=${Math.max(0, clock.now() - lastChunk)}, received_chars=${received}, published_chars=${published}, pending_tool_calls=${calls.size}, finish_reason=${finish ?? 'none'}`,
-      cause, unpublished ? response : undefined, streamMetadata(result))
+      cause, answered ? undefined : response, streamMetadata(result))
   } finally { timer?.abort(); stream.controller.abort(); await iterator.return?.(); await publication.catch(() => {}) }
 }

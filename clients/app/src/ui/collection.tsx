@@ -68,5 +68,5 @@ export function listText(items: readonly string[]) {
 }
 
 export function displayName({title, name}: {title?: string; name: string}) {
-  return title ?? name.replace(/_/g, ' ').replace(/^./, letter => letter.toUpperCase())
+  return title ?? name.replace(/[_-]+/g, ' ').replace(/^./, letter => letter.toUpperCase())
 }
