@@ -1,5 +1,6 @@
 import {createServer, type Server, type IncomingMessage, type ServerResponse} from 'node:http'
 import {randomUUID} from 'node:crypto'
+import {totalmem} from 'node:os'
 import {chmod, lstat, realpath, mkdir} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
 import {HostPool, type HostUse} from './host-pool.ts'
@@ -24,6 +25,7 @@ export type PoolOptions = Readonly<{
   storageWorkers?: number
   leaseMs?: number
   idleMs?: number
+  residentLimit?: number
   components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool'>
   bind?: HostStart['bind']
   clientOrigin?: string
@@ -76,7 +78,13 @@ export class HostPoolServer {
     this.#options = {...settings,
       components: {...immutable(components), ...(keyProtection ? {keyProtection} : {})}}
     this.configure(artifacts)
-    this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers, options.idleMs ?? 30_000)
+    // Unless configured, kernels may use half of host memory at a conservative
+    // 64 MiB each (a minimal resident machine measured about 14 MiB, 2026-10-15).
+    // An idle resident costs no CPU, and a wake about 75 ms of CPU, so machines
+    // stay resident for five idle minutes; the bound evicts the least recently
+    // used one earlier when memory is needed.
+    this.#pool = new HostPool(options.root, options.codeWorkers, options.codeQueue, log, options.storageWorkers, options.idleMs ?? 300_000,
+      options.residentLimit ?? Math.max(16, Math.floor(totalmem() / 2 ** 20 / 2 / 64)))
     this.#http = createServer({maxHeaderSize: 2048, headersTimeout: 5000, requestTimeout: 5000,
       connectionsCheckingInterval: 1000}, (request, response) => {
       void this.#request(request, response)

@@ -72,15 +72,17 @@ test('inline HTTP media preserves the original charset alongside exact bytes', a
 
 test('client event streams use exact MIME essence and release a refused response body', async () => {
   const connection = {url: 'http://127.0.0.1:8080', token: 'controlled-token-at-least-32-characters'}
-  const api = new Api(connection, async () => new Response('data: {"exact":true}\n\n', {headers: {'content-type': 'Text/Event-Stream; charset=utf-8'}}))
-  assert.deepEqual(await Array.fromAsync(api.observe('controlled', AbortSignal.timeout(5000))), [{exact: true}])
+  const api = new Api(connection, async () => new Response('event: resources/controlled\ndata: {"exact":true}\n\n', {headers: {'content-type': 'Text/Event-Stream; charset=utf-8'}}))
+  const exact = api.observe('controlled', AbortSignal.timeout(5000))
+  assert.deepEqual((await exact.next()).value, {exact: true})
+  await exact.return(undefined)
   for (const type of ['text/event-stream-extra', 'text/event-stream; charset=utf-8; charset=latin1']) {
     let cancelled = 0
     const client = new Api(connection, async () => new Response(new ReadableStream({
-      start(controller) {controller.enqueue(new TextEncoder().encode('data: {"exact":true}\n\n'))}, cancel() {cancelled++},
+      start(controller) {controller.enqueue(new TextEncoder().encode('event: resources/controlled\ndata: {"exact":true}\n\n'))}, cancel() {cancelled++},
     }), {headers: {'content-type': type}}))
     const events = client.observe('controlled', AbortSignal.timeout(5000))
-    try {await assert.rejects(events.next(), /Resource stream is unavailable/)}
+    try {await assert.rejects(events.next(), /Machine observation is unavailable/)}
     finally {await events.return(undefined)}
     assert.equal(cancelled, 1)
   }

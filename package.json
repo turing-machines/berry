@@ -42,6 +42,7 @@
     "test:storage:stress": "node scripts/storage-stress.ts",
     "test:history:stress": "node scripts/history-stress.ts",
     "test:history:packed": "node scripts/packed-history-stress.ts",
+    "test:pool:stress": "node scripts/pool-stress.ts",
     "check": "node scripts/check.ts",
     "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts",
     "test:eval:windows": "node scripts/evaluation-windows.ts",

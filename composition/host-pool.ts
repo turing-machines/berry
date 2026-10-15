@@ -45,7 +45,7 @@ class Group {
   readonly #artifacts = new Map<string, number>()
   readonly #requests = new Map<number, ReturnType<typeof Promise.withResolvers<GroupReply>>>()
   readonly #exited = Promise.withResolvers<void>()
-  readonly #unusedCallback: () => void
+  #unusedCallback: () => void
   #sequence = 0
   #failure: Error | undefined
   #closing: Promise<void> | undefined
@@ -54,8 +54,11 @@ class Group {
     this.runtime = runtimeKey(runtime)
     this.#unusedCallback = unused
     this.#journals = new HostStorage(storage, path => this.#paths.has(path))
+    // Cached compiled modules reduce a group's start from about 750 to 400 ms
+    // (measured 2026-10-15); Node validates each entry against its source.
     this.#worker = fork(runtime ? pathToFileURL(join(runtime.directory, 'composition/host-pool-worker.ts')) : new URL('./host-pool-worker.ts', import.meta.url), [], {
       serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: {...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(configuration.root, 'compile-cache')},
       execArgv: process.execArgv.flatMap((arg, index, args) =>
         arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
         : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
@@ -177,6 +180,9 @@ class Group {
     if (!this.#uses.size && !this.#requests.size && !this.#failure && !this.#closing) this.#unusedCallback()
   }
   get empty(): boolean {return !this.#uses.size && !this.#requests.size}
+  get available(): boolean {return !this.#failure && !this.#closing && this.#worker.connected}
+  // A prepared group serves no machine until a compute slot adopts it.
+  adopt(unused: () => void): void {this.#unusedCallback = unused}
   get size(): number {return this.#uses.size}
   #dropPath(path: string): void {
     const remaining = (this.#paths.get(path) ?? 1) - 1
@@ -265,9 +271,16 @@ export class HostPool {
   readonly #queue: number
   readonly #workers: number
   readonly #idleMs: number
+  // Bounds memory: at most this many machines hold a kernel at once.
+  readonly #residentLimit: number
+  readonly #roomWaiters = new Set<() => void>()
+  #reserved = 0
+  #trimming: Promise<void> | undefined
+  #residents = 0
   readonly #log: Logger
   readonly #layout: ReturnType<typeof journalLayout>
   readonly #groups: (Group | undefined)[]
+  readonly #standby = new Map<string, Group>()
   readonly #retiring: (Promise<void> | undefined)[]
   readonly #runtimeSlots: (string | undefined)[]
   readonly #records = new Map<string, Record>()
@@ -294,11 +307,13 @@ export class HostPool {
   readonly #bootstrap = new Map<Record, ReturnType<typeof Promise.withResolvers<void>>>()
   #candidate: {stop: AbortController; task: Promise<CandidateInspection>} | undefined
 
-  constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0) {
+  constructor(root: string, codeWorkers: number, codeQueue: number, log = Logger.silent(), storageWorkers = 1, idleMs = 0, residentLimit = Infinity) {
     if (![codeWorkers, storageWorkers, codeQueue].every(value => Number.isSafeInteger(value) && value > 0))
       throw new Error('Machine pool requires positive worker and queue counts')
     if (!Number.isSafeInteger(idleMs) || idleMs < 0) throw new Error('Idle residence must be a nonnegative millisecond duration')
+    if (residentLimit !== Infinity && (!Number.isSafeInteger(residentLimit) || residentLimit < 1)) throw new Error('Resident machine limit must be a positive integer')
     this.#idleMs = idleMs
+    this.#residentLimit = residentLimit
     this.#workers = codeWorkers
     this.#root = root; this.#storage = new FileStorePool(storageWorkers, root, Math.max(256, codeQueue), true); this.#queue = codeQueue; this.#log = log
     this.#layout = journalLayout(root, storageWorkers)
@@ -383,29 +398,60 @@ export class HostPool {
       if (existing.runtime !== runtimeKey(runtime)) throw new Error('Compute group belongs to another runtime')
       return existing
     }
+    const key = runtimeKey(runtime), prepared = this.#standby.get(key)
+    this.#standby.delete(key)
     let group!: Group
-    group = new Group({root: this.#root, codeWorkers: 1,
-      codeQueue: this.#queue, logging: this.#log.configuration}, this.#storage, this.#log, () => this.#retire(index, group), runtime)
+    if (prepared?.available) {group = prepared; group.adopt(() => this.#retire(index, group))}
+    else {
+      if (prepared) void prepared.close().catch(() => {})
+      group = new Group(this.#configuration(), this.#storage, this.#log, () => this.#retire(index, group), runtime)
+    }
     this.#groups[index] = group
     this.#runtimeSlots[index] = group.runtime
+    if (prepared) this.#prepare(key)
     return group
   }
 
   #retire(index: number, group: Group): void {
     if (this.#closing || this.#groups[index] !== group || !group.empty) return
     this.#groups[index] = undefined
-    const stopped = group.close().then(() => this.#retireStorage())
-    this.#retiring[index] = stopped
-    void stopped.then(() => {
+    const stopped: Promise<void> = group.close().then(() => {
       if (this.#retiring[index] === stopped) {this.#retiring[index] = undefined; this.#runtimeSlots[index] = undefined}
-    }, error => {
+      // Prepare first: a prepared group keeps journal storage warm for its wake.
+      this.#prepare(group.runtime)
+      return this.#retireStorage()
+    })
+    this.#retiring[index] = stopped
+    void stopped.catch(error => {
       this.#failure ??= error
       this.#log.emit('error', 'host.group-release-failed', logError(error))
     })
   }
 
+  #configuration() {return {root: this.#root, codeWorkers: 1, codeQueue: this.#queue, logging: this.#log.configuration}}
+
+  // While a compute slot is free, one fresh process waits for the next wake of
+  // that runtime, keeping process start (about 0.8 s, measured 2026-10-15) off
+  // the wake path. A group that empties still exits with its heap; the
+  // prepared process exists only while a logical machine of that runtime remains.
+  #prepare(key: string): void {
+    if (this.#closing || this.#standby.has(key)
+      || this.#runtimeSlots.filter(slot => slot === key).length >= this.#workers) return
+    const record = [...this.#records.values()].find(record => !record.stopping && runtimeKey(record.start?.runtime) === key)
+    if (!record) return
+    this.#standby.set(key, new Group(this.#configuration(), this.#storage, this.#log, () => {}, record.start!.runtime))
+  }
+
+  #discard(key: string): void {
+    const prepared = this.#standby.get(key)
+    if (!prepared || [...this.#records.values()].some(record => !record.stopping && runtimeKey(record.start?.runtime) === key)) return
+    this.#standby.delete(key)
+    void prepared.close().then(() => this.#retireStorage()).catch(() => {})
+  }
+
   #retireStorage(): Promise<void> {
-    if (this.#openingCount || this.#candidate || this.#groups.some(Boolean) || this.#closing) return Promise.resolve()
+    // A prepared group keeps journal storage warm for the wake it awaits.
+    if (this.#openingCount || this.#candidate || this.#groups.some(Boolean) || this.#standby.size || this.#closing) return Promise.resolve()
     if (this.#storageRetiring) return this.#storageRetiring
     const retiring = this.#storage.retireIdle().finally(() => {
       if (this.#storageRetiring === retiring) this.#storageRetiring = undefined
@@ -462,7 +508,12 @@ export class HostPool {
       } finally {record.inspecting = false}
     }
     if (record.stopping || this.#closing) return
-    if (!point) {await this.#activate(record); return}
+    if (!point) {
+      // Opening has no request to refuse; it waits for room as long as needed.
+      await this.#room(record, Infinity)
+      try {await this.#activate(record)} finally {this.#reserved--; this.#trim()}
+      return
+    }
     record.identity = point.machineId; record.wakeAt = point.wakeAt
     const origin = await this.#listen(record.start!.bind)
     if (record.stopping || this.#closing) return
@@ -476,9 +527,58 @@ export class HostPool {
     while (record.opening) await record.opening
     if (record.stopping || this.#closing) throw new Error('Host use is closing')
     if (record.active) {const active = record.active; await active.readable.promise; return active}
-    await this.#begin(record, () => this.#activate(record))
+    await this.#room(record, 10_000)
+    // The reservation overlaps the new kernel's own count until activation ends.
+    try {await this.#begin(record, () => this.#activate(record))}
+    finally {this.#reserved--; this.#trim()}
     if (!record.active) throw new Error('Host activation is unavailable')
     return record.active
+  }
+
+  // Near the bound, the least recently used idle machines go to sleep in the
+  // background, so a wake normally finds room without waiting for a reclaim.
+  #trim(): void {
+    // Five percent of the bound stays free; small bounds reclaim on demand only.
+    const headroom = Math.floor(this.#residentLimit / 20)
+    if (!headroom || this.#residentLimit === Infinity) return
+    if (this.#trimming || this.#closing || this.#residents + this.#reserved <= this.#residentLimit - headroom) return
+    this.#trimming = (async () => {
+      while (!this.#closing && this.#residents + this.#reserved > this.#residentLimit - headroom) {
+        const victim = this.#idle.take(Infinity)
+        if (!victim) return
+        if (!await this.reclaim(victim.id)) {this.#schedule(victim); return}
+      }
+    })().catch(error => {this.#log.emit('warn', 'host.residency-failed', logError(error))}).finally(() => {this.#trimming = undefined})
+  }
+
+  #resident(record: Record, active: Activation | undefined): void {
+    this.#residents += Number(!!active) - Number(!!record.active)
+    record.active = active
+  }
+
+  // A kernel beyond the resident bound first returns the least recently used
+  // idle machine to sleep. With none idle it waits for one, up to `waitMs`; a
+  // refusal ends only that request, never the logical machine.
+  async #room(record: Record, waitMs: number): Promise<void> {
+    const deadline = performance.now() + waitMs, refused: Record[] = []
+    try {
+      for (;;) {
+        if (this.#residents + this.#reserved < this.#residentLimit) {this.#reserved++; return}
+        const victim = this.#idle.take(Infinity)
+        if (victim && victim !== record) {
+          if (await this.reclaim(victim.id)) continue
+          refused.push(victim); continue
+        }
+        for (const item of refused.splice(0)) this.#schedule(item)
+        const remaining = deadline - performance.now()
+        if (remaining <= 0 || this.#closing) throw new Error('Machine pool residency is at capacity')
+        await new Promise<void>(resolve => {
+          const wake = () => {this.#roomWaiters.delete(wake); clearTimeout(timer); resolve()}
+          const timer = setTimeout(wake, Math.min(remaining, 2 ** 31 - 1))
+          this.#roomWaiters.add(wake)
+        })
+      }
+    } finally {for (const item of refused) this.#schedule(item)}
   }
 
   async #activate(record: Record): Promise<Activation> {
@@ -505,7 +605,7 @@ export class HostPool {
     void readable.promise.catch(() => {})
     const settled = Promise.allSettled([closed.promise, released.promise])
     const active: Activation = {handle: ++this.#sequence, group, endpoint: undefined, ready: false, hibernating: false, retirement: undefined, readable, closed, released, settled}
-    record.active = active; record.wakeAt = undefined
+    this.#resident(record, active); record.wakeAt = undefined
     void settled.then(async results => {
       readable.reject(new Error('Host activation closed before becoming readable'))
       await record.transition?.catch(() => {})
@@ -548,7 +648,8 @@ export class HostPool {
     if (failure !== undefined) record.closed.reject(failure); else record.closed.resolve()
     if (release !== undefined) record.released.reject(release)
     else {
-      this.#records.delete(record.id); record.active = undefined
+      this.#records.delete(record.id); this.#resident(record, undefined)
+      this.#discard(runtimeKey(record.start?.runtime))
       if (record.namespace && this.#namespaces.get(record.namespace) === record.id) this.#namespaces.delete(record.namespace)
       if (record.artifact) {
         const held = this.#artifacts.get(record.artifact)!
@@ -585,7 +686,7 @@ export class HostPool {
       const results = await active.settled
       const failure = results.find(result => result.status === 'rejected')
       if (failure?.status === 'rejected') throw failure.reason
-      record.active = undefined; record.wakeAt = accepted.wakeAt
+      this.#resident(record, undefined); record.wakeAt = accepted.wakeAt
       return true
     }).finally(() => {record.transition = undefined; this.#arm(record)})
     record.transition = transition; active.retirement = transition
@@ -603,6 +704,7 @@ export class HostPool {
   #arm(changed?: Record): void {
     if (this.#closing) return
     if (changed) this.#schedule(changed)
+    for (const wake of [...this.#roomWaiters]) wake()
     const now = performance.now()
     // Idle residence uses a monotonic clock; retained schedules use wall time.
     // Clock changes adjust the earliest wall deadline without visiting machines.
@@ -861,7 +963,8 @@ export class HostPool {
       for (const observers of this.#observers.values()) for (const observer of observers) observer.close()
       const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task), candidate ? [candidate.task.then(() => {})] : []))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
-        ...this.#groups.flatMap(group => group ? [group.close()] : [])])
+        ...this.#groups.flatMap(group => group ? [group.close()] : []), ...[...this.#standby.values()].map(group => group.close())])
+      this.#standby.clear()
       try {await this.#storage.close()} catch (reason) {results.push({status: 'rejected', reason})}
       this.#agent.destroy()
       if (this.#listener) try {await this.#listener.close()} catch (reason) {results.push({status: 'rejected', reason})}

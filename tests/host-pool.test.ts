@@ -42,7 +42,7 @@ function groupProcesses(t: TestContext, observe?: (message: any, worker: ChildPr
   return groups
 }
 
-async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; storageWorkers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean} = {}) {
+async function fixture(t: TestContext, options: {resident?: boolean; workers?: number; storageWorkers?: number; vault?: boolean; idleMs?: number; schedules?: boolean; waiting?: boolean; residentLimit?: number} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-pool-')), source = join(root, 'echo')
   let owned: HostPool | ResidentHosts | undefined
   const children: (() => Promise<void>)[] = []
@@ -60,7 +60,7 @@ async function fixture(t: TestContext, options: {resident?: boolean; workers?: n
     + (options.vault ? ', berry/vault: {version: "1"}' : '') + '}\nentry: test/echo\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}\n')
   const bundle = await buildAssembly(declaration)
   const pool = options.resident ? new ResidentHosts(root, options.workers ?? 1, 32, undefined, options.workers ?? 1)
-    : new HostPool(root, options.workers ?? 1, 32, undefined, options.storageWorkers ?? options.workers ?? 1, options.idleMs ?? 0)
+    : new HostPool(root, options.workers ?? 1, 32, undefined, options.storageWorkers ?? options.workers ?? 1, options.idleMs ?? 0, options.residentLimit)
   owned = pool
   const configuration = async (name: string) => {
     const workspace = join(root, name)
@@ -590,8 +590,27 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
   assert.equal((await f.pool.statistics()).artifacts.count, 0)
 })
 
+test('the resident bound returns the least recently used idle machine to sleep before another kernel starts', async t => {
+  const f = await fixture(t, {idleMs: 60_000, residentLimit: 2})
+  assert.ok(f.pool instanceof HostPool)
+  const machines = []
+  for (const name of ['bound-first', 'bound-second', 'bound-third']) {
+    const start = await f.configuration(name)
+    machines.push(await client(f.pool.open(name, start), start.token))
+  }
+  const [first, second, third] = machines as [Awaited<ReturnType<typeof client>>, Awaited<ReturnType<typeof client>>, Awaited<ReturnType<typeof client>>]
+  let statistics = await f.pool.statistics()
+  assert.equal(statistics.resident, 2); assert.equal(statistics.sleeping, 1, 'The earliest idle machine slept for the third')
+  assert.equal((await third.request('/machine')).machineId, third.machineId)
+  assert.equal((await first.request('/machine')).machineId, first.machineId, 'A sleeping machine wakes with its original identity')
+  statistics = await f.pool.statistics()
+  assert.equal(statistics.resident, 2); assert.equal(statistics.sleeping, 1)
+  assert.equal((await second.request('/machine')).machineId, second.machineId)
+  assert.equal((await f.pool.statistics()).resident, 2)
+})
+
 test('shared ingress wakes one idle activation for concurrent requests and keeps peer identities independent', async t => {
-  const workers = groupProcesses(t)
+  const opened: ChildProcess[] = [], workers = groupProcesses(t, (message, worker) => {if (message.kind === 'open') opened.push(worker)})
   const f = await fixture(t, {workers: 2, idleMs: 100})
   const first = await f.configuration('sleep-first'), second = await f.configuration('sleep-second')
   const a = await client(f.pool.open('first', first), first.token), b = await client(f.pool.open('second', second), second.token)
@@ -603,8 +622,9 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
     assert.ok(performance.now() < until, 'Both idle kernels must release their resident state')
     await delay(20)
   }
-  const count = workers.length
-  assert.ok(workers.every(worker => worker.exitCode !== null), 'An empty group must actually exit, releasing its address space')
+  const count = workers.length, prepared = workers.filter(worker => worker.exitCode === null)
+  assert.ok(workers.slice(0, 2).every(worker => worker.exitCode !== null), 'An empty group must actually exit, releasing its address space')
+  assert.equal(prepared.length, 1, 'One fresh process waits for the next wake instead of a retained heap')
   assert.equal((await a.response('/machine', undefined, second.token)).status, 401)
   assert.equal((await fetch(a.url + '/machine', {headers: {authorization: 'Bearer ' + first.token, origin: 'https://untrusted.example'}})).status, 403)
   assert.equal((await fetch(a.url + '/machine', {method: 'OPTIONS', headers: {origin: new URL(a.url).origin,
@@ -612,7 +632,8 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
   assert.equal(workers.length, count, 'Unauthorized traffic and CORS preflight must not activate a kernel')
   assert.equal((await f.pool.statistics()).resident, 0)
   const responses = await Promise.all(Array.from({length: 8}, () => a.request('/executions', {requestId: 'after-idle', input: 'same input'})))
-  assert.equal(workers.length, count + 1, 'Concurrent wake requests create exactly one replacement group')
+  assert.equal(opened.at(-1), prepared[0], 'Concurrent wake requests share the one prepared group')
+  assert.ok(workers.length <= count + 1, 'At most one next process is prepared while a compute slot is free')
   for (const response of responses) assert.deepEqual(response, responses[0])
   assert.equal((await completed(t, a, responses[0].executionId)).outcome.content, 'same input')
   assert.equal((await a.request('/machine')).machineId, a.machineId)
@@ -835,7 +856,7 @@ test('a blocked automatic transition cannot hold the due work of an independent 
     await Promise.race([entered.promise, deadline])
     await Promise.race([independent.promise, deadline])
     assert.equal(blockedRequests, 1, 'A group admits only one automatic transition while its previous one is pending')
-    assert.equal(workers.length, 2, 'Maintenance reuses the existing process groups')
+    assert.equal(new Set(memberships.values()).size, 2, 'Maintenance opens no machine in another process group')
   } finally {release.resolve()}
   await Promise.race([next.promise, deadline])
 })

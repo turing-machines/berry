@@ -317,11 +317,15 @@ export class Api {
     for (;;) {
       signal.throwIfAborted()
       const selected = path(), started = this.log.time(), route = logRoute(selected)
-      const connection = new AbortController(), lifetime = AbortSignal.any([signal, connection.signal])
+      const connection = new AbortController(), lifetime = AbortSignal.any([signal, connection.signal]), released = new AbortController()
       this.#streams.add(connection)
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, bytes = 0, rotated = false, outcome = 'disconnected'
       try {
         reader = await eventStream(await this.#request(selected, lifetime), unavailable)
+        // A transport may not end its body on abort; cancelling the reader
+        // releases a pending read and the connection either way.
+        const held = reader
+        lifetime.addEventListener('abort', () => void held.cancel(lifetime.reason).catch(() => {}), {once: true, signal: released.signal})
         const decoder = new TextDecoder('utf-8', {fatal: true}), events: EventSourceMessage[] = []
         const parser = createParser({maxBufferSize: maximum, onError: error => {throw error}, onEvent: event => {
           if (utf8Length(event.data) > maximum) throw new Error('Stream event exceeds client limit')
@@ -332,6 +336,7 @@ export class Api {
           let chunk: ReadableStreamReadResult<Uint8Array>
           try {chunk = await reader.read()}
           catch (error) {lifetime.throwIfAborted(); throw new TransportError('GET', selected, error)}
+          lifetime.throwIfAborted()
           if (chunk.done) {outcome = 'completed'; return}
           bytes += chunk.value.byteLength
           parser.feed(decoder.decode(chunk.value, {stream: true}))
@@ -346,7 +351,7 @@ export class Api {
           throw error
         }
       } finally {
-        this.#streams.delete(connection)
+        this.#streams.delete(connection); released.abort()
         await reader?.cancel().catch(() => {}); reader?.releaseLock()
         this.log.emit(outcome === 'failed' ? 'warn' : 'info', 'stream.closed', {route,
           durationMs: this.log.elapsed(started), bytes, outcome: signal.aborted ? 'cancelled' : outcome})
