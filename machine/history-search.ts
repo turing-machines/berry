@@ -146,22 +146,31 @@ export class HistorySearch {
         .finally(() => {delete this.#running[kind]})
     }
   }
-  async #store(key: string, source: Source, value: Reference, locator: Record<string, Json>, role: string, transcript = false, message = true): Promise<void> {
+  // Rows commit with the source head that accounts for them, at most 64 rows
+  // per commit; an interrupted projection resumes from the last head.
+  async #store(key: string, source: Source, entries: readonly Readonly<{value: Reference; locator: Record<string, Json>; role: string;
+    transcript?: boolean; message?: boolean}>[]): Promise<void> {
     const machine = this.#machine, state = machine.state!, signal = this.#lifetime.signal
-    let held = await state.get(heads, key), ordinal = 0
-    for await (const items of projectHistory({get: ref => machine.value(ref)}, value, locator, role, signal, transcript, message)) {
-      if (ordinal++ < source.progress) continue
-      const row = rowKey(key, source.epoch, source.rows), prior = await state.get(rows, row)
-      source = {...source, rows: source.rows + 1, progress: ordinal}
-      const value = {epoch: source.epoch, items}
-      const written = await state.setBatch([{namespace: rows, key: row, version: prior.version, value: value as Json},
-        {namespace: heads, key, version: held.version, value: source as Json}], signal)
-      held = written[1]!
-      this.#remember(row, written[0]!.version, written[0]!.value as Row)
+    let held = await state.get(heads, key), pending: {namespace: string; key: string; version: number; value: Json}[] = []
+    const commit = async () => {
+      const written = await state.setBatch([...pending, {namespace: heads, key, version: held.version, value: source as Json}], signal)
+      for (const [index, row] of pending.entries()) this.#remember(row.key, written[index]!.version, written[index]!.value as Row)
+      held = written.at(-1)!; pending = []
       await this.#clock.wait(0, signal)
     }
+    for (const entry of entries) {
+      let ordinal = 0
+      for await (const items of projectHistory({get: ref => machine.value(ref)}, entry.value, entry.locator, entry.role, signal, entry.transcript ?? false, entry.message ?? true)) {
+        if (ordinal++ < source.progress) continue
+        const row = rowKey(key, source.epoch, source.rows)
+        pending.push({namespace: rows, key: row, version: state.version(rows, row), value: {epoch: source.epoch, items} as Json})
+        source = {...source, rows: source.rows + 1, progress: ordinal}
+        if (pending.length >= 64) await commit()
+      }
+      source = {...source, progress: 0, after: source.after + 1}
+    }
+    await commit()
     this.#mark(key, source)
-    await state.set(heads, key, held.version, {...source, progress: 0, after: source.after + 1, ...(transcript ? {complete: source.complete} : {})} as Json, signal)
   }
   async #berry(): Promise<void> {
     const machine = this.#machine, state = machine.state!, signal = this.#lifetime.signal
@@ -179,11 +188,10 @@ export class HistorySearch {
         const view = await describeExecution(machine, machine.inspect(machine.queries.latest(execution.id)), {context: false})
         const {error: _error, due: _due, ...healthy} = source
         source = {...healthy, title: view.agent?.title ?? view.description, observed: page.total}
-        for (const item of page.records) {
-          await this.#store(key, source, reference(item.record.content), {history: source.history, position: source.after,
-            execution: item.executionId, sequence: item.record.sequence}, item.record.direction === 'input' ? item.record.source ? 'external-input' : 'user' : 'assistant', false, item.record.kind === 'message')
-          source = (await state.get(heads, key)).value as Source
-        }
+        await this.#store(key, source, page.records.map((item, index) => ({value: reference(item.record.content),
+          locator: {history: source.history, position: source.after + index, execution: item.executionId, sequence: item.record.sequence},
+          role: item.record.direction === 'input' ? item.record.source ? 'external-input' : 'user' : 'assistant', message: item.record.kind === 'message'})))
+        source = (await state.get(heads, key)).value as Source
         if (source.after < page.total) this.#requested.berry = true
       } catch (error) {
         if (signal.aborted || !machine.available) throw error
@@ -234,7 +242,7 @@ export class HistorySearch {
             const {error: _error, ...healthy} = source
             source = {...healthy, seen: scan.epoch}
             if (source.after === 0 || source.progress > 0)
-              await this.#store(key, source, source.transcript!, {history: source.history, position: 0}, 'assistant', true)
+              await this.#store(key, source, [{value: source.transcript!, locator: {history: source.history, position: 0}, role: 'assistant', transcript: true}])
             else await this.#warm(key, source)
           } else {
             await this.#warm(key, source)
