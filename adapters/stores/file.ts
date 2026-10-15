@@ -16,11 +16,18 @@ export class FileStore implements Store {
   }
 
   async *read(): AsyncIterable<string> {
-    let after = -1
+    const page = (after: number) => {
+      const reply = this.#connection.request({operation: 'read', after})
+      void reply.catch(() => {})
+      return reply
+    }
+    let after = -1, next = page(after)
     for (;;) {
-      const reply = await this.#connection.request({operation: 'read', after})
+      const reply = await next
       if (!reply.records) throw new Error('Invalid storage page')
       if (!reply.records.length) return
+      // The worker reads the following page while the caller decodes this one.
+      next = page(reply.records.at(-1)!.sequence)
       for (const {sequence, record} of reply.records) {
         if (!Number.isSafeInteger(sequence) || sequence <= after || after >= 0 && sequence !== after + 1) throw new Error('Invalid journal sequence')
         after = sequence

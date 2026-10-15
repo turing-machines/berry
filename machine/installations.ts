@@ -211,16 +211,31 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
 
   static async open(history: History, bindings: Bindings, state = new State(history), preparing = false): Promise<Installations> {
     const installations = new Installations(history, bindings, state)
+    const changes: {sequence: number; change: NonNullable<ReturnType<typeof stateChange>>}[] = []
     for (let sequence = history.generation; sequence < history.revision; sequence++) for (const event of history.at(sequence).events) {
       const change = stateChange(event)
-      if (!change || !['installations', 'selected.installations'].includes(change.namespace)) continue
+      if (change && ['installations', 'selected.installations'].includes(change.namespace)) changes.push({sequence, change})
+    }
+    // Retained records are independent reads: keep a few in flight, well within
+    // History's read capacity, and apply them in their original order.
+    const read = async ({change}: (typeof changes)[number]) => {
       const value = await history.value(change.value.$ref)
-      if (change.namespace === 'installations') {
-        if (change.previous !== 0 || !isReference(value) || change.key !== value.$ref) throw new Error('Invalid installation acceptance')
-        const installation = readInstallation(await history.value(value.$ref))
-        const packaged = installation.package ? readPackage(await history.value(installation.package.$ref)) : undefined
+      if (change.namespace !== 'installations') return {value, installation: undefined, packaged: undefined}
+      if (change.previous !== 0 || !isReference(value) || change.key !== value.$ref) throw new Error('Invalid installation acceptance')
+      const installation = readInstallation(await history.value(value.$ref))
+      const packaged = installation.package ? readPackage(await history.value(installation.package.$ref)) : undefined
+      return {value, installation, packaged}
+    }
+    const loaded: Awaited<ReturnType<typeof read>>[] = []
+    let next = 0
+    await Promise.all(Array.from({length: Math.min(8, changes.length)}, async () => {
+      while (next < changes.length) {const index = next++; loaded[index] = await read(changes[index]!)}
+    }))
+    for (const [index, {sequence, change}] of changes.entries()) {
+      const {value, installation, packaged} = loaded[index]!
+      if (installation) {
         if (packaged && packaged.content.$ref !== installation.composition.$ref) throw new Error('Prepared package content does not match its composition')
-        installations.#installed.set(value.$ref, {installation, ...(packaged ? {package: packaged} : {})})
+        installations.#installed.set((value as Reference).$ref, {installation, ...(packaged ? {package: packaged} : {})})
       } else {
         // Earlier journal entries named an accepted preparation. Project those
         // facts without rewriting history or reinterpreting their authority.
