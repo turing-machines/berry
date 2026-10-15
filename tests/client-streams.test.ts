@@ -9,19 +9,18 @@ const access = (token: string) => ({contract: 'berry-hosted-connection-v1', ...s
 const encode = (value: unknown) => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value))
 
 test('hosted observations select SSE without periodic resource reads', async () => {
-  const paths: string[] = []
-  let cancelled = false
+  const paths: string[] = [], released = Promise.withResolvers<void>()
   const api = new Api(hostedConnection(access('bha1.original'), scope), async (url, init) => {
     paths.push(new URL(String(url)).pathname)
     assert.equal(init?.method, 'GET')
-    return new Response(new ReadableStream({start(controller) {controller.enqueue(encode('data: {"ready":true}\n\n'))},
-      cancel() {cancelled = true}}), {headers: {'content-type': 'text/event-stream'}})
+    return new Response(new ReadableStream({start(controller) {controller.enqueue(encode('event: resources/account\ndata: {"ready":true}\n\n'))},
+      cancel() {released.resolve()}}), {headers: {'content-type': 'text/event-stream'}})
   })
   const stream = api.observe('account', AbortSignal.timeout(5000))
   assert.deepEqual((await stream.next()).value, {ready: true})
   await stream.return(undefined)
-  assert.deepEqual(paths, [`/api/machines/${scope.machineId}/resources/account/events`])
-  assert.equal(cancelled, true)
+  assert.deepEqual(paths, [`/api/machines/${scope.machineId}/observations`])
+  await released.promise
 })
 
 test('credential rotation resumes the delivered port cursor and discards an old partial frame', async () => {
@@ -64,7 +63,7 @@ test('caller cancellation during credential rotation never reopens its observati
     if (init?.method === 'POST') {cancel.abort(new Error('View closed')); return Response.json(access('bha1.replacement'))}
     reads++
     return new Response(new ReadableStream({start(controller) {
-      controller.enqueue(encode('data: {}\n\n'))
+      controller.enqueue(encode('event: resources/account\ndata: {}\n\n'))
       init!.signal!.addEventListener('abort', () => controller.error(init!.signal!.reason), {once: true})
     }}), {headers: {'content-type': 'text/event-stream'}})
   })
