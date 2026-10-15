@@ -3,6 +3,7 @@ import {join} from 'node:path'
 import {alive, identity, type ProcessIdentity} from '../nightly/process.ts'
 import {environment, startProcess, type Start} from './processes.ts'
 import type {Dashboard} from './server.ts'
+import {inProgress} from '../runner.ts'
 
 // The scenarios a person can run from the review page: every case of the
 // repository's controlled suites, and every live scenario whose journey records
@@ -29,7 +30,6 @@ const outputs = new Set(['node_modules', 'release', 'generated', 'dist', 'runtim
 type LaunchState = Readonly<{run: string; at: string; state: 'starting' | 'running' | 'failed' | 'finished'; status?: string}>
 
 const distribution = 'clients/desktop/release/win-unpacked'
-const finished = (status: string) => ['pass', 'fail', 'error', 'interrupted'].includes(status)
 // The evaluation command that runs scenarios of one suite, or one live scenario.
 const command = (entry: Scenario, cases: readonly string[], output: string) => entry.live
   ? ['run', entry.scenario, ...(entry.desktop ? ['--desktop', distribution] : []), '--output', output]
@@ -95,7 +95,7 @@ export class Scenarios {
       return {run: launch.run, at: launch.at, state: built && built > launch.at ? 'finished' : 'failed'}
     }
     const run = (await this.#dashboard.runs()).find(item => item.id === launch.run)
-    if (run) return {run: launch.run, at: launch.at, state: finished(run.status) ? 'finished' : 'running', status: run.status}
+    if (run) return {run: launch.run, at: launch.at, state: inProgress(run.status) ? 'running' : 'finished', status: run.status}
     return {run: launch.run, at: launch.at, state: launch.process && await this.#alive(launch.process) ? 'starting' : 'failed'}
   }
   async #built(): Promise<string | null> {

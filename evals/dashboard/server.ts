@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {EvidenceReader, replace} from '../evidence.ts'
 import {alive, type ProcessIdentity} from '../nightly/process.ts'
+import {inProgress} from '../runner.ts'
 import {readSections, readStarted, readSteps, type RecordedStep} from '../steps.ts'
 import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
@@ -74,10 +75,15 @@ export class Dashboard {
     for (const entry of await readdir(this.root, {withFileTypes: true})) {
       if (!entry.isDirectory() || !name.test(entry.name)) continue
       for (const directory of [join(this.root, entry.name), join(this.root, entry.name, 'experiment')]) {
-        const experiment = await json<{started?: string; status?: string}>(join(directory, 'experiment.json'))
-        // A run that is still preparing its desktop records no start yet.
-        if (experiment) {runs.push({id: entry.name, directory, status: experiment.status ?? 'unknown',
-          started: experiment.started ?? (await stat(join(directory, 'experiment.json'))).mtime.toISOString()}); break}
+        const experiment = await json<{started?: string; status?: string; owner?: ProcessIdentity}>(join(directory, 'experiment.json'))
+        // A run that is still preparing its desktop records no start yet. A run
+        // whose owner is gone was interrupted, whatever it last recorded.
+        if (experiment) {
+          const recorded = experiment.status ?? 'unknown'
+          runs.push({id: entry.name, directory, status: inProgress(recorded) && experiment.owner && !await alive(experiment.owner) ? 'interrupted' : recorded,
+            started: experiment.started ?? (await stat(join(directory, 'experiment.json'))).mtime.toISOString()})
+          break
+        }
       }
     }
     return runs.sort((a, b) => b.started.localeCompare(a.started))
@@ -90,7 +96,7 @@ export class Dashboard {
       const manifest = await json<{scenario: string; started: string}>(join(directory, 'manifest.json'))
       if (!manifest) continue
       const report = await json<{status: string}>(join(directory, 'report.json'))
-      trials.push({run: run.id, id, directory, scenario: manifest.scenario, started: manifest.started, status: report?.status ?? 'running'})
+      trials.push({run: run.id, id, directory, scenario: manifest.scenario, started: manifest.started, status: report?.status ?? (run.status === 'interrupted' ? 'interrupted' : 'running')})
     }
     return trials
   }

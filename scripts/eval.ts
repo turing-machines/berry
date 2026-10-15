@@ -2,7 +2,7 @@ import {guardWorkload} from './workload.ts'
 import {readFile, mkdtemp} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
-import {runExperiment, runTrial} from '../evals/runner.ts'
+import {inProgress, runExperiment, runTrial} from '../evals/runner.ts'
 import {credentials} from '../evals/evidence.ts'
 import {snapshot} from '../evals/snapshot.ts'
 import {readSuite, planSuite, selectCases} from '../evals/suite.ts'
@@ -45,7 +45,7 @@ if (operation === 'status') {
   const report = await read('qualification.json') ?? await read('experiment.json') ?? await read('report.json')
   if (!report) throw new Error('No qualification, experiment or trial report: ' + directory)
   const ownerAlive = report.owner ? await alive(report.owner) : undefined
-  const interrupted = ownerAlive === false && ['running', 'preparing', 'waiting-for-resource'].includes(report.status)
+  const interrupted = ownerAlive === false && inProgress(report.status)
   console.log(JSON.stringify({directory, ...report, ...(ownerAlive === undefined ? {} : {ownerAlive}),
     ...(interrupted ? {status: 'interrupted', recordedStatus: report.status, observation: 'The original supervisor no longer exists; its files are retained unchanged.'} : {})}, null, 2))
 } else if (operation === 'dashboard') {

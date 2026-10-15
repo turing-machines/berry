@@ -219,12 +219,16 @@ test('the review page shows finished and live steps with findings, the previous 
     // A run that is still preparing its desktop has no start or trials yet.
     await mkdir(join(root, 'run-3'))
     await writeFile(join(root, 'run-3', 'experiment.json'), JSON.stringify({status: 'preparing-desktop'}))
+    // A run whose owner is gone was interrupted, whatever it last recorded.
+    await mkdir(join(root, 'run-0'))
+    await writeFile(join(root, 'run-0', 'experiment.json'), JSON.stringify({status: 'preparing-desktop', started: '2026-01-01T09:00:00.000Z',
+      owner: {pid: 2147483646, boot: 'gone', start: '1'}}))
 
     const dashboard = await serveDashboard(root, 0)
     try {
       const runs = JSON.parse((await call(dashboard.url + 'api/runs')).body.toString())
       assert.deepEqual(runs.map((run: {id: string; status: string; trials: {status: string}[]}) => [run.id, run.status, run.trials[0]?.status]),
-        [['run-3', 'preparing-desktop', undefined], ['run-2', 'running', 'running'], ['run-1', 'pass', 'pass']])
+        [['run-3', 'preparing-desktop', undefined], ['run-2', 'running', 'running'], ['run-1', 'pass', 'pass'], ['run-0', 'interrupted', undefined]])
       const old = JSON.parse((await call(dashboard.url + 'api/trial?run=run-1&trial=001')).body.toString())
       assert.equal(old.live, false)
       assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', also: []}])
@@ -277,8 +281,8 @@ test('the review page shows finished and live steps with findings, the previous 
       assert.equal((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=manifest.json')).status, 400)
       // A run without a live owner cannot be stopped; deleting it removes its directory and its comments.
       assert.equal((await call(dashboard.url + 'api/runs', {method: 'POST', type: json, body: {run: 'run-2', action: 'stop'}})).status, 400)
-      assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/runs', {method: 'POST', type: json, body: {action: 'delete', runs: ['run-1', 'unknown']}})).body.toString()),
-        {deleted: ['run-1'], refused: [{run: 'unknown', error: 'Unknown run'}]})
+      assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/runs', {method: 'POST', type: json, body: {action: 'delete', runs: ['run-1', 'run-0', 'unknown']}})).body.toString()),
+        {deleted: ['run-1', 'run-0'], refused: [{run: 'unknown', error: 'Unknown run'}]}, 'An interrupted run can be deleted')
       assert.deepEqual((JSON.parse((await call(dashboard.url + 'api/runs')).body.toString()) as {id: string}[]).map(run => run.id), ['run-3', 'run-2'])
       assert.ok(!(JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {run?: string}[]).some(item => item.run === 'run-1'))
     } finally {await dashboard.close()}

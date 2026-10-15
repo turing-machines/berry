@@ -12,6 +12,7 @@ import type {Dashboard, Trial} from './server.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
 import type {Reviews} from './reviews.ts'
 import type {Scenarios} from './scenarios.ts'
+import {inProgress} from '../runner.ts'
 
 // Reviewed trials are handed to Claude Code, one scenario at a time per
 // scenario. Each scenario has its own worktree (branch `review/<scenario>`,
@@ -386,7 +387,7 @@ export class Iterations {
     if (!settings.auto || settings.remaining < 1) return
     const handed = (await this.handoffs()).flatMap(item => item.trials)
     for (const run of await this.#dashboard.runs()) {
-      if (['running', 'preparing', 'preparing-desktop', 'waiting-for-resource'].includes(run.status) || run.started < settings.since) continue
+      if (inProgress(run.status) || run.started < settings.since) continue
       const trials = (await this.#dashboard.trials(run)).filter(trial => !handed.some(item => item.run === run.id && item.trial === trial.id))
       if (!trials.length || trials.some(trial => trial.status === 'running')) continue
       const current = await this.settings()

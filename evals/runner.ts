@@ -68,6 +68,10 @@ export type ExperimentOptions = RunOptions & Readonly<{
 // Native sign-in belongs to the selected harness. This explicit live resource
 // admits only the named installations and account directories, never the whole home or
 // a Berry profile. The evaluator observes paths/metadata, not credential bytes.
+// An experiment records these statuses while its owner works on it. When its
+// owner no longer exists, it was interrupted, whatever it last recorded.
+export const inProgress = (status: string) => ['preparing', 'preparing-desktop', 'waiting-for-resource', 'running'].includes(status)
+
 export async function prepareNativeHarness(input: Readonly<Record<string, unknown>>): Promise<NonNullable<RunOptions['nativeHarness']>> {
   const providers = input.modelProviders ?? []
   if (!Array.isArray(providers) || providers.some(value => typeof value !== 'string' || !['openrouter', 'anthropic', 'gemini'].includes(value))
