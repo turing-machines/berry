@@ -52,6 +52,9 @@
       "scenario": "evals/scenarios/startup-latency.ts"
     },
     {
+      "scenario": "evals/scenarios/history-scale.ts"
+    },
+    {
       "scenario": "evals/scenarios/document-retention.ts"
     }
   ]

@@ -25,3 +25,52 @@ export async function seedResetConversation(machine: Machine): Promise<string> {
   assert.equal(records.filter(record => record.direction === 'output').length, 50)
   return id
 }
+
+// One assistant-shaped turn per input: the step consumes one message, calls a
+// local Tool and answers from its result. No model or IO. Every turn appends
+// the input, both steps and the call's dispatch and completion to History.
+// The turn count is execution input: one supplied binding serves every call.
+export async function seedToolConversation(machine: Machine, turns: number, label: string): Promise<string> {
+  const lookup: Binding = {id: 'history-workload-lookup', version: '1', tool: {
+    definition: {name: 'history-workload-lookup', description: 'Controlled lookup for History scale profiling',
+      input: {type: 'object', properties: {text: {type: 'string'}}, required: ['text'], additionalProperties: false}, output: {type: 'object'}},
+    async execute(args) {
+      const text = (args as {text: string}).text
+      return {isError: false, content: {text, words: text.split(' ').length, note: 'Retained lookup result. '.repeat(8)}}
+    }}}
+  const chat: Binding = {id: 'history-workload', version: '1',
+    definition: {name: 'history-workload', description: 'Controlled tool-using conversation for History scale profiling',
+      input: {type: 'object', properties: {turns: {type: 'integer', minimum: 1}}, required: ['turns'], additionalProperties: false}, output: {type: 'object'}},
+    port: {input: true, output: true, limits: {messages: 4096, bytes: 16777216, pending: 2048}},
+    step: ({input, state, messages, results}) => {
+      const {turns} = input as {turns: number}
+      let answered = typeof state === 'number' ? state : 0
+      const updates = results.map(result => {
+        const found = result.outcome.content as {text: string; words: number}
+        answered++
+        return {kind: 'message' as const, content: `Controlled answer ${answered} to "${found.text}" (${found.words} words). ` + 'The answer cites its retained lookup. '.repeat(10)}
+      })
+      const consume = results.map(result => result.id), message = messages[0]
+      if (answered >= turns) return {state: answered, consume, calls: [], updates, result: {status: 'completed' as const, content: {turns}}}
+      // A pending input starts the next turn; Control refuses to wait on it.
+      if (!message) return {state: answered, consume, calls: [], updates, wait: true}
+      return {state: answered, consume, calls: [{target: lookup.id, args: {text: String(message.content)}}], consumeMessages: [message.id], updates}
+    },
+  }
+  machine.supply([lookup, chat])
+  const id = await machine.start(chat.id, {turns}, [lookup.id], {calls: turns + 1, steps: turns * 2 + 4, concurrency: 1, deadline: Date.now() + 600000})
+  for (let index = 0; index < turns; index++) await machine.send(id, {id: 'message-' + index, content: `${label} user message ${index}`})
+  assert.deepEqual(await machine.run(id), {status: 'completed', content: {turns}})
+  const records = machine.inspect(id).ports[id]!.records
+  assert.equal(records.filter(record => record.direction === 'output').length, turns)
+  return id
+}
+
+// About `records` History records: one long conversation, then fifty-turn ones.
+export async function seedHistory(machine: Machine, records: number): Promise<Readonly<{long: string; conversations: readonly string[]}>> {
+  const target = machine.revision + records, conversations: string[] = []
+  const long = await seedToolConversation(machine, 500, 'Long')
+  conversations.push(long)
+  while (machine.revision < target) conversations.push(await seedToolConversation(machine, 50, 'Conversation ' + conversations.length))
+  return {long, conversations}
+}

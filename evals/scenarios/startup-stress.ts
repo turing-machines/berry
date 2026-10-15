@@ -10,6 +10,7 @@ import {History} from '../../machine/history/history.ts'
 import {Control} from '../../machine/control/control.ts'
 import {Bindings} from '../../machine/control/bindings.ts'
 import {eventJson, type Event} from '../../machine/control/events.ts'
+import {readOutcome} from '../../machine/control/call.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Reset} from '../../composition/reset.ts'
 import {Host} from '../../composition/host.ts'
@@ -20,7 +21,7 @@ type Result = {records: number; executions: number; commits: number; databaseByt
   historyMs: number; replayMs: number; resetMs: number; resetTotalMs: number; emptyOpenMs: number; correct: boolean}
 
 export default scenario({
-  id: 'startup-stress', version: '1', description: 'Restore and reset isolated SQLite histories with long and distributed execution records.',
+  id: 'startup-stress', version: '2', description: 'Restore and reset isolated SQLite histories with long and distributed execution records.',
   boundary: 'contract', modelMode: 'none', timeoutMs: 600000, evidenceBytes: 536870912,
   async run(context) {
     const records = Number(context.input.records ?? 10000), perExecution = Number(context.input.perExecution ?? 100)
@@ -66,7 +67,7 @@ export default scenario({
     assert.equal(control.executions.length, executions)
     let observed = 0
     for (const view of control.executions) {
-      assert.deepEqual(view.outcome, outcome)
+      assert.deepEqual(await readOutcome(view.outcome!, ref => control.value(ref)), outcome)
       const messages = view.ports[view.id]!.records
       for (const [index, message] of messages.entries()) {
         assert.equal(message.id, `message-${index}`)

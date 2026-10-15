@@ -94,7 +94,7 @@ export default async function run(session: DesktopSession) {
 }
 
 // Pair each desktop process start with its backend's own milestones.
-async function runtimeMilestones(profile: string) {
+export async function runtimeMilestones(profile: string) {
   const read = async (path: string) => (await readFile(path, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as
     {timestamp: string; name: string; attributes?: Record<string, unknown>})
   const desktop = await read(join(profile, 'logs', 'desktop.jsonl')), runtime = await read(join(profile, 'machine', 'logs', 'runtime.jsonl'))

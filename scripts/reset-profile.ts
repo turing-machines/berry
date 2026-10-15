@@ -8,7 +8,7 @@ import {Session} from 'node:inspector/promises'
 import {monitorEventLoopDelay} from 'node:perf_hooks'
 import {existsSync} from 'node:fs'
 import type {Json} from '../machine/memory/value.ts'
-import {seedResetConversation} from '../evals/fixtures/reset-workload.ts'
+import {seedHistory, seedResetConversation} from '../evals/fixtures/reset-workload.ts'
 
 // An explicit immutable distribution may be the subject. The script and its
 // output stay outside it; no installed application files or profiles are changed.
@@ -120,9 +120,27 @@ try {
   const selected = selections(), original = opened!.machine.installations.map(item => item.root)
   report.configuration = {selections: selected.length, preparations: original.length, revision: opened!.machine.revision,
     databaseBytes: (await stat(file)).size, chatMessages: 0}
-  for (const count of [0, 100]) {
-    const machine = opened!.machine, generation = machine.generation
-    const conversation = count ? await seedResetConversation(machine) : undefined
+  for (const count of [0, 100, 10000]) {
+    let machine = opened!.machine
+    const generation = machine.generation
+    const seeded = count === 10000 ? await seedHistory(machine, count) : undefined
+    const conversation = seeded?.long ?? (count ? await seedResetConversation(machine) : undefined)
+    if (seeded) {
+      // Opening a machine with this History is measured before resetting it.
+      const revision = machine.revision, long = machine.inspect(seeded.long).ports[seeded.long]!.records
+      report.history = {records: revision, conversations: seeded.conversations.length, databaseBytes: (await stat(file)).size}
+      await measure(count + '-host-close', () => host!.close())
+      await measure(count + '-components-close', () => components!.close())
+      host = undefined; components = undefined; opened = undefined
+      await measure(count + '-open', open)
+      machine = opened!.machine
+      assert.equal(machine.generation, generation)
+      for (const id of seeded.conversations) assert.equal(machine.inspect(id).outcome?.status, 'completed')
+      const reopened = machine.inspect(seeded.long).ports[seeded.long]!.records
+      assert.deepEqual(reopened, long)
+      assert.equal(await machine.value(reopened.at(-1)!.content), await machine.value(long.at(-1)!.content))
+      assert.ok(machine.revision >= revision)
+    }
     const started = performance.now(), firstStage = stages.length
     reset.request(machine.id, generation)
     await measure(count + '-host-close-capture', () => host!.close())
