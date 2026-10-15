@@ -165,7 +165,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     for (const id of template.dependencies) if (names.has(id) || imports.has(id) || targets.get(id)?.kind !== 'tool')
       throw new UnavailableBinding('Runtime template requires its granted external reader: ' + id)
     if (!snapshot.has('machine.models') && parts.some(part => typeof part !== 'string' && part.key === 'env.machine.models')) {
-      snapshot.set('machine.models', encode(catalog.describe(grants)))
+      snapshot.set('machine.models', encode(catalog.summarize(grants)))
     }
     if (!snapshot.has('native.format') && parts.some(part => typeof part !== 'string' && part.key === 'env.native.format')) snapshot.set('native.format', nativeFormat())
     if (!snapshot.has('machine.tools') && parts.some(part => typeof part !== 'string' && part.key === 'env.machine.tools')) {

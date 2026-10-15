@@ -250,6 +250,14 @@ test('a configured root alias accepts absolute files without admitting links ins
   assert.equal(await readFile(file, 'utf8'), 'Preserve Unicode bytes')
 })
 
+test('replaceAll replaces every occurrence and still refuses an absent text', async t => {
+  const f = await fixture(t)
+  const {version} = await f.workspace.write('x', 'same same', undefined, signal)
+  await assert.rejects(f.workspace.editMany('x', version, [{oldText: 'absent', newText: 'new', replaceAll: true}], signal), /at least once/)
+  await f.workspace.editMany('x', version, [{oldText: 'same', newText: 'new', replaceAll: true}], signal)
+  assert.equal((await f.workspace.read('x', signal)).content, 'new new')
+})
+
 test('concurrent writes have one winner; ambiguous edits and pre-cancelled writes leave bytes intact', async t => {
   const f = await fixture(t)
   const { version } = await f.workspace.write('x', 'same same', undefined, signal)

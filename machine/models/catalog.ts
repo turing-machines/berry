@@ -185,6 +185,24 @@ export class ModelCatalog {
     })
   }
 
+  // What an author needs to choose a model: identity, capabilities, setting
+  // names, the effort scale and price. Full settings schemas stay here.
+  summarize(connections: ReadonlySet<string>): Readonly<{preference: readonly string[]; models: readonly Json[]}> {
+    const {models, preference} = this.describe(connections)
+    return immutable({preference, models: models.map(model => {
+      const settings = isObject(model.settings.properties) ? model.settings.properties : {}
+      const effort = isObject(settings.effort) && Array.isArray(settings.effort.enum) ? settings.effort.enum : undefined
+      const {extra_body: _, stream_timeout: __, ...defaults} = model.defaults
+      const extra = model as Readonly<Record<string, Json | undefined>>
+      return immutable({connection: model.connection, id: model.id, provider: model.provider, operation: model.operation,
+        interaction: model.interaction, input_modalities: model.input_modalities, output_modalities: model.output_modalities,
+        ...Object.fromEntries(['context_length', 'max_output_tokens', 'tools', 'structured_output', 'funding', 'unavailable']
+          .flatMap(key => extra[key] === undefined ? [] : [[key, extra[key]!]])),
+        ...(Object.keys(settings).length ? {settings: Object.keys(settings)} : {}), ...(effort ? {effort} : {}),
+        ...(Object.keys(defaults).length ? {defaults} : {}), ...(model.pricing ? {pricing: model.pricing} : {})})
+    })})
+  }
+
   resolve(selection: ModelSelection, needs: SessionNeeds, connections?: ReadonlySet<string>): SessionBinding & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: RoutineNeeds, connections?: ReadonlySet<string>): (TextModelBinding | SessionBinding) & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: Extract<TextNeeds, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationBinding & { settings: Readonly<Record<string, Json>> }

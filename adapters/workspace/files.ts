@@ -1,10 +1,11 @@
 import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
 import type { Json } from '../../machine/memory/value.ts'
-import { Workspace, Refusal, workspacePath } from './workspace.ts'
+import { Workspace, Refusal, workspacePath, type Edit } from './workspace.ts'
 import { readContent } from '../../machine/ports/content.ts'
 
 const text: Schema = { type: 'string' }
+const replaceAll: Schema = { type: 'boolean', description: 'Replace every occurrence of oldText instead of requiring exactly one.' }
 const limit: Schema = { type: 'integer', minimum: 1, maximum: 1000, description: 'Maximum entries or lines for this response, from 1 to 1000; defaults to 200. The separate byte limit may return fewer lines. Read the result completeness fields before treating it as the whole directory or file.' }
 const version: Schema = { type: 'string', description: 'Complete version returned by the last successful read, write or edit: sha256: followed by exactly 64 lowercase hexadecimal characters. Copy it unchanged; do not compute, reconstruct or strip it.' }
 
@@ -44,12 +45,12 @@ export function fileTools(installation: string, workspace: Workspace): readonly 
     tool('write_text', 'Create or fully replace UTF-8 text. New files automatically create missing parent directories inside the workspace. Omit version only to create a new file; replace using the version from the last successful read, write or edit. For a small correction use the text editor with that version instead of reproducing the entire file.',
       { path: workspacePath, content: {...text, description: 'Complete intended UTF-8 file contents. This replaces the entire existing file when version is supplied; omitted portions are not preserved.'}, version }, ['path', 'content'],
       (a, s) => workspace.write(a.path as string, a.content as string, a.version as string | undefined, s)),
-    tool('edit_text', 'Apply exact text replacements to one file under one version check. Supply either oldText/newText for one edit, or edits:[{oldText,newText},...] for 1–64 sequential edits. Each oldText must identify exactly one occurrence, including sufficient surrounding text. The entire batch succeeds or writes nothing. Use a batch for several changes to the same file; parallel calls with the same version conflict. Copy the complete version from the last successful read, write or edit.',
-      { path: workspacePath, version, oldText: text, newText: text,
-        edits: {type: 'array', items: {type: 'object', properties: {oldText: text, newText: text}, required: ['oldText', 'newText'], additionalProperties: false}} }, ['path', 'version'],
+    tool('edit_text', 'Apply exact text replacements to one file under one version check. Supply either oldText/newText for one edit, or edits:[{oldText,newText},...] for 1–64 sequential edits. Each oldText must identify exactly one occurrence, including sufficient surrounding text, unless replaceAll is true, which replaces every occurrence. The entire batch succeeds or writes nothing. Use a batch for several changes to the same file; parallel calls with the same version conflict. Copy the complete version from the last successful read, write or edit.',
+      { path: workspacePath, version, oldText: text, newText: text, replaceAll,
+        edits: {type: 'array', items: {type: 'object', properties: {oldText: text, newText: text, replaceAll}, required: ['oldText', 'newText'], additionalProperties: false}} }, ['path', 'version'],
       (a, s) => workspace.editMany(a.path as string, a.version as string,
-        a.edits as {oldText: string; newText: string}[] ?? [{oldText: a.oldText as string, newText: a.newText as string}], s), false,
-      [{type: 'object', properties: {path: workspacePath, version, oldText: text, newText: text}, required: ['oldText', 'newText'], additionalProperties: false},
+        a.edits as Edit[] ?? [{oldText: a.oldText as string, newText: a.newText as string, ...(a.replaceAll === undefined ? {} : {replaceAll: a.replaceAll as boolean})}], s), false,
+      [{type: 'object', properties: {path: workspacePath, version, oldText: text, newText: text, replaceAll}, required: ['oldText', 'newText'], additionalProperties: false},
         {type: 'object', properties: {path: workspacePath, version, edits: {type: 'array', items: {type: 'object'}}}, required: ['edits'], additionalProperties: false}]),
   ]
 }

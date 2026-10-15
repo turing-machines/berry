@@ -14,6 +14,8 @@ export const workspacePath: Schema = {type: 'string', description: 'Path relativ
 // Refusals precede publication. Other IO failures may have an uncertain effect.
 export class Refusal extends Error {}
 
+export type Edit = Readonly<{oldText: string; newText: string; replaceAll?: boolean}>
+
 export class Workspace {
   readonly root: string
   readonly version: string
@@ -298,7 +300,7 @@ export class Workspace {
     return this.editMany(path, version, [{oldText, newText}], signal)
   }
 
-  editMany(path: string, version: string, edits: readonly {oldText: string; newText: string}[], signal: AbortSignal) {
+  editMany(path: string, version: string, edits: readonly Edit[], signal: AbortSignal) {
     edits = immutable(edits)
     return this.#serialize(async () => {
       signal.throwIfAborted()
@@ -307,10 +309,10 @@ export class Workspace {
       const prior = await this.read(path, signal)
       this.#checkVersion(version, prior.version)
       let content = prior.content
-      for (const [index, {oldText, newText}] of edits.entries()) {
+      for (const [index, {oldText, newText, replaceAll}] of edits.entries()) {
         const at = content.indexOf(oldText)
-        if (!oldText || at < 0 || content.indexOf(oldText, at + 1) >= 0) throw new Refusal(`Edit ${index}: oldText must match exactly once in ${JSON.stringify(path)}; ${!oldText ? 'it is empty' : at < 0 ? 'no match was found' : 'multiple matches were found'}. No edits were written. Read the current file and include enough surrounding text to identify one occurrence. Edits in a batch apply in order.`)
-        content = content.slice(0, at) + newText + content.slice(at + oldText.length)
+        if (!oldText || at < 0 || !replaceAll && content.indexOf(oldText, at + 1) >= 0) throw new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${!oldText ? 'it is empty' : at < 0 ? 'no match was found' : 'multiple matches were found; include enough surrounding text to identify one occurrence, or set replaceAll to replace every one'}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
+        content = replaceAll ? content.split(oldText).join(newText) : content.slice(0, at) + newText + content.slice(at + oldText.length)
         if (Buffer.byteLength(content) > this.maxBytes) throw new Refusal('Edited file exceeds 1 MiB; no edits were written')
       }
       return this.#publish(path, content, version, signal)

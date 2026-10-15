@@ -30,7 +30,8 @@ tools:
 Website steps (each numbered step is one turn of parallel calls):
 1. Start every media generation the site needs, and in the same turn write the
    site into a new workspace folder: index.html plus assets with relative URLs,
-   referring to each generated file by the path you will export it to. Also save
+   referring to each generated image as a .png and each video as a .mp4 path you
+   will export it to. Also save
    this static server as serve.mjs in that folder:
 
 ```js
@@ -57,7 +58,8 @@ createServer(async (request, response) => {
 }).listen(port, '127.0.0.1')
 ```
 
-2. When the media arrives, put each file at its path with files.export, and in
+2. When the media arrives, put each file at exactly the path the page uses with
+   files.export (browsers read the actual image format), and in
    the same turn start the server with machine.service.start: a short name,
    command "node", args ["serve.mjs", "<port>"], cwd the site folder and url
    "http://127.0.0.1:<port>/", with a port between 8100 and 8999. Generated
