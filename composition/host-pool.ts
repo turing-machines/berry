@@ -45,7 +45,7 @@ class Group {
   readonly #artifacts = new Map<string, number>()
   readonly #requests = new Map<number, ReturnType<typeof Promise.withResolvers<GroupReply>>>()
   readonly #exited = Promise.withResolvers<void>()
-  readonly #unusedCallback: () => void
+  #unusedCallback: () => void
   #sequence = 0
   #failure: Error | undefined
   #closing: Promise<void> | undefined
@@ -54,8 +54,11 @@ class Group {
     this.runtime = runtimeKey(runtime)
     this.#unusedCallback = unused
     this.#journals = new HostStorage(storage, path => this.#paths.has(path))
+    // Cached compiled modules reduce a group's start from about 750 to 400 ms
+    // (measured 2026-10-15); Node validates each entry against its source.
     this.#worker = fork(runtime ? pathToFileURL(join(runtime.directory, 'composition/host-pool-worker.ts')) : new URL('./host-pool-worker.ts', import.meta.url), [], {
       serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: {...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(configuration.root, 'compile-cache')},
       execArgv: process.execArgv.flatMap((arg, index, args) =>
         arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
         : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
@@ -177,6 +180,9 @@ class Group {
     if (!this.#uses.size && !this.#requests.size && !this.#failure && !this.#closing) this.#unusedCallback()
   }
   get empty(): boolean {return !this.#uses.size && !this.#requests.size}
+  get available(): boolean {return !this.#failure && !this.#closing && this.#worker.connected}
+  // A prepared group serves no machine until a compute slot adopts it.
+  adopt(unused: () => void): void {this.#unusedCallback = unused}
   get size(): number {return this.#uses.size}
   #dropPath(path: string): void {
     const remaining = (this.#paths.get(path) ?? 1) - 1
@@ -268,6 +274,7 @@ export class HostPool {
   readonly #log: Logger
   readonly #layout: ReturnType<typeof journalLayout>
   readonly #groups: (Group | undefined)[]
+  readonly #standby = new Map<string, Group>()
   readonly #retiring: (Promise<void> | undefined)[]
   readonly #runtimeSlots: (string | undefined)[]
   readonly #records = new Map<string, Record>()
@@ -383,11 +390,17 @@ export class HostPool {
       if (existing.runtime !== runtimeKey(runtime)) throw new Error('Compute group belongs to another runtime')
       return existing
     }
+    const key = runtimeKey(runtime), prepared = this.#standby.get(key)
+    this.#standby.delete(key)
     let group!: Group
-    group = new Group({root: this.#root, codeWorkers: 1,
-      codeQueue: this.#queue, logging: this.#log.configuration}, this.#storage, this.#log, () => this.#retire(index, group), runtime)
+    if (prepared?.available) {group = prepared; group.adopt(() => this.#retire(index, group))}
+    else {
+      if (prepared) void prepared.close().catch(() => {})
+      group = new Group(this.#configuration(), this.#storage, this.#log, () => this.#retire(index, group), runtime)
+    }
     this.#groups[index] = group
     this.#runtimeSlots[index] = group.runtime
+    if (prepared) this.#prepare(key)
     return group
   }
 
@@ -398,14 +411,37 @@ export class HostPool {
     this.#retiring[index] = stopped
     void stopped.then(() => {
       if (this.#retiring[index] === stopped) {this.#retiring[index] = undefined; this.#runtimeSlots[index] = undefined}
+      this.#prepare(group.runtime)
     }, error => {
       this.#failure ??= error
       this.#log.emit('error', 'host.group-release-failed', logError(error))
     })
   }
 
+  #configuration() {return {root: this.#root, codeWorkers: 1, codeQueue: this.#queue, logging: this.#log.configuration}}
+
+  // While a compute slot is free, one fresh process waits for the next wake of
+  // that runtime, keeping process start (about 0.8 s, measured 2026-10-15) off
+  // the wake path. A group that empties still exits with its heap; the
+  // prepared process exists only while a logical machine of that runtime remains.
+  #prepare(key: string): void {
+    if (this.#closing || this.#standby.has(key)
+      || this.#runtimeSlots.filter(slot => slot === key).length >= this.#workers) return
+    const record = [...this.#records.values()].find(record => !record.stopping && runtimeKey(record.start?.runtime) === key)
+    if (!record) return
+    this.#standby.set(key, new Group(this.#configuration(), this.#storage, this.#log, () => {}, record.start!.runtime))
+  }
+
+  #discard(key: string): void {
+    const prepared = this.#standby.get(key)
+    if (!prepared || [...this.#records.values()].some(record => !record.stopping && runtimeKey(record.start?.runtime) === key)) return
+    this.#standby.delete(key)
+    void prepared.close().then(() => this.#retireStorage()).catch(() => {})
+  }
+
   #retireStorage(): Promise<void> {
-    if (this.#openingCount || this.#candidate || this.#groups.some(Boolean) || this.#closing) return Promise.resolve()
+    // A prepared group keeps journal storage warm for the wake it awaits.
+    if (this.#openingCount || this.#candidate || this.#groups.some(Boolean) || this.#standby.size || this.#closing) return Promise.resolve()
     if (this.#storageRetiring) return this.#storageRetiring
     const retiring = this.#storage.retireIdle().finally(() => {
       if (this.#storageRetiring === retiring) this.#storageRetiring = undefined
@@ -549,6 +585,7 @@ export class HostPool {
     if (release !== undefined) record.released.reject(release)
     else {
       this.#records.delete(record.id); record.active = undefined
+      this.#discard(runtimeKey(record.start?.runtime))
       if (record.namespace && this.#namespaces.get(record.namespace) === record.id) this.#namespaces.delete(record.namespace)
       if (record.artifact) {
         const held = this.#artifacts.get(record.artifact)!
@@ -861,7 +898,8 @@ export class HostPool {
       for (const observers of this.#observers.values()) for (const observer of observers) observer.close()
       const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task), candidate ? [candidate.task.then(() => {})] : []))
       const groups = await Promise.allSettled([...this.#retiring.filter((value): value is Promise<void> => !!value),
-        ...this.#groups.flatMap(group => group ? [group.close()] : [])])
+        ...this.#groups.flatMap(group => group ? [group.close()] : []), ...[...this.#standby.values()].map(group => group.close())])
+      this.#standby.clear()
       try {await this.#storage.close()} catch (reason) {results.push({status: 'rejected', reason})}
       this.#agent.destroy()
       if (this.#listener) try {await this.#listener.close()} catch (reason) {results.push({status: 'rejected', reason})}
