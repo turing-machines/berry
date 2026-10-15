@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import resource
 import signal
 import socket
 import struct
@@ -331,6 +332,10 @@ class Host:
             os.setsid()
             (group / 'cgroup.procs').write_text(str(os.getpid()))
             Path('/proc/self/oom_score_adj').write_text(str(self.limits['linux']['jobOomScore']))
+            # WSL pipes every crash to a Windows dump (~0.8 GB each on the system
+            # drive) that the user's policy deletes unread. RLIMIT_CORE=1 makes
+            # the kernel abort piped capture; the kernel log keeps the fault.
+            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
         code = 125
         try:
             group.mkdir()

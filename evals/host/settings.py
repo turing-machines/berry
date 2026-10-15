@@ -10,6 +10,7 @@ INTEGERS = '''revision cpu.maximumWorkers linux.memoryBytes linux.swapBytes linu
 FIELDS += '''storage.maintenanceSeconds storage.maximumRunSeconds storage.cpuPercent storage.memoryBytes storage.windowsCacheDays storage.windowsCacheMinimumHours storage.windowsCacheKeep storage.dockerBuildCacheHours storage.dockerBuildCacheBytes storage.dockerImageDays storage.dockerImagesKeep storage.reportDays storage.reportBytes storage.reportFileBytes storage.lockPollMilliseconds'''.split()
 INTEGERS += '''storage.memoryBytes storage.windowsCacheKeep storage.dockerBuildCacheBytes storage.dockerImagesKeep storage.reportBytes storage.reportFileBytes'''.split()
 FIELDS += ['storage.windowsCacheBatch', 'storage.windowsCacheSeconds']
+FIELDS += ['storage.worktreeQuietHours', 'storage.worktreeSeconds', 'storage.trialDays']
 INTEGERS += ['storage.windowsCacheBatch']
 
 
@@ -45,6 +46,7 @@ def load(path=PATH):
     require(storage['windowsCacheMinimumHours'] < storage['windowsCacheDays'] * 24)
     require(storage['windowsCacheMinimumHours'] * 3600 >= value['lifecycle']['queueSeconds'])
     require(storage['reportFileBytes'] <= storage['reportBytes'])
+    require(storage['worktreeSeconds'] < storage['maximumRunSeconds'])
     return value, hashlib.sha256(raw).hexdigest()
 
 

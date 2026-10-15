@@ -6,14 +6,66 @@ import tempfile
 import unittest
 import json
 import shutil
+import subprocess
 import time
 
 from settings import LIMITS
 from storage import image_candidates, retain_reports
-from snapshot_cache import maintain_snapshots, fences
+from snapshot_cache import active_paths, maintain_snapshots, fences
+from worktrees import retire_worktrees
 
 
 class StorageTests(unittest.TestCase):
+    def test_only_quiet_clean_merged_worktrees_retire_and_their_branches_remain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); main = root/'main'; main.mkdir()
+            old = str(int(time.time()) - 3*86400)
+            environment = {**os.environ, 'GIT_AUTHOR_DATE': old, 'GIT_COMMITTER_DATE': old}
+            def git(cwd, *args):
+                return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-C', str(cwd), *args],
+                                      check=True, capture_output=True, text=True, env=environment).stdout.strip()
+            git(main, 'init', '-q', '-b', 'main')
+            (main/'.gitignore').write_text('node_modules/\nvendor/\n'); git(main, 'add', '.'); git(main, 'commit', '-qm', 'base')
+            for name in ('merged', 'changed', 'unmerged', 'nested', 'active', 'recent'):
+                git(main, 'worktree', 'add', '-q', '-b', name, str(root/name))
+            (root/'merged/node_modules').mkdir(); (root/'merged/node_modules/derived').write_text('derived')
+            (root/'changed/draft.ts').write_text('unsaved work')
+            (root/'unmerged/feature.ts').write_text('feature'); git(root/'unmerged', 'add', '.'); git(root/'unmerged', 'commit', '-qm', 'feature')
+            (root/'nested/vendor/repo/.git').mkdir(parents=True)
+            # Fresh Git activity without a new commit; gc-style reflog rewrites are not activity.
+            subprocess.run(['git', '-C', str(root/'recent'), 'checkout', '-q', '--detach'], check=True)
+            for name in ('merged', 'changed', 'unmerged', 'nested', 'active'):
+                reflog = Path(git(root/name, 'rev-parse', '--path-format=absolute', '--git-path', 'logs/HEAD'))
+                os.utime(reflog)
+            head = git(root/'merged', 'rev-parse', 'HEAD')
+            result = retire_worktrees([main], LIMITS['storage'], True, [(root/'active', False)])
+            self.assertEqual([entry['path'] for entry in result['retired']], [str(root/'merged')])
+            self.assertEqual(result['kept'], {'changed': 1, 'unmerged': 1, 'nested-repository': 1, 'active': 1, 'recent': 1})
+            self.assertEqual(result['errors'], [])
+            self.assertFalse((root/'merged').exists())
+            self.assertEqual(git(main, 'rev-parse', 'merged'), head)
+            self.assertEqual((root/'changed/draft.ts').read_text(), 'unsaved work')
+
+    def test_hidden_cwd_is_unknown_but_an_unreadable_command_line_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); proc = root/'proc'; named = root/'named'; named.mkdir()
+            hidden = root/'hidden'; (hidden/'cwd').mkdir(parents=True)
+            visible = proc/'101'; visible.mkdir(parents=True)
+            (visible/'cmdline').write_bytes(b'node\0' + str(named).encode() + b'\0')
+            (visible/'cwd').symlink_to(root)
+            # Like systemd's "(sd-pam)": readable command line, cwd denied.
+            masked = proc/'102'; masked.mkdir()
+            (masked/'cmdline').write_bytes(b'(sd-pam)\0relative\0')
+            (masked/'cwd').symlink_to(hidden/'cwd')
+            hidden.chmod(0)
+            try:
+                self.assertEqual(sorted(active_paths(proc)), [(root, False), (named, True)])
+                (masked/'cmdline').chmod(0)
+                with self.assertRaisesRegex(RuntimeError, 'Cannot inspect active process ownership'):
+                    active_paths(proc)
+            finally:
+                hidden.chmod(0o700); (masked/'cmdline').chmod(0o600)
+
     def captured(self, root, declared=()):
         source = root/'qualification/source'
         source.mkdir(parents=True)

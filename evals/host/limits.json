@@ -1,5 +1,5 @@
 {
-  "revision": 11,
+  "revision": 12,
   "cpu": {
     "initial": 2,
     "maximum": 8,
@@ -77,6 +77,9 @@
     "windowsCacheKeep": 8,
     "windowsCacheBatch": 8,
     "windowsCacheSeconds": 30,
+    "worktreeQuietHours": 24,
+    "worktreeSeconds": 300,
+    "trialDays": 2,
     "dockerBuildCacheHours": 24,
     "dockerBuildCacheBytes": 4294967296,
     "dockerImageDays": 7,

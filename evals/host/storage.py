@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Bounded maintenance of reproducible caches, never profiles or trial evidence."""
+"""Bounded maintenance of reproducible caches, expired trials and retired task worktrees."""
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -12,7 +12,8 @@ import subprocess
 import time
 
 from settings import load
-from snapshot_cache import maintain_snapshots
+from snapshot_cache import active_paths, maintain_snapshots
+from worktrees import retire_worktrees
 
 
 def image_candidates(images, used, limits, now):
@@ -98,6 +99,13 @@ def maintain(apply=False, projects=()):
                                    for error in report['snapshotBuilds']['errors'])
         except Exception as error:
             report['errors'].append({'owner': 'snapshot-builds', 'message': str(error)})
+
+        try:
+            report['worktrees'] = retire_worktrees([Path(project).resolve() for project in projects], limits, apply, active_paths())
+            report['errors'].extend({'owner': 'worktrees', 'message': error['path'] + ': ' + error['message']}
+                                    for error in report['worktrees']['errors'])
+        except Exception as error:
+            report['errors'].append({'owner': 'worktrees', 'message': str(error)})
 
         try:
             script = Path(__file__).with_name('windows-cache.ps1')
