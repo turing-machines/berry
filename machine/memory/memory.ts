@@ -11,8 +11,8 @@ export class UnresolvedContentReference extends Error {
   constructor(ref: string) { super(`Unresolved content reference: ${ref}`); this.ref = ref }
 }
 
-export function prepareValues(values: readonly Json[], has: (ref: string) => boolean) {
-  const supplied = Object.freeze(values.map(value => new EncodedValue(value)))
+export function prepareValues(values: readonly (Json | EncodedValue)[], has: (ref: string) => boolean) {
+  const supplied = Object.freeze(values.map(value => value instanceof EncodedValue ? value : new EncodedValue(value)))
   const refs = Object.freeze(supplied.map(value => value.ref)), available = new Set(refs)
   const edges = supplied.map(value => references(value.value))
   for (const children of edges) for (const ref of children) {

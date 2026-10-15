@@ -101,7 +101,7 @@ export class Execution {
     && (this.#view.steps === 0 || this.#view.again || this.#view.inbox.length > 0
     || this.#view.waitingInput && (this.#view.ports[this.#view.id]?.pending.length ?? 0) > 0) }
 
-  async apply(event: Event, value: (ref: string) => Promise<Json>, exists: (ref: string) => void): Promise<void> {
+  async apply(event: Event, value: (ref: string) => Promise<Json>, exists: (ref: string) => void, size: (ref: string) => number): Promise<void> {
     const current = this.#view
     if (event.executionId !== current.id) throw new Error('Wrong execution')
     if (event.type === 'execution.started') throw new Error('Execution already exists')
@@ -147,7 +147,7 @@ export class Execution {
         replay = new Set(port.records.map(record => `${record.direction}/${record.id}`))
         this.#replay.set(event.portId, replay)
       }
-      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, await value(event.message.content), replay)
+      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, size(event.message.content), replay)
         : consumeMessages(port, event.messages, this.#replay !== undefined)
       this.#view = this.#snapshot({ ...current, ports: { ...current.ports, [event.portId]: next } })
       return

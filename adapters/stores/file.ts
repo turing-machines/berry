@@ -1,6 +1,7 @@
 import type {Store, StoreBoundary, ContentLocation, StoreRecord} from '../../machine/history/store.ts'
 import {FileStorePool, type StoreConnection, type StoreOptions, type StorePool} from './pool.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import {setImmediate as yieldToIO} from 'node:timers/promises'
 
 // The deployment pool resolves this machine's durable storage placement.
 // Standalone callers own a private pool through the same storage protocol.
@@ -33,6 +34,9 @@ export class FileStore implements Store {
         after = sequence
         yield record
       }
+      // A prefetched page is already resolved; let other work in this process
+      // run between pages instead of decoding a whole journal in one turn.
+      await yieldToIO()
     }
   }
 

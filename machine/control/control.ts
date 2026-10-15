@@ -2,7 +2,8 @@ import { hasKeys, isObject } from '../../utils/object.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
-import { address, immutable, type Json } from '../memory/value.ts'
+import { address, encode, immutable, type Json } from '../memory/value.ts'
+import { utf8Length } from '../../utils/utf8.ts'
 import { Retained } from '../memory/retained.ts'
 import { prepareValues, UnresolvedContentReference } from '../memory/memory.ts'
 import {readCall, readOutcome, outcomeReference, type Call, type Outcome, type OutcomeReference, type Target} from './call.ts'
@@ -89,30 +90,40 @@ export class Control {
 
   async #restore(): Promise<void> {
     const history = this.#history
-    // Read a bounded group ahead of its ordered application. Storage round trips
-    // overlap without changing event order, temporal references or effects.
-    for (let first = history.generation; first < history.revision; first += 8) {
+    // Read a group ahead of its ordered application. Storage round trips
+    // overlap without changing event order, temporal references or effects;
+    // at most 32 reads are in flight, well within History's read capacity.
+    let reading = 0
+    const waiting: (() => void)[] = []
+    const value = async (ref: string): Promise<Json> => {
+      while (reading >= 32) await new Promise<void>(resolve => waiting.push(resolve))
+      reading++
+      try {return await history.value(ref)}
+      finally {reading--; waiting.shift()?.()}
+    }
+    for (let first = history.generation; first < history.revision; first += 64) {
       const values = new Map<string, Promise<Json>>()
-      const group = await Promise.all(Array.from({length: Math.min(8, history.revision - first)}, async (_, offset) => {
+      const group = await Promise.all(Array.from({length: Math.min(64, history.revision - first)}, async (_, offset) => {
         const commit = history.at(first + offset)
         const exists = (ref: string): void => {
           if (!history.has(ref, commit.sequence + 1)) throw new Error('Event references a value not yet committed')
         }
         const read = (ref: string): Promise<Json> => {
           exists(ref)
-          if (!values.has(ref)) values.set(ref, history.value(ref))
+          if (!values.has(ref)) values.set(ref, value(ref))
           return values.get(ref)!
         }
         const events: Event[] = []
         for (const value of commit.events) if (contentRoot(value) === undefined && stateChange(value) === undefined) {
-          const event = await readEvent(value, read)
-          if (event.type === 'port.message') await read(event.message.content)
-          events.push(event)
+          events.push(await readEvent(value, read))
         }
-        return {commit, events, read, exists}
+        // Port quotas use the indexed size of each message; restoring a port
+        // reads none of its message values.
+        const size = (ref: string): number => {exists(ref); return history.size(ref)}
+        return {commit, events, read, exists, size}
       }))
-      for (const {commit, events, read, exists} of group)
-        this.#publish(events, await this.#prepare(events, read, exists, true), commit.sequence)
+      for (const {commit, events, read, exists, size} of group)
+        this.#publish(events, await this.#prepare(events, read, exists, size, true), commit.sequence)
     }
     for (const view of this.executions) this.#execution(view.id).seal()
   }
@@ -605,7 +616,7 @@ export class Control {
       const message = {id: `${execution.id}/message/${revision}/${slot}`, ...update}
       validateMessage(message, true)
       const record: PortRecord = {sequence: port!.records.length + 1, id: message.id, direction: 'output', kind: update.kind, content: address(update.content)}
-      port = appendMessage(port!, execution.target.port!, record, update.content)
+      port = appendMessage(port!, execution.target.port!, record, utf8Length(encode(update.content)))
       return record
     })
   }
@@ -1012,7 +1023,7 @@ export class Control {
       }
       await this.#portOpen(transaction, id)
       const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref, ...messageProvenance(copy) }
-      port = appendMessage(port, definition, record, copy.content)
+      port = appendMessage(port, definition, record, utf8Length(encode(copy.content)))
       events.push({ type: 'port.message', executionId: execution.id, at: this.#clock.now(), portId: id, message: record })
       values.push(copy.content)
       sequences.push(record.sequence)
@@ -1159,8 +1170,9 @@ export class Control {
     const exists = (ref: string): void => {
       if (!added.has(ref) && !this.#history.has(ref)) throw new Error(`Unknown value: ${ref}`)
     }
+    const size = (ref: string): number => added.has(ref) ? utf8Length(encode(added.get(ref)!)) : this.#history.size(ref)
     const frozen = immutable(this.#forward(events))
-    const projections = await this.#prepare(frozen, read, exists)
+    const projections = await this.#prepare(frozen, read, exists, size)
     try { await transaction.commit(expected, frozen.map(eventJson), payloads) }
     catch (error) {
       // History distinguishes refusal before append from uncertain storage IO.
@@ -1223,7 +1235,7 @@ export class Control {
     return expanded
   }
 
-  async #prepare(events: readonly Event[], read: (ref: string) => Promise<Json>, exists: (ref: string) => void, replay = false): Promise<Map<string, Execution>> {
+  async #prepare(events: readonly Event[], read: (ref: string) => Promise<Json>, exists: (ref: string) => void, size: (ref: string) => number, replay = false): Promise<Map<string, Execution>> {
     const changed = new Map<string, Execution>()
     const unresolved = replay ? this.#unresolved : new Set(this.#unresolved)
     for (const event of events) {
@@ -1264,7 +1276,7 @@ export class Control {
           execution = replay ? this.#execution(event.executionId) : new Execution(this.view(event.executionId))
           changed.set(event.executionId, execution)
         }
-        await execution.apply(event, read, exists)
+        await execution.apply(event, read, exists, size)
       }
     }
     return changed

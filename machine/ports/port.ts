@@ -76,7 +76,9 @@ export function messageProvenance(value: Pick<Message, 'source' | 'correlation'>
 
 // Replay owns both the mutable records and their identity set until Control
 // seals the projection. Ordinary admissions never receive that ownership.
-export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, content: Json, replay?: Set<string>): PortState {
+// The quota counts each record's canonical encoding with its content inline:
+// the content's canonical size replaces the spelling of its reference.
+export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, contentBytes: number, replay?: Set<string>): PortState {
   validatePort(definition)
   if (!record || !hasKeys(record, ['content', 'direction', 'id', 'kind', 'sequence'], ['source', 'correlation'])
     || !['input', 'output'].includes(record.direction) || !['message', 'progress'].includes(record.kind)
@@ -86,7 +88,8 @@ export function appendMessage(state: PortState, definition: PortDefinition, reco
     || (replay ? replay.has(`${record.direction}/${record.id}`)
       : state.records.some(prior => prior.direction === record.direction && prior.id === record.id))) throw new Error('Invalid port record or sequence')
   validateProvenance(record)
-  const bytes = state.bytes + utf8Length(encode({ ...record, content }))
+  if (!Number.isSafeInteger(contentBytes) || contentBytes < 1) throw new Error('Invalid port content size')
+  const bytes = state.bytes + utf8Length(encode(record)) - utf8Length(JSON.stringify(record.content)) + contentBytes
   if (state.records.length >= definition.limits.messages || bytes > definition.limits.bytes
     || record.direction === 'input' && state.pending.length >= definition.limits.pending) throw new Error('Port allowance exceeded')
   const records = replay ? state.records as PortRecord[] : [...state.records]

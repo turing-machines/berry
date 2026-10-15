@@ -1,5 +1,5 @@
 import {utf8Length} from '../../utils/utf8.ts'
-import { hasKeys } from '../../utils/object.ts'
+import { hasKeys, isObject } from '../../utils/object.ts'
 import {address, encode, immutable, EncodedValue, type Json} from '../memory/value.ts'
 import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
@@ -302,6 +302,12 @@ export class History {
     finally { this.#resetting = false }
   }
 
+  // A committed value's canonical UTF-8 size, from the index without reading it.
+  size(ref: string, before = this.revision): number {
+    const location = this.#index.get(ref)
+    if (location === undefined || location.sequence >= before) throw new Error(`Unknown value: ${ref}`)
+    return location.bytes
+  }
   has(ref: string, before = this.revision): boolean {
     const location = this.#index.get(ref)
     return location !== undefined && location.sequence < before
@@ -546,7 +552,8 @@ export class History {
 
   #restore({record: parsed, blocks: indexed}: ReturnType<typeof readIndexedRecord>): void {
     const {commit, hash, values, blocks} = parsed
-    if (!commit || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
+    const encoded = isObject(commit) ? new EncodedValue(commit) : undefined
+    if (!commit || !encoded || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
       || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
       || this.#commits.length > 0 && commit.sequence !== this.revision
       || (commit.previous === null ? this.#hash !== null : !isReference(commit.previous) || commit.previous.$ref !== this.#hash)
@@ -554,11 +561,11 @@ export class History {
       || this.#commits.length > 0 && commit.machineId !== this.machineId
       || !Array.isArray(commit.events) || !Array.isArray(commit.values) || commit.values.some(ref => !isReference(ref))
       || encode(commit.values) !== encode(Object.keys(values).sort().map(reference))
-      || address(commit) !== hash) throw new Error('Corrupt or unsupported history commit')
+      || encoded.ref !== hash) throw new Error('Corrupt or unsupported history commit')
     if (this.#commits.length === 0 && (commit.events.length !== 0 || commit.values.length !== 0)) throw new Error('Invalid machine origin')
     if (this.#commits.length > 0 && commit.events.length === 0) throw new Error('Empty execution commit')
     const available = (ref: string) => this.has(ref) || Object.hasOwn(values, ref)
-    prepareValues([commit], available)
+    prepareValues([encoded], available)
     for (const [ref, value] of Object.entries(values)) {
       if (this.#index.has(ref)
         || !this.#blocks.has(value.root.$ref) && !Object.hasOwn(blocks, value.root.$ref)) throw new Error('Invalid immutable value')
@@ -568,16 +575,17 @@ export class History {
       if (links.values.some(ref => !available(ref)) || links.blocks.some(ref => !this.#blocks.has(ref) && !Object.hasOwn(blocks, ref))) throw new Error('Invalid immutable content closure')
     }
     for (const event of commit.events) contentRoot(event)
-    this.#publish(parsed, indexed)
+    this.#publish(parsed, indexed, encoded.bytes)
   }
 
+  // Restoration passes the commit size it already derived with its address.
   #publish(record: StoredRecord, indexed: ReadonlyMap<string, ReturnType<typeof documentLinks> & {bytes: number}> = new Map(Object.entries(record.blocks)
-    .map(([ref, block]) => [ref, {...documentLinks(block), bytes: utf8Length(encode(block))}]))): void {
+    .map(([ref, block]) => [ref, {...documentLinks(block), bytes: utf8Length(encode(block))}])), commitBytes = utf8Length(encode(record.commit))): void {
     const {commit, hash, values} = record
     for (const [ref, value] of Object.entries(values)) this.#index.set(ref,
       {sequence: commit.sequence, root: value.root, bytes: value.bytes})
     for (const [ref, links] of indexed) this.#blocks.set(ref, {...links, sequence: commit.sequence})
-    this.#index.set(hash, {sequence: commit.sequence, bytes: utf8Length(encode(commit)), commit})
+    this.#index.set(hash, {sequence: commit.sequence, bytes: commitBytes, commit})
     this.#commits.push(commit)
     this.#hash = hash
     for (const event of commit.events) {

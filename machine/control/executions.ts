@@ -234,11 +234,12 @@ export class Executions {
         if (!this.#history.has(ref, sequence + 1)) throw new Error('Historical event references a later value')
       }
       const read = async (ref: string): Promise<Json> => { exists(ref); return this.#history.value(ref) }
+      const size = (ref: string): number => this.#history.size(ref, sequence + 1)
       for (const value of this.#history.at(sequence).events) {
         if (!value || typeof value !== 'object' || !('executionId' in value) || value.executionId !== id) continue
         const event = await readEvent(value, read)
         if (event.type === 'execution.started') execution = new Execution(event, true)
-        else await execution?.apply(event, read, exists)
+        else await execution?.apply(event, read, exists, size)
       }
     }
     if (!execution) throw new Error('Execution did not exist at this revision')
