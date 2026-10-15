@@ -653,7 +653,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (this.#checking) return this.#checking
     const now = this.#host.clock.now()
     if (!force && this.#phase !== 'unavailable' && this.#access?.version === held.observed.version && this.#access.until > now + 15000) return
-    const epoch = this.#accessEpoch
+    const epoch = this.#accessEpoch, phase = this.#phase, message = this.#message
     const checking = (async () => {
       const identity = (await this.#identity()).value
       const session = await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session!, 'GET', undefined, held.observed)
@@ -668,7 +668,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
     this.#checking = checking
     try {
       await checking
-      if (this.#access?.version === held.observed.version && this.#phase === 'unavailable') {
+      // An account action that settled meanwhile keeps its own outcome.
+      if (this.#access?.version === held.observed.version && this.#phase === 'unavailable' && phase === 'unavailable' && this.#message === message) {
         this.#phase = 'saved'; this.#message = 'Your session is verified. Refreshing account details.'
       }
     } catch (error) {
@@ -978,8 +979,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
       if (!this.#busy && held?.value.session && !held.value.disconnecting && this.#phase !== 'expired'
         && (this.#phase === 'unavailable' || !this.#access || this.#access.until <= this.#host.clock.now() + 15000) && this.#checkAfter <= this.#host.clock.now()
         && !this.#verifying) {
+        const phase = this.#phase, message = this.#message
         const refused = (error: unknown) => {
-          this.#phase = error instanceof CloudFailure && error.sessionExpired ? 'expired' : 'unavailable'
+          const expired = error instanceof CloudFailure && error.sessionExpired
+          // Expiry always locks; a transport failure does not replace the
+          // outcome of an account action that settled during the check.
+          if (!expired && (this.#phase !== phase || this.#message !== message)) return
+          this.#phase = expired ? 'expired' : 'unavailable'
           this.#message = error instanceof CloudFailure ? error.message : 'Your saved session could not be verified. Retry when account access returns.'
         }
         // Renewing a current lease keeps it while confirming. Without one, the
