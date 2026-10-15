@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 // A review session runs as the person, beside other runs and sessions whose
@@ -16,8 +17,10 @@ import {fileURLToPath} from 'node:url'
 const windows = /\b(?:taskkill|tskill|Stop-Process)\b|\.Kill\(\)|\bcall\s+terminate\b|-MethodName\s+Terminate\b/i
 const named = /(?:^|[\s;&|(`])(?:pkill|killall|fuser\s+(?:-\S+\s+)*-k)\b|\bsystemctl\b[^;&|\n]*\b(?:stop|kill|restart)\b/i
 
-// Why the command may not run, or nothing when it may.
-export function refusal(command: string, own: (pid: number) => boolean): string | undefined {
+// Why the command may not run, or nothing when it may. Process IDs a command
+// reads from a file, as in `kill $(cat server.pid)`, are read from that file.
+export function refusal(command: string, own: (pid: number) => boolean, read: (path: string) => string | undefined = () => undefined): string | undefined {
+  command = command.replace(/\$\(\s*cat\s+([^\s)]+)\s*\)|`\s*cat\s+([^\s`]+)\s*`/g, (text, a: string | undefined, b: string | undefined) => read((a ?? b)!)?.trim() || text)
   if (windows.test(command)) return 'Windows processes may be the desktops of other runs and sessions. End your own evaluation by ending its `npm run eval` process; its desktop closes with it.'
   if (named.test(command)) return 'Stopping processes by name, group or service can stop the work of other runs and sessions. Stop your own processes by their process ID.'
   for (const match of command.matchAll(/(?:^|[\s;&|(`])kill\b([^;&|)`\n]*)/g)) {
@@ -53,7 +56,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const chunks: Buffer[] = []
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
   const input = JSON.parse(Buffer.concat(chunks).toString() || '{}') as {tool_name?: string; tool_input?: {command?: unknown}}
-  const reason = input.tool_name === 'Bash' && typeof input.tool_input?.command === 'string' ? refusal(input.tool_input.command, owned) : undefined
+  const read = (path: string) => {try {return readFileSync(resolve(path.replace(/^['"]|['"]$/g, '')), 'utf8')} catch {return undefined}}
+  const reason = input.tool_name === 'Bash' && typeof input.tool_input?.command === 'string' ? refusal(input.tool_input.command, owned, read) : undefined
   // Exit status 2 blocks the call and gives the reason to the session.
   if (reason) {process.stderr.write(reason + '\n'); process.exitCode = 2}
 }

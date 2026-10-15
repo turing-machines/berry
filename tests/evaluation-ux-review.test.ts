@@ -307,6 +307,12 @@ test('a review session stops only its own processes, never Windows desktops or p
   for (const command of ['kill 41', 'kill -9 41', 'kill -s TERM 41', 'sleep 1 & kill $!', 'kill %1', 'kill -0 42', 'npm test; echo done', 'node -e "process.kill(1)"'])
     assert.equal(refusal(command, own), undefined, command)
   assert.deepEqual(JSON.parse(guarded('/repo')).hooks.PreToolUse[0].hooks[0].command, `"${process.execPath}" "/repo/evals/dashboard/guard.ts"`)
+  // Process IDs read from a file are checked like written ones.
+  const files: Record<string, string> = {'/tmp/own.pid': '41\n', '/tmp/other.pid': '42\n'}
+  assert.equal(refusal('kill $(cat /tmp/own.pid)', own, path => files[path]), undefined)
+  assert.equal(refusal('kill `cat /tmp/own.pid`; rm /tmp/own.pid', own, path => files[path]), undefined)
+  assert.match(refusal('kill $(cat /tmp/other.pid)', own, path => files[path]) ?? '', /Process 42 is not one this session started/)
+  assert.match(refusal('kill $(cat /tmp/missing.pid)', own, path => files[path]) ?? '', /is not one this session started|Name the process IDs/)
 })
 
 test('a new run opens the review page unless a page already follows the runs', async () => {
