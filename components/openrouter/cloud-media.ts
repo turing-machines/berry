@@ -5,7 +5,8 @@ import type {MediaGenerationDescriptor} from '../../machine/models/descriptor.ts
 import {mediaInput, mediaReferences, readMediaInput} from '../../machine/models/media.ts'
 import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
-import {immutable, type Json} from '../../machine/memory/value.ts'
+import {byteDigest, immutable, type Json} from '../../machine/memory/value.ts'
+import {fastStart} from '../../utils/mp4.ts'
 import {fileBytes, fileLimits, readFile, retainFile} from '../../machine/files.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
@@ -107,9 +108,14 @@ export class CloudMedia extends MediaGenerationResource {
       for (let offset = 0; offset < output.bytes; offset += fileLimits.chunkBytes) yield await client.downloadFile(submission.id, output, offset, signal)
     }
     const extension = output.mediaType === 'video/mp4' ? 'mp4' : output.mediaType === 'image/jpeg' ? 'jpg' : output.mediaType.split('/')[1]
-    const {file, manifest} = await retainFile(this.#retain, source(), {mediaType: output.mediaType,
+    // Cloud's digest names its original bytes; a video is then kept ready to
+    // play while it downloads, its streams unchanged.
+    const downloaded = Buffer.concat(await Array.fromAsync(source())), digest = byteDigest()
+    digest.update(downloaded)
+    if (digest.finish() !== output.digest) throw new Error('Downloaded Cloud media differs from its original digest')
+    const retained = output.mediaType === 'video/mp4' ? fastStart(downloaded) : downloaded
+    const {file, manifest} = await retainFile(this.#retain, (async function* () {yield retained})(), {mediaType: output.mediaType,
       filename: (this.descriptor.operation === 'video-generation' ? 'clip.' : 'image.') + extension}, call.signal)
-    if (manifest.sha256 !== output.digest) throw new Error('Downloaded Cloud media differs from its original digest')
     return {isError: false, content: {file, bytes: manifest.bytes, mediaType: manifest.mediaType, sha256: manifest.sha256, model: this.#profile.model}}
   }
 }

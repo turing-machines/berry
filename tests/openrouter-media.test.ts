@@ -14,9 +14,10 @@ import {modelCost} from '../machine/models/cost.ts'
 import type {Json} from '../machine/memory/value.ts'
 import type {TestContext} from 'node:test'
 import type {Tool} from '../machine/control/tool.ts'
+import {trailing, types} from './fixtures/mp4.ts'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUbcAAAAASUVORK5CYII=', 'base64')
-const imageName = 'openrouter-gpt-image-2.5-sunburst', videoName = 'openrouter-seedance-2.5'
+const imageName = 'openrouter-gpt-image-2.5-sunburst', videoName = 'openrouter-seedance-2.5', video = trailing(false)
 async function setup(t: TestContext, send: typeof fetch) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-openrouter-media-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
@@ -58,11 +59,11 @@ test('OpenRouter catalog exposes finite media without selecting it for a text ro
   assert.equal(modelCost(model.descriptor, {}).usd, null)
 })
 
-test('an acknowledged video job survives host reopen and missing cost never becomes free generation', async t => {
+test('an acknowledged video job survives host reopen, keeps its video ready to play and missing cost never becomes free generation', async t => {
   let submissions = 0, polls = 0
   const fixture = await setup(t, async (_url, init) => {
     if (init?.method === 'POST') {submissions++; return Response.json({id: 'retained-job', status: 'pending'}, {status: 202})}
-    if (String(_url).endsWith('/content')) return new Response('retained-video-bytes', {headers: {'content-type': 'Video/MP4; profile="original"'}})
+    if (String(_url).endsWith('/content')) return new Response(Buffer.from(video), {headers: {'content-type': 'Video/MP4; profile="original"'}})
     if (++polls === 1) return Response.json({error: 'Read failed'}, {status: 503})
     return Response.json({id: 'retained-job', status: 'completed'})
   })
@@ -74,7 +75,12 @@ test('an acknowledged video job survives host reopen and missing cost never beco
   const retained = await operation().recover!(input, call)
   assert.equal(retained?.isError, false); assert.equal(submissions, 1); assert.equal(polls, 2)
   const output = retained!.content as {file: {$ref: string}}
-  assert.equal(readFile(await fixture.current.machine.value(output.file.$ref)).mediaType, 'Video/MP4; profile="original"')
+  const manifest = readFile(await fixture.current.machine.value(output.file.$ref))
+  assert.equal(manifest.mediaType, 'Video/MP4; profile="original"')
+  // The provider's index trails its media data; the kept video plays while it downloads.
+  const kept = Buffer.concat(await Array.fromAsync(fileBytes({get: fixture.current.machine.value.bind(fixture.current.machine)}, manifest)))
+  assert.deepEqual(types(video), ['ftyp', 'free', 'mdat', 'moov']); assert.deepEqual(types(kept), ['ftyp', 'moov', 'free', 'mdat'])
+  assert.equal(kept.length, video.length)
   const totals = await fixture.current.assembly.usage.read() as any
   assert.equal(totals.completed, 1); assert.equal(totals.usd, '0'); assert.equal(totals.unknown, 1); assert.equal(totals.stopped, true)
   assert.equal((await operation().execute(input, {...call, id: 'later-media-operation'})).isError, true)
