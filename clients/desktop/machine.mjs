@@ -239,7 +239,12 @@ export class DesktopMachine {
         child.on('message', receive)
         child.once('error', failed)
         child.once('exit', failed)
-        child.send({ type: 'boot', credentials, keyProtection: !!options.keyProtection, browserEndpoint: options.browserEndpoint }, error => { if (error) finish(error) })
+        // The runtime loads its modules while the shell finishes its browser
+        // endpoint; boot is sent once both exist, or not at all after stop.
+        Promise.resolve(options.browserEndpoint).then(browserEndpoint => {
+          active()
+          child.send({ type: 'boot', credentials, keyProtection: !!options.keyProtection, browserEndpoint }, error => { if (error) finish(error) })
+        }).catch(error => finish(error))
       })
     } catch (error) { await this.stop(); throw error }
   }

@@ -94,12 +94,39 @@ else {
       window.webContents.on('responsive', () => log.emit('info', 'renderer.responsive'))
       return window
     }
+    const browserListening = Promise.withResolvers()
+    void browserListening.promise.catch(() => {})
+    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', ...backendEnvironmentKeys]
+      .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
+    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId, compileCache: join(directory, 'compile-cache'),
+      runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint: browserListening.promise, changed: () => {
+        log.emit(machine.status === 'Failed' ? 'error' : 'info', 'backend.status', {phase: machine.startup.phase, outcome: machine.status})
+        resident?.refresh(); presentations?.broadcast('machine:status', machine.startup)
+      },
+      keyProtection: async (operation, value) => {
+        if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') throw new Error('OS key protection is unavailable')
+        return operation === 'seal' ? safeStorage.encryptString(Buffer.from(value).toString('base64')) : Buffer.from(safeStorage.decryptString(Buffer.from(value)), 'base64')
+      },
+      credentialsImported: () => rm(credentials, {force: true}),
+      credentials: async () => {
+        const selected = credentialEnvironment(process.env)
+        if (!selected.OPENROUTER_API_KEY) {
+          try {selected.OPENROUTER_API_KEY = safeStorage.decryptString(await readFile(credentials))}
+          catch (error) {if (error.code !== 'ENOENT') throw error}
+        }
+        return selected
+      }})
+    // An ordinary launch always opens the local machine. Start it before the shell
+    // window so the runtime loads meanwhile; the first client request joins this
+    // attempt and its outcome. Boot waits for the browser endpoint below.
+    let launching = !activations.length && !invalidActivation ? machine.ensure() : undefined
+    void launching?.catch(() => {})
     const window = createWindow({id: 'main', dedicated: false})
     // A cold destination keeps the primary shell dormant. Initialize its native
     // document without loading the client or starting an unrelated backend.
     await window.loadURL('about:blank')
     browser = new BrowserHost(window, join(directory, 'browser'))
-    const browserEndpoint = await browser.listen()
+    browserListening.resolve(await browser.listen().catch(error => {browserListening.reject(error); throw error}))
     presentations = new Presentations({origin: assets.url, file: join(directory, 'views.json'), destination,
       createWindow: descriptor => {
         if (descriptor.id !== 'main') return createWindow(descriptor)
@@ -126,30 +153,6 @@ else {
       logging.write({...record, attributes: {...record.attributes, artifactId}})
       return true
     })
-    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'LANG', 'LC_ALL', 'LC_CTYPE', ...backendEnvironmentKeys]
-      .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
-    machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url, artifactId, compileCache: join(directory, 'compile-cache'),
-      runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
-        log.emit(machine.status === 'Failed' ? 'error' : 'info', 'backend.status', {phase: machine.startup.phase, outcome: machine.status})
-        resident?.refresh(); presentations.broadcast('machine:status', machine.startup)
-      },
-      keyProtection: async (operation, value) => {
-        if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') throw new Error('OS key protection is unavailable')
-        return operation === 'seal' ? safeStorage.encryptString(Buffer.from(value).toString('base64')) : Buffer.from(safeStorage.decryptString(Buffer.from(value)), 'base64')
-      },
-      credentialsImported: () => rm(credentials, {force: true}),
-      credentials: async () => {
-        const selected = credentialEnvironment(process.env)
-        if (!selected.OPENROUTER_API_KEY) {
-          try {selected.OPENROUTER_API_KEY = safeStorage.decryptString(await readFile(credentials))}
-          catch (error) {if (error.code !== 'ENOENT') throw error}
-        }
-        return selected
-      }})
-    // An ordinary launch always opens the local machine. Start it while the shell
-    // renders; the first client request joins this attempt and its outcome.
-    let launching = !activations.length && !invalidActivation ? machine.ensure() : undefined
-    void launching?.catch(() => {})
     powerMonitor.on('resume', () => presentations.broadcast('app:resume'))
     const local = async operation => {
       try {return {connection: await operation()}}

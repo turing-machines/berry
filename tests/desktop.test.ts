@@ -275,6 +275,36 @@ test('background backend preparation preserves a readable desktop connection', a
   assert.deepEqual(await machine.ensure(), connection)
 })
 
+test('the desktop backend starts before its browser endpoint exists and boots only once it does', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-early-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile'), started = join(directory, 'started')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, process.platform === 'win32' ? 'junction' : 'dir')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(started)}, '')
+    process.on('message', message => {
+      if (message.type === 'stop') return process.disconnect()
+      if (message.type !== 'boot') return
+      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:message.browserEndpoint,pid:process.pid}})
+    })
+  `)
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const endpoint = Promise.withResolvers<string>()
+  const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment: {},
+    credentials: async () => ({}), browserEndpoint: endpoint.promise})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
+  const connection = machine.ensure()
+  for (const deadline = Date.now() + 10000; !existsSync(started);) {
+    assert.ok(Date.now() < deadline, 'The runtime process starts while the shell is still preparing')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(machine.status, 'Starting')
+  endpoint.resolve('browser-endpoint')
+  assert.equal(machine.owns(await connection, 'browser-endpoint'), true)
+})
+
 test('a desktop backend failure retains bounded diagnostics with credentials redacted', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-failure-'))
   const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
