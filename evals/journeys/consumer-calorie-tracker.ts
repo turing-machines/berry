@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import type {Execution} from '../../server/protocol.ts'
-import {allAgents} from '../../tests/fixtures/client-navigation.ts'
+import {allAgents, switchTo} from '../../tests/fixtures/client-navigation.ts'
 import {continuation, developmentOutcome} from '../scenarios/agent-builder/deliver.ts'
 import {browse, current, latest, outputs, receiving, served, watch} from './consumer.ts'
 
@@ -21,7 +21,8 @@ export default async function run(session: DesktopSession) {
   const builder = (await session.api.info(signal)).agents.find(agent => agent.name === 'agent-builder')
   assert.ok(builder, 'Agent Builder is not installed')
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
-  // Every section starts on the home screen.
+  // Every section starts on the home screen, the Assistant's conversation; a
+  // section about Agent Builder first returns to its conversation.
   const section = session.sections(async () => {
     await page.setViewportSize({width: 1280, height: 860})
     await page.reload()
@@ -62,6 +63,8 @@ export default async function run(session: DesktopSession) {
     after = marks.get(instance!) ?? 0
   })
   const built = ask && await section('Building the agent', async () => {
+    await switchTo(page, builder.title ?? builder.name)
+    await expect(composer).toBeEditable()
     view = await watch(session, instance!, finished(after),
       {early: 'Watch Agent Builder work for 30 seconds', later: 'Watch Agent Builder work for 2 minutes', ready: 'Wait until the agent is ready'})
     if (!view.calls.some(continuation)) {
