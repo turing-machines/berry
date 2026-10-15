@@ -134,6 +134,8 @@ export class Dashboard {
   async trial(run: string, id: string) {
     const trial = await this.locate(run, id)
     const {reader, steps, live, phase} = await this.#evidence(trial)
+    // The commit the run took its source from, and the files that differed from it.
+    const source = (await json<{source?: {commit?: string; uncommitted?: string[]}}>(join(trial.directory, 'manifest.json')))?.source
     const sections = reader ? await readSections(reader).catch(() => []) : []
     const started = reader && trial.status === 'running' ? await readStarted(reader).catch(() => undefined) : undefined
     const own = await EvidenceReader.open(join(trial.directory, 'evidence')).catch(() => undefined)
@@ -149,6 +151,7 @@ export class Dashboard {
     return {run, trial: id, scenario: trial.scenario, description: scenario?.description ?? '', status: trial.status, started: trial.started, live, phase: phase ?? null,
       grades: (latest?.grades ?? []).map(grade => ({id: grade.id, version: grade.version, status: grade.status, required: grade.required, explanation: grade.explanation, metrics: grade.metrics ?? {}})),
       findings,
+      source: source?.commit ? {commit: source.commit, uncommitted: source.uncommitted ?? null} : null,
       current: started ? {index: started.index, name: started.name, section: started.section ?? null, started: started.started} : null,
       sections: sections.map(section => ({index: section.index, name: section.name, comment: sectionComment(section.name), status: section.status, durationMs: section.durationMs,
         error: section.error ?? null, step: section.step ?? null, capture: section.capture ?? null, screenshot: section.screenshot ? url(section.screenshot) : null})),
@@ -320,8 +323,12 @@ export async function serveDashboard(root: string, port: number, options: Readon
       if (request.method === 'GET' && url.pathname === '/api/runs')
         return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status, active: inProgress(run.status),
           trials: (await dashboard.trials(run)).map(trial => ({id: trial.id, scenario: trial.scenario, status: trial.status}))}))))
-      if (request.method === 'GET' && url.pathname === '/api/trial')
-        return send(200, {...await dashboard.trial(query('run'), query('trial')), review: await reviews.state(await dashboard.locate(query('run'), query('trial')))})
+      // `tested` says where the run's commit stands against main, so a run of an older product reads as one.
+      if (request.method === 'GET' && url.pathname === '/api/trial') {
+        const view = await dashboard.trial(query('run'), query('trial'))
+        return send(200, {...view, tested: view.source ? await scenarios.revision(view.source.commit) : null,
+          review: await reviews.state(await dashboard.locate(query('run'), query('trial')))})
+      }
       if (request.method === 'GET' && url.pathname === '/api/evidence') {
         const {mediaType, bytes} = await dashboard.evidence(query('run'), query('trial'), query('name'), query('live') === '1')
         return send(200, bytes, mediaType)
@@ -332,10 +339,9 @@ export async function serveDashboard(root: string, port: number, options: Readon
         const {id, action} = await body(request) as {id?: unknown; action?: unknown}
         return send(200, await iterations.control(String(id), action))
       }
-      if (request.method === 'GET' && url.pathname === '/api/scenarios') return send(200, {build: await scenarios.build(), scenarios: await scenarios.list()})
+      if (request.method === 'GET' && url.pathname === '/api/scenarios') return send(200, {scenarios: await scenarios.list()})
       if (request.method === 'GET' && url.pathname === '/api/launch-log') return send(200, await scenarios.log(query('run')), 'text/plain; charset=utf-8')
       if (request.method === 'GET' && url.pathname === '/api/launch') return send(200, await scenarios.state(query('run')))
-      if (request.method === 'POST' && url.pathname === '/api/build') return send(200, await scenarios.rebuild())
       if (request.method === 'POST' && url.pathname === '/api/reviews') {
         const {run, trial} = (await body(request)) as {run?: unknown; trial?: unknown}
         await reviews.start(await dashboard.locate(String(run), String(trial)))
@@ -413,6 +419,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
       const added = (await dashboard.runs()).filter(run => !known.has(run.id))
       for (const run of added) known.add(run.id)
       if (added.length && Date.now() - watched > 10000) {watched = Date.now(); open(url)}
+      await scenarios.tick()
       await reviews.tick()
       await iterations.tick()
     } catch (error) {console.log(JSON.stringify({dashboard: url, scan: error instanceof Error ? error.message : String(error)}))}

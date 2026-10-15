@@ -150,22 +150,8 @@ async function deleteRuns(runs) {
   } catch (error) {banner(error.message)}
 }
 
-// The main checkout's desktop build that runs use, and its rebuild.
-function buildView(build) {
-  const rebuilding = build.rebuild?.state === 'running'
-  return el('div', {class: 'actions'},
-    el('span', {class: build.outdated ? 'meta warn' : 'meta'}, !build.at ? 'The main checkout has no desktop build; desktop scenarios cannot run.'
-      : build.outdated ? `${build.changed.count} source ${build.changed.count === 1 ? 'file' : 'files'} changed after the desktop build (${when(build.at)}), the latest ${build.changed.newest.path} at ${when(build.changed.newest.at)}: runs would mix a new harness with an old application.`
-      : `Runs use the desktop build of the main checkout, built ${when(build.at)}.`),
-    el('button', {class: build.outdated || !build.at ? 'primary' : '', disabled: rebuilding,
-      title: 'npm run desktop:build -- win32 x64 in the main checkout, with its uncommitted changes',
-      onclick: () => send('/api/build', {})}, rebuilding ? 'Rebuilding…' : 'Rebuild desktop'),
-    build.rebuild && build.rebuild.state !== 'running' ? el('span', {class: `meta ${tone(build.rebuild.state === 'finished' ? 'pass' : 'fail')}`},
-      `Last rebuild ${build.rebuild.state === 'finished' ? 'succeeded' : 'failed'} · ${when(build.rebuild.at)} `,
-      el('a', {href: `/api/launch-log?run=${encodeURIComponent(build.rebuild.run)}`, target: '_blank'}, 'log')) : null)
-}
-
-// Every scenario of the controlled suites; a run starts on the main checkout's desktop build.
+// Every scenario of the controlled suites. A run first builds the desktop of
+// its checkout from the current source, so it always tests that source.
 function scenariosView() {
   if (!state.catalog) return el('p', {class: 'empty'}, 'Loading scenarios…')
   const words = state.filter.trim().toLowerCase()
@@ -173,23 +159,24 @@ function scenariosView() {
   const runOf = item => item.launch && state.runs.find(run => run.id === item.launch.run)
   return el('div', {class: 'panel'},
     el('h4', {}, 'Scenarios'),
-    buildView(state.catalog.build),
+    el('p', {class: 'meta'}, 'A run first builds the desktop from the current source of its checkout (unchanged parts are reused), so it tests exactly that source. Builds of one checkout go one at a time.'),
     el('div', {class: 'actions'},
       el('input', {type: 'text', 'data-key': 'scenario-filter', placeholder: 'Find a scenario', value: state.filter,
         oninput: event => {state.filter = event.target.value; render()}}),
       el('label', {class: 'meta'}, el('input', {type: 'checkbox', checked: state.stepsOnly, onchange: event => {state.stepsOnly = event.target.checked; render()}}), ' Only with reviewed steps')),
     el('ul', {class: 'list'}, shown.map(item => {
-      const busy = item.launch && ['starting', 'running'].includes(item.launch.state), run = runOf(item)
+      const busy = item.launch && ['waiting', 'starting', 'running'].includes(item.launch.state), run = runOf(item)
+      const stage = {waiting: 'waiting for another build of its checkout', starting: 'building the desktop and starting'}[item.launch?.state]
       return el('li', {class: 'item scenario'},
         el('div', {}, el('strong', {}, item.name), ' ',
           item.steps ? el('span', {class: 'chip ok'}, 'steps') : null, ' ', item.desktop ? el('span', {class: 'chip'}, 'desktop') : null, ' ',
           item.live ? el('span', {class: 'chip warn', title: 'Uses live models with the repository credentials'}, 'live · spends model credits') : null,
           el('div', {class: 'meta'}, item.suite ?? item.scenario,
             item.launch ? [' · last: ', run ? el('button', {class: 'link', onclick: () => {state.view = 'runs'; select(run.id, run.trials[0]?.id ?? '001')}}, item.launch.run) : item.launch.run,
-              ' ', el('span', {class: tone(item.launch.status ?? item.launch.state)}, item.launch.status ?? item.launch.state),
-              item.launch.state === 'failed' ? [' ', el('a', {href: `/api/launch-log?run=${encodeURIComponent(item.launch.run)}`, target: '_blank'}, 'log')] : null] : null)),
-        el('button', {class: 'primary', disabled: busy || state.catalog.build.rebuild?.state === 'running' || (item.desktop && !state.catalog.build.at),
-          onclick: () => send('/api/scenarios', {scenario: item.scenario})}, busy ? 'Running…' : 'Run'))
+              ' ', el('span', {class: tone(item.launch.status ?? item.launch.state)}, stage ?? item.launch.status ?? item.launch.state),
+              item.launch.checkout ? el('span', {}, ` · from ${item.launch.checkout.split('/').pop()}`) : null,
+              ['starting', 'failed'].includes(item.launch.state) ? [' ', el('a', {href: `/api/launch-log?run=${encodeURIComponent(item.launch.run)}`, target: '_blank'}, 'log')] : null] : null)),
+        el('button', {class: 'primary', disabled: busy, onclick: () => send('/api/scenarios', {scenario: item.scenario})}, busy ? 'Running…' : 'Run'))
     })))
 }
 
@@ -321,6 +308,19 @@ function render() {
   }
 }
 
+// Which product the run tested: its commit against main, and the files it ran
+// with that were not committed. A run of an older product says so.
+function testedView(data) {
+  const tested = data.tested, short = tested?.commit.slice(0, 8), loose = data.source?.uncommitted?.length ?? 0
+  if (!tested) return null
+  const where = tested.merged ? `main @ ${short}` : `${tested.branch ?? 'a commit'} @ ${short}`
+  return [
+    el('span', {class: `chip ${tested.merged && !loose ? '' : 'warn'}`, title: data.source?.uncommitted?.join('\n') ?? 'Not recorded for this run'},
+      `Tested ${where}${loose ? ` + ${loose} uncommitted file${loose === 1 ? '' : 's'}` : ''}${tested.merged ? '' : ' · not in main'}`),
+    tested.newer ? el('span', {class: 'chip warn', title: 'Commits of main after this run that change the product: this run shows an older product'},
+      `main has ${tested.newer} newer product change${tested.newer === 1 ? '' : 's'}`) : null]
+}
+
 function trialView(data) {
   const scenario = data.scenario
   // Comments belong to the run they were written on.
@@ -344,6 +344,7 @@ function trialView(data) {
       el('span', {class: `chip ${errors ? 'bad' : ''}`}, `${errors} platform errors`),
       el('span', {class: `chip ${undecided ? 'warn' : ''}`}, `${undecided} suggestions to decide`),
       el('span', {class: 'chip'}, `${comments.filter(comment => comment.status === 'open' && !suggested(comment)).length} open comments`),
+      testedView(data),
       el('span', {class: 'chip'}, when(data.started))),
     data.grades.length ? el('div', {class: 'panel'}, el('details', {},
       el('summary', {}, 'Graders: ', data.grades.map(grade => el('span', {class: tone(grade.status)}, `${grade.id} ${grade.status}  `))),

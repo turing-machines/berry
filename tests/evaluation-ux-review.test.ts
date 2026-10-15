@@ -1,7 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {request} from 'node:http'
-import {mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {basename, dirname, join} from 'node:path'
@@ -9,7 +10,9 @@ import type OpenAI from 'openai'
 import {Evidence, EvidenceReader, replace} from '../evals/evidence.ts'
 import {Steps, readSections, readStarted, readSteps, sectionComment} from '../evals/steps.ts'
 import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
-import {serveDashboard} from '../evals/dashboard/server.ts'
+import {Dashboard, serveDashboard} from '../evals/dashboard/server.ts'
+import {Scenarios} from '../evals/dashboard/scenarios.ts'
+import {snapshot} from '../evals/snapshot.ts'
 import {refusal} from '../evals/dashboard/guard.ts'
 import {logRetention} from '../adapters/log/node.ts'
 import {guarded} from '../evals/dashboard/iteration.ts'
@@ -434,7 +437,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     assert.match(report, /Reviewer:\n- Comment `[0-9a-f-]{36}` \(reviewer, written on run run-1\): The welcome text is too long\./)
     assert.match(report, new RegExp(`Marked screen: ${join(root, 'marks')}/[0-9a-f-]{36}\\.png is the screen of run run-1 with one red box numbered 1; the comment is about what is inside it\\.`))
     assert.match(report, /Boxes as fractions of that screen \(left, top, width, height\): 1\) 10%, 20%, 30%, 10%/)
-    assert.match(report, /worktree of client-ux on branch `review\/client-ux`[\s\S]*git rebase main[\s\S]*Run the journey again through the review page[\s\S]*merge --ff-only review\/client-ux/)
+    assert.match(report, /worktree of client-ux on branch `review\/client-ux`[\s\S]*git rebase main[\s\S]*merge --ff-only review\/client-ux[\s\S]*run the journey again through the review page/)
     assert.deepEqual([...await readFile(report.match(/Screen after the step: (\S+)/)![1]!)], [...screen])
     // The run's platform logs are files the session may read; reruns log at the trace level.
     const log = report.match(/## Platform logs\n\nJSON lines of this run at log level trace[^\n]*\n\n- (\S+) \(42 bytes\)/)![1]!
@@ -630,6 +633,12 @@ test('finished work is checked against the definition of done and what remains g
   try {
     await mkdir(join(repository, 'evals/suites'), {recursive: true})
     await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: ux}]}))
+    // The session's worktree is a Git checkout whose branch has a fix main lacks, and an unfinished file.
+    const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], {encoding: 'utf8',
+      env: {...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com'}})
+    git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-q', '-m', 'Suite')
+    git('checkout', '-q', '-b', 'review/client-ux'); await writeFile(join(repository, 'fix.ts'), 'fixed'); git('add', '-A'); git('commit', '-q', '-m', 'Fix'); git('checkout', '-q', 'main')
+    await writeFile(join(repository, 'draft.ts'), 'unfinished')
     await run('run-1', '2026-01-01T10:00:00.000Z', 'fail', true)
     const at = {scenario: ux, step: 'Open home', run: 'run-1', trial: '001'}
     await comment({author: 'user', ...at, text: 'The welcome text is too long.'})
@@ -641,6 +650,7 @@ test('finished work is checked against the definition of done and what remains g
     assert.match(report, /## Definition of done\n\nYour work is done only when all of these hold\.[\s\S]*There is no "not a defect"[\s\S]*Improve the system, not only this run/)
     assert.match(report, /Work that needs more code, a new mechanism or more time is not blocked: do it\./)
     assert.match(report, /"author": "agent", "resolution": "fixed", "text": "<reply>"/)
+    assert.match(report, /\n4\. Integrate each fix as soon as its checks and the build pass; do not hold it for the journey\.[^\n]*\n {0}5\. Once main has your fixes, run the journey again/)
     assert.doesNotMatch(report, /say so with the evidence/)
     // A rerun that still shows the error is not done, nor is a comment without
     // a resolution: the same session gets what remains.
@@ -651,6 +661,9 @@ test('finished work is checked against the definition of done and what remains g
     assert.ok(checked.open!.some(item => /^The rerun run-2 did not pass: fail/.test(item)))
     assert.ok(checked.open!.some(item => /^Step 1\. Open home raised 1 platform error in the rerun run-2, such as .*hero\.mp4/.test(item)))
     assert.ok(checked.open!.includes(`Comment ${welcome.id} on step "Open home" has no reply saying it is fixed or blocked: The welcome text is too long.`))
+    // Work that main does not have yet is not done.
+    assert.ok(checked.open!.includes('1 commit of review/client-ux is not in main: integrate each checked fix into main at once, as step 4 of the report says.'))
+    assert.ok(checked.open!.includes(`The worktree ${repository} has 1 uncommitted change: check, commit and integrate them, or remove what is not needed.`))
     assert.deepEqual(checked.blocked, [])
     const second = (await handoffs()).find(item => item.round === 1)!
     assert.match(await readFile(second.report!, 'utf8'), /^# Not done yet\n\nThe review page checked your work against the definition of done in \S+report\.md\. These remain:\n\n- The rerun run-2 did not pass/)
@@ -677,6 +690,7 @@ test('finished work is checked against the definition of done and what remains g
     const message = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {follow: third.id, text: 'See my answer.'}})).body.toString()) as Handoff
     assert.match(await readFile(message.report!, 'utf8'), new RegExp(`## The reviewer answered your replies\n\nAct on each answer[^\n]*\n\n- Comment \`${notify.id}\` on step "Open home": Tell me when the site is ready\.\n  - Your reply \\(blocked\\): A notification[^\n]*\n  - The reviewer: Notify only from the installed app\.`))
     await until(async () => (await handoffs()).find(item => item.id === message.id)!.status === 'working')
+    git('merge', '-q', '--ff-only', 'review/client-ux'); await rm(join(repository, 'draft.ts'))
     await finish('run-5', false)
     await until(async () => (await handoffs()).find(item => item.id === message.id)!.checked === true)
     const last = (await handoffs()).find(item => item.id === message.id)!
@@ -687,17 +701,28 @@ test('finished work is checked against the definition of done and what remains g
   }
 })
 
-test('the scenario manager lists every suite scenario and runs one scenario once at a time on the main desktop build', async () => {
+test('the scenario manager builds each run from its checkout\'s current source, one launch per checkout at a time', async () => {
   const root = await mkdtemp(join(tmpdir(), 'berry-review-scenarios-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
-  const started: {command: string; args: readonly string[]; cwd: string; log: string | undefined}[] = [], running = new Set<number>()
+  const started: {command: string; args: readonly string[]; cwd: string; log: string | undefined; pid: number}[] = [], running = new Set<number>()
   let pid = 500
-  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 1000, repository, scenarios: {
-    start: (command, args, options) => {started.push({command, args, cwd: options.cwd, log: options.environment.BERRY_LOG}); running.add(++pid); return pid},
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, scenarios: {
+    start: (command, args, options) => {started.push({command, args, cwd: options.cwd, log: options.environment.BERRY_LOG, pid: ++pid}); running.add(pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid)}})
   const json = 'application/json'
-  const catalog = async () => JSON.parse((await call(dashboard.url + 'api/scenarios')).body.toString()) as
-    {build: {at: string | null; outdated: boolean; changed: {count: number; newest: {path: string} | null}; rebuild: {run: string; state: string} | null}; scenarios: {scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean; launch: {run: string; at: string; state: string; status?: string} | null}[]}
-  const run = (scenario: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario}})
+  type Launch = {run: string; at: string; state: string; status?: string; checkout?: string}
+  const catalog = async () => (JSON.parse((await call(dashboard.url + 'api/scenarios')).body.toString()) as
+    {scenarios: {scenario: string; name: string; suite: string | null; desktop: boolean; steps: boolean; live: boolean; launch: Launch | null}[]}).scenarios
+  const launch = async (name: string) => (await catalog()).find(item => item.name === name)!.launch!
+  const run = (scenario: string, checkout?: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario, ...(checkout ? {checkout} : {})}})
+  const id = async (scenario: string, checkout?: string) => (JSON.parse((await run(scenario, checkout)).body.toString()) as {run: string}).run
+  const until = async (done: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
+    assert.fail('The expected launch did not arrive')
+  }
+  const status = async (run: string, value: string) => {
+    await mkdir(join(root, run), {recursive: true})
+    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started: new Date().toISOString(), status: value}))
+  }
   try {
     await mkdir(join(repository, 'evals/suites'), {recursive: true}); await mkdir(join(repository, 'evals/scenarios')); await mkdir(join(repository, 'evals/journeys'))
     await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: 'evals/scenarios/client-ux.ts'}, {scenario: 'evals/scenarios/finite.ts'}]}))
@@ -708,72 +733,85 @@ test('the scenario manager lists every suite scenario and runs one scenario once
     await writeFile(join(repository, 'evals/scenarios/consumer-website.ts'), "scenario({boundary: 'desktop', modelMode: 'live', run: () => desktop.run('evals/journeys/consumer-website.ts')})")
     await writeFile(join(repository, 'evals/journeys/consumer-website.ts'), "await session.step('Type the request', async () => {})")
     await writeFile(join(repository, 'evals/scenarios/live-api.ts'), "scenario({boundary: 'api', modelMode: 'live'})")
-    const listed = await catalog()
-    assert.deepEqual([listed.build.at, listed.build.outdated, listed.build.rebuild], [null, false, null])
-    assert.deepEqual(listed.scenarios.map(item => [item.name, item.suite, item.desktop, item.steps, item.live, item.launch]),
+    assert.deepEqual((await catalog()).map(item => [item.name, item.suite, item.desktop, item.steps, item.live, item.launch]),
       [['client-ux', 'evals/suites/client.json', true, true, false, null], ['consumer-website', null, true, true, true, null], ['finite', 'evals/suites/client.json', false, false, false, null]])
-    assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'A desktop scenario needs a desktop build')
-    await mkdir(join(repository, 'clients/desktop/release/win-unpacked/resources'), {recursive: true})
-    await writeFile(join(repository, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'package')
-    // A source file changed after the build makes it outdated; dependencies, outputs and tests do not.
-    const later = new Date(Date.now() + 3600000)
-    for (const path of ['machine/core.ts', 'clients/app/node_modules/library.js', 'clients/app/dist/bundle.js', 'machine/core.test.ts']) {
-      await mkdir(join(repository, path, '..'), {recursive: true}); await writeFile(join(repository, path), ''); await utimes(join(repository, path), later, later)
-    }
-    const built = (await catalog()).build
-    assert.ok(built.at)
-    assert.deepEqual([built.outdated, built.changed.count, built.changed.newest?.path], [true, 1, 'machine/core.ts'])
-    const {run: id} = JSON.parse((await run('evals/scenarios/client-ux.ts')).body.toString()) as {run: string}
-    assert.match(id, /^\d{8}-\d{6}-client-ux$/)
-    assert.deepEqual([started[0]!.command, started[0]!.cwd, started[0]!.args.slice(1)], [process.execPath, repository,
-      ['scripts/eval.ts', 'suite', 'evals/suites/client.json', '--cases', 'evals/scenarios/client-ux.ts', '--desktop', 'clients/desktop/release/win-unpacked', '--output', join(root, id)]])
-    assert.equal(started[0]!.log, 'trace', 'A run logs everything a review may need')
-    // A live scenario runs on the evaluation's explicit live path.
-    const {run: live} = JSON.parse((await run('evals/scenarios/consumer-website.ts')).body.toString()) as {run: string}
-    assert.deepEqual(started.at(-1)!.args.slice(1), ['scripts/eval.ts', 'run', 'evals/scenarios/consumer-website.ts', '--desktop', 'clients/desktop/release/win-unpacked', '--output', join(root, live)])
-    assert.equal((await run('evals/scenarios/live-api.ts')).status, 400, 'A live scenario without reviewed steps is not offered')
-    assert.equal((await catalog()).scenarios[0]!.launch!.state, 'starting')
+    // A desktop run first builds the desktop of its checkout, then replaces itself with the run.
+    const ux = await id('evals/scenarios/client-ux.ts')
+    assert.match(ux, /^\d{8}-\d{6}-client-ux$/)
+    const evaluation = (output: string, ...rest: string[]) => [`--env-file-if-exists=${join(repository, '.env')}`, 'scripts/eval.ts', ...rest, '--output', join(root, output)]
+    assert.deepEqual([started[0]!.command, started[0]!.cwd, started[0]!.log, started[0]!.args.slice(2)], ['/bin/sh', repository, 'trace',
+      ['launch', process.execPath, ...evaluation(ux, 'suite', 'evals/suites/client.json', '--cases', 'evals/scenarios/client-ux.ts', '--desktop', 'clients/desktop/release/win-unpacked')]])
+    assert.match(started[0]!.args[1]!, /"\$node" scripts\/desktop-build\.ts win32 x64 && exec "\$node" "\$@"/)
+    assert.equal((await launch('client-ux')).state, 'starting')
+    // Its build and preparation write and read the checkout's files: the next launch there waits.
+    const live = await id('evals/scenarios/consumer-website.ts'), finite = await id('evals/scenarios/finite.ts')
+    assert.deepEqual([(await launch('consumer-website')).state, (await launch('finite')).state, started.length], ['waiting', 'waiting', 1])
     assert.equal((await run('evals/scenarios/client-ux.ts')).status, 400, 'One scenario runs once at a time')
-    assert.equal((await run('evals/scenarios/finite.ts')).status, 200, 'Different scenarios run in parallel')
-    await mkdir(join(root, id))
-    await writeFile(join(root, id, 'experiment.json'), JSON.stringify({started: new Date().toISOString(), status: 'running'}))
-    assert.equal((await catalog()).scenarios[0]!.launch!.state, 'running')
-    await writeFile(join(root, id, 'experiment.json'), JSON.stringify({started: new Date().toISOString(), status: 'pass'}))
-    assert.deepEqual([(await catalog()).scenarios[0]!.launch!.state, (await catalog()).scenarios[0]!.launch!.status], ['finished', 'pass'])
-    assert.equal((await run('evals/scenarios/client-ux.ts')).status, 200)
+    assert.equal((await run('evals/scenarios/live-api.ts')).status, 400, 'A live scenario without reviewed steps is not offered')
     assert.equal((await run('evals/scenarios/unknown.ts')).status, 400)
-    // A review session's run starts from its worktree with the desktop built there, and the page owns it.
+    // Once a run is past its preparation, the next one starts; a live scenario runs on the explicit live path.
+    await status(ux, 'preparing-desktop')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(started.length, 1, 'A run still preparing holds its checkout')
+    await status(ux, 'running')
+    await until(() => started.length === 2)
+    assert.deepEqual(started[1]!.args.slice(4), evaluation(live, 'run', 'evals/scenarios/consumer-website.ts', '--desktop', 'clients/desktop/release/win-unpacked'))
+    await status(live, 'running')
+    // A scenario without a desktop runs without a build.
+    await until(() => started.length === 3)
+    assert.deepEqual([started[2]!.command, started[2]!.args], [process.execPath, evaluation(finite, 'suite', 'evals/suites/client.json', '--cases', 'evals/scenarios/finite.ts')])
+    await status(ux, 'pass')
+    assert.deepEqual([(await launch('client-ux')).state, (await launch('client-ux')).status], ['finished', 'pass'])
+    // A launch that ends before its run records itself failed, and its log says what it wrote.
+    running.delete(started[2]!.pid)
+    await writeFile(join(root, 'launches', `${finite}.err`), 'Desktop build failed (1)\n')
+    assert.equal((await launch('finite')).state, 'failed')
+    assert.match((await call(dashboard.url + `api/launch-log?run=${finite}`)).body.toString(), /Desktop build failed/)
+
+    // A review session's run starts from its worktree, and other checkouts do not wait for it.
     const worktree = join(dirname(repository), `berry-review-${basename(repository)}`)
     await writeFile(join(repository, 'evals/scenarios/consumer-tracker.ts'), "scenario({boundary: 'desktop', modelMode: 'live', run: () => desktop.run('evals/journeys/consumer-website.ts')})")
-    const fromWorktree = (checkout: string) => call(dashboard.url + 'api/scenarios', {method: 'POST', type: json, body: {scenario: 'evals/scenarios/consumer-tracker.ts', checkout}})
     for (const checkout of ['/tmp', join(dirname(repository), 'elsewhere'), worktree])
-      assert.equal((await fromWorktree(checkout)).status, 400, `${checkout} is not a review worktree with a desktop build`)
-    await mkdir(join(worktree, 'clients/desktop/release/win-unpacked/resources'), {recursive: true})
-    await writeFile(join(worktree, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'package')
-    const {run: reviewed} = JSON.parse((await fromWorktree(worktree)).body.toString()) as {run: string}, reviewing = pid
-    assert.deepEqual([started.at(-1)!.cwd, started.at(-1)!.args[0], started.at(-1)!.log], [worktree, `--env-file-if-exists=${join(repository, '.env')}`, 'trace'])
+      assert.equal((await run('evals/scenarios/consumer-tracker.ts', checkout)).status, 400, `${checkout} is not a review worktree beside the main checkout`)
+    await mkdir(worktree)
+    await status(live, 'preparing')
+    const reviewed = await id('evals/scenarios/consumer-tracker.ts', worktree)
+    assert.deepEqual([started.at(-1)!.cwd, started.at(-1)!.args[4], started.at(-1)!.log], [worktree, `--env-file-if-exists=${join(repository, '.env')}`, 'trace'])
     assert.deepEqual(JSON.parse((await call(dashboard.url + `api/launch?run=${reviewed}`)).body.toString()),
-      {run: reviewed, at: (await catalog()).scenarios.find(item => item.name === 'consumer-tracker')!.launch!.at, state: 'starting', checkout: worktree})
+      {run: reviewed, at: (await launch('consumer-tracker')).at, state: 'starting', checkout: worktree})
     assert.equal((await call(dashboard.url + 'api/launch?run=unknown')).status, 400)
-
-    // A rebuild waits for running scenarios, and runs wait for a rebuild.
-    assert.equal((await call(dashboard.url + 'api/build', {method: 'POST', type: json, body: {}})).status, 400, 'Scenarios are still running')
-    running.clear()
-    // A worktree's run uses its own desktop, so a rebuild of the main checkout does not wait for it.
-    running.add(reviewing)
-    for (const name of await readdir(root)) if (/-(client-ux|finite)$/.test(name)) await rm(join(root, name), {recursive: true, force: true})
-    const {run: build} = JSON.parse((await call(dashboard.url + 'api/build', {method: 'POST', type: json, body: {}})).body.toString()) as {run: string}
-    assert.match(build, /^\d{8}-\d{6}-desktop-build$/)
-    assert.deepEqual(started.at(-1)!.args, ['scripts/desktop-build.ts', 'win32', 'x64'])
-    assert.equal((await catalog()).build.rebuild!.state, 'running')
-    assert.equal((await run('evals/scenarios/finite.ts')).status, 400, 'Runs wait for the rebuild')
-    running.clear()
-    assert.equal((await catalog()).build.rebuild!.state, 'failed', 'A rebuild that leaves no newer distribution failed')
-    await writeFile(join(repository, 'clients/desktop/release/win-unpacked/resources/app.asar'), 'rebuilt package')
-    assert.equal((await catalog()).build.rebuild!.state, 'finished')
-    assert.ok(!(await catalog()).scenarios.some(item => item.name === 'desktop-build'), 'A rebuild is not a scenario')
   } finally {
     await dashboard.close()
     for (const directory of [root, repository, join(dirname(repository), `berry-review-${basename(repository)}`)]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('a run names the product it tested: its commit against main and the files it ran uncommitted', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-tested-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
+  const environment = {...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com'}
+  const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], {env: environment, encoding: 'utf8'}).trim()
+  const commit = async (path: string, text: string) => {
+    await mkdir(join(repository, path, '..'), {recursive: true}); await writeFile(join(repository, path), text)
+    git('add', '-A'); git('commit', '-q', '-m', path)
+    return git('rev-parse', 'HEAD')
+  }
+  try {
+    git('init', '-q', '-b', 'main')
+    const tested = await commit('machine/core.ts', 'one')
+    // Only later commits of main that change the product make the run's product older.
+    await commit('evals/README.md', 'harness'); await commit('machine/core.ts', 'two')
+    git('checkout', '-q', '-b', 'review/client-ux')
+    const branch = await commit('clients/app/view.ts', 'renamed')
+    git('checkout', '-q', 'main')
+    const scenarios = new Scenarios(new Dashboard(root), repository)
+    assert.deepEqual(await scenarios.revision(tested), {commit: tested, merged: true, newer: 1, branch: 'main'})
+    assert.deepEqual(await scenarios.revision(branch), {commit: branch, merged: false, newer: null, branch: 'review/client-ux'})
+    assert.deepEqual(await scenarios.revision('0'.repeat(40)), {commit: '0'.repeat(40), merged: false, newer: null, branch: null})
+    // The source a run takes records what differed from its commit.
+    await writeFile(join(repository, 'machine/core.ts'), 'three'); await writeFile(join(repository, 'utils.ts'), 'new')
+    const captured = await snapshot(repository, join(root, 'source'))
+    assert.deepEqual([captured.commit, [...captured.uncommitted!].sort()], [git('rev-parse', 'HEAD'), ['machine/core.ts', 'utils.ts']])
+  } finally {
+    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
   }
 })

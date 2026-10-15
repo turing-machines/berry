@@ -172,7 +172,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
     : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(docker ? [docker.socket] : []),
       ...(ssh ? [ssh.identity.path, ssh.knownHosts.path] : []), ...nativeHarness?.read ?? [], ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory, ...nativeHarness?.write ?? []]})
   if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')
-  const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
+  const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, ...(source.uncommitted ? {uncommitted: source.uncommitted} : {}), directory: source.directory},
     started: new Date(started).toISOString(), timeoutMs: hardMs, input, logLevel, isolation: sandbox ? 'filesystem' : 'none', resources,
     ...(options.executionProfile ? {executionProfile: options.executionProfile} : {}),
     ...(docker ? {docker} : {}),

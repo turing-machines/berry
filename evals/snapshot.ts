@@ -3,7 +3,9 @@ import {readFile, mkdir, writeFile, lstat, realpath, symlink, readdir} from 'nod
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {digest, writeJson} from './evidence.ts'
 
-export type Snapshot = Readonly<{directory: string; hash: string; commit: string; files: Readonly<Record<string, string>>; dependencies?: readonly string[]}>
+// `uncommitted` lists the files that differed from `commit` when the source was
+// captured; captures made before it was recorded do not say.
+export type Snapshot = Readonly<{directory: string; hash: string; commit: string; uncommitted?: readonly string[]; files: Readonly<Record<string, string>>; dependencies?: readonly string[]}>
 
 const generated = (name: string) => /^adapters\/json-render\/dist\/(catalog\.json|client\.js|style\.css|stream\.js|stream\.d\.ts|licenses\.txt)$/.test(name)
   || /^clients\/app\/src\/generated\/diagram-(runtime|assets)\.ts$/.test(name)
@@ -61,6 +63,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   names.push(...clientFiles)
   const files: Record<string, string> = {}
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
+  const uncommitted = execFileSync('git', ['status', '--porcelain=v1', '-z', '--no-renames'], {cwd: root, encoding: 'utf8'}).split('\0').filter(Boolean).map(entry => entry.slice(3))
   await mkdir(destination, {recursive: true})
   for (const name of [...new Set(names)].sort()) {
     // This file describes the capture, not its subject. A nested capture must
@@ -108,7 +111,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
       } else await symlink(source, target, 'junction')
     }
   }
-  const result = {directory: destination, hash: digest(JSON.stringify(files)), commit, files, dependencies: [...new Set(dependencies)]}
+  const result = {directory: destination, hash: digest(JSON.stringify(files)), commit, uncommitted, files, dependencies: [...new Set(dependencies)]}
   await writeJson(join(destination, 'snapshot.json'), result)
   return result
 }

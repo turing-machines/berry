@@ -1282,16 +1282,18 @@ platform to, instead of adding special cases; the product those primitives
 produce is held to the consumer standard. Every turn first loads the person's
 first-principles skill `kill-the-class` (`~/.claude/skills`), and the report
 names `grow-the-mechanism` and `rewrite-from-the-laws` for growing a mechanism
-and re-deriving a module. The session rebases onto main, fixes, rebuilds
-the desktop, asks the page to run the journey again, replies to every comment,
-commits and fast-forwards main, and reports a branch that waits when main
-cannot take it. The page runs a session's journey from the session's worktree,
-with that worktree's harness and desktop distribution and the main checkout's
-credential file, as its own systemd service (`POST /api/scenarios` with
-`checkout`; `GET /api/launch?run=` reports its state), so pausing or stopping
-the session leaves the run going; a rebuild of the main checkout does not wait
-for such a run. Runs started from the page log at the trace level
-(`BERRY_LOG=trace`). It uses the person's Claude Code login (an
+and re-deriving a module. The session rebases onto main, fixes, and integrates
+each fix into main as soon as its checks and the desktop build pass, without
+holding it for the journey: every other run and session tests main, and a fix
+that waits in a branch shows them a product that no longer exists, so they
+find the same problem again. Then it asks the page to run the journey again and
+replies to every comment; a branch main cannot take waits to be merged. The
+completion check counts commits of the branch not in main and uncommitted
+changes in the worktree as work that remains. The page runs a session's
+journey from the session's worktree, with that worktree's harness and the main
+checkout's credential file, as its own systemd service (`POST /api/scenarios`
+with `checkout`; `GET /api/launch?run=` reports its state), so pausing or
+stopping the session leaves the run going. It uses the person's Claude Code login (an
 evaluation `ANTHROPIC_API_KEY` and other credentials stay out of its
 environment) and runs as a systemd user service, so it outlives the page. A
 Claude Code hook (`evals/dashboard/guard.ts`) checks its shell commands: it
@@ -1310,15 +1312,20 @@ that continues it after its current work. The run list selects finished runs to
 delete together with their comments and marked screens, or deletes all
 finished runs; a running run can be stopped. **Scenarios** lists every case of
 the controlled suites, marks those whose journeys record steps, and runs one
-like `npm run eval -- suite` on the main checkout's desktop build; different
-scenarios run in parallel, one scenario once at a time. It also lists each live
-scenario whose journey records steps, such as `consumer-website` and
-`consumer-calorie-tracker`; suites admit no live models, so these run like
-`npm run eval -- run <scenario>` with the repository's credentials and spend
-model credits. Because a run takes its
-harness from the main checkout, the page reports a build older than the latest
-application commit and rebuilds it with `desktop:build` there, never while a
-run or another rebuild is in progress. **Auto iterate**
+like `npm run eval -- suite`; different scenarios run in parallel, one scenario
+once at a time. It also lists each live scenario whose journey records steps,
+such as `consumer-website` and `consumer-calorie-tracker`; suites admit no live
+models, so these run like `npm run eval -- run <scenario>` with the
+repository's credentials and spend model credits. A run tests the current
+source of its checkout: a desktop scenario first builds that checkout's
+distribution with `desktop:build`, which reuses every unchanged step, then
+runs on it. The build and the run's preparation, which snapshots the source
+and copies the distribution, share the checkout's files, so one launch per
+checkout builds and prepares at a time and the others wait. Runs log at the
+trace level (`BERRY_LOG=trace`). Each trial names the product it tested: the
+commit its source came from and the files it ran uncommitted (recorded in its
+manifest), whether main has that commit and how many later commits of main
+change the product, or the branch that holds it. **Auto iterate**
 hands off each newly finished run the same way, for at most the configured
 number of runs. Handoffs are recorded in `<runs>/handoffs.jsonl` with their
 trials, report and outcome. Keep the runs directory outside the repository; its
