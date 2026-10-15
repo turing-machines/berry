@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {Api} from '../clients/shared/api.ts'
 import {readMachineInfo, readInstallations, readExecutionStatus, readPage, readObservation} from '../server/protocol.ts'
 import {readAccount} from '../server/account.ts'
-import {readServices, servicePresentation, readInterfaceOffers, readBrowserEvent} from '../server/presentation.ts'
+import {readServices, servicePresentation, serviceRecipient, readInterfaceOffers, readBrowserEvent, type ServiceView} from '../server/presentation.ts'
 import {readComponents, readUI, readResolvedSurface, readMachineLimits} from '../server/observations.ts'
 
 const agent = {id: 'agent', name: 'agent', target: 'routine', description: 'Public finite action', available: true, conversation: false}
@@ -138,4 +138,12 @@ test('a mount receipt cannot substitute a different publication, revision or exe
   assert.throws(() => readResolvedSurface({...receipt,format:'input',inputRequest},source),/native input/)
   const {url:_,...native}=receipt
   assert.equal(readResolvedSurface({...native,format:'input',inputRequest},source).inputRequest?.question,'Choose')
+})
+
+// An agent without a conversation opens through the site that calls it.
+test('a process site names the installed agent its recipient calls, held directly or by reference', () => {
+  const site = (configuration: unknown) => ({id: 'service:a', name: 'Calorie Tracker', driver: 'process', desired: 'running', status: 'running', configuration}) as ServiceView
+  assert.equal(serviceRecipient(site({recipient: {entry: 'estimate', root: 'sha256:prepared'}})), 'sha256:prepared')
+  assert.equal(serviceRecipient(site({recipient: {entry: 'estimate', root: {$ref: 'sha256:prepared'}}})), 'sha256:prepared')
+  for (const configuration of [undefined, null, 'text', {recipient: null}, {name: 'Static site'}]) assert.equal(serviceRecipient(site(configuration)), undefined)
 })

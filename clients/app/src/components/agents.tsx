@@ -13,9 +13,11 @@ import {CollectionGrid, CollectionPage, CollectionSearch, CollectionEmpty, Detai
 import {AgentIcon} from './agent-icon.tsx'
 import type {InterfaceOffer} from './surface.tsx'
 import {DiscoveredAgents} from './discovered-agents.tsx'
+import {serviceRecipient, servicePresentation, type ServiceView} from '../../../../server/presentation.ts'
 
-export function Agents({api, environment, state, pendingAgents, offers, renderOffer, open, launch, remove, refresh, configure, initialAgent, apply}: {
+export function Agents({api, environment, state, pendingAgents, offers, renderOffer, services, openService, open, launch, remove, refresh, configure, initialAgent, apply}: {
   api: Api; environment: Environment; state: Snapshot; offers: readonly InterfaceOffer[]; renderOffer(offer: InterfaceOffer): ReactNode
+  services: readonly ServiceView[]; openService(id: string): void
   pendingAgents: readonly PendingAgent[]
   open(id: string): void; launch(id: string): void; remove(id: string): Promise<void>; refresh(): Promise<void>; configure(required?: readonly string[]): void; initialAgent?: string | undefined
   apply?(id?: string): Promise<void>
@@ -33,6 +35,10 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   const actions = (item: Agent | PendingAgent) => {
     const label = item.title ?? item.name
     if ('pending' in item || !item.available) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" onPress={() => navigate(item.id)} />
+    // An agent without a conversation is used through the page it serves.
+    const served = !item.conversation ? item.selection?.preparation : undefined
+    const page = served ? services.find(service => servicePresentation(service) === 'web/1' && serviceRecipient(service) === served) : undefined
+    if (page) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" onPress={() => openService(page.id)} />
     return item.conversation ? <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" disabled={!connected}
       onPress={() => open(item.id)} /> : <>
         {item.acceptsEmptyInput && <Button label="Start" accessibilityLabel={`Start ${label}`} primary icon="play-outline" disabled={!item.available || !connected}

@@ -122,7 +122,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
-  const shown = useRef(panel); shown.current = panel
   const latestServices = useRef(services); latestServices.current = services
   const [browserPages, setBrowserPages] = useState(0)
   const [panelFocused, setPanelFocused] = useState(false)
@@ -170,28 +169,16 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   }
   const browserViews = componentViews.filter(view => view.available && view.profile === 'browser')
   const browser = browserViews.length === 1 ? browserViews[0] : undefined
-  const observedCall = useRef<string | undefined | null>(null)
-  useEffect(() => {observedCall.current = null}, [api, browser?.owner, browser?.revision, browser?.resource])
-  const recentCalls = useRef(state.execution?.calls)
-  recentCalls.current = state.execution?.calls
+  // The side panel does not follow the agent around the browser while it
+  // works: a builder tests half-made pages and throwaway copies, which showed
+  // the person broken pages and their failing requests. The Browser button
+  // stays available while the agent works; the finished site opens by itself.
   useRevisionRead(browser && active ? async signal => {
       try {
         const value = readBrowserEvent(await api.resource(browser.resource, signal))
-        if (signal.aborted) return
-        if (value.type === 'state') {
-          // Pages of sites this machine serves are shown as those sites.
+        // Pages of sites this machine serves are shown as those sites.
+        if (!signal.aborted && value.type === 'state')
           setBrowserPages(value.tabs.filter(tab => tab.url !== 'about:blank' && !serviceAt(latestServices.current, tab.url)).length)
-          // This conversation's agent is using the browser. Show what it does
-          // unless the panel already shows something; a page of a site this
-          // machine serves is shown as that site, without the browser around it.
-          if (value.callId && recentCalls.current?.some(call => call.id === value.callId)) {
-            const current = shown.current, site = serviceAt(latestServices.current, value.tabs.find(tab => tab.id === value.active)?.url ?? '')
-            const browsing = current?.type === 'component' && current.view.owner === browser.owner && current.view.id === browser.id
-            if (site && (!current || browsing)) {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}
-            else if (!site && !current && observedCall.current !== null && value.callId !== observedCall.current) setPanel({type: 'component', view: componentViewReference(browser)})
-          }
-          observedCall.current = value.callId
-        }
       } catch { /* Discovery cannot infer a view from a failed observation. */ }
   } : undefined, state.revision, [api, browser?.owner, browser?.revision, browser?.resource, active])
   useEffect(()=>{setError(''); if(!instanceId||!ui)setOffers([])},[api,instanceId,ui,attempt])

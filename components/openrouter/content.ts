@@ -7,7 +7,7 @@ export function userContent(input: Json, modalities: readonly string[]): Json {
   const content = modelContent(input)
   if (!content) return inputText(input)
   return content.parts.map(part => {
-    if (!modalities.includes(modality(part))) throw new Error(`Model does not accept ${modality(part)} input`)
+    if (!modalities.includes(modality(part))) throw new Error(`Model does not accept ${modality(part)} input; select a model whose input_modalities include ${modality(part)}`)
     if ('text' in part) return { type: 'text', text: part.text }
     const mime = new MediaType(part.mediaType)
     if (Object.keys(mime.parameters).length) throw new Error(`This OpenRouter adapter does not implement MIME parameters for ${mime.essence}; parameters cannot be silently discarded`)

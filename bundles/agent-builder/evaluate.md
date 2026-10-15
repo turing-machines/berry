@@ -74,7 +74,9 @@ output:
         Observe: no defect requiring repair is established, but the evidence is incomplete. An explicit
         pre-delivery behavioral requirement of the goal has no coverage row, or a row is not_observed although an offered
         Tool could observe it, or a row is marked passed without an actual observed result, or
-        the evidence belongs to a different candidate than the reported roots and services. The
+        the evidence belongs to a different candidate than the reported roots. A disposable copy
+        that runs the reported program and prepared roots on its own port and data, as the
+        observer is told to use, is this candidate, not a different one. The
         observer continues on the same candidate. Also choose this to correct an invented housekeeping
         requirement demanding deletion of the deliverable's editable source, manifest or data;
         its failed label does not establish a candidate defect. Do not choose this because the candidate is not

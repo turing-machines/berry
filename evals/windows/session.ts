@@ -214,10 +214,26 @@ export class DesktopSession {
   }
   #observe(page: Page, add: (value: unknown) => void) {
     page.setDefaultTimeout(30000)
-    page.on('pageerror', error => add({type: 'pageerror', at: Date.now(), message: error.message}))
-    page.on('console', message => {if (['error', 'warning'].includes(message.type())) add({type: message.type(), at: Date.now(), message: message.text(), url: message.location().url})})
-    page.on('requestfailed', request => add({type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}))
-    page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
+    // Platform errors are those a person meets in Berry's or a journey's
+    // windows, which use the default session. The agent's shared browser keeps
+    // its own: its pages are the agent's work under test, read by its tools.
+    let seen = true
+    void this.#agentBrowser(page).then(agent => {seen = !agent}, () => {})
+    const record = (value: unknown) => {if (seen) add(value)}
+    page.on('pageerror', error => record({type: 'pageerror', at: Date.now(), message: error.message}))
+    page.on('console', message => {if (['error', 'warning'].includes(message.type())) record({type: message.type(), at: Date.now(), message: message.text(), url: message.location().url})})
+    page.on('requestfailed', request => record({type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}))
+    page.on('response', response => {if (response.status() >= 400) record({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
+  }
+  async #agentBrowser(page: Page): Promise<boolean> {
+    const cdp = await this.app.context().newCDPSession(page)
+    try {
+      const {targetInfo} = await cdp.send('Target.getTargetInfo') as {targetInfo: {targetId: string}}
+      return await this.app.evaluate(({webContents, session}, id) => {
+        const contents = webContents.fromDevToolsTargetId(id)
+        return !!contents && contents.session !== session.defaultSession
+      }, targetInfo.targetId)
+    } finally {await cdp.detach().catch(() => {})}
   }
   async connectRemote(connection: {url: string; token: string; sameHost?: boolean}) {
     const transition = `${this.#launches}/${++this.#connections}`

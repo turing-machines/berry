@@ -7,7 +7,7 @@ import type {Service} from '../machine/services.ts'
 // a URL nor a Tool name can declare the profile or ownership of its input.
 export type InterfaceOffer = Readonly<{root: string; name: string; title: string; fallback: string; format: string;
   target?: string; scope?: 'instance'; instanceId?: string; available: boolean; reason?: string; selection?: InstallationSelection}>
-export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & Partial<Pick<Service, 'restore'>> & Readonly<{
+export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & Partial<Pick<Service, 'restore' | 'configuration'>> & Readonly<{
   incarnation?: number;
   endpoint?: 'http';
   observation?: Readonly<{presentation?: string; url?: string; stdout?: string; stderr?: string; reason?: string;
@@ -76,6 +76,14 @@ export function readServices(value: unknown): Readonly<{items: readonly ServiceV
     }
   }
   return immutable(page) as Readonly<{items: readonly ServiceView[]; error?: string}>
+}
+
+// The installed agent a process site works for: the prepared root its JSONL
+// recipient calls. Retained configuration may hold the root as a reference.
+export function serviceRecipient(service: ServiceView): string | undefined {
+  const root = (service.configuration as {recipient?: {root?: unknown} | null} | null | undefined)?.recipient?.root
+  const ref = (root as {$ref?: unknown} | null | undefined)?.$ref
+  return typeof root === 'string' ? root : typeof ref === 'string' ? ref : undefined
 }
 
 export function servicePresentation(service: ServiceView): 'web/1' | 'terminal/1' | undefined {

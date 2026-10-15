@@ -35,6 +35,14 @@ export function textEvidence(value: Json): Json {
   return value
 }
 
+// One recognizer for encoded bytes inside text: a long run of the base64
+// alphabet mixing the classes that ordinary words, identifiers and hex lack.
+const encodedRun = /[A-Za-z0-9+/]{8192,}={0,2}/g
+const encodedRunShape = (run: string) => /[+/]/.test(run) && /[0-9]/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run)
+export function encodedRuns(text: string): readonly string[] {
+  return (text.match(encodedRun) ?? []).filter(encodedRunShape)
+}
+
 export function describeEvidenceText(text: string): string {
   // Explicit encoding carries its meaning independently of size. In particular,
   // small repeated thumbnails must not fall through the long-run heuristic.
@@ -42,11 +50,11 @@ export function describeEvidenceText(text: string): string {
     try { validateBase64(raw) } catch { return url }
     return `[Encoded data URL observation: ${url.length} characters; content identity ${address(url)}. Exact text remains in this call's History record; not interpreted or verified as media. This descriptor preserves identity for later authorized inspection and cannot establish visual correctness or replace the original bytes when exact content matters.]`
   })
-  return text.replace(/[A-Za-z0-9+/]{8192,}={0,2}/g, run => {
+  return text.replace(encodedRun, run => {
     // Do not mistake long ordinary words, identifiers, or repeated letters for
     // encoded data. Even a matching run is described as encoding-shaped text;
     // it is never asserted to be a complete/valid image or recognition evidence.
-    if (!/[+/]/.test(run) || !/[0-9]/.test(run) || !/[a-z]/.test(run) || !/[A-Z]/.test(run)) return run
+    if (!encodedRunShape(run)) return run
     return `[Encoded-text observation: ${run.length} characters; content identity ${address(run)}; prefix ${run.slice(0, 24)}; suffix ${run.slice(-24)}. Exact text remains in this call's History record; not interpreted or verified as media. This descriptor preserves identity for later authorized inspection and cannot establish visual correctness or replace the original bytes when exact content matters.]`
   })
 }
