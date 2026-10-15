@@ -3,8 +3,9 @@ import {readFileSync} from 'node:fs'
 import {MediaGenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {MediaGenerationDescriptor} from '../../machine/models/descriptor.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
-import {validateValue, type Schema, type ToolDefinition} from '../../machine/control/tool-definition.ts'
-import {address, immutable, type Json} from '../../machine/memory/value.ts'
+import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
+import {readMediaInput, mediaReferences} from '../../machine/models/media.ts'
+import {address, type Json} from '../../machine/memory/value.ts'
 import {fileBytes, readFile, retainFile} from '../../machine/files.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {BindingContext} from '../contracts.ts'
@@ -15,12 +16,6 @@ import {MediaType} from '../../utils/media-type.ts'
 const endpoint = 'https://openrouter.ai/api/v1'
 export const mediaImplementation = address([readFileSync(new URL('./media.ts', import.meta.url), 'utf8'),
   readFileSync(new URL('./package.json', import.meta.resolve('openai')), 'utf8')])
-const ref: Schema = {type: 'object', properties: {$ref: {type: 'string'}}, required: ['$ref'], additionalProperties: false}
-export function mediaInput(operation: MediaGenerationDescriptor['operation'], settings: Schema): Schema {
-  return {type: 'object', properties: {prompt: {type: 'string'}, reference: ref,
-    references: {type: 'array', items: ref}, settings,
-    ...(operation === 'video-generation' ? {first_frame: ref, last_frame: ref} : {})}, required: ['prompt'], additionalProperties: false}
-}
 type Call = Parameters<Tool['execute']>[1]
 const operationId = (call: Call) => call.attempt?.id ?? call.id
 const jobId = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value)
@@ -43,17 +38,7 @@ export class OpenRouterMedia extends MediaGenerationResource {
       input: descriptor.input, output: {type: 'object'}}
   }
   override get unavailable(): string | undefined {return this.#context?.content.retain ? undefined : 'Media generation requires the installed component Content and State access'}
-  prepare(input: Json, settings: Readonly<Record<string, Json>>): Json {
-    validateValue(input, this.descriptor.input)
-    if (!isObject(input) || typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 8000)
-      throw new Error('Media prompt must contain 1–8,000 characters')
-    const configured = {...settings, ...(isObject(input.settings) ? input.settings : {})}
-    validateValue(configured, this.descriptor.settings)
-    const references = [...(input.reference ? [input.reference] : []), ...(Array.isArray(input.references) ? input.references : [])]
-    if (references.length > 4 || references.length && (input.first_frame || input.last_frame)
-      || input.last_frame && !input.first_frame) throw new Error('Use at most four references or ordered first/last frames, without mixing modes')
-    return immutable({...input, settings: configured})
-  }
+  prepare(input: Json, settings: Readonly<Record<string, Json>>): Json {return readMediaInput(this.descriptor, input, settings)}
   async #bytes(response: Response, limit: number): Promise<Uint8Array> {
     if (!response.body) throw new Error('Empty provider response')
     const chunks: Uint8Array[] = []; let count = 0
@@ -121,7 +106,7 @@ export class OpenRouterMedia extends MediaGenerationResource {
     const held = await state.get('media-generations', this.#keyFor(call))
     if (held.value !== null) throw new Error('This media operation has a dispatch record; recover its original result')
     const body: Record<string, Json> = {model: this.descriptor.id, prompt: input.prompt!, ...(input.settings as Record<string, Json>)}
-    const refs = [...(input.reference ? [input.reference] : []), ...(Array.isArray(input.references) ? input.references : [])]
+    const refs = mediaReferences(input)
     if (refs.length) body.input_references = await Promise.all(refs.map(value => this.#reference(value, call)))
     if (input.first_frame) body.frame_images = [
       {...await this.#reference(input.first_frame, call) as object, frame_type: 'first_frame'},

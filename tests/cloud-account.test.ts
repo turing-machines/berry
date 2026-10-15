@@ -28,6 +28,7 @@ import {modelBindingVersion} from '../machine/models/resource.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import {CloudClassification} from '../adapters/models/cloud-classification.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {CloudMedia} from '../adapters/models/cloud-media.ts'
 import {CloudGeminiLiveResource} from '../components/gemini-live/cloud.ts'
 import {classificationProfile, classificationInput} from './fixtures/cloud-classification.ts'
 import {hostedDeclaration} from '../composition/hosted-assembly.ts'
@@ -49,6 +50,23 @@ test('Cloud discovery admits classification through the existing model provider 
   assert.ok(archived instanceof CloudClassification)
   assert.equal(archived.identity, model.identity)
   assert.ok(prepared); assert.match(archived.unavailable!, /retained for recovery/)
+})
+
+test('Cloud media profiles hold one stable connection per operation and are never a text preference', async t => {
+  const f = await fixture(t)
+  const media = (operation: 'image-generation' | 'video-generation', fill: string, model: string): ModelProfile => ({profile: 'berry-cloud-media-v1',
+    revision: 'sha256:' + fill.repeat(64), service: operation === 'image-generation' ? 'application-images' : 'application-video', model,
+    meter: 'sha256:' + 'e'.repeat(64), operation, settings: {type: 'object', properties: {aspect_ratio: {enum: ['1:1', '16:9']}}},
+    defaults: {aspect_ratio: '1:1'}, expiresAt: '2099-01-01T00:00:00.000Z'})
+  f.state.models = [profile, media('image-generation', '1', 'fixture/image'), media('image-generation', '2', 'fixture/image-later'),
+    media('video-generation', '3', 'fixture/video')]
+  await f.login(); await f.send({action: 'models'}); await f.reopen()
+  const inventory = f.channel().describe(), described = inventory.models.filter(model => model.operation.endsWith('-generation'))
+  assert.deepEqual(described.map(model => [model.connection.replace(/^.*-(image|video)$/, '$1'), model.id]), [['image', 'fixture/image'], ['video', 'fixture/video']])
+  assert.ok(described.every(model => !inventory.preference.includes(model.connection)), 'Media never becomes a text model preference')
+  const image = f.channel().connect(described[0]!, undefined, fetch, f.host.clock)
+  assert.ok(image instanceof CloudMedia); assert.equal(image.definition.name, described[0]!.connection)
+  assert.throws(() => image.prepare({prompt: 'x', settings: {aspect_ratio: '4:5'}}, described[0]!.defaults))
 })
 
 test('Cloud model selection requires the reviewed profile and permission versions and preserves existing authority', async t => {

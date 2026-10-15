@@ -17,7 +17,8 @@ import {plainDialect} from '../../adapters/models/dialect.ts'
 import {generationSettings} from './settings.ts'
 import {isObject} from '../../utils/object.ts'
 import {address} from '../../machine/memory/value.ts'
-import {OpenRouterMedia, mediaInput, mediaImplementation} from './media.ts'
+import {OpenRouterMedia, mediaImplementation} from './media.ts'
+import {mediaInput} from '../../machine/models/media.ts'
 import type {BindingContext} from '../contracts.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')

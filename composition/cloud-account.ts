@@ -1,7 +1,7 @@
 import {describeModels} from './models.ts'
 import type {StateCondition} from '../machine/history/state.ts'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
-import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
+import {GatewayClient, readModelProfile, type MediaProfile, type ModelProfile} from '@berry/cloud-client/gateway'
 import {NativeLogin} from '@berry/cloud-client'
 import {cloudServers, defaultCloud} from '../server/account.ts'
 import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount, readHostedConnection} from '@berry/cloud-client/machines'
@@ -10,10 +10,12 @@ import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, typ
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
 import {readModelInventory, type ModelInventory, type ModelProvider} from '../machine/models/provider.ts'
-import type {ModelDescriptor, GenerationDescriptor, SessionDescriptor} from '../machine/models/descriptor.ts'
+import type {ModelDescriptor, GenerationDescriptor, MediaGenerationDescriptor, SessionDescriptor} from '../machine/models/descriptor.ts'
+import {mediaInput} from '../machine/models/media.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
 import {CloudClassification} from '../adapters/models/cloud-classification.ts'
+import {CloudMedia} from '../adapters/models/cloud-media.ts'
 import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../components/gemini-live/cloud.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentState, ComponentContent} from '../components/contracts.ts'
@@ -77,6 +79,21 @@ export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state:
   modelsAvailable?(): void;
   initializeModels?(profiles: readonly ModelProfile[], connection: string, conditions: readonly StateCondition[]): Promise<void>;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
+// Media has one stable connection per operation (berry-cloud-image,
+// berry-cloud-video), so agents can name it; text profiles stay revision-scoped.
+function connectionOf(id: string, profile: ModelProfile): string {
+  return id + '-' + (profile.profile === 'berry-cloud-media-v1' ? profile.operation === 'image-generation' ? 'image' : 'video' : profile.revision.slice(7))
+}
+// The first currently offered profile of each media operation holds its connection.
+function offered(profiles: readonly ModelProfile[], active: readonly string[]): ModelProfile[] {
+  const held = new Set<string>()
+  return profiles.filter(profile => {
+    if (profile.profile !== 'berry-cloud-media-v1') return true
+    if (!active.includes(profile.revision) || held.has(profile.operation)) return false
+    held.add(profile.operation); return true
+  }).sort((a, b) => a.profile === 'berry-cloud-media-v1' && b.profile === 'berry-cloud-media-v1' ? active.indexOf(a.revision) - active.indexOf(b.revision) : 0)
+}
+
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
 
 function accountOrigin(value: unknown): string {
@@ -247,9 +264,16 @@ export class CloudAccount implements HostChannel, ModelProvider {
   async start(): Promise<void> {
     this.#scope = (await this.#identity()).value
     this.#models = (await this.#readModels(this.#scope)).value
-    this.#inventory = readModelInventory({models: this.#models.profiles.map(profile => profile.profile === 'berry-cloud-gemini-live-v1'
-      ? cloudSessionDescriptor(this.id, profile, this.#origin, this.#models!.observedAt!) : ({
-      connection: `${this.id}-${profile.revision.slice(7)}`, version: profile.revision, provider: this.id, id: profile.model,
+    const media = (profile: MediaProfile): MediaGenerationDescriptor => {
+      const settings = {type: 'object', properties: profile.settings.properties, additionalProperties: false} as MediaGenerationDescriptor['settings']
+      return {connection: connectionOf(this.id, profile), version: profile.revision, provider: this.id, id: profile.model,
+        operation: profile.operation, input_modalities: ['text', 'image'], output_modalities: [profile.operation === 'image-generation' ? 'image' : 'video'],
+        interaction: 'request', settings, defaults: profile.defaults, input: mediaInput(profile.operation, settings),
+        pricing: null, source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!}
+    }
+    this.#inventory = readModelInventory({models: offered(this.#models.profiles, this.#models.active).map(profile => profile.profile === 'berry-cloud-gemini-live-v1'
+      ? cloudSessionDescriptor(this.id, profile, this.#origin, this.#models!.observedAt!) : profile.profile === 'berry-cloud-media-v1' ? media(profile) : ({
+      connection: connectionOf(this.id, profile), version: profile.revision, provider: this.id, id: profile.model,
       ...(profile.profile === 'berry-cloud-classification-v1' ? {
         operation: 'classification', input_modalities: ['text'], output_modalities: ['decisions'], interaction: 'request',
         context_length: profile.contextTokens, max_input_tokens: profile.inputTokens,
@@ -264,7 +288,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
         ...(profile.reasoningEfforts ? {effort: {enum: profile.reasoningEfforts}} : {})}, required: ['max_output_tokens'], additionalProperties: false},
       defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}}), pricing: null,
       source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!,
-    })), preference: this.#models.active.map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
+    })), preference: this.#models.active.filter(revision => this.#models!.profiles.find(profile => profile.revision === revision)?.profile !== 'berry-cloud-media-v1')
+      .map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
   }
   describe() {return this.#inventory}
   async accountConnection() {
@@ -275,8 +300,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
       credential: (signal: AbortSignal) => this.#device(scope, signal)}
   }
   connect(descriptor: GenerationDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource {
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource | CloudMedia
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource | CloudMedia {
     const original = this.#inventory.models.find(model => model.connection === descriptor.connection)
     if (!this.#scope || !this.#models || encode(original) !== encode(descriptor)
       || credential !== undefined) throw new ConnectionRefusal('Cloud models require the original saved profile and managed account custody')
@@ -290,10 +315,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
       return new CloudGeminiLiveResource(descriptor as SessionDescriptor, profile, {origin: this.#origin, enrollmentId: scope.enrollmentId,
         credential: signal => this.#device(scope, signal)}, clock, this.#host.content, access, active)
     }
+    if (profile.profile === 'berry-cloud-media-v1' && (descriptor.operation === 'image-generation' || descriptor.operation === 'video-generation')) {
+      return new CloudMedia(descriptor as MediaGenerationDescriptor, profile, this.#gateway(scope, send), this.#host.content?.retain, access, active)
+    }
     if (profile.profile === 'berry-cloud-classification-v1' && descriptor.operation === 'classification') {
       return new CloudClassification(descriptor, profile, this.#gateway(scope, send), clock, access, active)
     }
-    if (profile.profile !== 'berry-cloud-classification-v1' && profile.profile !== 'berry-cloud-gemini-live-v1' && descriptor.operation === 'generation') {
+    if (profile.profile !== 'berry-cloud-classification-v1' && profile.profile !== 'berry-cloud-gemini-live-v1' && profile.profile !== 'berry-cloud-media-v1' && descriptor.operation === 'generation') {
       return new CloudGeneration(descriptor as GenerationDescriptor, profile, this.#gateway(scope, send), access, active)
     }
     throw new ConnectionRefusal('Cloud operation does not match its retained profile')
@@ -344,7 +372,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
     // Finish the already-authorized initial setup when a usable model appears.
     // Other catalog offers must neither block those grants nor acquire authority.
     const selected = await this.#readModels(identity)
-    if (this.#host.initializeModels) await this.#host.initializeModels(observed.models.filter(profile => observed.preference?.includes(profile.revision)), this.id,
+    if (this.#host.initializeModels) await this.#host.initializeModels(observed.models.filter(profile => observed.preference?.includes(profile.revision)
+      || profile.profile === 'berry-cloud-media-v1'), this.id,
       [{namespace: this.#host.namespace!, key: 'models', version: selected.version}])
     const review = await this.#modelReview(identity)
     if (this.#host.modelsAvailable && !this.#inventory.models.length
@@ -353,8 +382,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
   async #modelReview(identity: Identity) {
     if (!this.#host.permissions || !this.#host.namespace) return undefined
     const saved = await this.#readModels(identity), permissions = await this.#host.permissions.read()
-    const active = saved.value.profiles.filter(profile => saved.value.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now())
-    const connections = active.map(profile => `${this.id}-${profile.revision.slice(7)}`)
+    const active = offered(saved.value.profiles, saved.value.active).filter(profile => saved.value.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now())
+    const connections = active.map(profile => connectionOf(this.id, profile))
     return {review: address({connection: identity.id, account: identity.accountId, modelsVersion: saved.version, permissionsVersion: permissions.version, connections}),
       modelsVersion: saved.version, permissions, connections, required: connections.some(id => !permissions.permissions.includes(id))}
   }
@@ -1145,6 +1174,9 @@ export async function initializeAccountModels(machine: Machine, configured: read
     if (matches.length !== 1) return
     connections.push(connection + '-' + matches[0]!.revision.slice(7))
   }
+  // A subscription includes every offered media operation from the start.
+  for (const profile of offered(profiles, profiles.map(profile => profile.revision)))
+    if (profile.profile === 'berry-cloud-media-v1') connections.push(connectionOf(connection, profile))
   if (!connections.length) return
   await authority.select(selected.version, [...new Set([...defaults, ...connections])], undefined,
     [...conditions, {namespace: 'machine.configuration', key: 'source', version: source.version},
