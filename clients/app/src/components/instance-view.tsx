@@ -16,7 +16,7 @@ import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {ComponentViewPane} from './component-settings.tsx'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
-import {readInterfaceOffers, readBrowserEvent} from '../../../../server/presentation.ts'
+import {readInterfaceOffers} from '../../../../server/presentation.ts'
 import {record} from '../../../../server/protocol.ts'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
@@ -26,7 +26,6 @@ import {FocusRegion} from '../platform/focus-region'
 import {Dialog} from '../platform/dialog'
 import {ActionMenu} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
-import {useRevisionRead} from '../resource.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
@@ -122,8 +121,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
-  const latestServices = useRef(services); latestServices.current = services
-  const [browserPages, setBrowserPages] = useState(0)
   const [panelFocused, setPanelFocused] = useState(false)
   const lastPanel = useRef<Panel | undefined>(undefined)
   useEffect(() => {if (panel && (panel.type !== 'attachment' || panel.dock)) lastPanel.current = panel}, [panel])
@@ -171,31 +168,28 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const browser = browserViews.length === 1 ? browserViews[0] : undefined
   // The side panel does not follow the agent around the browser while it
   // works: a builder tests half-made pages and throwaway copies, which showed
-  // the person broken pages and their failing requests. The Browser button
-  // stays available while the agent works; the finished site opens by itself.
-  useRevisionRead(browser && active ? async signal => {
-      try {
-        const value = readBrowserEvent(await api.resource(browser.resource, signal))
-        // Pages of sites this machine serves are shown as those sites.
-        if (!signal.aborted && value.type === 'state')
-          setBrowserPages(value.tabs.filter(tab => tab.url !== 'about:blank' && !serviceAt(latestServices.current, tab.url)).length)
-      } catch { /* Discovery cannot infer a view from a failed observation. */ }
-  } : undefined, state.revision, [api, browser?.owner, browser?.revision, browser?.resource, active])
+  // the person broken pages and their failing requests. The browser stays in
+  // the agent menu; the finished site opens by itself.
   useEffect(()=>{setError(''); if(!instanceId||!ui)setOffers([])},[api,instanceId,ui,attempt])
   // A declared interface waits for the person to open it: on arrival a
   // conversation has nothing for it to show, so it never opens by itself.
-  useRevisionRead(instanceId && ui && restored && active ? async signal => {
-      try {
-        const value=await api.resource('ui',AbortSignal.any([signal,AbortSignal.timeout(15000)]),{operation:'offers',instanceId})
-        if(signal.aborted)return
-        const items=readInterfaceOffers(record(value, 'instance offers').items)
-        setOffers(items);setError('')
-        const usable=items.filter(offer=>!offerUnavailable(offer,formats,api.sameHost))
-        setChoice(current => current !== undefined ? current : usable.length===1 ? {kind:'offer',reference:offerReference(usable[0]!)} : undefined)
-      } catch(error) {
-        if(!signal.aborted)setError(error instanceof Error?error.message:'Instance interfaces unavailable')
-      }
-  } : undefined, state.revision, [api,instanceId,ui,attempt,restored,active])
+  // Offers belong to the instance and its installed agent, not to the
+  // conversation's events: read once for those, an answer no longer wanted is
+  // ignored rather than its request cancelled. Reading them on every event
+  // sent bursts of requests and cancelled some mid-flight.
+  const preparation = installed?.selection?.preparation
+  useEffect(()=>{
+    if(!instanceId||!ui||!restored||!active)return
+    let current=true
+    void api.resource('ui',AbortSignal.timeout(15000),{operation:'offers',instanceId}).then(value=>{
+      if(!current)return
+      const items=readInterfaceOffers(record(value, 'instance offers').items)
+      setOffers(items);setError('')
+      const usable=items.filter(offer=>!offerUnavailable(offer,formats,api.sameHost))
+      setChoice(choice => choice !== undefined ? choice : usable.length===1 ? {kind:'offer',reference:offerReference(usable[0]!)} : undefined)
+    },error=>{if(current)setError(error instanceof Error?error.message:'Instance interfaces unavailable')})
+    return()=>{current=false}
+  },[api,instanceId,ui,attempt,restored,active,preparation])
   useEffect(() => {
     if (!restored) return
     // A conversation's site counts once it can be shown, not while it starts.
@@ -310,13 +304,10 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   // The taskbar already shows the agent's icon and name; the window names it
   // once and keeps its options behind one ordinary menu button.
   useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
-    // Each entry names what it opens and appears only while it has something to show:
-    // the browser while the agent is at work in it or while it is open here.
+    // Each entry names what it opens and appears only while it has something to show.
     actions: <>
       {conversation && (!!interfaceCount || !!choice || !!error) && <Button label={interfaceTitle} icon="albums-outline" selected={panel?.type === 'interface'}
         onPress={() => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})} />}
-      {browser && (browserPages > 0 && state.execution?.status === 'running' || component === browser) && <Button label={browser.title} icon="globe-outline" selected={component === browser}
-        onPress={() => setPanel(component === browser ? undefined : {type: 'component', view: componentViewReference(browser)})} />}
       <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu} />
     </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>

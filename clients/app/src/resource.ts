@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Api } from '../../shared/api.ts'
 import type {Reader} from '../../../server/protocol.ts'
 
@@ -36,28 +36,4 @@ export function useResource<T>(api: Api | undefined, name: string, enabled: bool
   const current = enabled && api && observation?.api === api && observation.name === name && observation.read === read ? observation : undefined
   return {value: current?.value, connected: current?.connected ?? false,
     error: enabled && api && failure?.api === api && failure.name === name && failure.read === read ? failure.message : ''}
-}
-
-// Reads an owner's observation again after each revision without abandoning a
-// read in flight. Aborting one on every revision discarded its answer, logged
-// failed requests and, while revisions kept arriving, left the view waiting.
-// `read` reports its own failures; inputs other than the revision restart it.
-export function useRevisionRead(read: ((signal: AbortSignal) => Promise<void>) | undefined, revision: unknown, inputs: readonly unknown[]) {
-  const latest = useRef(revision), wake = useRef<(() => void) | undefined>(undefined)
-  latest.current = revision
-  useEffect(() => {
-    if (!read) return
-    const controller = new AbortController()
-    let reading = false, seen: unknown = Symbol('unread')
-    const run = async () => {
-      if (reading) return
-      reading = true
-      try { while (!controller.signal.aborted && seen !== latest.current) {seen = latest.current; await read(controller.signal)} }
-      finally { reading = false }
-    }
-    wake.current = () => {void run()}
-    void run()
-    return () => {wake.current = undefined; controller.abort()}
-  }, inputs)
-  useEffect(() => {wake.current?.()}, [revision])
 }
