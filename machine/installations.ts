@@ -69,7 +69,11 @@ export type Installation = Readonly<{
 type Offer = Readonly<{optional?: Readonly<Record<string, Optional>>; supplied?: readonly string[]}>
 type Installed = Offer & Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; preparing?: true; reason?: string }>
 type Observed = Offer & Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string }>
-const offer = (bound: BoundComposition): Offer => bound.optional ? {optional: bound.optional, supplied: bound.supplied ?? []} : {}
+// Loaded content declares every export's optional permissions; an export its
+// loader declares none for has none. Only content that could not be loaded
+// leaves them unknown.
+const offer = (bound: BoundComposition): Offer => ({supplied: bound.supplied ?? [], optional: Object.fromEntries(bound.exports.map(entry =>
+  [entry.name, bound.optional?.[entry.name] ?? {listed: [], granted: false}]))})
 type RetainedExport = Readonly<{prepared: Installed; entry: Entry; agent?: AgentDeclaration & Readonly<{id: string}>}>
 
 // What an installed export is granted now: its pinned permissions plus its
