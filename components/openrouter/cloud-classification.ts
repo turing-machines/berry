@@ -3,8 +3,6 @@ import {readClassificationInput} from '@berry/cloud-client/classification'
 import {ClassificationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {ClassificationDescriptor} from '../../machine/models/descriptor.ts'
 import {readQuestions, readClassification, type ClassificationInput} from '../../machine/models/classification.ts'
-import {inputLimit, textInputCapacity, textInputPolicy} from '../../machine/models/input.ts'
-import {ModelConstraintError} from '../../machine/models/constraints.ts'
 import {validateValue, type ToolDefinition} from '../../machine/control/tool-definition.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
@@ -35,19 +33,15 @@ export class CloudClassification extends ClassificationResource {
     this.#profile = profile; this.#client = client; this.#clock = clock
   }
   override get admission(): Json {
-    return {...textInputPolicy, request_maximum: textInputCapacity(this.#profile.inputTokens),
-      question_maximum: textInputCapacity(this.#profile.contextTokens), funding: 'account-credits', rates: this.#profile.rates,
+    return {funding: 'account-credits', rates: this.#profile.rates,
       admission: 'estimated-credits-v1', tokens: {input: this.#profile.inputTokens, output: this.#profile.outputTokens},
-      includes: 'Complete shared state, instructions and every criterion. Local byte capacity is a planning estimate, never billing authority.',
+      includes: 'Complete shared state, instructions and every criterion. Cloud decides whether the input fits; no local estimate refuses it.',
       recovery: 'Read the original Cloud operation; missing output never permits another classification.'}
   }
   prepare(input: ClassificationInput, settings: Readonly<Record<string, Json>>): Json {
     validateValue(settings, this.descriptor.settings)
     if (Object.keys(settings).length) throw new Error('Cloud classification does not accept generation settings')
     const questions = readQuestions(input.questions), payload = immutable({state: input.state, questions}) as Record<string, Json>
-    ModelConstraintError.check(inputLimit(payload, this.#profile.inputTokens)
-      ?? Object.entries(questions).map(([name, question]) => inputLimit({state: input.state, questions: {[name]: question}},
-        this.#profile.contextTokens, 0, `question:${name}`)).find(Boolean))
     const source = JSON.stringify(payload)
     readClassificationInput(source)
     const retry = readRetry(input.retry)

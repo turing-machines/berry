@@ -16,32 +16,16 @@ test('context pages preserve a text BOM at a page boundary', () => {
   assert.equal(Buffer.byteLength(pages.join('')), jsonBytes(source))
 })
 import {configurationInput} from '../machine/context/configuration.ts'
-import {prepareFragment} from '../machine/context/compaction.ts'
 import {contextManagement} from '../machine/context/policy.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
-import {inputLimit} from '../machine/models/input.ts'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
-import {address, encode, type Json} from '../machine/memory/value.ts'
+import {address, encode} from '../machine/memory/value.ts'
 
 const result = {secret: 'Original observation 💚 '.repeat(2000)}
 const turn: ContextTurn = {id: 'generation-call', messages: [{id: 'user', content: 'Keep the exact request.'}],
   response: {status: 'tool_calls', text: 'Read the result.', calls: [{id: 'tool-call', name: 'read', args: {path: 'exact'}}],
     continuation: {opaque: 'original provider value'}, usage: null, metadata: null},
   results: [{id: 'tool-call', outcome: {status: 'completed', content: result}}]}
-
-test('prepared input diagnostics attribute large fields without copying their content', () => {
-  const input = {'a/b': {'~result': 'private-evidence'.repeat(1000)}, small: 'keep'}
-  const error = inputLimit(input, 1000)!.error
-  assert.equal(error.estimated, true)
-  assert.equal(error.attribution.representation, 'prepared_json')
-  assert.ok(error.attribution.paths.some(item => item.path === '/a~1b/~0result' && item.bytes === jsonBytes(input['a/b']['~result'])))
-  assert.ok(error.attribution.paths.length <= 16)
-  assert.equal(encode(error).includes('private-evidence'), false)
-  const largeName = 'k'.repeat(10000)
-  const named = inputLimit({[largeName]: input}, 1000)!.error.attribution.paths
-  assert.ok(jsonBytes(named) < 4096)
-  assert.ok(named.every(field => 'path_digest' in field))
-})
 
 test('configuration projection bounds the entire encoded view and labels incomplete evidence', () => {
   const input = {input: {goal: 'Original goal', evidence: '\u0000💚\\"'.repeat(20000)}, instructions: 'Choose settings.',
@@ -104,31 +88,6 @@ test('exact original evidence can be reconstructed from bounded UTF-8 pages afte
   assert.deepEqual(JSON.parse(chunks.join('')), result)
   assert.throws(() => contextPage('💚', 2, 4), /bounds/)
   assert.throws(() => contextPage(result, offset, 4097), /bounds/)
-})
-
-test('summary planning accounts for rolling state and framing and never partitions accepted requests or media', () => {
-  const source = 'a💚日本語'.repeat(2000)
-  const parts: string[] = []
-  const prepare = (input: Json) => {
-    const request = {instructions: 'Summarize.', previous_summary: 'x'.repeat(1800), input}
-    ModelConstraintError.check(inputLimit(request, 1500, 100))
-    return request
-  }
-  let offset = 0
-  while (offset < source.length) {
-    const fragment = prepareFragment(source, offset, source.length - offset, prepare)
-    assert.ok(fragment.length > 0)
-    const text = (fragment.args as {input: string}).input
-    assert.equal(text.isWellFormed(), true)
-    parts.push(text)
-    offset += fragment.length
-  }
-  assert.equal(parts.join(''), source)
-  assert.throws(() => prepareFragment(source, 0, source.length, prepare, true), ModelConstraintError)
-  assert.throws(() => prepareFragment({parts: [{raw: 'x'.repeat(5000), mediaType: 'image/png'}]}, 0, 1, prepare), ModelConstraintError)
-  let attempts = 0
-  assert.throws(() => prepareFragment(source, 0, source.length, () => {attempts++; throw new ModelConstraintError({error: {type: 'unsupported_modality'}})}), ModelConstraintError)
-  assert.equal(attempts, 1)
 })
 
 test('host context policy is immutable, replaceable and rejects unbounded or malformed management', () => {

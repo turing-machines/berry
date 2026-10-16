@@ -10,8 +10,7 @@ import { requestError } from './error.ts'
 import { transportError } from '../../adapters/models/transport.ts'
 import type {ClassificationDescriptor} from '../../machine/models/descriptor.ts'
 import { readQuestions, readClassification, type ClassificationInput } from '../../machine/models/classification.ts'
-import { ModelConstraintError } from '../../machine/models/constraints.ts'
-import { contextError, inputLimit, textInputCapacity, textInputPolicy } from '../../machine/models/input.ts'
+import { contextError } from '../../machine/models/input.ts'
 
 export class OpenRouterClassification extends ClassificationResource {
   static readonly endpoint = 'https://openrouter.ai/api'
@@ -20,12 +19,6 @@ export class OpenRouterClassification extends ClassificationResource {
     input: { type: 'object' }, output: { type: 'object' } }
   readonly #client: TypeSafeClient
   readonly #clock: Clock
-
-  get admission(): Json {
-    return {...textInputPolicy, request_maximum: textInputCapacity(this.descriptor.max_input_tokens ?? this.descriptor.context_length),
-      question_maximum: textInputCapacity(this.descriptor.context_length),
-      includes: 'Full encoded state (instructions and input) plus question criteria. Question batching never splits the shared state.'}
-  }
 
   constructor(descriptor: ClassificationDescriptor, key: string, send: typeof fetch, clock: Clock, access: ModelAccess) {
     super(descriptor, access)
@@ -48,16 +41,7 @@ export class OpenRouterClassification extends ClassificationResource {
     }
     if (input.state !== null && typeof input.state !== 'string' && typeof input.state !== 'object') throw new Error('Unsupported System One state')
     const retry = readRetry(input.retry)
-    const prepared = immutable({ model: this.descriptor.id, state: input.state, questions, ...(retry ? { retry } : {}) })
-    ModelConstraintError.check(this.#capacity(prepared))
-    return prepared
-  }
-
-  #capacity(prepared: Record<string, Json>) {
-    const {retry: _retry, ...payload} = prepared
-    return inputLimit(payload, this.descriptor.max_input_tokens ?? this.descriptor.context_length)
-      ?? Object.entries(payload.questions as Record<string, Json>).map(([name, question]) =>
-        inputLimit({state: payload.state!, questions: {[name]: question}}, this.descriptor.context_length, 0, `question:${name}`)).find(Boolean)
+    return immutable({ model: this.descriptor.id, state: input.state, questions, ...(retry ? { retry } : {}) })
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
@@ -68,8 +52,7 @@ export class OpenRouterClassification extends ClassificationResource {
         throw new Error('Invalid classification request')
       }
       request = this.prepare(value, {})
-    } catch (error) { return {isError: true, content: error instanceof ModelConstraintError
-      ? error.content : 'Invalid prepared classification request'} }
+    } catch { return {isError: true, content: 'Invalid prepared classification request'} }
     const { retry, ...payload } = request as Record<string, Json>
     await waitForRetry(retry, this.#clock, call.signal)
     let wire: Record<string, Json>

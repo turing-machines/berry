@@ -8,13 +8,12 @@ import type {TextModelBinding} from '../machine/models/catalog.ts'
 import type {ModelState} from '../machine/models/state.ts'
 import { readGeneration, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
 import { readClassification, type Questions, type Answer } from '../machine/models/classification.ts'
-import {classificationRequests} from '../machine/context/classification.ts'
 import {ClassificationOutput} from '../machine/models/classification-output.ts'
 import { Context, type ContextState, type ContextTurn } from '../machine/context/context.ts'
 import type {ContextManagement, ContextPolicy} from '../machine/context/policy.ts'
 import {configurationInput} from '../machine/context/configuration.ts'
 import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
-import {Compaction, compactUntil, summaryInput, prepareFragment} from '../machine/context/compaction.ts'
+import {Compaction, compactUntil, summaryInput} from '../machine/context/compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
 import { contentTools, contentMessages, catalogTools, modelToolNames, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
 import { generationFeedbackPolicy } from './retry.ts'
@@ -94,9 +93,9 @@ export class ModelRoutine {
     this.#model = model
     this.#classification = 'classification' in model ? new ClassificationOutput(source.definition.output!) : undefined
     if ('classification' in model && this.#classification && Object.keys(this.#classification.questions).length) {
-      // Prepare the complete declaration before accepting an execution. Real input
-      // capacity is checked again at dispatch; this checks model-specific limits.
-      classificationRequests(model.classification, {state: {instructions: source.instructions}, questions: this.#classification.questions}, model.settings)
+      // Prepare the complete declaration before accepting an execution: this
+      // checks model-specific question limits. The provider judges input size.
+      model.classification.prepare({state: {instructions: source.instructions}, questions: this.#classification.questions}, model.settings)
     }
     this.#configuration = configuration ? Object.freeze({policy: configuration.policy, dependency: immutable(configuration.dependency)}) : undefined
     this.#composition = immutable(composition)
@@ -222,22 +221,13 @@ export class ModelRoutine {
       // Provider-specific opaque reasoning may be invalid under a changed prefix.
       // Check compilation before admitting an updated continuation, without IO.
       context = new Context({ ...context.state, references: [], reads: [] }).portable()
-      try {
-        // Runtime dependencies are read by the resumed execution, under its
-        // accepted grants. This preflight cannot render them or perform IO.
-        if (!this.#template) {
-        this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
-          ...(input === undefined ? {} : { input }), messages: interrupted,
-          callModes: Object.fromEntries([...this.#offered(context, permissions)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
-          tools: [...this.#offered(context, permissions)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
-        }), this.#model.settings, true)
-        }
-      } catch (error) {
-        // Transfer validates replay representation. Capacity repair requires
-        // recorded calls and therefore belongs to the next execution step.
-        if (!(error instanceof ModelConstraintError)
-          || (error.content as {error?: {type?: string}})?.error?.type !== 'context_length_exceeded') throw error
-      }
+      // Runtime dependencies are read by the resumed execution, under its
+      // accepted grants. This preflight cannot render them or perform IO.
+      if (!this.#template) this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
+        ...(input === undefined ? {} : { input }), messages: interrupted,
+        callModes: Object.fromEntries([...this.#offered(context, permissions)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
+        tools: [...this.#offered(context, permissions)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
+      }), this.#model.settings, true)
     }
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
@@ -328,15 +318,16 @@ export class ModelRoutine {
     const fragments = this.#capacity(state).fragments(evidence)
     const cursor = state.compaction ?? {part: 0, offset: 0, summary: ''}
     const fragment = fragments[cursor.part]!
-    const remaining = typeof fragment === 'string' ? fragment.length - cursor.offset : 1
-    const {args, length} = prepareFragment(fragment, cursor.offset, remaining, part =>
-        model.generation.prepare({instructions: this.#management.compaction.instructions,
-          input: part, messages: [{id: 'compaction', content: {
-            fragment: cursor.part + 1, fragments: fragments.length, offset: cursor.offset, previous_summary: cursor.summary,
-            notice: 'Combine this evidence fragment with the previous summary. The fragment is part of a retained sequence, not necessarily a complete record or exchange. Fragments may split a serialized record; later fragments continue it. Preserve the relationship between identifiers, proposed calls, observed outcomes and unresolved work. Do not treat a partial record as a failure or infer missing fields. Retain unresolved media references until their media arrives.',
-            ...(cursor.feedback ? {correction: 'The previous attempt did not produce a complete usable summary. Keep reasoning brief and return concise plain text. No actions were requested or executed.'} : {}),
-          }}], tools: [], turns: []}, {...model.settings,
-          max_output_tokens: Math.min(model.settings.max_output_tokens as number, this.#management.compaction.max_output_tokens)}))
+    // Fragments are planned so that their bytes, an upper bound on their
+    // tokens, fit the context; the provider remains the authority.
+    const length = typeof fragment === 'string' ? fragment.length - cursor.offset : 1
+    const args = model.generation.prepare({instructions: this.#management.compaction.instructions,
+      input: typeof fragment === 'string' ? fragment.slice(cursor.offset) : fragment, messages: [{id: 'compaction', content: {
+        fragment: cursor.part + 1, fragments: fragments.length, offset: cursor.offset, previous_summary: cursor.summary,
+        notice: 'Combine this evidence fragment with the previous summary. The fragment is part of a retained sequence, not necessarily a complete record or exchange. Fragments may split a serialized record; later fragments continue it. Preserve the relationship between identifiers, proposed calls, observed outcomes and unresolved work. Do not treat a partial record as a failure or infer missing fields. Retain unresolved media references until their media arrives.',
+        ...(cursor.feedback ? {correction: 'The previous attempt did not produce a complete usable summary. Keep reasoning brief and return concise plain text. No actions were requested or executed.'} : {}),
+      }}], tools: [], turns: []}, {...model.settings,
+      max_output_tokens: Math.min(model.settings.max_output_tokens as number, this.#management.compaction.max_output_tokens)})
     return {state: {...state, phase: 'compaction', summaryUntil: end, repairs,
       compaction: {...cursor, length}}, consume,
       calls: [{target: model.descriptor.connection, permissions: [], args}]}
@@ -439,19 +430,7 @@ export class ModelRoutine {
     let args: Json
     try { args = model.generation.prepare({ ...prepared, ...(source.definition.input ? {inputSchema: source.definition.input} : {}) }, model.settings, changed) }
     catch (error) {
-      if (error instanceof ModelConstraintError) {
-        if (!this.#context && (error.content as {error?: {type?: string}})?.error?.type === 'context_length_exceeded') {
-          const end = this.#source.compaction ? compactUntil(context, this.#source.compaction, true) : this.#capacity(state).until(context, true)
-          if (end > context.selection.start) {
-            const saved = {...state, messages: retained, context: context.state}
-            const next = this.#summary || !this.#source.compaction
-              ? this.#compact(saved, consume, input, context, end)
-              : this.#generate(saved, consume, input, context.select({start: end}), [], runtime)
-            return {...next, ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {})}
-          }
-        }
-        return {state, consume, calls: [], result: {status: 'failed', content: error.content}}
-      }
+      if (error instanceof ModelConstraintError) return {state, consume, calls: [], result: {status: 'failed', content: error.content}}
       return { state, consume, calls: [], result: { status: 'failed',
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
@@ -511,9 +490,10 @@ export class ModelRoutine {
           rendered = this.#template.definition.render(this.#template.parts, input, [])
         }
         const evidence = {instructions: rendered ?? source.instructions, ...(input === undefined ? {} : {input}), ...(notifications.length ? {events: notifications} : {})}
-        const batches = classificationRequests(model, {
-          state: evidence, questions: plan.questions,
-        }, this.#model.settings)
+        // One request carries the complete state and every question. Retained
+        // positions from before this rule may hold several batches; each is
+        // read back below in its recorded order.
+        const batches = [{questions: plan.questions, args: model.prepare({state: evidence, questions: plan.questions}, this.#model.settings)}]
         // Every batch of one classification is admitted together: with fewer
         // calls left than batches there is no inference, only the checkpoint.
         if (budget.calls < batches.length + this.#reserve) return {state, consume: results.map(item => item.id), calls: [], result: this.#checkpoint(input)}

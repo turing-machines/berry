@@ -272,8 +272,8 @@ test('native format and Tool snapshots are generated from owners, grant-scoped a
     assert.deepEqual(listed[0].definition, bindings[0]!.tool.definition)
     assert.doesNotMatch(system, /Exact denied/)
     const described = catalog.describe(new Set(['openrouter-jev'])).models[0]!
-    assert.equal((described.admission as any).question_maximum, 64000)
-    assert.equal((described.admission as any).estimated, true)
+    assert.equal((described as any).context_length, 32000)
+    assert.equal(described.admission, undefined, 'The provider, not a local byte estimate, decides whether an input fits')
   } finally {await machine.close(); rmSync(directory, {recursive: true, force: true})}
 })
 

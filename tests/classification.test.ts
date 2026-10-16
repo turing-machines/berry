@@ -159,17 +159,20 @@ test('classification decodes its declared output after restart without repeating
   await changed.control.close()
 })
 
-test('classification partitions independent questions before dispatch and joins answers by identity', async () => {
+test('classification sends the complete state with every question in one request and lets the provider refuse an oversized input', async () => {
   const data = structuredClone(describeModels(declaration)) as {models: any[]; preference: string[]}
   const descriptor = data.models.find((d: any) => d.connection === 'openrouter-jev')
   descriptor.context_length = 1000
   descriptor.max_input_tokens = 1000
-  const states: Json[] = [], names: string[] = []
+  const states: Json[] = [], names: string[][] = []
   const qs = Object.fromEntries(Array.from({length: 8}, (_, i) => ['q' + i, {type: 'noul', instructions: 'Evaluate this criterion. '.repeat(25)}]))
   const catalog = models(describedProviders(data), {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(String(init?.body))
     states.push(request.state)
-    names.push(...Object.keys(request.questions))
+    names.push(Object.keys(request.questions))
+    // The provider, not a local byte estimate, decides that this input does not fit.
+    if (JSON.stringify(request.state).includes('x'.repeat(4000)))
+      return Response.json({error: {message: 'HTTP 400: {"detail":{"error_type":"max_tokens_exceeded"}}'}}, {status: 400})
     return Response.json({model: descriptor.id, answers: Object.fromEntries(Object.keys(request.questions).map(name =>
       [name, {type: 'noul', noul: Number(name.slice(1)) / 10}])), usage: {input_tokens: 100, output_tokens: 0}})
   }, ['openrouter-jev'])
@@ -179,20 +182,19 @@ test('classification partitions independent questions before dispatch and joins 
   const routine = composeRoutines([native], catalog, [], ['openrouter-jev']).routines[0]!
   const {control} = await setup([...catalog.bindings, routine.binding])
   try {
+    // About 5,500 bytes of state and questions: beyond the former estimate of
+    // two bytes per token for this 1,000-token connection.
     const id = await control.start('batch', 'the same complete input', routine.permissions, limits)
     const outcome = await control.run(id)
     assert.equal(outcome.status, 'completed')
-    assert.ok(states.length > 1)
-    assert.deepEqual([...names].sort(), Object.keys(qs).sort())
-    assert.ok(states.every(state => JSON.stringify(state) === JSON.stringify(states[0])))
+    assert.deepEqual(names, [Object.keys(qs)])
     assert.deepEqual(outcome.content, Object.fromEntries(Object.keys(qs).map(name => [name, Number(name.slice(1)) / 10])))
-    const calls = control.view(id).calls
-    assert.equal(calls.length, states.length)
-    assert.equal(new Set(calls.map(c => c.id.split('/').slice(0, -1).join('/'))).size, 1, 'All independent requests are proposed in one fan-out')
+    assert.equal(control.view(id).calls.length, 1)
     const tooBig = await control.start('batch', 'x'.repeat(4000), routine.permissions, limits)
     const rejected = await control.run(tooBig)
     assert.equal(rejected.status, 'failed')
     assert.equal((rejected.content as any).error.type, 'context_length_exceeded')
-    assert.equal(control.view(tooBig).calls.length, 0, 'An indivisible oversized input starts no partial review')
+    assert.equal(control.view(tooBig).calls.length, 1, 'The provider received the complete input and refused it')
+    assert.equal(names.length, 2)
   } finally {await control.close()}
 })

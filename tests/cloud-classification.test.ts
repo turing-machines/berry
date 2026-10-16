@@ -4,8 +4,6 @@ import {GatewayClient, type ChatSubmission, readModelProfile} from '@berry/cloud
 import {CloudClassification} from '../components/openrouter/cloud-classification.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {ClassificationResult} from '../machine/models/classification.ts'
-import {classificationRequests} from '../machine/context/classification.ts'
-import {ModelConstraintError} from '../machine/models/constraints.ts'
 import {classificationProfile, classificationDescriptor, classificationInput, classificationAnswer} from './fixtures/cloud-classification.ts'
 import {enrollmentId, receipt} from './fixtures/cloud-model.ts'
 
@@ -50,13 +48,13 @@ test('invalid distributions, mismatched operations, missing usage and partial re
   assert.equal(f.methods.filter(method => method === 'POST').length, 1)
 })
 
-test('classification respects total and per-question capacities and preserves shared state when partitioning questions', () => {
+test('classification sends complete state without a local token estimate and keeps the Cloud wire contract', () => {
   const f = fixture(), model = f.model()
-  const state = 's'.repeat(1000), instructions = 'i'.repeat(60000)
-  const requests = classificationRequests(model, {state, questions: Object.fromEntries(['a', 'b', 'c'].map(name => [name, {type: 'noul', instructions}]))}, {})
-  assert.ok(requests.length > 1)
-  for (const request of requests) assert.equal(JSON.parse((request.args as {input: string}).input).state, state)
-  assert.throws(() => model.prepare({...classificationInput, state: 'x'.repeat(65000)}, {}), ModelConstraintError)
+  // Beyond the former two-bytes-per-token estimate of the 32,000-token profile.
+  const state = 'x'.repeat(100000), prepared = model.prepare({...classificationInput, state}, {}) as {input: string}
+  assert.equal(JSON.parse(prepared.input).state, state)
+  assert.deepEqual(Object.keys(JSON.parse(prepared.input).questions), Object.keys(classificationInput.questions))
+  assert.throws(() => model.prepare({...classificationInput, state: 'x'.repeat(131072)}, {}), /128 KiB/)
   assert.throws(() => model.prepare(classificationInput, {max_output_tokens: 3}))
   assert.throws(() => readModelProfile({...classificationProfile, inputTokens: 1}))
   assert.throws(() => model.prepare({...classificationInput, questions: {score: {type: 'score', instructions: 'Rate.', criteria: Array(11).fill('Level')}}}, {}))
