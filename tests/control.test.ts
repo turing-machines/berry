@@ -1,11 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { promisify } from 'node:util'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { address } from '../machine/memory/value.ts'
-import type { ToolResult } from '../machine/control/tool.ts'
+import type { Tool, ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
 import { childLimits } from '../machine/control/limits.ts'
-import type {Binding} from '../machine/control/step.ts'
+import type {Binding, StepHandler} from '../machine/control/step.ts'
+
+// One call per execution, so a witness about capacity held across executions
+// is not confounded by calls of one step, which always go out together.
+const single: StepHandler = ({ state, results }) => state === null ? { state: [], consume: [], calls: [{ target: 'echo' }] }
+  : { state: [], consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: [] } }
 
 test('Control records synchronous exceptions, rejected promises and invalid results without replaying effects', async t => {
   const cause = Object.assign(new Error('Response body stopped arriving'), { code: 'UND_ERR_BODY_TIMEOUT', headers: { authorization: 'not-recordable' } })
@@ -274,7 +283,9 @@ test('cancellation wins once, retains physical capacity, and records late eviden
   let finish!: (result: ToolResult) => void
   let signal!: AbortSignal
   let calls = 0
-  const bindings = [program(batch), tool((_args, call) => {
+  // The cancelled execution keeps holding the sole machine slot while its
+  // attempt still runs; another execution waits for that physical release.
+  const bindings = [program(single), tool((_args, call) => {
     calls++
     signal = call.signal
     return new Promise(resolve => { finish = resolve })
@@ -540,7 +551,7 @@ test('an effect whose result fails to persist remains unknown after restart', as
   let effects = 0
   const store = new FaultStore()
   let finish!: (result: ToolResult) => void
-  const bindings = [program(batch), tool(() => {
+  const bindings = [program(single), tool(() => {
     effects++
     return new Promise(resolve => { finish = resolve })
   })]
@@ -556,8 +567,97 @@ test('an effect whose result fails to persist remains unknown after restart', as
   await second.control.pump()
   assert.equal(second.control.view(id).calls[0]!.outcome!.status, 'unknown')
   assert.equal(effects, 1)
-  assert.equal(second.control.view(id).calls[1]!.dispatched, false)
+  // The uncertain effect keeps its reservation of the sole machine slot.
+  const other = await second.control.start('main', undefined, ['echo'], limits)
+  await second.control.pump()
+  assert.equal(second.control.view(other).calls[0]!.dispatched, false)
   await second.control.close()
+})
+
+test('one step dispatches every call together under a ceiling of two, whatever the tools are', {timeout: 20_000}, async t => {
+  // The retained conversation allowance and machine capacity of the reported
+  // machine are both two; the step proposes three remote and three local calls.
+  const server = createServer((_request, response) => { setTimeout(() => response.end('remote'), 400) })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+  const durations: number[] = []
+  let active = 0, peak = 0
+  const timed = (work: () => Promise<string>): Tool['execute'] => async () => {
+    const started = performance.now()
+    peak = Math.max(peak, ++active)
+    try { return { isError: false, content: await work() } }
+    finally { active--; durations.push(performance.now() - started) }
+  }
+  const remote = tool(timed(async () => (await fetch(url)).text()), 'remote')
+  const local = tool(timed(async () => {
+    await promisify(execFile)(process.execPath, ['-e', 'setTimeout(() => {}, 400)'])
+    return 'local'
+  }), 'local')
+  const main = program(({ state, results }) => state === null
+    ? { state: [], consume: [], calls: [0, 1, 2].flatMap(() => [{ target: 'remote' }, { target: 'local' }]) }
+    : { state: [], consume: results.map(result => result.id), calls: [],
+      result: { status: 'completed', content: results.map(result => String(result.outcome.content)).toSorted() } })
+  const { control } = await setup([main, remote, local], undefined, undefined, 2)
+  t.after(() => control.close())
+  const started = performance.now()
+  const id = await control.start('main', undefined, ['remote', 'local'], { ...limits, concurrency: 2 })
+  assert.deepEqual(await control.run(id), { status: 'completed', content: ['local', 'local', 'local', 'remote', 'remote', 'remote'] })
+  const elapsed = performance.now() - started
+  assert.equal(peak, 6, 'Every call of the step is in flight at once')
+  assert.ok(elapsed < 2 * Math.max(...durations), `The step takes about its slowest call (${Math.round(elapsed)} ms), not the sum`)
+})
+
+test('the ceiling bounds executions holding work: another execution of the allowance waits while one execution keeps its calls together', async t => {
+  const releases: (() => void)[] = []
+  const hold = tool(async (_args, call) => {
+    await new Promise<void>(resolve => { releases.push(resolve); call.signal.addEventListener('abort', () => resolve(), { once: true }) })
+    return { isError: false, content: 'held' }
+  }, 'hold')
+  const child = program(({ state, results }) => state === null
+    ? { state: [], consume: [], calls: [{ target: 'hold' }, { target: 'hold' }] }
+    : { state: [], consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: ['child'] } }, 'child')
+  const main = program(({ state, results }) => state === null
+    ? { state: [], consume: [], calls: [{ target: 'child', permissions: ['hold'] }, { target: 'child', permissions: ['hold'] }] }
+    : { state: [], consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: ['main'] } })
+  const { control } = await setup([main, child, hold])
+  t.after(() => control.close())
+  const id = await control.start('main', undefined, ['child', 'hold'], { ...limits, concurrency: 1 })
+  await control.pump()
+  await control.pump()
+  const children = control.view(id).calls.map(call => control.view(call.childId!))
+  const dispatched = () => children.map(view => control.view(view.id).calls.filter(call => call.dispatched).length)
+  assert.deepEqual(dispatched(), [2, 0], 'One child holds both of its calls; its sibling waits for the shared ceiling')
+  for (const release of releases.splice(0)) release()
+  await flush()
+  await control.pump()
+  assert.deepEqual(dispatched(), [2, 2], 'The waiting child is admitted with all of its calls once the first releases')
+  for (const release of releases.splice(0)) release()
+  assert.deepEqual(await control.run(id), { status: 'completed', content: ['main'] })
+})
+
+test('live attempts stay within the History queue that records their outcomes, so a cancellation burst cannot stop Control', async t => {
+  let active = 0, peak = 0
+  const hold = tool((_args, call) => new Promise((_resolve, reject) => {
+    peak = Math.max(peak, ++active)
+    call.signal.addEventListener('abort', () => { active--; reject(new Error('Aborted by cancellation')) }, { once: true })
+  }), 'hold')
+  const echo = tool(async () => ({ isError: false, content: 'ok' }))
+  const main = program(({ state, results }) => state === null
+    ? { state: [], consume: [], calls: Array.from({ length: 300 }, () => ({ target: 'hold' })) }
+    : { state: [], consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: [] } })
+  const after = program(single, 'after')
+  const { control, history } = await setup([main, after, hold, echo])
+  t.after(() => control.close())
+  const id = await control.start('main', undefined, ['hold'], { ...limits, calls: 300 })
+  await control.pump()
+  assert.equal(peak, history.capacity / 2, 'One step beyond the recording queue dispatches only what can be recorded')
+  await control.cancel(id)
+  for (let pass = 0; pass < 8; pass++) await flush()
+  assert.equal(active, 0)
+  assert.equal(control.available, true, 'Every late observation found History admission')
+  assert.equal(control.view(id).calls.filter(call => call.dispatched).length, history.capacity / 2)
+  assert.deepEqual(await control.run(await control.start('after', undefined, ['echo'], limits)), { status: 'completed', content: [] })
 })
 
 test('reentrant admission waits until the current transition has committed and published', async () => {

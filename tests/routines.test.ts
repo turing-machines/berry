@@ -146,8 +146,8 @@ test('tool fan-out starts the entire batch before any result and joins by call o
   } finally { await control.close() }
 })
 
-test('nested routine and Tool fan-out share the same dispatch capacity and root concurrency limit', async () => {
-  for (const [capacity, concurrency] of [[2, 4], [4, 2]]) {
+test('nested routine and Tool fan-out: each execution keeps its calls together while the shared limits bound executions', async () => {
+  for (const [capacity, concurrency] of [[1, 4], [4, 1]]) {
     const generation = new ScriptedGeneration(), echo = controlledTool()
     generation.respond = input => input.turns.length ? answer(input.instructions.startsWith('Child') ? 'child done' : 'parent done')
       : { ...answer(''), status: 'tool_calls', calls: input.instructions.startsWith('Child')
@@ -160,28 +160,25 @@ test('nested routine and Tool fan-out share the same dispatch capacity and root 
     const { control } = await setup([...model.bindings, echo.binding, ...routines.map(routine => routine.binding)], undefined, undefined, capacity!)
     const id = await control.start('native', 'input', parent.permissions, { ...limits, calls: 64, steps: 128, concurrency: concurrency! })
     try {
-      await until(control, () => echo.calls.length === 2)
-      assert.deepEqual(echo.calls.map(call => call.args), ['direct', 'child one'])
+      await until(control, () => echo.calls.length === 1)
       for (let pass = 0; pass < 3; pass++) { await control.pump(); await flush() }
-      assert.equal(echo.calls.length, 2, 'the nested branch cannot exceed either shared limit')
+      assert.deepEqual(echo.calls.map(call => call.args), ['direct'])
+      assert.equal(generation.requests.length, 1, 'the child waits while its parent holds the only execution slot')
       const child = control.executions.find(execution => execution.parentCallId)!
       assert.deepEqual(child.permissions, ['echo', 'test-model'])
       echo.calls[0]!.finish({ isError: false, content: 'direct done' })
       await until(control, () => echo.calls.length === 3)
-      assert.equal(echo.calls[2]!.args, 'child two')
+      assert.deepEqual(echo.calls.map(call => call.args), ['direct', 'child one', 'child two'])
+      assert.equal(echo.peak, 2, 'the child dispatches both of its calls together')
       echo.calls[2]!.finish({ isError: false, content: 'two done' })
-      await flush()
-      await control.pump()
-      assert.ok(generation.requests.length >= 2)
       echo.calls[1]!.finish({ isError: false, content: 'one done' })
       assert.deepEqual(await control.run(id), { status: 'completed', content: 'parent done' })
-      assert.equal(echo.peak, 2)
       assert.deepEqual(outcomes(generation.requests.at(-1)!).map(result => result.outcome.content), ['child done', 'direct done'])
     } finally { await control.close() }
   }
 })
 
-test('fan-out recovery retains results during queued synchronous inference without redispatch', async () => {
+test('fan-out recovery retains a delivered result across restart; the next inference never waits behind its own fan-out', async () => {
   const generation = new ScriptedGeneration(), echo = controlledTool()
   generation.respond = input => input.turns.length ? answer('done') : { ...answer(''), status: 'tool_calls',
     calls: ['a', 'b', 'c'].map(id => ({ id, name: 'echo', args: id })) }
@@ -190,29 +187,27 @@ test('fan-out recovery retains results during queued synchronous inference witho
   const bindings = [...model.bindings, echo.binding, routine!.binding]
   const first = await setup(bindings, undefined, undefined, 1)
   const id = await first.control.start('native', 'input', routine!.permissions, limits)
-  await until(first.control, () => echo.calls.length === 1)
+  await until(first.control, () => echo.calls.length === 3)
+  assert.equal(echo.peak, 3, 'the whole batch holds the single machine slot together')
   echo.calls[0]!.finish({ isError: false, content: 'first' })
-  await until(first.control, () => echo.calls.length === 2)
-  await first.control.pump()
-  assert.equal(first.control.view(id).inbox.length, 1)
+  await until(first.control, () => generation.requests.length === 2)
+  assert.ok(echo.calls.slice(1).every(call => !call.signal.aborted), 'the inference ran while the rest of the fan-out was still running')
   echo.calls[1]!.finish({ isError: false, content: 'second' })
+  await until(first.control, () => generation.requests.length === 3)
+  echo.calls[2]!.finish({ isError: false, content: 'third' })
   await flush()
-  assert.equal(first.control.view(id).inbox.length, 2)
-  assert.equal(first.control.view(id).calls[3]!.dispatched, false)
+  const delivered = first.control.view(id).calls.filter(call => call.target?.id === 'echo')[2]!
+  assert.ok(first.control.view(id).inbox.includes(delivered.id), 'the third result is delivered but not yet consumed')
   await first.control.close()
   const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock, 1)
   try {
-    await until(restored.control, () => echo.calls.length === 3)
-    assert.equal(echo.calls[2]!.args, 'c')
-    echo.calls[2]!.finish({ isError: false, content: 'third' })
     assert.equal((await restored.control.run(id)).status, 'completed')
     assert.deepEqual(echo.calls.map(call => call.args), ['a', 'b', 'c'])
-    assert.ok(generation.requests.length >= 2)
     assert.deepEqual(outcomes(generation.requests.at(-1)!).map(result => result.outcome.content), ['first', 'second', 'third'])
   } finally { await restored.control.close() }
 })
 
-test('fan-out recovery keeps an interrupted external call unknown while running only the undispatched remainder', async () => {
+test('fan-out recovery keeps interrupted external calls unknown and never redispatches them', async () => {
   const generation = new ScriptedGeneration(), echo = controlledTool()
   generation.respond = input => input.turns.length ? answer('done') : { ...answer(''), status: 'tool_calls',
     calls: ['a', 'b', 'c'].map(id => ({ id, name: 'echo', args: id })) }
@@ -221,7 +216,7 @@ test('fan-out recovery keeps an interrupted external call unknown while running 
   const bindings = [...model.bindings, echo.binding, routine!.binding]
   const first = await setup(bindings, undefined, undefined, 2)
   const id = await first.control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 2 })
-  await until(first.control, () => echo.calls.length === 2)
+  await until(first.control, () => echo.calls.length === 3)
   echo.calls[0]!.finish({ isError: false, content: 'first' })
   await flush()
   await first.control.close()
@@ -229,11 +224,9 @@ test('fan-out recovery keeps an interrupted external call unknown while running 
   await flush()
   const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock, 2)
   try {
-    await until(restored.control, () => echo.calls.length === 3)
-    echo.calls[2]!.finish({ isError: false, content: 'third' })
     assert.equal((await restored.control.run(id)).status, 'completed')
     assert.deepEqual(echo.calls.map(call => call.args), ['a', 'b', 'c'])
-    assert.deepEqual(outcomes(generation.requests.at(-1)!).map(result => result.outcome.status), ['completed', 'unknown', 'completed'])
+    assert.deepEqual(outcomes(generation.requests.at(-1)!).map(result => result.outcome.status), ['completed', 'unknown', 'unknown'])
   } finally { await restored.control.close() }
 })
 

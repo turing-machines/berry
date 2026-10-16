@@ -165,6 +165,7 @@ export class History {
   get roots(): readonly string[] { return [...this.#roots] }
   get available(): boolean { return !this.#closed && !this.#failed && !this.#resetting }
   get pending(): number { return this.#pending }
+  get capacity(): number { return this.#capacity }
 
   // The owner serializes preparation through durable acknowledgement and local
   // publication. The callback must not await models, Tools, or nested admission.

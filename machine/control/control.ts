@@ -462,10 +462,8 @@ export class Control {
             if (call.target && this.#bindings.preparing(call.target)) continue
             const binding = call.target && this.#bindings.get(call.target)
             if (binding && address(binding.target) === address(call.target) && 'tool' in binding.implementation && binding.implementation.tool.recover) {
-              // Recovery reuses the old reservation but must respect the current
-              // host's IO capacity, even when it is smaller after a restart.
-              if (this.#inFlight.size >= this.#capacity
-                || [...this.#inFlight.keys()].filter(id => this.view(this.#executions.owner(id)!).allowance === execution.view.allowance).length >= execution.view.limits.concurrency) continue
+              // The unresolved attempt still holds its execution's capacity.
+              if (!this.#admits(execution.view)) continue
               if (this.#usage.get(execution.view.allowance)!.calls >= execution.view.limits.calls) {
                 await this.#settle(transaction, call.id, {status: 'unknown', content: 'Call recovery requires remaining shared call allowance'}, false)
               } else await this.#dispatch(transaction, execution.view, call, call.args === null ? undefined : await this.value(call.args), true)
@@ -483,10 +481,10 @@ export class Control {
       })
     }
     for (const id of [...this.#active]) {
-      // Re-observation keeps an existing reservation; it must still progress
-      // when new operations are waiting for host capacity.
-      const pending = [...this.#execution(id).view.calls].sort((a, b) => Number(this.#unresolved.has(b.id)) - Number(this.#unresolved.has(a.id)))
-      for (const planned of pending) {
+      // One admission covers every call the execution has proposed: calls of
+      // one step are independent by construction and never wait for each other.
+      let admitted = false
+      for (const planned of this.#execution(id).view.calls) {
         if (planned.outcome || planned.childId || planned.dispatched || this.#inFlight.has(planned.id)) continue
         if (planned.target && this.#bindings.preparing(planned.target)) continue
         const args = planned.args === null ? undefined : await this.value(planned.args)
@@ -495,8 +493,8 @@ export class Control {
           const execution = this.#execution(id).view
           const call = execution.calls.find(value => value.id === planned.id)!
           if (execution.outcome || call.outcome || call.dispatched || this.#inFlight.has(call.id) || execution.limits.deadline <= this.#clock.now()) return true
-          const reserved = this.#unresolved.has(call.id) ? 1 : 0
-          if (this.#occupied() - reserved >= this.#capacity || this.#occupied(execution.allowance) - reserved >= execution.limits.concurrency) return false
+          if (!this.#admits(execution, admitted)) return false
+          admitted = true
           await this.#dispatch(transaction, execution, call, args)
           if (this.#active.delete(id)) this.#active.add(id)
           return true
@@ -912,8 +910,7 @@ export class Control {
             await this.#finishTree(next, current.id, {status: 'deadline', content: 'Execution deadline reached during resource retry wait'})
             return
           }
-          const reserved = this.#unresolved.has(call.id) ? 1 : 0
-          if (this.#occupied() - reserved >= this.#capacity || this.#occupied(current.allowance) - reserved >= current.limits.concurrency) return
+          if (!this.#admits(current)) return
           await this.#dispatch(next, current, pending, args, false, true)
         })
       }).catch(error => {
@@ -1313,12 +1310,21 @@ export class Control {
     this.#progressed()
   }
 
-  #occupied(allowance?: string): number {
-    const ids = new Set([...this.#inFlight.keys()].filter(id => {
-      const call = this.view(this.#executions.owner(id)!).calls.find(call => call.id === id)!
-      return call.dispatched
-    }).concat([...this.#unresolved]))
-    return allowance === undefined ? ids.size : [...ids].filter(id => this.view(this.#executions.owner(id)!).allowance === allowance).length
+  // Executions hold capacity, not their individual calls. An execution holds
+  // it while any of its attempts is dispatched or unresolved, including work
+  // still physically running after cancellation or lost with its owner. The
+  // allowance's `concurrency` and the machine capacity bound how many
+  // executions hold capacity at once; one already holding it is admitted.
+  // Each live attempt or retry wait can need one History admission to record
+  // its outcome, so they stay within half of that bounded queue and output,
+  // input and lifecycle commits always fit beside them.
+  #admits(execution: ExecutionView, admitted = false): boolean {
+    if (this.#inFlight.size >= this.#history.capacity / 2) return false
+    if (admitted) return true
+    const holders = new Set([...this.#inFlight.keys()].filter(id => this.view(this.#executions.owner(id)!).calls.find(call => call.id === id)!.dispatched)
+      .concat([...this.#unresolved]).map(id => this.#executions.owner(id)!))
+    return holders.has(execution.id) || holders.size < this.#capacity
+      && [...holders].filter(id => this.view(id).allowance === execution.allowance).length < execution.limits.concurrency
   }
 
   #execution(id: string): Execution {
