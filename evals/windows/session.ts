@@ -1,7 +1,7 @@
 import {createRequire} from 'node:module'
 import {readFile, mkdir, writeFile, realpath} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
-import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
+import type {ElectronApplication, Page, Request} from '../../clients/app/node_modules/playwright-core/index.js'
 import {Api, TransportError, type HistoryPage} from '../../clients/shared/api.ts'
 import {Evidence, Redactor, writeJson} from '../evidence.ts'
 import {Steps} from '../steps.ts'
@@ -244,11 +244,17 @@ export class DesktopSession {
     const record = (value: unknown) => {if (seen) add(value)}
     page.on('pageerror', error => record({type: 'pageerror', at: Date.now(), message: error.message}))
     page.on('console', message => {if (['error', 'warning'].includes(message.type())) record({type: message.type(), at: Date.now(), message: message.text(), url: message.location().url})})
-    // An event stream ends when its reader closes it. One that already
-    // answered and was then cancelled delivered what it held; it did not fail.
+    // A request is abandoned, not failed, when what started it ends first: an
+    // event stream its reader closed after it answered delivered what it held,
+    // and a document that a reload or navigation replaced, a section's start
+    // included, abandons what it and its frames were still loading.
+    let document: Request | undefined
+    page.on('request', request => {if (request.isNavigationRequest() && request.frame() === page.mainFrame()) document = request})
     page.on('requestfailed', request => {
       const failure = {type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}
-      void request.response().then(response => response?.headers()['content-type']?.startsWith('text/event-stream') && failure.error === 'net::ERR_ABORTED',
+      if (failure.error !== 'net::ERR_ABORTED') {record(failure); return}
+      if (document && document !== request && request.timing().startTime < document.timing().startTime) return
+      void request.response().then(response => response?.headers()['content-type']?.startsWith('text/event-stream'),
         () => false).then(closed => {if (!closed) record(failure)})
     })
     page.on('response', response => {if (response.status() >= 400) record({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
