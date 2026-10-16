@@ -7,12 +7,10 @@ export function ConversationWelcome({state, conversation}: {state: Snapshot; con
   const {color} = useTheme(), agent = state.agent
   if (state.status === 'connecting' || state.selecting) return null
   if (!agent?.conversation) return <Text style={{color: color.secondary, textAlign: 'center', padding: 24}}>{agent ? 'View this agent’s result in Activity.' : 'Open an agent to begin.'}</Text>
-  // A chosen suggestion is only a draft: another suggestion may replace it, typed text may not.
+  // Suggestions stay while the person types and leave only once a message is
+  // sent; choosing one puts its text in the composer.
   const suggestions = agent.welcome?.suggestions ?? []
-  const replaceable = (draft: Snapshot['draft']) => !draft.attachments.length && (!draft.text || suggestions.includes(draft.text))
-  // Typed text owns the composer: suggestions leave at once instead of standing by
-  // disabled; a fade would still show them pale while the person types.
-  const hidden = !replaceable(state.draft) || !!state.pending
+  const hidden = !!state.pending
   const disabled = !agent.available || state.status !== 'connected'
   const welcome = agent.welcome
   if (!welcome?.text && !suggestions.length) return agent.description ? <View testID="conversation-start" style={{width: '100%', alignItems: 'center', paddingVertical: 48}}>
@@ -26,7 +24,7 @@ export function ConversationWelcome({state, conversation}: {state: Snapshot; con
       {suggestions.map(text => <View key={text} style={{maxWidth: '100%', borderWidth: 1, borderColor: color.border, borderRadius: 16, backgroundColor: color.surface}}>
         <Button label={text} disabled={disabled} onPress={() => {
           const current = conversation.snapshot()
-          if (replaceable(current.draft) && !current.pending) void conversation.edit({...current.draft, text})
+          if (!current.pending) void conversation.edit({...current.draft, text})
         }} />
       </View>)}
     </View>}

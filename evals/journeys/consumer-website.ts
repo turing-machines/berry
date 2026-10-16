@@ -39,6 +39,8 @@ export default async function run(session: DesktopSession) {
     await session.step('Type the request', async () => {
       await composer.fill(request)
       await expect(composer).toHaveValue(request)
+      // Typing does not take the suggestions away; sending does.
+      await expect(page.getByRole('button', {name: 'Plan my week', exact: true})).toBeVisible()
     })
     await session.evidence.json('requests/request', {content: request})
     // The answer is what follows the conversation's last output before the request.
