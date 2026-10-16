@@ -107,8 +107,15 @@ export default async function run(session: DesktopSession) {
     await page.getByRole('button', {name: 'Send', exact: true}).click()
     if (reply) await expect(page.getByText(reply, {exact: true})).toBeVisible({timeout: 30000})
   }
+  // A finished account folds into one line; reading its steps opens it.
+  const unfold = async () => {
+    const folded = page.getByTestId('conversation-history').getByLabel('Activity', {exact: true})
+      .getByRole('button', {name: /^(?:Worked for |\d+ steps$|1 step$)/})
+    for (const toggle of await folded.all()) if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  }
   await send('First', 'Reply 1: First')
   await send('rich', 'Live final answer.')
+  await unfold()
   const operation = page.getByRole('button', {name: 'Write stylesheet: Completed', exact: true}).first()
   await operation.click()
   const operationCard = page.getByTestId('activity-report').filter({has: operation}).first()
