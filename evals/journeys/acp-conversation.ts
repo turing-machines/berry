@@ -63,11 +63,15 @@ export default async function run(session: DesktopSession) {
     }
     sample()
   })
+  // Each setting applies through the independent native peer process. A loaded
+  // Windows runner has needed more than the default five seconds for that round
+  // trip, so peer-bound observations share the journey's 30-second allowance.
+  const peer = {timeout: 30000}
   const model = settings.getByRole('combobox', {name: 'Model', exact: true})
   await model.selectOption('careful')
-  await expect(model).toHaveValue('careful'); await expect(model).toBeEnabled()
+  await expect(model).toHaveValue('careful', peer); await expect(model).toBeEnabled(peer)
   const focus = settings.getByRole('switch', {name: 'Focus', exact: true})
-  await focus.click(); await expect(focus).toBeChecked(); await expect(focus).toBeEnabled()
+  await focus.click(); await expect(focus).toBeChecked(peer); await expect(focus).toBeEnabled(peer)
   const settingsFrames = await page.evaluate(() => {
     const audit = (window as unknown as {settingsAudit: {active: boolean; frames: unknown[]; initial: unknown}}).settingsAudit
     audit.active = false; return {frames: audit.frames, initial: audit.initial}
@@ -94,7 +98,7 @@ export default async function run(session: DesktopSession) {
   await context.scrollIntoViewIfNeeded(); await context.focus()
   const scroll = settings.getByTestId('dialog-content'), beforeScroll = await scroll.evaluate(node => node.scrollTop)
   await context.selectOption('large')
-  await expect(context).toHaveValue('large'); await expect(context).toBeEnabled(); await expect(context).toBeFocused()
+  await expect(context).toHaveValue('large', peer); await expect(context).toBeEnabled(peer); await expect(context).toBeFocused()
   assert.ok(Math.abs(await scroll.evaluate(node => node.scrollTop) - beforeScroll) <= 1, 'Applying a setting retains the dialog reading position')
   await session.evidence.json('settings-scroll', {before: beforeScroll, after: await scroll.evaluate(node => node.scrollTop), focused: true})
   await page.getByRole('button', {name: 'Close session settings', exact: true}).click()
@@ -183,7 +187,7 @@ export default async function run(session: DesktopSession) {
   await send('permission')
   // A permission is a plain question answered by choosing; only once-options are offered.
   const permission = page.getByTestId('input-request').filter({hasText: 'Allow Independent ACP peer to do this?'}).last()
-  await expect(permission.getByRole('button', {name: 'Do not write', exact: true})).toBeEnabled()
+  await expect(permission.getByRole('button', {name: 'Do not write', exact: true})).toBeEnabled(peer)
   await expect(permission).toContainText('Write a controlled fixture file')
   await expect(page.getByText('Always allow', {exact: true})).toHaveCount(0)
   await session.evidence.save('permission.png', await page.screenshot(), 'image/png')
