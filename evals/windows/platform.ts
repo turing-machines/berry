@@ -63,9 +63,12 @@ export async function stageDesktop(distribution: string): Promise<string> {
   const partial = `${destination}.${randomUUID().slice(0, 8)}.partial`
   await mkdir(hostPath(partial), {recursive: true})
   try {
-    const packing = spawn(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-cf', '-', '-C', distribution, '.'], {stdio: ['ignore', 'pipe', 'inherit']})
+    // Windows' own bsdtar on both ends: a Git or MSYS tar earlier on PATH does
+    // not open native drive paths.
+    const systemTar = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+    const packing = spawn(process.platform === 'win32' ? systemTar : 'tar', ['-cf', '-', '-C', distribution, '.'], {stdio: ['ignore', 'pipe', 'inherit']})
     const packed = new Promise<void>((done, fail) => packing.on('close', code => code === 0 ? done() : fail(new Error(`tar exited with ${code}`))))
-    await windows(process.platform === 'win32' ? 'tar.exe' : '/mnt/c/Windows/System32/tar.exe', ['-xf', '-', '-C', partial], {input: packing.stdout!, timeoutMs: 600000})
+    await windows(process.platform === 'win32' ? systemTar : '/mnt/c/Windows/System32/tar.exe', ['-xf', '-', '-C', partial], {input: packing.stdout!, timeoutMs: 600000})
     await packed
     await rename(hostPath(partial), hostPath(destination)).catch(async error => {
       // Another preparation published the same build first.
