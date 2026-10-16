@@ -185,17 +185,14 @@ test('invalid cursors and conflicting operations reject input before effects', a
   assert.equal(await readFile(join(f.root, 'observed.txt'), 'utf8'), 'accepted')
 })
 
-test('session timeout, output overflow and host capacity have finite observable outcomes', async t => {
+// Host capacity queues a command instead of refusing it: tests/workspace-exec.test.ts.
+test('session timeout and output overflow have finite observable outcomes', async t => {
   const f = await fixture(t)
   const timeout = await f.drain(await f.start(`setInterval(() => {}, 1000)`, { timeout: 150 }), page => page.state === 'exited')
   assert.equal(timeout.timedOut, true)
   const overflow = await f.drain(await f.start(`process.stdout.write('x'.repeat(1100000)); setInterval(() => {}, 1000)`), page => page.state === 'exited')
   assert.equal(overflow.truncated, true)
   assert.equal(overflow.stdout.length, 1048576)
-  for (let count = 0; count < 8; count++) await f.start(`setInterval(() => {}, 1000)`)
-  const refused = await f.call("computer.exec", { command: process.execPath, args: ['-e', 'throw Error("must not launch")'], yield_time_ms: 0 })
-  assert.equal(refused.isError, true)
-  assert.match(String(refused.content), /capacity/)
   await f.processes.close()
 })
 
