@@ -47,6 +47,11 @@ app.on('open-url', (event, raw) => {event.preventDefault(); receive(raw)})
 for (const raw of process.argv.filter(value => value.startsWith('berry://'))) receive(raw)
 const executable = realpathSync(process.execPath)
 const quit = process.argv.includes('--berry-quit')
+// Starting at sign-in is the person's OS setting, read from the OS itself.
+// Such a launch keeps Berry in the tray: the machine runs, no window opens.
+const loginArgs = ['--berry-background']
+const loginItem = () => app.getLoginItemSettings(process.platform === 'win32' ? {args: loginArgs} : undefined)
+const background = () => process.platform === 'win32' ? process.argv.includes(loginArgs[0]) : process.platform === 'darwin' && loginItem().wasOpenedAtLogin
 let available = true
 if (app.isPackaged && process.platform === 'darwin' && !quit) {
   try {requireCompleteDeployment(join(app.getPath('userData'), 'machine'))}
@@ -263,6 +268,15 @@ else {
       } else await writeFile(result.filePath, shortcutContent(process.platform, process.execPath, link), {mode: 0o700})
       return {status: 'presented', placement: 'independent'}
     })
+    ipcMain.handle('app:start-at-login', (event, value) => {
+      presentations.trusted(event)
+      if (!['win32', 'darwin'].includes(process.platform)) throw new Error('Starting at sign-in is not available on this system')
+      if (value !== undefined) {
+        if (typeof value !== 'boolean') throw new Error('Invalid start at sign-in setting')
+        app.setLoginItemSettings({openAtLogin: value, ...(process.platform === 'win32' ? {args: loginArgs} : {})})
+      }
+      return loginItem().openAtLogin
+    })
     ipcMain.handle('browser:present', (event, bounds) => {
       const view = presentations.trusted(event)
       if (bounds !== null && !machine.owns(view.connection, view.identity?.machineId)) throw new Error('Embedded browser belongs to the local machine, not this connection')
@@ -285,7 +299,7 @@ else {
       const result = await presentations.create(target, presentations.connectionFor(target))
       if (result.status === 'failed') throw new Error(result.message)
     }
-    if (!activations.length && !invalidActivation) {
+    if (!activations.length && !invalidActivation && !background()) {
       const primary = await presentations.create(undefined)
       if (primary.status === 'failed') throw new Error(primary.message)
     }

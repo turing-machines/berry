@@ -1,13 +1,13 @@
 ---
 name: conversation
-description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
+description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. An interrupted turn continues the same native session with a new prompt; it never replays one.
 language: javascript
 catalog: true
 conversation: true
 tools:
   - machine.catalog.read
   - acp.session: {async: true}
-  - machine.call.read
+  - machine.call.read: {async: true}
   - machine.call.send
   - machine.call.cancel
   - machine.user.request: {output: true}
@@ -43,6 +43,10 @@ export default async function(input, tools, context) {
   const receive = () => pending ??= context.receive();
   const take = async () => {const value = await receive(); pending = undefined; return value;};
   const reply = (message, text) => context.emit({type: 'response.completed', response: {id: 'response:' + message.id, content: text}});
+  // An interrupted turn continues the same native session: the agent's own
+  // record shows what was already done, so this is a new prompt, never a replay.
+  const continuation = 'Your previous turn was interrupted before it finished. Continue the task from where you stopped. Check what was already done and do not repeat completed steps.';
+  const continued = new Map();
   for (;;) {
     // Explicitly opening this agent inspects its native session without a prompt.
     // Reopening the client reads the same retained execution, not a new session.
@@ -60,6 +64,7 @@ export default async function(input, tools, context) {
     const request = initial ? imported ? {operation: 'open', native: input.session} : {operation: 'inspect', ...(session ? {session} : {}), ...(configuration ? {configuration} : {})} : change ? {operation: 'configure', session,
       revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
       : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
+    const owed = message.owed ?? message;
     if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
     context.emit({type: 'conversation.settings', revision: null, options: [], attachments: []});
     context.emit({type: 'conversation.activity', state: request.operation === 'prompt' ? 'responding' : 'preparing'}, 'progress');
@@ -84,7 +89,7 @@ export default async function(input, tools, context) {
         await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
       })().catch(() => {callbackFailure = true;}).finally(() => {original.done = true;});
     };
-    let fragment = '', streamed = '', segment = 0, presented = false;
+    let fragment = '', streamed = '', segment = 0, presented = false, omitted = false;
     const hostReports = new Map();
     const flush = () => {
       if (!fragment) return;
@@ -106,14 +111,81 @@ export default async function(input, tools, context) {
       }
       if (report) {flush(); context.emit(report);}
     };
+    // One question is open at a time. It never stops reading the turn: native
+    // output keeps arriving while the person decides, and an answer can come
+    // from the published question or as plain text naming an option.
+    let question;
+    const ask = async event => {
+      flush();
+      const interaction = event.type === 'acp.interaction';
+      context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
+      question = {event, interaction, source: null};
+      try {question.source = await tools[event.presentation.kind === 'terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);}
+      catch (_) {
+        if (interaction) return;
+        // Without a displayed question the plain form still answers it.
+        const choices = event.presentation.options.map((option, index) => (index + 1) + '. ' + option.label).join('\n');
+        reply({id: receipt.callId + ':' + event.request}, event.presentation.question + (event.presentation.details ? '\n' + event.presentation.details : '') + '\n' + choices);
+      }
+    };
+    const close = async request => {
+      if (!question || request !== undefined && question.event.request !== request) return;
+      const {source} = question;
+      question = undefined;
+      if (source) {try {await tools["machine.ui.unpublish"](source);} catch (_) {}}
+      context.emit({type: 'conversation.activity', state: 'responding'}, 'progress');
+    };
+    const answer = async incoming => {
+      const response = incoming.content && typeof incoming.content === 'object' && (question.interaction ? incoming.content.interactionResponse : incoming.content.inputResponse);
+      const {event} = question;
+      if (response) {
+        if (!question.source || response.source?.surface !== question.source.surface || response.source?.revision !== question.source.revision) return true;
+        if (question.interaction) {
+          const {source: _, ...value} = response;
+          await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer: value}});
+          await close(event.request);
+          return true;
+        }
+        const index = response.status === 'declined' ? event.options.findIndex(option => option.kind === 'reject_once')
+          : event.presentation.options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
+        if (index < 0) {
+          if (response.status === 'declined') {await close(event.request); await tools["machine.call.cancel"]({call: receipt.callId});}
+          return true;
+        }
+        await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request, option: event.options[index].optionId}});
+        await close(event.request);
+        return true;
+      }
+      if (question.interaction || typeof incoming.content !== 'string') return false;
+      const text = incoming.content.trim().toLowerCase();
+      const index = event.presentation.options.findIndex((option, position) => text === String(position + 1) || text === option.label.trim().toLowerCase());
+      if (index < 0) return false;
+      await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request, option: event.options[index].optionId}});
+      await close(event.request);
+      return true;
+    };
     try {
-      let after = 0;
+      let after = 0, reading;
       for (;;) {
         // A retained cancelled/unknown result is already final. Its receipt is
         // replay evidence, not authority to read or cancel an old child anew.
         if (failedWork) throw failedWork;
-        const page = await tools["machine.call.read"]({call: receipt.callId, after, limit: 8,
-          wait: [...delegated.values()].some(item => !item.done) ? 250 : 5000});
+        reading ??= tools["machine.call.read"]({call: receipt.callId, after, limit: 8,
+          wait: [...delegated.values()].some(item => !item.done) ? 250 : 30000});
+        // Reads are background calls, so an answer is delivered while a read
+        // still waits. Input is taken during a turn only while a question waits
+        // for the person; other messages stay queued for the next turn.
+        const next = question ? await Promise.race([reading.then(page => ({page})), receive().then(value => ({message: value}))])
+          : {page: await reading};
+        if (next.message) {
+          pending = undefined;
+          if (question && await answer(next.message)) continue;
+          if (queued.length < 8) queued.push(next.message);
+          else reply(next.message, 'The agent is still working. This message was not sent to it; send it again when the current turn ends.');
+          continue;
+        }
+        reading = undefined;
+        const page = next.page;
         after = page.cursor;
         for (const record of page.records) {
           if (record.direction !== 'output') continue;
@@ -126,6 +198,7 @@ export default async function(input, tools, context) {
           if (event.type === 'acp.session') session = event.session;
           if (event.type === 'conversation.history') context.emit(event);
           if (event.type === 'activity.report') {flush(); context.emit(event);}
+          if (event.type === 'acp.observations_omitted') omitted = true;
           if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
             const names = new Set();
             const commands = event.native.update.availableCommands.filter(command => {
@@ -141,12 +214,14 @@ export default async function(input, tools, context) {
           if (event.type === 'acp.file_requested' || event.type === 'acp.terminal_requested') {
             const terminal = event.type === 'acp.terminal_requested';
             const key = terminal ? 'terminal:' + event.terminalId : 'file:' + event.request;
-            if (hostReports.size >= 72) throw new Error('Host activity report allowance exceeded');
-            const detail = terminal ? [event.native.command, ...(event.native.args || [])].join(' ') : event.native.path;
-            const title = terminal ? 'Run command' : event.method === 'fs/read_text_file' ? 'Read file' : 'Write file';
-            const report = {type: 'activity.report', id: receipt.callId + ':' + key, title,
-              status: 'running', text: detail.slice(0, 8192), abbreviated: detail.length > 8192};
-            hostReports.set(key, report); flush(); context.emit(report);
+            // Activity cards are bounded presentation; the operation itself goes on.
+            if (hostReports.size < 72) {
+              const detail = terminal ? [event.native.command, ...(event.native.args || [])].join(' ') : event.native.path;
+              const title = terminal ? 'Run command' : event.method === 'fs/read_text_file' ? 'Read file' : 'Write file';
+              const report = {type: 'activity.report', id: receipt.callId + ':' + key, title,
+                status: 'running', text: detail.slice(0, 8192), abbreviated: detail.length > 8192};
+              hostReports.set(key, report); flush(); context.emit(report);
+            }
           }
           if (event.type === 'acp.file_completed' || event.type === 'acp.file_refused' || event.type === 'acp.terminal') {
             const terminal = event.type === 'acp.terminal';
@@ -159,50 +234,25 @@ export default async function(input, tools, context) {
                 abbreviated: terminal ? event.truncated || event.output.length > 8192 : report.abbreviated});
             }
           }
-          if (event.type !== 'acp.permission' && event.type !== 'acp.interaction') continue;
-          flush();
-          // The native protocol owner presents each question in the person's words.
-          // While it is open the conversation waits for the person, not the agent.
-          const interaction = event.type === 'acp.interaction';
-          context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
-          const source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
-          try {for (;;) {
-            const next = await Promise.race([receive().then(value => ({message: value})),
-              work.then(() => ({ended: true}), () => ({ended: true}))]);
-            if (next.ended) break;
-            const incoming = next.message; pending = undefined;
-            const response = incoming.content && typeof incoming.content === 'object' && (interaction ? incoming.content.interactionResponse : incoming.content.inputResponse);
-            if (!response) {
-              if (queued.length < 8) queued.push(incoming);
-              else reply(incoming, 'Finish the pending question before sending more messages. This message was not sent to the harness.');
-              continue;
-            }
-            if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
-            if (interaction) {
-              const {source: _, ...answer} = response;
-              await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
-              break;
-            }
-            if (response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
-            const index = event.presentation.options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
-            if (index < 0) continue;
-            await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
-              option: event.options[index].optionId}});
-            break;
-          }} finally {
-            await tools["machine.ui.unpublish"](source);
-            context.emit({type: 'conversation.activity', state: 'responding'}, 'progress');
-          }
+          if (event.type === 'acp.permission' || event.type === 'acp.interaction') {await close(); await ask(event);}
+          if (event.type === 'acp.permission_closed' || event.type === 'acp.interaction_closed'
+            || event.type === 'acp.permission_selected' || event.type === 'acp.interaction_selected') await close(event.request);
         }
         if (page.outcome && !page.more) break;
       }
+      await close();
       const result = await work;
       await Promise.all([...delegated.values()].map(item => item.work));
       if (callbackFailure) throw new Error('Original Tool callback delivery is unconfirmed');
       finished = true;
       session = result.session;
       configuration = result.configuration;
+      continued.delete(owed.id);
       context.emit({...result.settings, ...(result.status === 'refused' ? {notice: result.message} : {})});
+      // Omitted live observations never shorten the reply: the result holds it.
+      if (omitted && typeof result.text === 'string' && result.text.startsWith(streamed) && result.text.length > streamed.length) {
+        fragment += result.text.slice(streamed.length); streamed = result.text; presented = true;
+      }
       flush();
       if (change) continue;
       if (result.status === 'refused') reply(message, result.message);
@@ -210,16 +260,36 @@ export default async function(input, tools, context) {
       else if (result.result?.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
     } catch (error) {
       flush();
-      const refused = error.outcome?.status === 'failed' && error.outcome.content?.error?.type === 'acp_setup_refused';
-      blocked = imported || !refused;
-      reconnectable = imported && refused && !session;
-      const notice = refused
-        ? imported ? 'The selected session could not be opened. Review its host connection and approved project roots in Agents, then reconnect this exact session. No prompt was sent.'
-        : 'Check this agent in Agents. Its installed program or host connection changed. Your message was not sent; you can send a new message after fixing the connection.'
-        : imported ? 'Continuation could not be confirmed. This conversation remains bound to the selected native session. The request was not repeated. Review the connection in Agents.'
-        : 'The connection was interrupted. Continue here with a fresh agent session. Your messages stay saved; the interrupted request will not be sent again.';
-      context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
-        notice, recovery: reconnectable ? 'reconnect-session' : imported ? 'blocked-session' : refused ? 'agent-settings' : 'restart-session'});
+      await close();
+      const failure = error.outcome?.status === 'failed' ? error.outcome.content?.error?.type : undefined;
+      const refused = failure === 'acp_setup_refused', unavailable = failure === 'acp_continuation_refused';
+      if (error.outcome?.status === 'cancelled' && session && !unavailable) {
+        if (request.operation === 'prompt') reply(owed, 'The turn was cancelled. Partial output is retained above.');
+      } else if (refused || unavailable || !session) {
+        blocked = imported || !refused;
+        reconnectable = imported && refused && !session;
+        const notice = refused
+          ? imported ? 'The selected session could not be opened. Review its host connection and approved project roots in Agents, then reconnect this exact session. No prompt was sent.'
+          : 'Check this agent in Agents. Its installed program or host connection changed. Your message was not sent; you can send a new message after fixing the connection.'
+          : imported ? 'Continuation could not be confirmed. This conversation remains bound to the selected native session. The request was not repeated. Review the connection in Agents.'
+          : 'This agent session cannot continue. Continue here with a fresh agent session. Your messages stay saved; the interrupted request will not be sent again.';
+        context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
+          notice, recovery: reconnectable ? 'reconnect-session' : imported ? 'blocked-session' : refused ? 'agent-settings' : 'restart-session'});
+        if (request.operation === 'prompt') reply(owed, notice);
+      } else {
+        // The native session is intact; only this turn's result is unknown.
+        const count = continued.get(owed.id) ?? 0;
+        const resume = request.operation === 'prompt' && count < 2;
+        context.emit({type: 'activity.report', id: receipt.callId + ':interrupted', title: 'Interrupted', status: 'failed',
+          text: resume ? 'The agent stopped before finishing. It continues in the same session.' : 'The agent stopped before finishing. Its session is kept; send a message to continue.'});
+        if (resume) {
+          continued.set(owed.id, count + 1);
+          queued.unshift({id: owed.id + ':continued:' + (count + 1), content: continuation, owed});
+        } else if (request.operation === 'prompt') {
+          continued.delete(owed.id);
+          reply(owed, 'The agent was interrupted before it finished. Its session is kept; send a message to continue.');
+        }
+      }
     } finally {
       context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
       if (!finished) {

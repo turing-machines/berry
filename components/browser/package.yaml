@@ -6,7 +6,7 @@ component:
   module: ./component.ts#PlaywrightBrowserComponent
   descriptor:
     id: browser
-    revision: "2"
+    revision: "3"
     presentation:
       name: Berry Playwright Browser
       description: Chromium browser automation and observation through Playwright.

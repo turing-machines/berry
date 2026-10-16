@@ -423,6 +423,41 @@ test('a desktop backend failure retains bounded diagnostics with credentials red
   assert.ok(!failure.diagnostics.includes('fixture-secret'))
 })
 
+test('the shell restarts a machine that stops unexpectedly while running and stops supervising on explicit stop', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-restart-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile'), boots = join(directory, 'boots')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, process.platform === 'win32' ? 'junction' : 'dir')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    const {appendFileSync, readFileSync} = require('node:fs')
+    process.on('message', message => {
+      if (message.type === 'stop') return process.disconnect()
+      if (message.type !== 'boot') return
+      appendFileSync(${JSON.stringify(boots)}, 'x')
+      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
+      if (readFileSync(${JSON.stringify(boots)}, 'utf8').length < 3) setTimeout(() => process.exit(3), 20)
+    })
+  `)
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const statuses: string[] = []
+  const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment: {},
+    credentials: async () => ({}), restart: {initialMs: 40, maximumMs: 200, resetMs: 60000}, changed: (status: string) => statuses.push(status)})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
+  await machine.ensure()
+  const deadline = Date.now() + 10000
+  while (readFileSync(boots, 'utf8').length < 3 || machine.status !== 'Running') {
+    assert.ok(Date.now() < deadline, 'The supervised machine must be started again: ' + statuses.join(','))
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.ok(statuses.filter(status => status === 'Failed').length >= 2, 'Each unexpected stop stays observable')
+  await machine.stop()
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.equal(readFileSync(boots, 'utf8').length, 3, 'An explicit stop ends supervision')
+  assert.equal(machine.status, 'Stopped')
+})
+
 test('desktop startup reports a missing runtime dependency instead of hiding its cause', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-import-'))
   const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')

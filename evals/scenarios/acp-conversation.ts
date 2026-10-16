@@ -19,9 +19,9 @@ import {packageBundle} from '../../machine/package.ts'
 import {presentationAnswer, presentationBefore, presentationAfter, presentationTerminal} from '../../tests/fixtures/consumer-presentation.ts'
 import {activityCommand} from '../../tests/fixtures/activity-presentation.ts'
 
-export default scenario({id: 'acp-conversation', version: '18', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '19', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
-  description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
+  description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and an interrupted turn that continues its native session by itself. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
     let stage = 0
     const mark = (name: string) => context.evidence.json('setup/' + ++stage, {stage: name})
@@ -88,24 +88,25 @@ export default scenario({id: 'acp-conversation', version: '18', boundary: 'deskt
     })
     await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token, sameHost:true})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '7', required: true, async assess(evidence) {
-    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean; a2ui: boolean; largePermission: boolean; activity: boolean; liveMedia: boolean}>('desktop/result')
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '8', required: true, async assess(evidence) {
+    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; continued: boolean; form: boolean; catalogUI: boolean; a2ui: boolean; largePermission: boolean; activity: boolean; liveMedia: boolean}>('desktop/result')
     const trace = await evidence.json<{type: string; text?: string; native?: string; result?: unknown; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
     const prompts = trace.filter(event => event.type === 'prompt'), decisions = trace.filter(event => event.type === 'permission')
-    const recovery = await evidence.json<{explicitFreshSession: boolean; restoredDraft: boolean; retained: string; instances: string[]}>('desktop/recovery')
-    return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI && result.a2ui && result.largePermission && result.activity && result.liveMedia
-      && recovery.explicitFreshSession && recovery.restoredDraft && isDeepStrictEqual(recovery.instances, [recovery.retained])
-      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'rich', 'media', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'berry-a2ui', 'Submitted by A2UI', 'permission-large', 'loss', 'Fresh task'])
+    const recovery = await evidence.json<{sameNativeSession: boolean; restoredDraft: boolean; retained: string; instances: string[]}>('desktop/recovery')
+    const continuation = 'Your previous turn was interrupted before it finished. Continue the task from where you stopped. Check what was already done and do not repeat completed steps.'
+    return {status: result.sameInstance && result.restoredDraft && result.continued && result.form && result.catalogUI && result.a2ui && result.largePermission && result.activity && result.liveMedia
+      && recovery.sameNativeSession && recovery.restoredDraft && isDeepStrictEqual(recovery.instances, [recovery.retained])
+      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'rich', 'media', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'berry-a2ui', 'Submitted by A2UI', 'permission-large', 'loss', continuation, 'Next task'])
       && trace.some(event=>event.type==='mcp-result' && (event.result as {isError?:boolean})?.isError===false)
       && trace.some(event=>event.type==='file-write' && isDeepStrictEqual(event.result,{}))
       && trace.some(event=>event.type==='terminal-output' && isDeepStrictEqual(event.result,{output:'🍓Z',truncated:true,exitStatus:{exitCode:0}}))
-      && new Set(prompts.slice(0, -1).map(event => event.native)).size === 1 && prompts.at(-1)!.native !== prompts[0]!.native
+      && new Set(prompts.map(event => event.native)).size === 1
       && trace.filter(event=>event.type==='terminal-login').length===1
       && trace.filter(event=>event.type==='authenticate').length===0
       && trace.filter(event=>event.type==='elicitation').length===1
       && isDeepStrictEqual(trace.find(event=>event.type==='elicitation')?.result,{action:'accept',content:{count:2,enabled:false,style:'brief',title:'Reviewed in desktop',tags:['code']}})
       && decisions.length === 2 && decisions.every(item=>item.outcome?.optionId === 'no') ? 'pass' : 'fail',
-    explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. Retained original session, explicit once rejection, a reviewed form and a fresh native session in the same Berry conversation with its draft retained. The exact native prompt sequence excludes replay of uncertain work. Real harnesses remain separate.',
+    explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. Retained original session, explicit once rejection, a reviewed form, and a lost process whose turn continues the same native session with one new prompt, its draft retained across reload. The exact native prompt sequence excludes replay of uncertain work. Real harnesses remain separate.',
     evidence: ['desktop/result', 'desktop/recovery', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/catalog-ui.png', 'desktop/a2ui.png', 'desktop/large-permission.png', 'desktop/after.png']}
   }}],
 })

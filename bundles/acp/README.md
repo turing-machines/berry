@@ -102,18 +102,31 @@ preference store or assumption that native selectors persist on disk.
 Text, capability-gated inline media/files and bounded one-time permissions are
 supported. A multipart prompt is accepted completely or refused before dispatch;
 there is no text-only fallback. Refusal returns current settings and permits a
-new explicit input. An uncertain operation instead blocks continuity. Oversized
-permission descriptions refuse before approval. An uncertain turn blocks further
-prompts; restarting the machine does not repeat it. Ordinary code continuation
-restores prior receipts and outputs without dispatching accepted calls again.
-Version 5 offers an explicit `conversation.restart` input after uncertain native
-continuity. It keeps the Berry instance, messages and unsent draft, and prepares
+new explicit input. Oversized permission descriptions refuse before approval.
+Ordinary code continuation restores prior receipts and outputs without
+dispatching accepted calls again.
+Version 13 continues an interrupted turn (host restart, lost process, failed
+admission) in the same native session: its result stays unknown, the component
+releases the session once its processes are confirmed stopped, and the
+conversation sends one new prompt asking the agent to continue from its own
+record without repeating completed steps. At most two continuations follow one
+request; after them, or after a user cancellation, the person gets a plain
+reply and the session is kept. Every request, including a failed one, ends with
+a `response.completed` reply, so a routed caller always gets an answer.
+A question never stops reading the turn. While it is open, the person answers
+through the published question or with plain text naming an option (or its
+number); dismissing a permission sends the agent's `reject_once` option. If the
+question cannot be published, it is posted as plain text with numbered options.
+Other messages during a turn wait for the next turn.
+Version 5 offers an explicit `conversation.restart` input when native continuity
+is unavailable: a peer that cannot restore sessions, or cleanup that could not be
+confirmed. It keeps the Berry instance, messages and unsent draft, and prepares
 a fresh native session without repeating the interrupted request. The old claim
 stays unresolved in its original State/History; no native continuity is invented.
 Restart uses the ordinary durable outbox, including delivery and acknowledgment
 loss. Its protocol envelope is retained as input but is not rendered as a chat
 message. A later user message is a separate admitted prompt.
-The composition projects native text chunks immediately, commits text before
+The composition projects native text observations immediately, commits text before
 intervening reports/questions, and preserves partial text before a failure notice.
 Loaded native transcript stays in child History; it cannot duplicate chat output.
 Native tool patches and full plans become bounded `activity.report` snapshots.

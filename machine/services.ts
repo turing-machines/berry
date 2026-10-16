@@ -168,6 +168,8 @@ export class Services {
   #fault: string | undefined
   readonly #clock: Clock | undefined
   readonly #restarting = new Map<string, {abort: AbortController; done: Promise<void>}>()
+  // When each live incarnation started running, in this host lifetime only.
+  readonly #since = new Map<string, number>()
   readonly #listeners = new Set<(record: Service) => void>()
   readonly #consumers = new WeakMap<ServiceUse, AbortSignal>()
   readonly #resolveDriver: ((name: string, version: string) => Promise<ServiceDriver | undefined>) | undefined
@@ -554,6 +556,7 @@ export class Services {
         await use.close(); this.#live.delete(record.id)
         return await this.#save({...definition, ...this.#result(use.handle), status: 'stopped'})
       }
+      if (this.#clock) this.#since.set(record.id, this.#clock.now())
       return await this.#save({ ...definition, status: 'running' })
     } catch (error) {
       this.#log.emit('warn', 'service.opened', {...logError(error), targetId: record.id, durationMs: this.#log.elapsed(started), recovering: recovery, outcome: 'failed'})
@@ -617,7 +620,7 @@ export class Services {
     await this.open()
     return this.#serialize(id, () => this.#restart(id, false))
   }
-  async #restart(id: string, automatic: boolean): Promise<Service> {
+  async #restart(id: string, automatic: boolean, renewed = false): Promise<Service> {
     const record = this.#records.find(item => item.id === id)
     if (!record || record.desired !== 'running' || record.status === 'unknown'
       || record.component && !this.#selected(record.component)) throw new ServiceRefusal('Original service intent or termination is unavailable')
@@ -632,23 +635,28 @@ export class Services {
     }
     this.#lifetime.signal.throwIfAborted()
     const replacement = {...record, incarnation: (record.incarnation ?? 0) + 1,
-      ...(automatic ? {restarts: (record.restarts ?? 0) + 1} : {})}
+      ...(automatic ? {restarts: (renewed ? 0 : record.restarts ?? 0) + 1} : {})}
     const started = await this.#start(replacement, driver)
     this.#restartLater(started)
     return started
   }
   #restartLater(record: Service): void {
+    // Ten minutes of running renews the allowance, as for a container's restart
+    // backoff: a long-lived service is not retired by failures days apart.
+    const since = this.#since.get(record.id), renewed = since !== undefined && !!this.#clock && this.#clock.now() - since >= 600000
+    const restarts = renewed ? 0 : record.restarts ?? 0
     if (!record.restart || !this.#implementations.has(address([record.driver, record.binding])) || !this.#clock || this.#closing || this.#restarting.has(record.id) || record.desired !== 'running'
-      || !['completed', 'failed'].includes(record.status) || (record.restarts ?? 0) >= record.restart.limit
+      || !['completed', 'failed'].includes(record.status) || restarts >= record.restart.limit
       || record.component && !this.#selected(record.component)) return
+    this.#since.delete(record.id)
     const abort = new AbortController(), signal = AbortSignal.any([abort.signal, this.#lifetime.signal])
     const done = Promise.resolve().then(async () => {
-      await this.#clock!.wait(Math.min(30000, record.restart!.delay_ms * 2 ** (record.restarts ?? 0)), signal)
+      await this.#clock!.wait(Math.min(30000, record.restart!.delay_ms * 2 ** restarts), signal)
       await this.#serialize(record.id, async () => {
         signal.throwIfAborted()
         const current = this.#records.find(item => item.id === record.id)
         if (!current || address(current) !== address(record)) return
-        await this.#restart(record.id, true)
+        await this.#restart(record.id, true, renewed)
       })
     }).catch(error => {
       if (!signal.aborted) this.#log.emit('warn', 'service.restart_failed', {...logError(error), targetId: record.id})

@@ -13,6 +13,7 @@ import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/comp
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {processBoot, readProcessBoot, type ProcessBoot} from './boot.ts'
+import {ProcessAbsent} from './contract.ts'
 
 export type OwnerConfiguration = {version: string; component: string; directory: string; workspace?: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
   sandbox?: {component: string; configuration: SandboxConfiguration; workspace: string; environment: Readonly<Record<string, string>>; endpoint: string}}
@@ -242,7 +243,11 @@ export class ProcessOwners {
     const directory = await this.#path(id)
     let identity: OwnerIdentity
     try {identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))}
-    catch {throw new OwnerUnavailable('No retained process owner identity; the command was not relaunched')}
+    catch (error) {
+      // start() writes the identity before forking: none means nothing ran.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ProcessAbsent('No process owner was started for this id; nothing was launched')
+      throw new OwnerUnavailable('No retained process owner identity; the command was not relaunched')
+    }
     if (identity.version !== this.#configuration.version || !/^[a-f0-9]{64}$/.test(identity.token)) throw new OwnerUnavailable('Retained process owner binding changed')
     const handle = new OwnedProcess(directory, identity, this.#clock, this.#currentBoot())
     await handle.ready

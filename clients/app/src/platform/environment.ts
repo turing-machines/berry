@@ -19,6 +19,7 @@ declare global {
     shortcut(target: Destination): Promise<PresentationResult>
     close(): Promise<void>
     notify(notice: {title: string; text: string}): Promise<boolean>
+    startAtLogin?(enabled?: boolean): Promise<boolean>
     onDestination(listener: (target: Destination) => void): () => void
     onResume(listener: () => void): () => void
     onFrameFailure?(listener: (failure: {url: string; code: number; message: string}) => void): () => void
@@ -86,6 +87,7 @@ export const environment: Environment = {
     } } } : {}),
   request: (url, init) => fetch(url, init),
   ...(window.berry ? {notify: (notice: {title: string; text: string}) => window.berry!.notify(notice)} : {}),
+  ...(window.berry?.startAtLogin ? {startAtLogin: (enabled?: boolean) => window.berry!.startAtLogin!(enabled)} : {}),
   identity: () => crypto.randomUUID(),
   presentation: {
     get viewId() {return viewId}, dedicated: window.berry?.view.dedicated ?? !!initial, initial,

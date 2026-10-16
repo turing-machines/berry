@@ -22,7 +22,7 @@ import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
 import {SecretSettings} from './secret-settings.tsx'
 import {CloudAccount} from './cloud-account.tsx'
-import {ApplicationShell, AppearanceSettings} from './application-shell.tsx'
+import {ApplicationShell, AppearanceSettings, StartupSettings} from './application-shell.tsx'
 import type {AccountController} from '../account.ts'
 import {Agents} from './agents.tsx'
 import {Resources} from './resources.tsx'
@@ -153,14 +153,18 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     ...(state.instances ?? []).filter(item => item.id !== homeId && ['idle', 'running'].includes(item.status) && instanceJoins(item)).map(item => item.id),
     ...(services.value?.items ?? []).filter(item => serviceJoins(item, installed)).map(item => item.id),
   ])
-  // A conversation that answers while the person looks elsewhere says so, as a
-  // chat app does: its work goes on when they leave, and they come back to it.
+  // A conversation that answers, or stops to ask the person something, while
+  // they look elsewhere says so, as a chat app does: its work goes on when
+  // they leave, and the notice brings them back exactly when it needs them.
   const statuses = useRef(new Map<string, string>())
   useEffect(() => {
     for (const item of state.instances ?? []) {
       const before = statuses.current.get(item.id), watched = AppState.currentState === 'active' && (place === 'instance' || place === 'home') && state.instanceId === item.id
-      statuses.current.set(item.id, item.status)
-      if (!dedicated && before === 'running' && item.status === 'idle' && !watched)
+      const current = item.status === 'running' && item.waitingInput ? 'asking' : item.status
+      statuses.current.set(item.id, current)
+      if (dedicated || watched || before === undefined || before === current) continue
+      if (current === 'asking') void environment.notify?.({title: displayName(item), text: 'Waiting for your answer.'}).catch(() => {})
+      else if (current === 'idle' && (before === 'running' || before === 'asking'))
         void environment.notify?.({title: displayName(item), text: item.preview ? `Replied to: ${item.preview}` : 'Replied.'}).catch(() => {})
     }
   }, [state.instances])
@@ -229,6 +233,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         : <>
       {!!state.error && <Notice>{state.error}</Notice>}
       <AppearanceSettings taskbar={taskbar} />
+      {environment.startAtLogin && <StartupSettings startAtLogin={environment.startAtLogin} />}
       <Details label="Advanced settings">
       <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>

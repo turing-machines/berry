@@ -19,8 +19,8 @@ import {isObject} from '../../utils/object.ts'
 // project and its tests are checked here, in the trial workspace, never from
 // the agent's own words.
 
-type CodingAgent = Readonly<{id: 'claude' | 'codex'; title: string}>
-const agents: readonly CodingAgent[] = [{id: 'claude', title: 'Claude Code'}, {id: 'codex', title: 'Codex'}]
+type CodingAgent = Readonly<{id: 'claude' | 'codex' | 'opencode'; title: string}>
+const agents: readonly CodingAgent[] = [{id: 'claude', title: 'Claude Code'}, {id: 'codex', title: 'Codex'}, {id: 'opencode', title: 'OpenCode'}]
 // Each agent works in its own folder of the one trial workspace.
 const folder = (agent: CodingAgent) => `${agent.id}-word-count`
 // `phrase` finds the request in the conversation.

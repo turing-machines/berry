@@ -16,9 +16,9 @@ async function windowsHome(): Promise<string> {
   return stdout.trim()
 }
 
-// Two real coding sessions, each with three requests of up to twelve minutes, adding and finalization.
-export default scenario({id: 'consumer-coding-agents', version: '1', boundary: 'desktop', modelMode: 'live', timeoutMs: 6000000, assessmentTimeoutMs: 600000, evidenceBytes: 536870912,
-  description: 'A person adds Claude Code and Codex from "Available on your computer" in Agents with their existing sign-in, has each create and test a small Node.js project in the working folder while answering its permission requests in Berry, then continues each conversation with a follow-up and after a reload.',
+// Three real coding sessions, each with three requests of up to twelve minutes, adding and finalization.
+export default scenario({id: 'consumer-coding-agents', version: '2', boundary: 'desktop', modelMode: 'live', timeoutMs: 9000000, assessmentTimeoutMs: 600000, evidenceBytes: 536870912,
+  description: 'A person adds Claude Code, Codex and OpenCode from "Available on your computer" in Agents with their existing sign-in, has each create and test a small Node.js project in the working folder while answering its permission requests in Berry, then continues each conversation with a follow-up and after a reload.',
   async run(context) {
     const nativeHome = await windowsHome()
     await context.evidence.json('native-home', {nativeHome})

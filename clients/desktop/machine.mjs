@@ -51,6 +51,9 @@ export class DesktopMachine {
   #startedAt
   #failure
   #epoch = 0
+  #runningSince
+  #restarts = 0
+  #restartTimer
 
   constructor(options) { this.#options = options }
   get status() { return this.#status }
@@ -95,9 +98,24 @@ export class DesktopMachine {
       && this.#connection.url === connection?.url && this.#connection.token === connection?.token
   }
   #change(status, phase = this.#phase) {
+    if (status === 'Running' && this.#status !== 'Running') this.#runningSince = Date.now()
     this.#status = status
     this.#phase = phase
     this.#options.changed?.(status)
+  }
+
+  // The shell supervises the machine like a service manager: a machine that was
+  // running and exits unexpectedly is started again, without waiting for a
+  // window. The delay doubles from ten seconds to five minutes; ten minutes of
+  // healthy running resets it. A failed startup is reported, not retried.
+  #restart(ranFor) {
+    const {initialMs = 10000, maximumMs = 300000, resetMs = 600000} = this.#options.restart ?? {}
+    if (ranFor >= resetMs) this.#restarts = 0
+    const delay = Math.min(initialMs * 2 ** this.#restarts++, maximumMs), epoch = this.#epoch
+    clearTimeout(this.#restartTimer)
+    this.#restartTimer = setTimeout(() => {
+      if (epoch === this.#epoch && !this.#child && !this.#stopping) void this.ensure().catch(() => {})
+    }, delay)
   }
 
   async reopen(machineId) {
@@ -235,9 +253,11 @@ export class DesktopMachine {
         // or the next owner. The exit listener above starts this bounded write.
         await diagnosticWrite
         if (this.#child === child) {
-          this.#child = undefined; this.#connection = undefined
-          if (!this.#stopping && (child.exitCode !== 0 || child.signalCode)) this.#failure ??= 'Local machine process stopped unexpectedly'
+          const unexpected = !this.#stopping && (child.exitCode !== 0 || child.signalCode), ranFor = this.#runningSince === undefined ? undefined : Date.now() - this.#runningSince
+          this.#child = undefined; this.#connection = undefined; this.#runningSince = undefined
+          if (unexpected) this.#failure ??= 'Local machine process stopped unexpectedly'
           this.#change(this.#failure ? 'Failed' : 'Stopped')
+          if (unexpected && ranFor !== undefined) this.#restart(ranFor)
         }
         resolve()
       }
@@ -286,6 +306,7 @@ export class DesktopMachine {
 
   stop() {
     this.#epoch++
+    clearTimeout(this.#restartTimer)
     if (this.#stopping) return this.#stopping
     const child = this.#child
     if (!child) return Promise.resolve()

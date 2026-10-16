@@ -59,7 +59,9 @@ export class ACPReports {
         steps, abbreviated: abbreviated || update.entries.length > 32}
     }
     const held = this.#reports.get(update.toolCallId), previous = held?.report
-    if (!previous && this.#reports.size >= this.#limit) throw new Error('Native activity report allowance exceeded')
+    // Presentation is bounded, never the work: past the limit a new operation
+    // keeps only its original observation and gets no derived card.
+    if (!previous && this.#reports.size >= this.#limit) return
     let text = previous?.text ?? '', changes = previous?.changes ?? []
     if (update.content != null) {
       text = ''

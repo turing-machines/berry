@@ -11,7 +11,7 @@ const update = text => send({method: 'session/update', params: {sessionId: nativ
 const report = update => send({method: 'session/update', params: {sessionId: native, update}})
 const commands = () => [{name: 'review', description: 'Review the input', input: {hint: 'scope'}},
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
-let native, prompt, modern = false, cancelQuestion = false
+let native, prompt, modern = false, cancelQuestion = false, pair = []
 let authentication, fileMode, terminalId, terminalMode, terminalWait=false, terminalKilled=false
 let mcpServer,mcpHeaders,mcpId=0,mcpNames=[],mcpTools=[]
 const mcp=async(method,params)=>{
@@ -83,7 +83,8 @@ for await (const line of createInterface({input: process.stdin})) {
     const file = join(process.env.HOME, 'capabilities.json')
     const promptCapabilities = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {image: true, audio: true, embeddedContext: true}
     result(message.id, {protocolVersion: 1,agentInfo:{name:'Independent peer',version:'1'},
-      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities,mcpCapabilities:{http:true}},
+      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? existsSync(join(process.env.HOME, 'no-resume-mcp')) ? {mcpCapabilities:{http:true}} : {}
+        : {loadSession: true, promptCapabilities,mcpCapabilities:{http:true}},
       authMethods: existsSync(join(process.env.HOME,'require-login')) ? existsSync(join(process.env.HOME,'terminal-login'))
         ? message.params.clientCapabilities.auth?.terminal ? [{id:'native-account',name:'Native subscription',type:'terminal',args:['--native-login'],env:{CONTROLLED_LOGIN:'declared'}}] : []
         : [{id:'native-account',name:'Native subscription'}] : []})
@@ -263,6 +264,16 @@ for await (const line of createInterface({input: process.stdin})) {
       process.stdout.write(Array.from({length:96},(_,index)=>JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:native,
         update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'chunk-'+index+';'}}}})).join('\n')+'\n')
       result(prompt,{stopReason:'end_turn'})
+    } else if (text === 'stream-many') {
+      // A long turn streams far more transport chunks than one call may record.
+      process.stdout.write(Array.from({length:3000},(_,index)=>JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:native,
+        update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'t'+index+' '}}}})).join('\n')+'\n')
+      result(prompt,{stopReason:'end_turn'})
+    } else if (text === 'permission-pair') {
+      pair = []
+      for (const id of ['first', 'second']) send({id: 'approval-' + id, method: 'session/request_permission', params: {sessionId: native,
+        toolCall: {toolCallId: 'operation-' + id, title: 'Operation ' + id, status: 'pending'},
+        options: [{optionId: 'yes', kind: 'allow_once', name: 'Allow'}, {optionId: 'no', kind: 'reject_once', name: 'Deny'}]}})
     } else if (text === 'overflow') update('x'.repeat(300000))
     else if (text === 'commands-empty') {
       report({sessionUpdate: 'available_commands_update', availableCommands: []});
@@ -334,6 +345,10 @@ for await (const line of createInterface({input: process.stdin})) {
   } else if (message.id==='late-question') {
     log({type:'late-question',result:message.result ?? null,error:message.error ?? null})
     result(prompt,{stopReason:'cancelled'})
+  } else if (message.id === 'approval-first' || message.id === 'approval-second') {
+    log({type: 'permission', request: message.id, outcome: message.result?.outcome})
+    pair.push(message.id.slice('approval-'.length) + ':' + (message.result?.outcome?.optionId ?? 'cancelled'))
+    if (pair.length === 2) {update('Pair: ' + pair.join(',')); result(prompt, {stopReason: 'end_turn'})}
   } else if (message.id === 'approval') {
     log({type: 'permission', outcome: message.result?.outcome})
     update('Permission: ' + (message.result?.outcome?.optionId ?? 'cancelled')); result(prompt, {stopReason: 'end_turn'})
