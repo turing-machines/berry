@@ -161,15 +161,30 @@ test('reasoning renews idle time; a later stall retries without dispatching unfi
   assert.equal(c.control.view(c.id).calls[0]!.attempts!.length, 1)
 })
 
-test('a timeout after publication or terminal evidence stays non-retryable and retains partial output', {timeout: 10000}, async t => {
-  for (const mode of ['text', 'terminal']) await t.test(mode, async t => {
+test('terminal evidence stays non-retryable, while shown text interrupted by a timeout stays in the transcript and is answered again in full', {timeout: 10000}, async t => {
+  await t.test('terminal', async t => {
     const c = await fixture(t), first = await c.request(0)
-    c.event(first.response, {role: 'assistant', content: mode === 'text' ? 'Partial answer' : ''}, mode === 'terminal' ? 'stop' : null)
+    c.event(first.response, {role: 'assistant', content: ''}, 'stop')
     await delay(40)
     c.clock.advance(30000)
     assert.equal((await c.running).status, 'unknown')
     assert.equal(c.requests.length, 1)
-    if (mode === 'text') assert.ok((await c.control.read(c.control.view(c.id).calls[0]!.id)).records.some(item => item.content === 'Partial answer'))
+  })
+  await t.test('text', async t => {
+    const c = await fixture(t), first = await c.request(0)
+    c.event(first.response, {role: 'assistant', content: 'Partial answer'})
+    await delay(40)
+    c.clock.advance(30000)
+    // Like an interrupted inference, a fresh attempt of the same call answers.
+    await until(() => !!c.control.view(c.id).calls[0]!.retry)
+    await until(() => c.clock.pending.size > 0)
+    c.clock.advance(6000)
+    c.done((await c.request(1)).response)
+    assert.equal((await c.running).status, 'completed')
+    assert.equal(c.requests.length, 2)
+    const call = c.control.view(c.id).calls[0]!
+    assert.equal((await c.control.details(c.id)).calls[0]!.attempts![0]!.outcome.status, 'failed', 'The interrupted attempt is recorded')
+    assert.ok((await c.control.read(call.id)).records.some(item => item.content === 'Partial answer'), 'The shown partial text remains in the transcript')
   })
 })
 
