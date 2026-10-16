@@ -11,7 +11,10 @@ welcome:
   suggestions:
     - Make a website for my café
     - Create a picture of a cozy reading nook
+    - Make a short video of ocean waves at sunset
     - Plan my week
+    - Write a birthday message for my mom
+    - Make a packing list for a beach trip
 exports:
   - remind
   - receive_mail
