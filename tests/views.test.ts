@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Views, serviceHasView} from '../clients/app/src/views.ts'
+import {Views, serviceHasView, serviceJoins} from '../clients/app/src/views.ts'
 import type {Service} from '../machine/services.ts'
 import {resolveOffer} from '../clients/app/src/presentation.ts'
 
@@ -144,4 +144,17 @@ test('queued view discovery captures the requested instance IDs', async () => {
   ids.push('unrequested')
   await pending
   assert.deepEqual(views.snapshot().opened, ['original'])
+})
+
+// A failed build left its half-made site in the taskbar beside "Nothing was
+// installed": a site answering for an agent is that agent's work until it is installed.
+test('a site joins the taskbar by itself only once it is meant to stay and its agent is installed', () => {
+  const site = (configuration: object, restore = true) => ({id: 'service:a', name: 'calorie-tracker', driver: 'process', desired: 'running' as const,
+    status: 'running' as const, restore, configuration: configuration as never})
+  const candidate = site({recipient: {entry: 'estimate', root: {$ref: 'sha256:candidate'}}})
+  assert.equal(serviceJoins(candidate, new Set()), false)
+  assert.equal(serviceJoins(candidate, new Set(['sha256:candidate'])), true)
+  assert.equal(serviceJoins(site({recipient: {entry: 'estimate', root: 'sha256:candidate'}}, false), new Set(['sha256:candidate'])), false)
+  assert.equal(serviceJoins(site({name: 'Local website'}), new Set()), true)
+  assert.equal(serviceJoins({...site({}), status: 'stopped'}, new Set()), false)
 })

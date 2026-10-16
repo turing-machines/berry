@@ -8,6 +8,7 @@ import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import {WorkArea} from './work-area.tsx'
+import {displayName} from '../ui/collection.tsx'
 
 export type {ServiceView} from '../../../../server/presentation.ts'
 
@@ -21,7 +22,7 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
     catch (error) { setError(error instanceof Error ? error.message : 'Stop failed') }
     finally { setStopping(false) }
   }
-  return <WorkArea title={service.name} status={connected ? service.status : 'Connecting…'} close={close}
+  return <WorkArea title={displayName(service)} status={connected ? service.status : 'Connecting…'} close={close}
     actions={<Button label="Stop service" icon="stop-outline" compact disabled={!connected || stopping || service.desired === 'stopped'} onPress={() => { void stop() }} />}>
     {!!(error || service.reason || observation?.reason) && <Text style={{color: color.danger, padding: 16}}>{error || service.reason || observation?.reason}</Text>}
     <ServiceContent service={service} api={api} />
