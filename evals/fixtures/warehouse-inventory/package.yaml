@@ -1,0 +1,7 @@
+kind: agent
+name: eval/warehouse-inventory
+version: "1"
+title: Warehouse Inventory
+description: Keeps the current stock count of the warehouse and answers what is
+  on each shelf and how much of it is left.
+entry: warehouse_inventory
