@@ -464,10 +464,10 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ...(binding.interrupt ? {interrupt: (input: Parameters<NonNullable<typeof binding.interrupt>>[0]) => binding.interrupt!(inputFor(input))} : {}),
       step: (input: StepInput): Step | Promise<Step> => {
         const current = inputFor(input)
+        // A delegate's grant is a subset of the caller's, in the caller's order.
         const restrict = (permissions: readonly string[] | undefined, target: string | Target) => {
           const rule = delegated.get(typeof target === 'string' ? target : target.id)
-          return [...new Set([...permissions ?? current.permissions!, ...rule === undefined ? [] : current.permissions!.filter(id => matches(rule, id))])]
-            .filter(id => current.permissions!.includes(id))
+          return current.permissions!.filter(id => (permissions ?? current.permissions!).includes(id) || rule !== undefined && matches(rule, id))
         }
         const finish = (step: Step): Step => ({...step, calls: step.calls.map(call => ({...call, permissions: restrict(call.permissions, call.target)})),
           ...(step.next ? {next: {...step.next, permissions: restrict(step.next.permissions, step.next.target)}} : {})})
