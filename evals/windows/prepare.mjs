@@ -4,19 +4,20 @@ import {join, dirname} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {createRequire} from 'node:module'
-import {prepareCachedDesktop} from './cache.ts'
 
-const [source, dependencyPackage] = process.argv.slice(2)
+// The build was staged on this Windows filesystem in one stream
+// (evals/windows/platform.ts); this reads it locally and names its runtime.
+const [destination, dependencyPackage] = process.argv.slice(2)
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 let capabilities
-try {capabilities = JSON.parse(readFileSync(join(source, '.berry-desktop-capabilities.json'), 'utf8'))}
+try {capabilities = JSON.parse(readFileSync(join(destination, '.berry-desktop-capabilities.json'), 'utf8'))}
 catch {throw new Error('Desktop lacks the isolated-profile contract; rebuild with npm run desktop:build -- win32 x64')}
 if (capabilities.isolatedProfiles !== true) throw new Error('Desktop must support isolated profiles without OS registration; rebuild with npm run desktop:build -- win32 x64')
 const root = join(tmpdir(), 'berry-evaluations')
-const files = JSON.parse(readFileSync(join(source, '.berry-desktop-files.json'), 'utf8'))
-if (files['.berry-desktop-capabilities.json'] !== hash(readFileSync(join(source, '.berry-desktop-capabilities.json')))) throw new Error('Desktop capabilities are not pinned by the build manifest')
+const manifest = readFileSync(join(destination, '.berry-desktop-files.json')), identity = hash(manifest)
+if (JSON.parse(manifest.toString('utf8'))['.berry-desktop-capabilities.json'] !== hash(readFileSync(join(destination, '.berry-desktop-capabilities.json'))))
+  throw new Error('Desktop capabilities are not pinned by the build manifest')
 mkdirSync(root, {recursive: true})
-const {identity, destination} = prepareCachedDesktop(source, root)
 const installedReceipt = join(process.env.LOCALAPPDATA ?? join(process.env.USERPROFILE, 'AppData/Local'), 'BerryDiagnostics/workloads/windows-job.json')
 const installed = existsSync(installedReceipt) ? JSON.parse(readFileSync(installedReceipt, 'utf8')) : undefined
 if (installed && (installed.protocol !== 'berry-workload-job/v1' || hash(readFileSync(installed.executable)) !== installed.sha256))

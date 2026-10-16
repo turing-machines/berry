@@ -7,7 +7,6 @@
     "tests/desktop-eval.test.ts",
     "tests/development-time.test.ts",
     "tests/evaluation-bootstrap.test.ts",
-    "tests/evaluation-cache.test.ts",
     "tests/evaluation-coverage.test.ts",
     "tests/evaluation-harness.test.ts",
     "tests/evaluation-isolation.test.ts",

@@ -5,7 +5,7 @@ import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation, Page } from '../../../shared/api.ts'
 import { useTheme } from '../ui/theme.tsx'
 import {ActivityReports, activityRows, activityUsage, activityWait} from '../activity.ts'
-import {ActivityReport} from './activity-report.tsx'
+import {ActivityMessage} from './activity-message.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {MediaPart} from './attachments.tsx'
@@ -117,7 +117,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
         {(failed || outcome.status === 'completed') && <Value value={outcome.content} />}
       </View>}
-      {!!reports.length && <View style={{gap: 2}}>{reports.map(({id, report}) => <ActivityReport key={id} report={report} />)}</View>}
+      {!!reports.length && <ActivityMessage entries={reports.map(({id, report}) => ({id, report}))} />}
       {rows.map(({call, depth}, index) => {
         const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
         return <View key={call.id} accessibilityLabel={`${call.title ?? call.name ?? 'Call'}: ${call.status}`}

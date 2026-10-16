@@ -18,7 +18,8 @@ const photo = new URL('../fixtures/food/red-apple.jpg', import.meta.url)
 export default async function run(session: DesktopSession) {
   const {page, expect, signal} = session
   await session.connectLocal()
-  const builder = (await session.api.info(signal)).agents.find(agent => agent.name === 'agent-builder')
+  // The agents are known once the machine finished initializing, not when its transport answers.
+  const builder = (await session.ready()).agents.find(agent => agent.name === 'agent-builder')
   assert.ok(builder, 'Agent Builder is not installed')
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   // Every section starts on the home screen, the Assistant's conversation; a

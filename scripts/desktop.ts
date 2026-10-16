@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url'
 import {updateDesktop} from './desktop-update.ts'
 import {guardWorkload} from './workload.ts'
 import {lease} from '../evals/lease.ts'
+import {hostPath, stageDesktop} from '../evals/windows/platform.ts'
 
 await guardWorkload()
 
@@ -43,28 +44,18 @@ const nativePath = (path: string) => {
   return result.stdout.trim()
 }
 if (!windows) {
-  // Windows owns filesystem verification and replacement. Never hash the
-  // Windows payload through WSL or verify it once per orchestration process.
-  // The updater must survive stopping the target installation and replacing Node.
-  run(join(source, 'resources/runtime/node/node.exe'), [nativePath(fileURLToPath(import.meta.url)), '--source', nativePath(source),
+  // The candidate crosses into Windows once, as one stream (evals/windows/platform.ts),
+  // and Windows owns verification and replacement on its own filesystem. The
+  // updater runs from the staged candidate, so it survives stopping the target
+  // installation and replacing Node.
+  source = await stageDesktop(source)
+  run(join(hostPath(source), 'resources/runtime/node/node.exe'), [nativePath(fileURLToPath(import.meta.url)), '--source', source,
     ...(expectedInstalled ? ['--expected-installed', expectedInstalled] : []), ...(repack ? ['--repack-history'] : [])])
   process.exit(0)
 }
-if (source.startsWith('\\\\')) {
-  const started = performance.now()
-  const staged = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
-    '-File', fileURLToPath(new URL('../evals/host/windows-cache.ps1', import.meta.url)),
-    '-Node', process.execPath, '-Prepare', fileURLToPath(new URL('../evals/windows/cache.ts', import.meta.url)), '-Source', source],
-    {encoding: 'utf8', windowsHide: true, timeout: 600_000, maxBuffer: 1048576})
-  if (staged.status !== 0) throw new Error(`Native desktop staging failed: ${staged.error?.message ?? staged.stderr}`)
-  const candidate = JSON.parse(staged.stdout.trim()) as {identity: string; destination: string; reused: boolean}
-  if (!/^[a-f0-9]{64}$/.test(candidate.identity) || !/^[a-z]:[\\/]/i.test(candidate.destination))
-    throw new Error('Desktop staging must return an exact artifact on a native Windows drive')
-  source = candidate.destination
-  console.log(JSON.stringify({stage: 'native-desktop', ...candidate, elapsedMs: performance.now() - started}))
-}
+// A staged candidate is held while it is installed, so retention keeps it.
 const cache = join(tmpdir(), 'berry-evaluations')
-const release = dirname(source).toLowerCase() === join(cache, 'desktop').toLowerCase() && /^[a-f0-9]{64}$/.test(basename(source))
+const release = dirname(source).toLowerCase() === join(process.env.LOCALAPPDATA ?? '', 'BerryEvaluations', 'd').toLowerCase() && /^[a-f0-9]{16}$/.test(basename(source))
   ? await lease('desktop-cache-use:' + basename(source) + ':' + randomUUID(), source, cache) : undefined
 try {
   const profile = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', "[Environment]::GetFolderPath('ApplicationData')"], {encoding: 'utf8', windowsHide: true})

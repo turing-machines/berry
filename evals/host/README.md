@@ -355,19 +355,11 @@ them. The installed maintenance service has already been exercised on this host.
 Its reports under `~/.local/state/berry-workloads/storage` retain seven days,
 at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
 
-- Windows preparation and maintenance share a kernel file lock. Experiments,
-  nightly runs and predecessor trials pin exact artifact identities through
-  `retainDesktop`; active cached processes protect their own artifacts too.
-  Unrelated old builds remain eligible. Unknown/older leases conservatively
-  protect the whole cache until their original owner releases them.
-  The cache keeps eight recent generations, never evicts a selection used within
-  six hours (longer than the four-hour queue allowance), and expires unused
-  generations after three days. Active protection takes priority over retention.
-  Reuse refreshes the timestamp. Valid manifest identities and non-linked cache
-  directories are required. Retired caches leave the lookup namespace atomically;
-  unfinished deletion is retried only in the dedicated `desktop-trash` directory.
-  Each pass starts at most eight cache evictions and stops starting deletions after
-  30 seconds; an already-started filesystem deletion is allowed to finish.
+- Windows desktop builds are staged by `evals/windows/platform.ts` under
+  `%LOCALAPPDATA%\BerryEvaluations\d`, one directory per build published by a
+  rename, and keep themselves: each preparation keeps the newest three builds
+  and every build a run's lease (`retainDesktop`) or an installation holds, and
+  removes trial profiles a day old. This maintenance does not touch them.
 - Docker prunes unused build cache older than 24 hours toward a 4 GiB budget.
   Old immutable Berry image tags expire after seven days while the newest two
   per repository remain. Every container reference, including stopped containers,

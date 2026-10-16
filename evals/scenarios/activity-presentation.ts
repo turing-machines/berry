@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'activity-presentation', version: '3', boundary: 'desktop', modelMode: 'none',
+export default scenario({id: 'activity-presentation', version: '4', boundary: 'desktop', modelMode: 'none',
   timeoutMs: 120000, evidenceBytes: 33554432,
   description: 'Retained literal activity and canonical ACP reports use one passive collapsed consumer in the actual Windows package. No user profile or model requests.',
   async run(context) {
