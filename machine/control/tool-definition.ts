@@ -48,8 +48,14 @@ export function schemaKeywords(type?: Schema['type']): readonly string[] {
       : type === 'number' || type === 'integer' ? ['minimum', 'maximum'] : [])]
 }
 
+// Validation is a pure function of the canonical definition, and every wake of
+// a machine presents its artifact's same definitions again. Accepted encodings
+// are remembered per process, bounded by their total size.
+const accepted = new Set<string>()
+let acceptedChars = 0
 export function validateDefinition(definition: ToolDefinition): void {
-  encode(definition)
+  const canonical = encode(definition)
+  if (accepted.has(canonical)) return
   if (typeof definition.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(definition.name)) {
     throw new Error('Tool name must contain 1–128 letters, digits, underscores, dots or hyphens')
   }
@@ -61,6 +67,8 @@ export function validateDefinition(definition: ToolDefinition): void {
   }
   if (definition.input !== undefined) validateSchema(definition.input, '$.input')
   if (definition.output !== undefined) validateSchema(definition.output, '$.output')
+  if (acceptedChars + canonical.length > 8 * 1048576) {accepted.clear(); acceptedChars = 0}
+  accepted.add(canonical); acceptedChars += canonical.length
 }
 
 export function validateSchema(schema: Schema, path = '$', depth = 0): void {
