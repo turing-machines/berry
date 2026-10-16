@@ -133,6 +133,8 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/mcp/') && ['@modelcontextprotocol/client', '@modelcontextprotocol/core'].includes(to)
     || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
+    // A hosted machine's sandbox worker locates the browser it launches there.
+    || from === 'components/computer/host-worker.ts' && to === 'playwright-core'
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from === 'adapters/http/egress.ts' && to === 'undici') return true
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')

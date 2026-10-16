@@ -6,7 +6,7 @@ import type {Workspace} from '../adapters/workspace/workspace.ts'
 import type {SecretResolver, SecretKeyProtection, ManagedCredentials} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {SandboxConfiguration} from './sandbox/contract.ts'
-import type {SandboxEndpoint} from './computer/sandbox.ts'
+import type {SandboxEndpoint} from '../adapters/sandbox/connection.ts'
 import type {BindingContext} from './contracts.ts'
 import type {AccountModels} from './models/account.ts'
 

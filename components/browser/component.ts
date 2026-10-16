@@ -5,12 +5,12 @@ import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {isObject} from '../../utils/object.ts'
 import {PlaywrightBrowserResource} from './resource.ts'
-import {RemoteSandbox} from '../computer/sandbox.ts'
+import {SandboxConnection} from '../../adapters/sandbox/connection.ts'
 
 export class PlaywrightBrowserComponent extends Component<ComponentContribution> {
   static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly resource: PlaywrightBrowserResource | undefined
-  readonly #sandbox: RemoteSandbox | undefined
+  readonly #sandbox: SandboxConnection | undefined
 
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)
@@ -23,7 +23,7 @@ export class PlaywrightBrowserComponent extends Component<ComponentContribution>
     // A hosted machine's browser runs in its sandbox, beside its programs.
     if (host.sandboxEndpoint && (settings.cdpEndpoint || settings.executablePath || host.browserEndpoint))
       throw new Error('A hosted machine\'s browser is the one in its sandbox')
-    this.#sandbox = host.sandboxEndpoint && host.workspace ? new RemoteSandbox(this.id, host.sandboxEndpoint, host.workspace.root) : undefined
+    this.#sandbox = host.sandboxEndpoint && host.workspace ? new SandboxConnection(this.id, host.sandboxEndpoint, host.workspace.root) : undefined
     this.resource = host.workspace && host.state ? new PlaywrightBrowserResource(this.id, {
       workspace: host.workspace.root, profile: host.state + '.browser', environment: host.environment, headless: true, ...settings,
       ...(host.browserEndpoint ? {cdpEndpoint: host.browserEndpoint, embedded: true} : {}),

@@ -9,7 +9,7 @@ import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import { BrowserView } from './view.ts'
-import type { RemoteSandbox } from '../computer/sandbox.ts'
+import type { SandboxConnection } from '../../adapters/sandbox/connection.ts'
 import { navigationGuidance, navigationURL, observationGuidance } from './navigation.ts'
 import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
@@ -48,12 +48,12 @@ export class PlaywrightBrowserResource extends BrowserResource {
   #closed = false
   #closing: Promise<void> | undefined
   readonly #lifetime = new AbortController()
-  readonly #sandbox: RemoteSandbox | undefined
+  readonly #sandbox: SandboxConnection | undefined
   #signal: AbortSignal | undefined
 
   // A hosted machine's browser runs in its sandbox; this side drives it over
   // the DevTools protocol and owns no browser process.
-  constructor(component: string, configuration: BrowserConfiguration, sandbox?: RemoteSandbox) {
+  constructor(component: string, configuration: BrowserConfiguration, sandbox?: SandboxConnection) {
     const captured = immutable({...configuration, workspace: resolve(configuration.workspace), profile: resolve(configuration.profile),
       embedded: configuration.embedded ?? false})
     // The desktop host owns a stable profile behind a disposable CDP locator.

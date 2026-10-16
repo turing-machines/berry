@@ -12,7 +12,7 @@ import {ComponentManager, type ComponentPackage, type ComponentPlan, type Compon
 import {componentCapabilities} from '../machine/component-capabilities.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
-import {sandboxEndpoint, type SandboxEndpoint} from '../components/computer/sandbox.ts'
+import {sandboxEndpoint, type SandboxEndpoint} from '../adapters/sandbox/connection.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {Secrets, type SecretKeyProtection} from '../machine/secrets.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
