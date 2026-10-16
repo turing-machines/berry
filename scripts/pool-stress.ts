@@ -6,6 +6,7 @@ import {parseArgs} from 'node:util'
 import {fileURLToPath} from 'node:url'
 import {HostPool, type HostUse} from '../composition/host-pool.ts'
 import {buildAssembly} from '../composition/assembly.ts'
+import {Logger} from '../utils/log.ts'
 
 // Density, wake and crash recovery of logical machines in one shared pool:
 // provision N machines, let them sleep, drive Zipf-distributed traffic, then
@@ -14,7 +15,12 @@ import {buildAssembly} from '../composition/assembly.ts'
 const {values: options} = parseArgs({options: {
   machines: {type: 'string', default: '1000'}, workers: {type: 'string', default: '4'}, parallel: {type: 'string', default: '8'},
   'idle-ms': {type: 'string', default: '2000'}, rate: {type: 'string', default: '50'}, seconds: {type: 'string', default: '30'},
-  'resident-limit': {type: 'string', default: '0'}, root: {type: 'string'}, phase: {type: 'string', default: 'all'}}})
+  'resident-limit': {type: 'string', default: '0'}, root: {type: 'string'}, phase: {type: 'string', default: 'all'},
+  // A real assembly, such as the hosted Assistant's, instead of the echo fixture.
+  bundle: {type: 'string'}}})
+// A failed wake is reported with its reason, beside the phase results.
+const warnings = new Logger({sink: {write: record => console.error(JSON.stringify(record))}, level: 'warn',
+  timestamp: () => new Date().toISOString(), monotonic: () => performance.now()})
 const count = Number(options.machines), workers = Number(options.workers), parallel = Number(options.parallel)
 const idleMs = Number(options['idle-ms']), rate = Number(options.rate), seconds = Number(options.seconds)
 const residentLimit = Number(options['resident-limit']) || Infinity
@@ -129,7 +135,7 @@ async function traffic(pool: HostPool, uses: readonly {name: string; token: stri
 }
 
 async function recover(root: string, bundle: Uint8Array) {
-  const pool = new HostPool(root, workers, 32, undefined, workers, idleMs, residentLimit)
+  const pool = new HostPool(root, workers, 32, warnings, workers, idleMs, residentLimit)
   try {
     const started = performance.now(), restored: number[] = []
     let next = 0
@@ -157,8 +163,8 @@ async function recover(root: string, bundle: Uint8Array) {
 
 if (options.phase === 'serve') {
   // The coordinator under test; the parent kills it without shutdown.
-  const root = options.root!, bundle = await prepare(root)
-  const pool = new HostPool(root, workers, 32, undefined, workers, idleMs, residentLimit)
+  const root = options.root!, bundle = options.bundle ? new Uint8Array(await readFile(options.bundle)) : await prepare(root)
+  const pool = new HostPool(root, workers, 32, warnings, workers, idleMs, residentLimit)
   const uses = await provision(pool, root, bundle)
   await settle(pool)
   await traffic(pool, uses)

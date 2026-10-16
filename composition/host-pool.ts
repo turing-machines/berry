@@ -935,8 +935,12 @@ export class HostPool {
       const target = new URL(request.url ?? '/', endpoint)
       const headers: OutgoingHttpHeaders = {...request.headers, host: target.host, connection: 'keep-alive'}
       delete headers[observationBridge]
-      const upstream = httpRequest(target, {method: request.method, headers, agent: this.#agent})
-      let ended = false, complete = false
+      // A pooled connection can meet a machine listener that closed as the
+      // machine slept. A safe request without a body that failed on a reused
+      // connection before any response is sent once more on a fresh one.
+      const safe = ['GET', 'HEAD'].includes(request.method ?? '') && !request.headers['transfer-encoding']
+        && (!request.headers['content-length'] || request.headers['content-length'] === '0')
+      let ended = false, complete = false, upstream: ReturnType<typeof httpRequest>
       const finish = () => {if (!ended) {ended = true; if (!complete) upstream.destroy(); resolve()}}
       const failure = () => {
         if (ended || response.destroyed || response.writableEnded) {finish(); return}
@@ -944,13 +948,22 @@ export class HostPool {
         else response.destroy()
         finish()
       }
-      upstream.on('error', failure)
+      const send = (retry: boolean) => {
+        let responded = false
+        upstream = httpRequest(target, {method: request.method, headers, agent: retry ? this.#agent : false})
+        upstream.on('error', () => {
+          if (retry && safe && !responded && upstream.reusedSocket && !ended && !response.headersSent) {send(false); return}
+          failure()
+        })
+        upstream.once('response', incoming => {
+          responded = true
+          response.writeHead(incoming.statusCode ?? 502, incoming.headers)
+          incoming.once('end', () => {complete = true}); incoming.once('error', failure); incoming.pipe(response)
+        })
+        if (safe) upstream.end(); else request.pipe(upstream)
+      }
       request.once('aborted', finish); response.once('close', finish); response.once('finish', finish)
-      upstream.once('response', incoming => {
-        response.writeHead(incoming.statusCode ?? 502, incoming.headers)
-        incoming.once('end', () => {complete = true}); incoming.once('error', failure); incoming.pipe(response)
-      })
-      request.pipe(upstream)
+      send(true)
     })
   }
 
