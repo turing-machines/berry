@@ -241,7 +241,8 @@ export class DesktopSession {
     // its own: its pages are the agent's work under test, read by its tools.
     let seen = true
     void this.#agentBrowser(page).then(agent => {seen = !agent}, () => {})
-    const record = (value: unknown) => {if (seen) add(value)}
+    // Each record names the page it happened on, so a failure is attributed.
+    const record = (value: object) => {if (seen) add({...value, page: page.url()})}
     page.on('pageerror', error => record({type: 'pageerror', at: Date.now(), message: error.message}))
     page.on('console', message => {if (['error', 'warning'].includes(message.type())) record({type: message.type(), at: Date.now(), message: message.text(), url: message.location().url})})
     // A request is abandoned, not failed, when what started it ends first: an
