@@ -33,6 +33,7 @@ import {componentViewReference, componentViewUnavailable, offerReference, offerU
 import {formats} from '../platform/site-support'
 import {openExternalLink} from '../platform/external-link'
 import {LinkDestinations, serviceAt, type LinkResolver} from '../links.ts'
+import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
@@ -102,7 +103,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   focused?: boolean
   manageAgent?: ((id: string) => void) | undefined
 }) {
-  const {color}=useTheme()
+  const {color}=useTheme(), under = useWindowInset()
   const {instanceId} = state
   const agent = selectedAgent(state)
   const conversation = agent?.conversation ?? false
@@ -348,11 +349,13 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         belong to the active Conversation; a later visit can supply a new one
         with the same instance and history range. Never reuse its old list. */}
     {!state.work && !conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
-      : feed ? active ? <ConversationFeed conversation={feed} api={api} environment={environment}
+      // The conversation runs under the window bar unless a notice already stands below it.
+      : feed ? active ? <WindowInset.Provider value={presentationError || viewState.error || state.work && !state.work.acceptsInput ? 0 : under}>
+        <ConversationFeed conversation={feed} api={api} environment={environment}
         readOnly={!!state.work && !state.work.acceptsInput}
         onOpen={openAttachment} onPresent={(source, title) => setPanel({type: 'surface', source, title})}
         onInstance={showAgent} newConversation={newConversation} manage={manage}
-        sender={id => {const item = state.instances?.find(item => item.id === id); return item && displayName(item)}} /> : null
+        sender={id => {const item = state.instances?.find(item => item.id === id); return item && displayName(item)}} /></WindowInset.Provider> : null
         : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}

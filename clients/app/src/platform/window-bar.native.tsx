@@ -4,6 +4,8 @@ import {useTheme} from '../ui/theme.tsx'
 import type {WindowBarProps} from '../ui/contracts.ts'
 import {ActionMenu} from './action-menu'
 
+// A native window bar takes its own place above the content.
+export const windowBarInset = 0
 export function WindowBar({title, status, problem, actions, menu}: WindowBarProps) {
   const {color} = useTheme()
   return <SafeAreaView edges={['top']} style={{backgroundColor: color.ground}}>

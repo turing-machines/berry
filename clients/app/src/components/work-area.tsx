@@ -5,6 +5,7 @@ import {Text, View} from 'react-native'
 import {Splitter} from '../platform/splitter'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
+import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 
 // A pane resized by a Splitter keeps the size it was dragged to. The size is
 // stored once a drag settles, never on every pointer move.
@@ -32,7 +33,7 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
   title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined;
   auxiliary?: ((resizing: boolean) => ReactNode) | undefined; wide?: boolean; storage?: Storage; children: ReactNode; header?: boolean
 }) {
-  const {color} = useTheme()
+  const {color} = useTheme(), under = useWindowInset()
   const [width, setWidth] = useState(0)
   const dock = usePaneSize(storage, 'dock-width', 280), resizing = dock.resizing
   const maximum = Math.max(280, width - 8 - 320)
@@ -56,16 +57,18 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
       const next = event.nativeEvent.layout.width
       if (next > 0) setWidth(next)
     }}>
-      <View nativeID="workspace-main" style={{flex: 1, minWidth: 0, minHeight: 0}}>{children}</View>
+      {/* Below its own header, a work area is clear of the window bar. */}
+      <View nativeID="workspace-main" style={{flex: 1, minWidth: 0, minHeight: 0}}><WindowInset.Provider value={header ? 0 : under}>{children}</WindowInset.Provider></View>
       {auxiliary && <>
         {docked && <Splitter value={size} min={280} max={maximum} onChange={dock.setSize} onDrag={dock.setResizing}
           label="Resize dock" controls="workspace-dock" pane="after" />}
         {/* Pointer capture owns DOM dragging. Toggling iframe hit testing here
             can strand a Windows wheel gesture outside the embedded document.
             Native browser guests manage their own visibility via resizing. */}
-        <View nativeID="workspace-dock" style={[{minHeight: 0, backgroundColor: color.surface},
-          docked ? {width: size, borderLeftWidth: 1, borderColor: color.border} : {position: 'absolute', inset: 0}]}>
-          {auxiliary(resizing)}
+        {/* The dock reaches the window's top edge; its panels start below the bar. */}
+        <View nativeID="workspace-dock" style={[{minHeight: 0, backgroundColor: color.surface, paddingTop: header ? 0 : under},
+          docked ? {width: size, marginTop: header ? 0 : -under, borderLeftWidth: 1, borderColor: color.border} : {position: 'absolute', inset: 0, top: header ? 0 : -under}]}>
+          <WindowInset.Provider value={0}>{auxiliary(resizing)}</WindowInset.Provider>
         </View>
       </>}
     </View>

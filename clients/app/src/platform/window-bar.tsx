@@ -4,6 +4,9 @@ import {useTheme} from '../ui/theme.tsx'
 import {ActionMenu} from './action-menu'
 
 
+// The bar floats over the window's content: a gradient from the window ground
+// at the very top to clear at its lower edge, with its controls standing free.
+export const windowBarInset = 48
 export function WindowBar({title, status, problem, actions, menu}: WindowBarProps) {
   const {color} = useTheme(), chrome = window.berry?.chrome
   useEffect(() => {
@@ -11,7 +14,8 @@ export function WindowBar({title, status, problem, actions, menu}: WindowBarProp
   }, [chrome, color.ground, color.ink])
   const native = !!chrome
   const inset = native ? `env(titlebar-area-x, ${chrome.platform === 'darwin' ? '78px' : '0px'})` : '0px'
-  return <header id="window-bar" style={{height: 48, flexShrink: 0, background: color.ground, color: color.ink,
+  return <header id="window-bar" style={{position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, height: windowBarInset, color: color.ink,
+    background: `linear-gradient(to bottom, ${color.ground}, color-mix(in srgb, ${color.ground} 80%, transparent) 55%, transparent)`,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     boxSizing: 'border-box', userSelect: 'none',
     WebkitAppRegion: native ? 'drag' : undefined} as CSSProperties}>

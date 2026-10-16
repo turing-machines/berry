@@ -1,7 +1,8 @@
 import {createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {View} from 'react-native'
-import {WindowBar} from '../platform/window-bar'
+import {WindowBar, windowBarInset} from '../platform/window-bar'
 import type {WindowBarProps} from '../ui/contracts.ts'
+import {WindowInset} from '../ui/window-inset.tsx'
 
 type Slot = WindowBarProps & {owner: object}
 const Frame = createContext<((slot: Slot | ((current: Slot | undefined) => Slot | undefined)) => void) | undefined>(undefined)
@@ -12,9 +13,9 @@ export function WindowFrame({children, title}: {children: ReactNode; title: ((va
   const [slot, setSlot] = useState<Slot>()
   const value = useMemo(() => setSlot, [])
   useLayoutEffect(() => {title?.(slot?.title ?? '')}, [title, slot?.title])
-  return <Frame.Provider value={value}><View style={{flex: 1, minHeight: 0}}>
+  return <Frame.Provider value={value}><View style={{flex: 1, minHeight: 0, paddingTop: windowBarInset}}>
     <WindowBar {...slot} title={slot?.title || 'Berry'} />
-    {children}
+    <WindowInset.Provider value={windowBarInset}>{children}</WindowInset.Provider>
   </View></Frame.Provider>
 }
 

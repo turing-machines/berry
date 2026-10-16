@@ -2,6 +2,7 @@ import {metrics} from '../ui/tokens.ts'
 import {Children, cloneElement, isValidElement, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement} from 'react'
 import {Virtuoso, type ListProps, type VirtuosoHandle} from 'react-virtuoso'
 import {useTheme} from '../ui/theme.tsx'
+import {useWindowInset} from '../ui/window-inset.tsx'
 import {readingAnchor, useReadingGesture} from './reading'
 import type {ConversationListProps} from './conversation-list.types.ts'
 
@@ -13,9 +14,9 @@ export function ConversationList(props: ConversationListProps) {
 
 const column = {boxSizing: 'border-box' as const, width: '100%', maxWidth: metrics.contentWidth,
   marginInline: 'auto', paddingInline: 18, display: 'flow-root'}
-type Context = Pick<ConversationListProps, 'header' | 'footer' | 'inset'> & {empty: ConversationListProps['empty'] | null; onLayout(): void}
+type Context = Pick<ConversationListProps, 'header' | 'footer' | 'inset'> & {empty: ConversationListProps['empty'] | null; under: number; onLayout(): void}
 function Header({context}: {context?: Context}) {
-  return <div style={{...column, paddingTop: 12}}>{context?.header}</div>
+  return <div style={{...column, paddingTop: 12 + (context?.under ?? 0)}}>{context?.header}</div>
 }
 function Footer({context}: {context?: Context}) {
   return <div style={{...column, paddingBottom: context?.inset}}>{context?.empty}{context?.footer}</div>
@@ -53,7 +54,7 @@ function RetainedList({children, style, context, ...props}: ListProps & {context
 const components = {Header, Footer, List: RetainedList}
 
 function HistoryWindow({ref, conversation, state, inset, header, footer, empty, renderItem, onAtBottom}: ConversationListProps) {
-  const {color} = useTheme()
+  const {color} = useTheme(), under = useWindowInset()
   const virtuoso = useRef<VirtuosoHandle>(null)
   const [node, setNode] = useState<HTMLElement | null>(null)
   // The virtualizer hides its list until it sees itself scroll to an initial
@@ -185,11 +186,10 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   // Every output kind, including pending input and streaming output, belongs to
   // this keyed list. Completion changes content, never the row's measured owner.
   return <Virtuoso ref={virtuoso} scrollerRef={scroller} data={state.messages} firstItemIndex={firstItemIndex} components={components}
-    context={{header, footer, inset, empty: state.messages.length ? null : empty, onLayout: preserveReading}}
+    context={{header, footer, inset, under, empty: state.messages.length ? null : empty, onLayout: preserveReading}}
     aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}
-    // Messages leave at the top edge softly instead of being cut under the title.
-    style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable',
-      maskImage: 'linear-gradient(to bottom, transparent 0, #000 24px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 24px)'}}
+    // The conversation reaches the window's top edge and passes under its translucent bar.
+    style={{flex: 1, minHeight: 0, marginTop: -under, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable'}}
     defaultItemHeight={120} {...(initial ? {initialTopMostItemIndex: initial} : {})} followOutput={false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
