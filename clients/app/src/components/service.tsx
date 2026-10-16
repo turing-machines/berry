@@ -23,7 +23,7 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
     finally { setStopping(false) }
   }
   return <WorkArea title={displayName(service)} status={connected ? service.status : 'Connecting…'} close={close}
-    actions={<Button label="Stop service" icon="stop-outline" compact disabled={!connected || stopping || service.desired === 'stopped'} onPress={() => { void stop() }} />}>
+    actions={<Button label="Stop service" icon="stop" compact disabled={!connected || stopping || service.desired === 'stopped'} onPress={() => { void stop() }} />}>
     {!!(error || service.reason || observation?.reason) && <Text style={{color: color.danger, padding: 16}}>{error || service.reason || observation?.reason}</Text>}
     <ServiceContent service={service} api={api} />
   </WorkArea>

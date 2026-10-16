@@ -18,7 +18,8 @@ import {testLog} from '../diagnostics.ts'
 export type Role = 'agent_builder' | 'develop' | 'verify' | 'conclude'
 type Reply = Readonly<{call: string; args?: Json; say?: string}> | Readonly<{answer: Json}>
 export type Script = Readonly<{
-  conversation?: (text: string) => Reply | undefined
+  // A reply may wait, as a slow model does, so a journey can act while the turn runs.
+  conversation?: (text: string) => Reply | Promise<Reply> | undefined
   // One reply per model request of a worker position. The request's own text is supplied for assertions.
   develop: (round: number, text: string, request: any) => Reply | Promise<Reply>
   verify: (round: number, text: string, request: any) => Reply | Promise<Reply>
@@ -81,7 +82,7 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
         const result = last.role === 'tool' ? (() => { try { return JSON.parse(last.content) } catch { return undefined } })() : undefined
         const checkpoint = result?.status === 'failed' && String(result.content?.reason ?? '').startsWith('Call allowance exhausted') && result.content.position
           || result?.status === 'deadline' && result.content?.position || result?.status === 'checkpoint' && result.checkpoint?.position
-        reply = script.conversation?.(String(messages.findLast((message: any) => message.role === 'user')?.content ?? '')) ?? (pending.size ? {answer: 'Working.'}
+        reply = await script.conversation?.(String(messages.findLast((message: any) => message.role === 'user')?.content ?? '')) ?? (pending.size ? {answer: 'Working.'}
           : checkpoint
             ? (assert.ok(typeof last.callId === 'string', 'The notification names the call'),
               options.handoff ? {call: 'handoff', args: {call: last.callId, name: 'sample', at: Date.now()}} : {call: 'resume', args: {call: last.callId}})

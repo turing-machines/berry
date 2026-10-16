@@ -24,10 +24,6 @@ export function resolveComponentView(items: readonly InstalledComponentView[], s
   return items.find(item => item.owner === selected.owner && item.id === selected.id && item.revision === selected.revision
     && item.profile === selected.profile && item.resource === selected.resource)
 }
-export function componentViewUnavailable(view: InstalledComponentView): string | undefined {
-  if (!view.available) return view.reason ?? 'This component interface is unavailable.'
-  if (view.profile !== 'browser' && view.profile !== 'json' && view.profile !== 'retrieval-v2') return 'This client does not support this component interface.'
-}
 
 export function formatUnavailable(format: string, formats: readonly string[]): string | undefined {
   if (!formats.includes(format)) return 'This client does not support this interface format.'
@@ -60,6 +56,20 @@ export function serviceUnavailable(service: ServiceView, sameHost: boolean, host
   const {presentation, url} = service.observation ?? {}
   if (presentation !== 'web/1' && presentation !== 'terminal/1') return 'This client does not support this service interface.'
   return url ? siteUnavailable(url, sameHost || hosted && service.endpoint === 'http' && service.incarnation !== undefined) : 'This service has no interface address.'
+}
+
+// What an agent's work asks of the person: an answer while it waits for one,
+// or a look at its result once it stops. Work in progress, and work whose
+// state is unconfirmed, asks nothing. A conversation between turns waits for
+// its next message; only other work waiting there waits on the person.
+export type Attention = Readonly<{label: string; problem?: boolean}>
+export function instanceAttention(item: Instance): Attention | undefined {
+  if (item.status === 'unknown' || item.preparing) return undefined
+  if (item.waitingInput && (item.status === 'running' || !item.conversation)) return {label: 'Needs your input'}
+  if (item.status === 'running') return undefined
+  const outcome = item.outcome?.status
+  return outcome === 'failed' || outcome === 'deadline' || outcome === 'unknown' ? {label: instanceStatus(item), problem: true}
+    : {label: outcome === 'cancelled' ? 'Stopped' : 'Finished'}
 }
 
 export function instanceStatus(item: Instance) {

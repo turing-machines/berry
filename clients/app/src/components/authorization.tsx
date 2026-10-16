@@ -81,7 +81,7 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
         <Button label={connection.import.label} disabled={busy || !observation.connected || !credentials[connection.id]}
           onPress={() => {void importCredential(connection)}} />
       </View>}
-      {authorization?.connection === connection.id && connection.status !== 'ready' && <Button label="Continue in browser" icon="open-outline" primary
+      {authorization?.connection === connection.id && connection.status !== 'ready' && <Button label="Continue in browser" icon="external" primary
         onPress={() => {void Promise.resolve(openExternalLink(authorization.url)).catch(() => setError('The authorization page could not be opened.'))}} />}
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         {!connection.import && <Button label={connection.status === 'disconnected' ? 'Connect account' : 'Reconnect account'} disabled={busy || !observation.connected}

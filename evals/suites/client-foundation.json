@@ -22,6 +22,7 @@
     "tests/client-storage.test.ts",
     "tests/message-content.test.ts",
     "tests/retained-files.test.ts",
+    "tests/views.test.ts",
     "tests/workspace-files.test.ts"
   ],
   "cases": [
@@ -39,6 +40,9 @@
     },
     {
       "scenario": "evals/scenarios/selection-comment.ts"
+    },
+    {
+      "scenario": "evals/scenarios/taskbar-attention.ts"
     },
     {
       "scenario": "evals/scenarios/agent-workspace.ts"

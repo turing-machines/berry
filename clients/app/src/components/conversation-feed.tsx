@@ -146,7 +146,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     </View>}
     {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22,
       borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadow}`}}>
-      <Button label="Latest messages" icon="arrow-down" compact disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
+      <Button label="Latest messages" icon="down" compact disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
     </View>}
     {!readOnly && agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} attachments={attachments} onHeight={setComposerHeight}
       newConversation={newConversation} manage={manage} />}

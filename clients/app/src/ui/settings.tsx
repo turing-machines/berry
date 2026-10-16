@@ -1,20 +1,21 @@
 import {Children, forwardRef, type ReactNode} from 'react'
 import {Platform, Pressable, ScrollView, Switch, Text, View, type ScrollViewProps} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
-import type {IconName, TextFieldProps} from './contracts.ts'
+import {Icon} from './icon.tsx'
+import type {TextFieldProps} from './contracts.ts'
+import type {IconName} from './icon.tsx'
 import {TextField} from './text-field.tsx'
 import {CompactControls, useControlDescription} from './control-density.tsx'
 import {useTheme} from './theme.tsx'
 import {Disclosure} from './disclosure.tsx'
 
 /** A centered reading column; rows wrap to the pane's actual available space. */
-export const SettingsPage = forwardRef<ScrollView, ScrollViewProps & {title: string; description?: string; icon?: IconName}>(function SettingsPage({title, description, icon = 'options-outline', children, ...props}, ref) {
+export const SettingsPage = forwardRef<ScrollView, ScrollViewProps & {title: string; description?: string; icon?: IconName}>(function SettingsPage({title, description, icon = 'options', children, ...props}, ref) {
   const {color} = useTheme()
   return <CompactControls><ScrollView {...props} ref={ref} style={{flex: 1, minWidth: 0, backgroundColor: color.surface}} keyboardShouldPersistTaps="handled"
     contentContainerStyle={{paddingHorizontal: 24, paddingTop: 40, paddingBottom: 64, gap: 32, width: '100%', maxWidth: 808, alignSelf: 'center'}}>
     <View style={{gap: 18, paddingBottom: 4}}>
       <View style={{width: 42, height: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: color.panel,
-        borderWidth: 1, borderColor: color.border, borderRadius: 12}}><Ionicons name={icon} size={22} color={color.secondary} /></View>
+        borderWidth: 1, borderColor: color.border, borderRadius: 12}}><Icon name={icon} size={22} color={color.secondary} /></View>
       <View style={{gap: 6}}>
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 26, lineHeight: 32, fontWeight: '600', letterSpacing: -0.7}}>{title}</Text>
         {!!description && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>{description}</Text>}
@@ -77,7 +78,7 @@ export function SettingsChoices<T extends string>({options, value, change, disab
       style={({pressed}) => ({minHeight: Platform.OS === 'web' ? 34 : 44, paddingHorizontal: 11, borderRadius: 7, flexDirection: 'row', alignItems: 'center', gap: 6,
         borderWidth: 1, borderColor: value === option.value ? color.border : 'transparent',
         backgroundColor: value === option.value ? color.surface : pressed ? color.fill : 'transparent', opacity: disabled ? 0.45 : 1})}>
-      {!!option.icon && <Ionicons name={option.icon} size={15} color={value === option.value ? color.ink : color.secondary} />}
+      {!!option.icon && <Icon name={option.icon} size={15} color={value === option.value ? color.ink : color.secondary} />}
       <Text style={{color: value === option.value ? color.ink : color.secondary, fontSize: 12, fontWeight: value === option.value ? '600' : '400'}}>{option.label}</Text>
     </Pressable>)}
   </View>

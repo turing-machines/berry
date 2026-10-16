@@ -1,7 +1,7 @@
-import type {IconName} from './contracts.ts'
+import type {IconName} from './icon.tsx'
 import {Children, useState, type ReactNode} from 'react'
 import {ScrollView, Text, TextInput, View, useWindowDimensions} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from './icon.tsx'
 import {useTheme} from './theme.tsx'
 import {Button} from './button.tsx'
 import {useCompactControls} from './control-density.tsx'
@@ -31,10 +31,10 @@ export function CollectionGrid({children}: {children: ReactNode}) {
 export function CollectionSearch({label, value, onChange}: {label: string; value: string; onChange(value: string): void}) {
   const {color} = useTheme(), compact = useCompactControls()
   return <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: compact ? 8 : 12, borderWidth: 1, borderColor: color.border, backgroundColor: compact ? color.panel : color.surface, paddingHorizontal: 14}}>
-    <Ionicons name="search-outline" size={18} color={color.muted} />
+    <Icon name="search" size={18} color={color.muted} />
     <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={color.muted} value={value} onChangeText={onChange}
       style={{flex: 1, minWidth: 0, color: color.ink, fontSize: compact ? 13 : 15, paddingVertical: compact ? 10 : 14}} />
-    {!!value && <Button label={`Clear ${label.toLowerCase()}`} icon="close-outline" compact onPress={() => onChange('')} />}
+    {!!value && <Button label={`Clear ${label.toLowerCase()}`} icon="close" compact onPress={() => onChange('')} />}
   </View>
 }
 
@@ -51,7 +51,7 @@ export function CollectionEmpty({icon, title, description, children}: {icon: Ico
 export function CollectionIcon({icon}: {icon: IconName}) {
   const {color} = useTheme()
   return <View style={{width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: color.accentSoft}}>
-    <Ionicons name={icon} size={22} color={color.accent} />
+    <Icon name={icon} size={22} color={color.accent} />
   </View>
 }
 

@@ -48,7 +48,7 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
       </View>
       <View style={{flexDirection: 'row', gap: 4, alignItems: 'center'}}>
         {actions}
-        {close && <Button label="Close view" icon="close-outline" compact onPress={close} />}
+        {close && <Button label="Close view" icon="close" compact onPress={close} />}
       </View>
     </View>}
     <View style={{flex: 1, minHeight: 0, flexDirection: 'row'}} onLayout={event => {

@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {Animated, Pressable, Text, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {ActivityReport, ReportStatus} from '../../../../machine/ports/report.ts'
 import type {ActivityEntry} from '../conversation.ts'
 import type {PresentedSurface} from '../../../../machine/ui/content.ts'
@@ -37,14 +37,14 @@ export function ActivityMessage({entries, state, since, until, question}: {entri
   return <View accessibilityLabel="Activity" style={{alignSelf: 'stretch', gap: 8, minWidth: 0}}>
     {state === 'done' && entries.length ? <Pressable accessibilityRole="button" accessibilityLabel={heading} aria-expanded={expanded}
       accessibilityState={{expanded}} onPress={() => setExpanded(value => !value)} style={{alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6}}>
-      {label}<Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={12} color={color.muted} />
+      {label}<Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} color={color.muted} />
     </Pressable> : <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
       {working && !entries.some(running) && <Pulse color={color.accent} />}{label}
     </View>}
     {shown && !!hidden && <Pressable accessibilityRole="button" onPress={() => setEarlier(true)}
       style={{alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 19}}>
       <Text style={{...line, color: color.muted}}>{hidden === 1 ? 'Show 1 earlier step' : `Show ${hidden} earlier steps`}</Text>
-      <Ionicons name="chevron-down" size={12} color={color.muted} />
+      <Icon name="chevron-down" size={12} color={color.muted} />
     </Pressable>}
     {shown && !!entries.length && <View>
       {entries.slice(hidden).map((entry, index) => <Step key={entry.id} entry={entry} current={working && hidden + index === entries.length - 1 && running(entry)}
@@ -93,7 +93,7 @@ function Operation({report, current}: {report: ActivityReport; current: boolean}
         {report.status === 'failed' && <Text numberOfLines={1} style={{...line, flexShrink: 0, color: color.muted}}>Didn't work</Text>}
         {!!report.changes?.length && <Text numberOfLines={1} style={{...line, flexShrink: 0, color: color.muted}}>{report.changes.length} {report.changes.length === 1 ? 'file' : 'files'}</Text>}
         {!!lines && lines > 1 && <Text numberOfLines={1} style={{...line, flexShrink: 0, color: color.muted}}>{lines} lines</Text>}
-        {details && <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={12} color={color.muted} />}
+        {details && <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} color={color.muted} />}
       </View>
     </Pressable>
     {expanded && details && <View style={{paddingTop: 6, paddingBottom: 4, gap: 8, minWidth: 0}}>

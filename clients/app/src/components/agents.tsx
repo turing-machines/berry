@@ -34,14 +34,14 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   // page, which walks through what it needs; the list itself carries no chores.
   const actions = (item: Agent | PendingAgent) => {
     const label = item.title ?? item.name
-    if ('pending' in item || !item.available) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" onPress={() => navigate(item.id)} />
+    if ('pending' in item || !item.available) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="forward" onPress={() => navigate(item.id)} />
     // An agent without a conversation is used through the page it serves.
     const served = !item.conversation ? item.selection?.preparation : undefined
     const page = served ? services.find(service => servicePresentation(service) === 'web/1' && serviceRecipient(service) === served) : undefined
-    if (page) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" onPress={() => openService(page.id)} />
-    return item.conversation ? <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" disabled={!connected}
+    if (page) return <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="forward" onPress={() => openService(page.id)} />
+    return item.conversation ? <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="forward" disabled={!connected}
       onPress={() => open(item.id)} /> : <>
-        {item.acceptsEmptyInput && <Button label="Start" accessibilityLabel={`Start ${label}`} primary icon="play-outline" disabled={!item.available || !connected}
+        {item.acceptsEmptyInput && <Button label="Start" accessibilityLabel={`Start ${label}`} primary icon="play" disabled={!item.available || !connected}
           onPress={() => launch(item.id)} />}
         {offers.filter(offer => offer.target === item.target && (!item.selection || offer.selection?.id === item.selection.id)).map(renderOffer)}
       </>
@@ -49,12 +49,12 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   if (pending) {
     const siblings = pendingAgents.filter(item => item.installation === pending.installation), bundled = siblings.length > 1
     return <CollectionPage title={pending.title} description={pending.description}>
-      <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="arrow-back" onPress={() => navigate()} /></View>
+      <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="back" onPress={() => navigate()} /></View>
       <View style={{padding: 24, gap: 16, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={pending.title} icons={pending.icons} /><StatusLabel label="Needs setup" attention /></View>
         <Text style={{color: color.secondary, fontSize: 15, lineHeight: 23}}>This agent is configured on your machine. Review its required connections and access to finish setup.</Text>
         <PendingAgentSetup key={`${pending.installation}:${pending.version}`} api={api} pending={pending} connected={!!connected} updated={refresh} />
-        <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings-outline" onPress={configure} /></View>
+        <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings" onPress={configure} /></View>
         <Details label="Setup details"><Text selectable style={{color: color.secondary, fontSize: 13}}>{pending.reason}</Text></Details>
       </View>
       <View style={{gap: 12, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
@@ -70,7 +70,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
               .finally(() => setRemoving(false))
           }} /><Button label="Keep agent" disabled={removing} onPress={() => setConfirmRemove(false)} />
         </> : <Button label={bundled ? 'Remove bundle' : 'Remove agent'} accessibilityLabel={`Remove ${pending.title}${bundled ? ' bundle' : ''}`}
-          icon="trash-outline" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
+          icon="delete" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
         {!!error && <Notice>{error}</Notice>}
       </View>
     </CollectionPage>
@@ -81,7 +81,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
     const bundled = siblings.length > 0
     const removeLabel = bundled ? 'Remove bundle' : 'Remove agent'
     return <CollectionPage key={agent.id} title={displayName(agent)} description={agent.description}>
-      <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="arrow-back" onPress={() => navigate()} /></View>
+      <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="back" onPress={() => navigate()} /></View>
       <View style={{padding: 24, gap: 18, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
           <AgentIcon name={displayName(agent)} icons={agent.icons} /><StatusLabel label={agent.available ? agent.reason ? 'Some tools need attention' : 'Ready to use' : 'Needs setup'} attention={!agent.available || !!agent.reason} />
@@ -90,10 +90,10 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
           <Text style={{color: color.secondary, lineHeight: 22}}>{agent.available
             ? 'You can open this agent, but some of its tools are unavailable. Review its connections before using those tools.'
             : 'A connection or tool this agent needs has changed. Review its setup to use it again. Your conversations and results are kept.'}</Text>
-          <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings-outline" onPress={configure} /></View>
+          <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings" onPress={configure} /></View>
         </>}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{actions(agent)}
-          {agent.conversation && <Button label="New conversation" accessibilityLabel={`New conversation with ${label}`} icon="add-outline"
+          {agent.conversation && <Button label="New conversation" accessibilityLabel={`New conversation with ${label}`} icon="compose"
             disabled={!agent.available || !connected} onPress={() => launch(agent.id)} />}
         </View>
         {agent.conversation && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Open returns to your existing conversation. New conversation starts a separate one.</Text>}
@@ -120,7 +120,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
             setRemoving(true)
             void remove(agent.id).finally(() => setRemoving(false))
           }} /><Button label="Keep agent" disabled={removing} onPress={() => setConfirmRemove(false)} />
-        </> : <Button label={removeLabel} accessibilityLabel={`Remove ${label}${bundled ? ' bundle' : ''}`} icon="trash-outline" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
+        </> : <Button label={removeLabel} accessibilityLabel={`Remove ${label}${bundled ? ' bundle' : ''}`} icon="delete" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
       </View>}
       {!!state.error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>This change could not be completed.</Text><Details><Text selectable style={{color: color.secondary}}>{state.error}</Text></Details></View>}
     </CollectionPage>
@@ -135,7 +135,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       {matching.map(item => <View key={item.id} testID={`agent-${item.id}`} style={{flexGrow: 1, padding: 24, gap: 16, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
           <AgentIcon name={displayName(item)} icons={item.icons} />
-          <Button label={`Manage ${item.title ?? item.name}`} icon="ellipsis-horizontal" compact onPress={() => navigate(item.id)} />
+          <Button label={`Manage ${item.title ?? item.name}`} icon="more" compact onPress={() => navigate(item.id)} />
         </View>
         <View style={{gap: 8, flexGrow: 1}}>
           <Text style={{color: color.ink, fontSize: 19, fontWeight: '600'}}>{displayName(item)}</Text>
@@ -152,7 +152,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       {!!offer.reason && <><StatusLabel label="Needs attention" attention /><Details><Text selectable style={{color: color.secondary}}>{offer.reason}</Text></Details></>}
       <View style={{alignItems: 'flex-start'}}>{renderOffer(offer)}</View>
     </View>)}
-    {!matching.length && !standalone.length && <CollectionEmpty icon="sparkles-outline" title={search ? 'No matching agents' : 'Your agents will appear here'}
+    {!matching.length && !standalone.length && <CollectionEmpty icon="model" title={search ? 'No matching agents' : 'Your agents will appear here'}
       description={search ? 'Try a different name or clear your search.' : 'No agents are configured on this machine.'}>
       {search && <Button label="Clear search" onPress={() => setSearch('')} />}
     </CollectionEmpty>}

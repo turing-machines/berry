@@ -1,4 +1,4 @@
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {SelectProps} from '../ui/contracts.ts'
 import {useCompactControls, useControlDescription} from '../ui/control-density.tsx'
 import {useTheme} from '../ui/theme.tsx'
@@ -30,7 +30,7 @@ export function Select({label, value, options, disabled = false, change}: Select
       {groups.map((group, index) => group.name ? <optgroup key={index} label={group.name}>{group.options.map(choice)}</optgroup> : group.options.map(choice))}
     </select>
     <span aria-hidden style={{position: 'absolute', right: 10, top: 0, bottom: 0, display: 'flex', alignItems: 'center', pointerEvents: 'none'}}>
-      <Ionicons name="chevron-down" size={14} color={color.muted} />
+      <Icon name="chevron-down" size={14} color={color.muted} />
     </span>
     </div>
     {!!selected?.description && <span style={{color: color.secondary, fontSize: 12, lineHeight: '18px'}}>{selected.description}</span>}

@@ -24,17 +24,17 @@ export async function inlineAttachment(file: Blob, filename: string): Promise<Pa
   return {mediaType: file.type || 'application/octet-stream', filename, raw: btoa(binary)}
 }
 const kinds = {
-  pdf: {label: 'PDF', icon: 'document-text-outline'},
-  document: {label: 'Document', icon: 'document-text-outline'},
-  spreadsheet: {label: 'Spreadsheet', icon: 'grid-outline'},
-  presentation: {label: 'Presentation', icon: 'easel-outline'},
-  archive: {label: 'Archive', icon: 'file-tray-full-outline'},
-  code: {label: 'Code', icon: 'code-slash-outline'},
-  text: {label: 'Text', icon: 'reader-outline'},
-  image: {label: 'Image', icon: 'image-outline'},
-  audio: {label: 'Audio', icon: 'musical-note-outline'},
-  video: {label: 'Video', icon: 'videocam-outline'},
-  file: {label: 'File', icon: 'document-outline'},
+  pdf: {label: 'PDF', icon: 'document'},
+  document: {label: 'Document', icon: 'document'},
+  spreadsheet: {label: 'Spreadsheet', icon: 'spreadsheet'},
+  presentation: {label: 'Presentation', icon: 'presentation'},
+  archive: {label: 'Archive', icon: 'archive'},
+  code: {label: 'Code', icon: 'code'},
+  text: {label: 'Text', icon: 'text'},
+  image: {label: 'Image', icon: 'image'},
+  audio: {label: 'Audio', icon: 'audio'},
+  video: {label: 'Video', icon: 'video'},
+  file: {label: 'File', icon: 'file'},
 } as const
 const extensions: Record<string, keyof typeof kinds> = {
   pdf: 'pdf', doc: 'document', docx: 'document', odt: 'document', rtf: 'document', pages: 'document',

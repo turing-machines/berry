@@ -1,10 +1,9 @@
-import type {ReactNode} from 'react'
-import type {Ionicons} from '@expo/vector-icons'
-import type {TextInputProps, TextProps} from 'react-native'
+import type {ReactNode, Ref} from 'react'
+import type {TextInputProps, TextProps, View} from 'react-native'
+import type {IconName} from './icon.tsx'
 
 // Presentation values and callbacks only. Platform implementations provide
 // interaction/focus behavior; feature owners decide what an action does.
-export type IconName = keyof typeof Ionicons.glyphMap
 export type ButtonProps = {
   label: string
   accessibilityLabel?: string
@@ -15,11 +14,15 @@ export type ButtonProps = {
   compact?: boolean
   selected?: boolean
 }
-export type MenuAction = {label: string; icon: IconName; onPress(): void; disabled?: boolean; selected?: boolean}
-// A menu shows what it belongs to when it has a name for it, an ellipsis otherwise.
-export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]; trigger?: ReactNode}
+export type MenuAction = Readonly<{label: string; icon: IconName; onPress(): void; disabled?: boolean; selected?: boolean}>
+// An owner's own control, such as a taskbar entry, opens the menu and anchors it.
+export type MenuTrigger = Readonly<{anchor: Ref<View>; expanded: boolean; open(): void}>
+// A menu opens from what it belongs to: a name in the menu's own button, or
+// the owner's control. Its header says whose options these are.
+export type ActionMenuProps = Readonly<{label: string; title: string; groups: readonly (readonly MenuAction[])[]; header?: ReactNode
+  trigger: ReactNode | ((menu: MenuTrigger) => ReactNode)}>
 export type CheckboxProps = {label: string; accessibilityLabel: string; checked: boolean; disabled: boolean; change(): void}
-export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; maxWidth?: number; edge?: 'left' | 'right' | 'top' | 'bottom'}
+export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; maxWidth?: number}
 // A splitter sizes one pane, which lies before or after it, and names that pane.
 export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void
   label: string; controls: string; pane: 'before' | 'after'}

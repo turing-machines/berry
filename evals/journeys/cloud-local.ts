@@ -130,7 +130,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
       assert.equal(refused.status, 403, path)
     }
     await page.getByRole('button', {name: 'Account menu', exact: true}).click()
-    await page.getByRole('button', {name: 'Manage account', exact: true}).click()
+    await page.getByRole('menuitem', {name: 'Manage account', exact: true}).click()
     await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
     await page.getByRole('button', {name: 'Manage machines', exact: true}).click()
     await page.getByRole('button', {name: 'Create hosted machine', exact: true}).click()

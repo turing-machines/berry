@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {offerReference, resolveOffer, offerUnavailable, componentViewReference, resolveComponentView,
-  componentViewUnavailable, publicationUnavailable, serviceUnavailable, siteUnavailable} from '../clients/app/src/presentation.ts'
+  publicationUnavailable, serviceUnavailable, siteUnavailable} from '../clients/app/src/presentation.ts'
 import {formats as browser} from '../clients/app/src/platform/site-support.ts'
 import {formats as native} from '../clients/app/src/platform/site-support.native.ts'
 import {connection} from '../clients/shared/connection.ts'
@@ -50,11 +50,9 @@ test('client format support narrows the owner without poisoning another optional
 test('component selection resolves its current declaration and refuses a new revision or profile', () => {
   const view={id:'browser',owner:'installed',revision:'original',profile:'browser',resource:'view',title:'Browser',available:true}
   const selected=componentViewReference(view)
-  const changed=resolveComponentView([{...view,available:false,reason:'Removed access'}],selected)!
-  assert.equal(componentViewUnavailable(changed),'Removed access')
+  assert.equal(resolveComponentView([{...view,available:false,reason:'Removed access'}],selected)?.reason,'Removed access')
   for (const replacement of [{revision:'next'},{owner:'other'},{resource:'different'},{profile:'json'}])
     assert.equal(resolveComponentView([{...view,...replacement}],selected),undefined)
-  assert.match(componentViewUnavailable({...view,profile:'future'})!,/does not support/)
   assert.equal(resolveComponentView([],selected),undefined)
 })
 

@@ -51,7 +51,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   useEffect(() => {if (!connected || !account.connected) {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}}, [connected, account.connected])
   useEffect(() => {setPayment(undefined); setConfirmation(undefined); setPortal(undefined)}, [value?.origin, value?.accountId])
   return <AccountSettings account={account} apply={apply} connect={connect}
-    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><SettingsPage title="Berry Account" icon="person-outline" description="Manage your profile, plan and usage.">
+    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><SettingsPage title="Berry Account" icon="person" description="Manage your profile, plan and usage.">
     {!value ? <Text style={{color: color.secondary}}>Loading account…</Text> : <>
       {(!connected || value.feedback === 'error') && <View style={{padding: 16, borderRadius: 14, gap: 12, backgroundColor: color.fill}}>
         <Text accessibilityLiveRegion="polite" style={{color: value.feedback === 'error' ? color.danger : color.ink}}>{value.message}</Text>
@@ -69,7 +69,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         </SettingsSection>
         {account.scope === 'machine' && <AccountMail account={account} identity={environment.identity} />}
         <SettingsSection title="Credits" description="One balance for every model and service Berry Cloud runs for you. One credit is one US cent of usage."
-          actions={<Button label="Refresh account" icon="refresh-outline" compact disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />}>
+          actions={<Button label="Refresh account" icon="refresh" compact disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />}>
         {!value.credits && <Text style={{color: color.secondary}}>No credits yet. Refresh or check your plan below.</Text>}
         {!!value.credits && <SettingRow label="Available credits">
           <Text style={{color: color.ink, fontSize: 25, letterSpacing: -0.6, fontWeight: '600'}}>{credits(value.credits.available)}</Text>
@@ -78,7 +78,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
 
         </SettingsSection>
         <SettingsSection title="Plans and credits" description="Manage your plan, buy credits and see billing."
-          actions={<Button label="Refresh billing" icon="refresh-outline" compact disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} />}>
+          actions={<Button label="Refresh billing" icon="refresh" compact disabled={disabled} onPress={() => {void act({action: 'billing-refresh'})}} />}>
         {account.loadingDetails && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>Loading plans and billing…</Text>}
         {!!account.detailsError && <Notice>{account.detailsError}</Notice>}
         {value.billing?.mode === 'test' && <Text style={{color: color.secondary}}>Test payments. No real payment is collected.</Text>}

@@ -47,9 +47,9 @@ export function Resources({api, tab, navigate, state, environment, componentView
     description={{recent: 'Your conversations and results.', tools: 'Open the tools, saved views and services available on your machine.', scheduled: 'Your reminders and recurring activities.'}[tab]}>
     {/* A section appears once it has something to show, like search below. */}
     {(tools || scheduled) && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 12, borderBottomWidth: 1, borderColor: color.border}}>
-      <Button label="Recent" icon="time-outline" selected={tab === 'recent'} onPress={() => navigate('recent')} />
-      {tools && <Button label="Tools" icon="construct-outline" selected={tab === 'tools'} onPress={() => navigate('tools')} />}
-      {scheduled && <Button label="Scheduled" icon="calendar-outline" selected={tab === 'scheduled'} onPress={() => navigate('scheduled')} />}
+      <Button label="Recent" icon="history" selected={tab === 'recent'} onPress={() => navigate('recent')} />
+      {tools && <Button label="Tools" icon="tool" selected={tab === 'tools'} onPress={() => navigate('tools')} />}
+      {scheduled && <Button label="Scheduled" icon="schedule" selected={tab === 'scheduled'} onPress={() => navigate('scheduled')} />}
     </View>}
     {state.status !== 'connected' && <Text accessibilityRole="alert" style={{color: color.secondary}}>Reconnecting. This list may not be up to date.</Text>}
     {tab === 'recent' ? <>
@@ -69,7 +69,7 @@ export function Resources({api, tab, navigate, state, environment, componentView
           <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: 8}}>
             <Pressable accessibilityRole="button" accessibilityLabel={`Open ${label}`} disabled={!!state.resetting || !!state.selecting} onPress={() => openInstance(item.id)}
               style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 14}}>
-              {item.icons ? <AgentIcon name={displayName(item)} icons={item.icons} size={44} /> : <CollectionIcon icon={item.conversation ? 'chatbubble-ellipses-outline' : 'document-text-outline'} />}
+              {item.icons ? <AgentIcon name={displayName(item)} icons={item.icons} size={44} /> : <CollectionIcon icon={item.conversation ? 'conversation' : 'document'} />}
               <View style={{flex: 1, minWidth: 0, gap: 4}}>
                 <Text numberOfLines={1} style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{displayName(item)}</Text>
                 {!!item.preview && <Text numberOfLines={2} style={{color: color.secondary, fontSize: 14, lineHeight: 20}}>{item.preview}</Text>}
@@ -77,7 +77,7 @@ export function Resources({api, tab, navigate, state, environment, componentView
                 {(item.status !== 'idle' || attention(item)) && <View style={{alignItems: 'flex-start', paddingTop: 4}}><StatusLabel label={instanceStatus(item)} attention={attention(item)} /></View>}
               </View>
             </Pressable>
-            <Button label={`Details for ${label}`} icon="ellipsis-horizontal" compact selected={expanded} onPress={() => setDetails(expanded ? undefined : item.id)} />
+            <Button label={`Details for ${label}`} icon="more" compact selected={expanded} onPress={() => setDetails(expanded ? undefined : item.id)} />
           </View>
           {!item.available && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Your history is saved. The original setup is unavailable, so this conversation cannot continue right now.</Text>}
           {expanded && <View style={{gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12}}>
@@ -91,16 +91,16 @@ export function Resources({api, tab, navigate, state, environment, componentView
           </View>}
         </View>
       })}</CollectionGrid>
-      {!matching.length && <CollectionEmpty icon="chatbubbles-outline" title={items.length ? 'No matching history' : 'No history yet'}
+      {!matching.length && <CollectionEmpty icon="conversations" title={items.length ? 'No matching history' : 'No history yet'}
         description={items.length ? 'Try another search or show all history.' : 'Open an agent to get started. You can return to your conversations and results here.'}>
         {items.length ? <Button label="Show all history" onPress={() => {setSearch(''); setFilter('all')}} /> : <Button label="Browse agents" primary onPress={openAgents} />}
       </CollectionEmpty>}
     </> : tab === 'tools' ? <>
       {!!componentViews.length && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Tools</Text>}
       {componentViews.map(view => <View key={`${view.owner}/${view.id}`} style={card}>
-        <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}><CollectionIcon icon="cube-outline" />
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}><CollectionIcon icon="component" />
           <Text style={{flex: 1, color: color.ink, fontWeight: '600'}}>{view.title}</Text>
-          <Button label="Open" accessibilityLabel={`Open ${view.title}`} icon="arrow-forward" disabled={!view.available} onPress={() => openComponent(view)} />
+          <Button label="Open" accessibilityLabel={`Open ${view.title}`} icon="forward" disabled={!view.available} onPress={() => openComponent(view)} />
         </View>
         {!view.available && <StatusLabel label="Unavailable" attention />}
         {!!view.reason && <Details><Text selectable style={{color: color.secondary}}>{view.reason}</Text></Details>}
@@ -109,7 +109,7 @@ export function Resources({api, tab, navigate, state, environment, componentView
       {surfaces.map(item => <View key={item.surface} style={card}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.title}</Text>
         <Text numberOfLines={2} style={{color: color.secondary, lineHeight: 21}}>{item.fallback}</Text>
-        <View style={{alignItems: 'flex-start'}}><Button label="Open" accessibilityLabel={`View interface: ${item.title}`} icon="arrow-forward" disabled={!item.active} onPress={() => openSurface(item)} /></View>
+        <View style={{alignItems: 'flex-start'}}><Button label="Open" accessibilityLabel={`View interface: ${item.title}`} icon="forward" disabled={!item.active} onPress={() => openSurface(item)} /></View>
       </View>)}
       {!!pending.length && <View style={card}>
         <StatusLabel label="An action needs attention" attention />
@@ -119,18 +119,18 @@ export function Resources({api, tab, navigate, state, environment, componentView
       {!!services.length && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Sites and services</Text>}
       {services.map(item => <View key={item.id} testID={`service-${item.id}`} style={card}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
-          <CollectionIcon icon={item.driver === 'http' ? 'globe-outline' : 'terminal-outline'} />
+          <CollectionIcon icon={item.driver === 'http' ? 'globe' : 'terminal'} />
           <View style={{flex: 1, minWidth: 0, gap: 6}}><Text style={{color: color.ink, fontWeight: '600'}}>{displayName(item)}</Text>
             <StatusLabel label={{starting: 'Starting', running: 'Running', stopped: 'Stopped', completed: 'Finished', failed: 'Failed', unknown: 'Status unavailable'}[item.status]}
               attention={item.status === 'failed' || item.status === 'unknown'} />
           </View>
-          {serviceHasView(item) && <Button label="Open" accessibilityLabel={`Open ${item.name}`} icon="arrow-forward" onPress={() => openService(item.id)} />}
+          {serviceHasView(item) && <Button label="Open" accessibilityLabel={`Open ${item.name}`} icon="forward" onPress={() => openService(item.id)} />}
         </View>
         {!serviceHasView(item) && <Details label={`Details for ${item.name}`}>
           <Text selectable style={{color: color.secondary}}>{[item.reason, item.observation?.reason, item.observation?.stdout, item.observation?.stderr].filter(Boolean).join('\n') || 'This service has ended. Its data and history are retained.'}</Text>
         </Details>}
       </View>)}
-      {!componentViews.length && !surfaces.length && !pending.length && !services.length && <CollectionEmpty icon="grid-outline" title="No tools to open yet" description="Views from your components and agents will appear here when available." />}
+      {!componentViews.length && !surfaces.length && !pending.length && !services.length && <CollectionEmpty icon="agents" title="No tools to open yet" description="Views from your components and agents will appear here when available." />}
     </> : <Schedules api={api} state={state} environment={environment} items={schedules} connected={schedulesConnected} />}
     {!!error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>Something needs attention. Check the details before trying again.</Text><Details><Text selectable style={{color: color.secondary}}>{error}</Text></Details></View>}
   </CollectionPage>

@@ -3,7 +3,7 @@ import {useState} from 'react'
 import {ActivityIndicator, Text, View} from 'react-native'
 import {SettingsField, SettingsSection} from '../ui/settings.tsx'
 import {TextField} from '../ui/text-field.tsx'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {SecretsSnapshot, SecretObservation, SecretStoreObservation} from '../../../../machine/secrets.ts'
 import {validSecretName} from '../../../../machine/secret-names.ts'
@@ -28,19 +28,19 @@ export function SecretSettings({api}: {api: Api}) {
     {data?.stores.filter(store => !store.available).map(store => <Text key={store.id} style={{color: color.danger}}>{store.name}: {store.reason}</Text>)}
     {connected && !data?.stores.length && <Text style={{color: color.secondary}}>Install or enable a secret storage component in Components to save keys.</Text>}
     {connected && !entries.length && !editing && <View style={{padding: 24, gap: 8, borderRadius: 14, backgroundColor: color.surface}}>
-      <Ionicons name="key-outline" size={28} color={color.muted} /><Text style={{color: color.ink, fontWeight: '600'}}>No secrets saved yet</Text>
+      <Icon name="key" size={28} color={color.muted} /><Text style={{color: color.ink, fontWeight: '600'}}>No secrets saved yet</Text>
       <Text style={{color: color.secondary}}>Add a credential when a component or connection needs one.</Text>
     </View>}
     {entries.map(entry => {
       const store = data?.stores.find(store => store.id === entry.store && store.identity === entry.identity)
       return <View key={entry.id} style={{gap: 10, padding: 18, borderColor: color.border, borderWidth: 1, borderRadius: 14, backgroundColor: color.surface}}>
-        <View style={{flexDirection: 'row', gap: 10, alignItems: 'center'}}><Ionicons name="key-outline" size={20} color={color.accent} /><Text style={{color: color.ink, fontWeight: '600', flexShrink: 1}}>{entry.name}</Text></View>
+        <View style={{flexDirection: 'row', gap: 10, alignItems: 'center'}}><Icon name="key" size={20} color={color.accent} /><Text style={{color: color.ink, fontWeight: '600', flexShrink: 1}}>{entry.name}</Text></View>
         <Text style={{color: color.secondary}}>{store?.name ?? entry.store}{entry.available ? '' : ' · Unavailable'}</Text>
         {!!entry.hint && <Text style={{color: color.secondary}}>{entry.hint}</Text>}
         <Text style={{color: color.secondary, fontSize: 12}}>Allowed destinations: {entry.uses.join(', ') || 'Unavailable'}</Text>
         {store?.writable && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
-          <Button label={`Replace credential ${entry.name}`} icon="create-outline" disabled={busy || !connected || !entry.available} onPress={() => {setEditing(entry); setRemoving(undefined); setError('')}} />
-          <Button label={`Remove credential ${entry.name}`} icon="trash-outline" disabled={busy || !connected || !entry.available} onPress={() => {setRemoving(entry); setEditing(undefined); setError('')}} />
+          <Button label={`Replace credential ${entry.name}`} icon="edit" disabled={busy || !connected || !entry.available} onPress={() => {setEditing(entry); setRemoving(undefined); setError('')}} />
+          <Button label={`Remove credential ${entry.name}`} icon="delete" disabled={busy || !connected || !entry.available} onPress={() => {setRemoving(entry); setEditing(undefined); setError('')}} />
         </View>}
         {removing?.id === entry.id && <View style={{gap: 8}}><Text style={{color: color.danger}}>Connections using this key may stop working. Remove it?</Text>
           {removing.revision !== entry.revision && <Text style={{color: color.danger}}>The store changed. Cancel and inspect the saved key before removing it.</Text>}
@@ -53,7 +53,7 @@ export function SecretSettings({api}: {api: Api}) {
     })}
     {editing && data ? <SecretEditor key={editing === 'new' ? 'new' : editing.id} api={api} snapshot={data} connected={connected}
       initial={editing === 'new' ? undefined : editing} onSaved={() => setEditing(undefined)} onCancel={() => setEditing(undefined)} />
-      : <View style={{alignItems: 'flex-start'}}><Button label="Add credential" icon="add-outline" primary disabled={busy || !connected || !data?.stores.some(store => store.available)} onPress={() => {setEditing('new'); setRemoving(undefined)}} /></View>}
+      : <View style={{alignItems: 'flex-start'}}><Button label="Add credential" icon="add" primary disabled={busy || !connected || !data?.stores.some(store => store.available)} onPress={() => {setEditing('new'); setRemoving(undefined)}} /></View>}
     {!!error && <Notice>{error}</Notice>}
   </View>
 }
@@ -124,7 +124,7 @@ export function ComponentCredentialField({api, snapshot, connected, value, desti
     <Text style={{color: color.secondary}}>Saved key{value ? ': ' + (selected?.name ?? 'Unavailable') : ' · Choose a key'}</Text>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>{snapshot?.entries.filter(entry => entry.available && entry.uses.includes(destination)).map(entry =>
       <Button key={entry.id} label={entry.name} selected={entry.id === value} disabled={!connected} onPress={() => onChange(entry.id)} />)}
-      <Button label="Add key" icon="add-outline" disabled={!connected || !snapshot?.stores.some(store => store.available)} onPress={() => setAdding(true)} /></View>
+      <Button label="Add key" icon="add" disabled={!connected || !snapshot?.stores.some(store => store.available)} onPress={() => setAdding(true)} /></View>
     {adding && snapshot && <SecretEditor api={api} snapshot={snapshot} connected={connected} suggestedName={suggestedName} destinations={[destination]} onSaved={name => {onChange(name); setAdding(false)}} onCancel={() => setAdding(false)} />}
   </View>
 }

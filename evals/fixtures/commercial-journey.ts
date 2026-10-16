@@ -39,7 +39,7 @@ export async function signIn(page: Page, email: string, password: string) {
 }
 export async function manage(page: Page) {
   await button(page, 'Account menu').click()
-  await button(page, 'Manage account').click()
+  await page.getByRole('menuitem', {name: 'Manage account', exact: true}).click()
 }
 export async function toolTurn(page: Page, api: Api, signal: AbortSignal, factor: number,
   record: (name: string, value: unknown) => Promise<void>, label: string) {

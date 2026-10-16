@@ -279,7 +279,7 @@ export class DesktopSession {
     }
     if (await this.page.getByRole('button', {name: 'Home', exact: true}).isVisible()) {
       await this.page.getByRole('button', {name: 'Account menu', exact: true}).click()
-      await this.page.getByRole('button', {name: 'Settings', exact: true}).click()
+      await this.page.getByRole('menuitem', {name: 'Settings', exact: true}).click()
       await this.page.getByRole('button', {name: 'General', exact: true}).click()
       await this.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
       disconnect = {at: Date.now(), machineUrl: this.#api?.url

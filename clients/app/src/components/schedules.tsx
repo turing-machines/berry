@@ -46,7 +46,7 @@ export function Schedules({api, state, environment, items, connected}: {
     finally {if (!lifetime.current.signal.aborted) setBusy(undefined)}
   }
   return <>
-    <View style={{alignItems: 'flex-start'}}><Button label="Schedule an agent" icon="add-outline" primary disabled={!connected} onPress={() => setEditing('new')} /></View>
+    <View style={{alignItems: 'flex-start'}}><Button label="Schedule an agent" icon="add" primary disabled={!connected} onPress={() => setEditing('new')} /></View>
     <Text style={{color: color.secondary}}>Background work runs while this machine is available. Closing a view does not pause it.</Text>
     {items.map(item => <View key={item.id} style={{padding: 20, gap: 12, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <Text style={{color: color.ink, fontWeight: '600'}}>{item.configuration.name}</Text>
@@ -57,17 +57,17 @@ export function Schedules({api, state, environment, items, connected}: {
       {!!item.reason && <Notice>{item.reason}</Notice>}
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         <Button label={item.status === 'paused' ? 'Resume' : 'Pause'} accessibilityLabel={`${item.status === 'paused' ? 'Resume' : 'Pause'} ${item.configuration.name}`}
-          icon={item.status === 'paused' ? 'play-outline' : 'pause-outline'} disabled={!connected || !!busy}
+          icon={item.status === 'paused' ? 'play' : 'pause'} disabled={!connected || !!busy}
           onPress={() => {void command(item, item.status === 'paused' ? 'resume' : 'pause')}} />
-        <Button label="Edit" accessibilityLabel={`Edit ${item.configuration.name}`} icon="create-outline" disabled={!connected || !!busy} onPress={() => {void edit(item)}} />
-        {item.executionId && <Button label="Last execution" accessibilityLabel={`Activity for ${item.configuration.name}`} icon="pulse-outline" onPress={() => setActivity(item.executionId)} />}
+        <Button label="Edit" accessibilityLabel={`Edit ${item.configuration.name}`} icon="edit" disabled={!connected || !!busy} onPress={() => {void edit(item)}} />
+        {item.executionId && <Button label="Last execution" accessibilityLabel={`Activity for ${item.configuration.name}`} icon="activity" onPress={() => setActivity(item.executionId)} />}
       </View>
       {item.executionId && <Details label={`Execution controls for ${item.configuration.name}`}>
         <Text style={{color: color.secondary}}>Pause stops future admissions. Stop last execution cancels that accepted work separately; external effects may already have happened.</Text>
-        <Button label="Stop last execution" disabled={!connected || !!busy} icon="stop-outline" onPress={() => {void command(item, 'stop')}} />
+        <Button label="Stop last execution" disabled={!connected || !!busy} icon="stop" onPress={() => {void command(item, 'stop')}} />
       </Details>}
     </View>)}
-    {!items.length && <CollectionEmpty icon="calendar-outline" title="Nothing scheduled" description="Choose an installed agent and when it should run." />}
+    {!items.length && <CollectionEmpty icon="schedule" title="Nothing scheduled" description="Choose an installed agent and when it should run." />}
     {!!error && <Notice>{error}</Notice>}
     {editing && <ScheduleEditor api={api} state={state} environment={environment} item={editing === 'new' ? undefined : editing} connected={connected} close={() => setEditing(undefined)} />}
     {activity && <Dialog title="Schedule activity" wide close={() => setActivity(undefined)}><View style={{height: 440}}><Activity api={api} executionId={activity} /></View></Dialog>}

@@ -68,13 +68,13 @@ export function Composer({ conversation, state, environment, attachments, onHeig
       paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
       {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
         <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>
-        {state.settings.recovery === 'reconnect-session' && <Button label="Reconnect selected session" icon="refresh-outline" disabled={state.sending || !!state.pending} onPress={() => {void conversation.reconnectSession()}} />}
-        {state.settings.recovery === 'restart-session' && <Button label="Continue here" icon="refresh-outline"
+        {state.settings.recovery === 'reconnect-session' && <Button label="Reconnect selected session" icon="refresh" disabled={state.sending || !!state.pending} onPress={() => {void conversation.reconnectSession()}} />}
+        {state.settings.recovery === 'restart-session' && <Button label="Continue here" icon="refresh"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending || !!state.pending}
           onPress={() => {void conversation.restartSession()}} />}
-        {state.settings.recovery === 'new-conversation' && newConversation && <Button label="Continue in a new conversation" icon="add-outline"
+        {state.settings.recovery === 'new-conversation' && newConversation && <Button label="Continue in a new conversation" icon="add"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={newConversation} />}
-        {['agent-settings', 'blocked-session', 'reconnect-session'].includes(state.settings.recovery ?? '') && manage && <Button label="Review agent connection" icon="options-outline"
+        {['agent-settings', 'blocked-session', 'reconnect-session'].includes(state.settings.recovery ?? '') && manage && <Button label="Review agent connection" icon="options"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={manage} />}
       </View>}
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
@@ -99,7 +99,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
         {busy && <Button label="Stop response" icon="stop" compact primary onPress={() => { void conversation.stop() }} />}
         {/* Send appears with something to send, as in Messages. */}
-        {(!!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
+        {(!!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="send" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
       </View>
       {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}

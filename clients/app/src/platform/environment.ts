@@ -117,7 +117,6 @@ export const environment: Environment = {
     ...(window.berry ? {close: () => window.berry!.close()} : {}),
     ...(window.berry ? {shortcut: (target: Destination) => window.berry!.shortcut(target)} : {}),
     ...(window.berry ? {showFiles: () => window.berry!.showFiles()} : {}),
-    share: async target => { await navigator.clipboard.writeText(destinationURL(target, window.berry ? undefined : location.origin)) },
   },
   onResume: listener => {
     const visible = () => { if (document.visibilityState === 'visible') listener() }

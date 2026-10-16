@@ -36,7 +36,7 @@ export function Notifications({api, feed}: {api: Api; feed: ReturnType<typeof us
   // The bell appears while something is unread; an open center stays until closed.
   if (!feed.unread && !open) return null
   return <View testID="notification-center" style={{flexShrink: 0}}>
-    <TaskbarItem label={`${feed.unread} new`} accessibilityLabel="Notifications" icon="notifications-outline" expanded={open}
+    <TaskbarItem label={`${feed.unread} new`} accessibilityLabel="Notifications" icon="notifications" popup="dialog" expanded={open}
       hint={feed.connected ? `${feed.unread} unread notifications` : 'Notifications may be out of date'} onPress={() => setOpen(true)} />
     {open && <Dialog title="Notifications" close={() => setOpen(false)}>
     {!feed.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>Notifications may be out of date. Waiting for your machine.</Text>}

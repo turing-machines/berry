@@ -7,8 +7,8 @@ export async function settings(page: Page) {
   await page.getByTestId('taskbar').waitFor()
   if (await page.getByRole('button', {name: 'Account menu', exact: true}).count()) {
     await page.getByRole('button', {name: 'Account menu', exact: true}).click()
-  }
-  await page.getByRole('button', {name: 'Settings', exact: true}).click()
+    await page.getByRole('menuitem', {name: 'Settings', exact: true}).click()
+  } else await page.getByRole('button', {name: 'Settings', exact: true}).click()
 }
 
 export async function allAgents(page: Page) {

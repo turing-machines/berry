@@ -67,7 +67,7 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
       </View>
       {proposal.after.root === proposal.before.root && <Text style={{color: color.secondary}}>This agent is already up to date.</Text>}
     </> : <>
-      <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Check for updates'} accessibilityLabel={`Review resource update for ${label}`} icon="refresh-outline" disabled={busy || !connected} onPress={() => {void review()}} /></View>
+      <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Check for updates'} accessibilityLabel={`Review resource update for ${label}`} icon="refresh" disabled={busy || !connected} onPress={() => {void review()}} /></View>
       {selected === selection.preparation && <>
         <Text style={{color: color.secondary}}>Setup updated. New conversations use the selected instructions and connections; earlier history is saved.</Text>
         {launch && <Button label="New conversation" accessibilityLabel={`Start updated ${label}`} primary disabled={busy || !connected || !agent.available} onPress={launch} />}

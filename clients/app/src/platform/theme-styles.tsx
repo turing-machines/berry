@@ -12,6 +12,8 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
     .berry-action-menu::backdrop { background: transparent; }
     .berry-menu-trigger:hover, .berry-menu-item:hover, .berry-menu-item:focus { background: ${track} !important; }
     .berry-menu-item:focus-visible { outline-offset: -2px; }
+    .berry-menu-item { min-height: 30px; }
+    @media (pointer: coarse) { .berry-menu-item { min-height: 40px; } }
     [data-testid="conversation-history"] { overflow-anchor: none; }
     ::highlight(berry-comment) { background-color: color-mix(in srgb, ${color.accent} 30%, transparent); }
     .berry-prose p { margin: 8px 0; }

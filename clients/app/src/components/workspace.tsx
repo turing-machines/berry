@@ -12,7 +12,7 @@ import { useResource } from '../resource.ts'
 import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
 import {readServices, servicePresentation} from '../../../../server/presentation.ts'
 import { ServicePane } from './service.tsx'
-import { Views, instanceJoins, serviceHasView, serviceJoins } from '../views.ts'
+import { Views, instanceJoins, seenRevisions, serviceHasView, serviceJoins, unseenAttention } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
 import {AgentWorkspace, OfferView} from './instance-view.tsx'
 import {RetainedWork} from './retained-work.tsx'
@@ -33,6 +33,7 @@ import {instanceStatus, componentViewReference, offerReference, offerUnavailable
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
+import type {Instance} from '../../../../server/protocol.ts'
 
 /** One workspace for every client and every machine location. Entry resolves a
  * verified connection before mounting machine-backed content. The shell and
@@ -90,7 +91,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   }
   const offerButton = (offer: InterfaceOffer) => offer.scope === 'instance' && !offer.instanceId
     ? <Text key={`${offer.root}/${offer.name}`} style={{color: color.muted}}>Open an agent instance to use {offer.title}.</Text>
-    : <View key={JSON.stringify(offerReference(offer))}><Button label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
+    : <View key={JSON.stringify(offerReference(offer))}><Button label={`Open graphical interface: ${offer.title}`} icon="globe"
       disabled={!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) || !surfaces.connected || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
       {!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) && <Text style={{color:color.secondary}}>{offerUnavailable(offer,formats,(api?.sameHost ?? false))}</Text>}</View>
   const views = useMemo(() => new Views(environment.storage, `${state.machineId}/${state.generation}/${environment.presentation.viewId}/closed-views`, api?.url), [api, environment, state.machineId, state.generation])
@@ -131,20 +132,27 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   const closeInstance = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'instance' && state.instanceId === id) showHome()}
   const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) showHome()}
+  const showWork = place === 'instance' || place === 'home' && isHome
+  // The agent in view, and the one beside it in its dock, are what the person
+  // sees. Any other open agent that finished or asks for them since they last
+  // looked at it says so on its taskbar button until they look again.
+  const companion = showWork && state.instanceId ? viewState.interfaces?.[state.instanceId]?.companion : undefined
+  const watched = new Set(showWork && state.instanceId ? [state.instanceId, ...(companion ? [companion] : [])] : [])
+  const attention = (item: Instance) => unseenAttention(item, viewState.seen, watched)
   const entries: OpenView[] = [
     ...(state.instances ?? []).filter(item => item.id !== homeId).map(item => {
       // Home has its own button, so only listed conversations share a numbered title.
       const title = item.title ?? item.name, peers = (state.instances ?? []).filter(other => other.id !== homeId && (other.title ?? other.name) === title)
       const suffix = peers.length > 1 ? ` ${peers.findIndex(other => other.id === item.id) + 1}` : ''
       return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), icons: item.icons, label: `Switch to ${title}${suffix}`,
-        status: instanceStatus(item), attention: !item.available || item.status === 'unknown' || item.outcome?.status === 'failed',
+        status: instanceStatus(item), attention: attention(item),
         selected: place === 'instance' && item.id === state.instanceId, disabled: !!state.resetting || !!state.selecting,
         open: () => {void showInstance(client?.selectInstance(item.id))}}
     }),
     ...(services.value?.items ?? []).filter(item => !item.instanceId && serviceHasView(item)).map(item => ({
-      id: item.id, title: displayName(item), label: `Switch to ${item.name}`, icon: servicePresentation(item) === 'web/1' ? 'globe-outline' as const : servicePresentation(item) === 'terminal/1' ? 'terminal-outline' as const : 'pulse-outline' as const,
+      id: item.id, title: displayName(item), label: `Switch to ${item.name}`, icon: servicePresentation(item) === 'web/1' ? 'globe' as const : servicePresentation(item) === 'terminal/1' ? 'terminal' as const : 'activity' as const,
       status: {starting: 'Starting', running: 'Running', stopped: 'Stopped', completed: 'Finished', failed: 'Failed', unknown: 'Status unavailable'}[item.status],
-      attention: ['failed', 'unknown'].includes(item.status),
+      attention: item.status === 'failed' ? {label: 'Failed', problem: true} : item.status === 'unknown' ? {label: 'Status unavailable', problem: true} : undefined,
       selected: place === 'service' && serviceId === item.id, disabled: false, open: () => showService(item.id),
     })),
   ]
@@ -169,19 +177,24 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     }
   }, [state.instances])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
+  const home = state.instances?.find(item => item.id === homeId)
+  const seen = JSON.stringify(viewState.ready ? seenRevisions((state.instances ?? []).filter(item => item === home || viewState.opened.includes(item.id)), viewState.seen, watched) : {})
+  useEffect(() => {
+    const revisions: Record<string, number> = JSON.parse(seen)
+    if (!dedicated && Object.keys(revisions).length) void views.see(revisions)
+  }, [views, seen, dedicated])
   const opened = viewState.ready ? entries.filter(item => viewState.opened.includes(item.id)) : []
   if (state.resetting) return <Loading label="Resetting machine…" />
   if (selectedComponent) opened.push({id: `component:${selectedComponent.owner}/${selectedComponent.id}`, title: componentView?.title ?? 'Component interface',
-    label: `Switch to ${componentView?.title ?? 'component interface'}`, icon: 'cube-outline', status: componentView?.available ? 'Open' : 'Unavailable',
-    attention: !componentView?.available, selected: place === 'component', disabled: false, open: () => setPlace('component')})
+    label: `Switch to ${componentView?.title ?? 'component interface'}`, icon: 'component', status: componentView?.available ? 'Open' : 'Unavailable',
+    attention: componentView?.available ? undefined : {label: 'Unavailable', problem: true}, selected: place === 'component', disabled: false, open: () => setPlace('component')})
   if (surface || selectedOffer) {
     const title = offer?.title ?? surfaces.value?.items.find(item => item.surface === surface?.surface)?.title ?? 'Interface'
     opened.push({id: 'surface:' + (surface?.surface ?? JSON.stringify(selectedOffer)), title, label: `Switch to ${title}`,
-      icon: 'albums-outline', status: 'Open', attention: false, selected: place === 'surface', disabled: false,
+      icon: 'interface', status: 'Open', attention: undefined, selected: place === 'surface', disabled: false,
       open: () => setPlace('surface')})
   }
   const feed = client?.conversation
-  const showWork = place === 'instance' || place === 'home' && isHome
   const selectedWork = !api || !client ? undefined : showWork ? {id: isHome ? 'home' : state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
     <AgentWorkspace api={api} state={state} feed={feed} active={active} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []} newConversation={newConversation}
@@ -207,7 +220,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
       <Details><Text selectable style={{color: color.noticeInk}}>{viewState.error}</Text></Details>
     </View>}
-    <ApplicationShell account={account} position={taskbar.position} place={place} items={opened} dedicated={dedicated}
+    <ApplicationShell account={account} position={taskbar.position} place={place} items={opened} home={home && attention(home)} dedicated={dedicated}
       navigate={next => {if (next === 'home') showHome(); else if (next === 'resources') showResources('recent'); else if (next === 'agents') showAgents(); else setPlace(next)}}
       openAccount={() => setPlace('account')} settings={() => {setSettingsTab('general'); setPlace('settings')}}
       notifications={api && state.resources?.includes('notifications') && <Notifications key={`${state.machineId}/${state.generation}`} api={api} feed={notifications} />}>
@@ -217,10 +230,10 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
  : null}
     {place === 'settings' ? <SettingsPage ref={settingsScroll} title="Settings" description="Make Berry work the way you do.">
       <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
-        <Button label="General" icon="options-outline" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
-        {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
-        {state.resources?.includes('secrets') && <Button label="Secrets" icon="key-outline" selected={settingsTab === 'secrets'} onPress={() => {setSettingsTab('secrets'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
-        {hasAccount && <Button label="Account" icon="person-circle-outline" onPress={() => setPlace('account')} />}
+        <Button label="General" icon="options" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
+        {state.resources?.includes('components') && <Button label="Components" icon="component" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
+        {state.resources?.includes('secrets') && <Button label="Secrets" icon="key" selected={settingsTab === 'secrets'} onPress={() => {setSettingsTab('secrets'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
+        {hasAccount && <Button label="Account" icon="account" onPress={() => setPlace('account')} />}
       </View>
       {api && settingsTab === 'components' && state.resources?.includes('components') ? <>
         {!!state.pending?.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
@@ -236,7 +249,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       {environment.startAtLogin && <StartupSettings startAtLogin={environment.startAtLogin} />}
       <Details label="Advanced settings">
       <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
-      <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
+      <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="sign-out" disabled={!!state.resetting} onPress={disconnect} /></View>
       {client && state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
         <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>Erase this machine's conversations, work history, attachments and workspace files, then reopen it from its saved configuration. Installed agents, configured connections, API keys, account, sign-in, Cloud server and appearance settings are kept. Removed agents stay removed. Other machines on your account are not affected.</Text>
@@ -245,7 +258,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           {confirmReset ? <>
             <Button label="Erase and restart" onPress={() => { void client.reset().then(() => { setConfirmReset(false); if (client.snapshot().status === 'connected') setPlace('home') }) }} />
             <Button label="Cancel reset" disabled={!!state.resetting} onPress={() => setConfirmReset(false)} />
-          </> : <Button label="Reset machine" icon="trash-outline" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
+          </> : <Button label="Reset machine" icon="delete" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
         </View>
         {!!state.error && <Notice>{state.error}</Notice>}
       </View>}

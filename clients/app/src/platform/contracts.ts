@@ -21,7 +21,6 @@ export type Presentation = Readonly<{
   open(target: Destination, placement: Placement): Promise<PresentationResult>
   onDestination(listener: (target: Destination) => void): () => void
   close?(): Promise<void>
-  share(target: Destination): Promise<void>
   title?(value: string): void
   shortcut?(target: Destination): Promise<PresentationResult>
   /** Shows the machine's working folder in the system's file browser, where it is on this device. */

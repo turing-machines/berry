@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 import {ActivityIndicator, Image, Pressable, Text, TextInput, View, useWindowDimensions} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {Account, AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
@@ -75,7 +75,7 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
           returnKeyType={label === 'Name' || label === 'Email' && mode !== 'reset' ? 'next' : 'go'}
           onSubmitEditing={() => {if (label === 'Name') emailField.current?.focus(); else if (label === 'Email' && mode !== 'reset') passwordField.current?.focus(); else if (form) void submit(mode)}}
           style={{fontSize: 16}}
-          trailing={secret && <Button label={visible ? 'Hide password' : 'Show password'} icon={visible ? 'eye-off-outline' : 'eye-outline'} compact
+          trailing={secret && <Button label={visible ? 'Hide password' : 'Show password'} icon={visible ? 'hide' : 'show'} compact
             disabled={account.disabled} onPress={() => setVisible(!visible)} />} />
   }
   return <View testID="account-entry" style={{width: '100%', maxWidth: 880, alignSelf: 'center', paddingHorizontal: compact ? 16 : 24, paddingBottom: 24}}>
@@ -102,7 +102,7 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
         </Pressable>}
         <Pressable accessibilityRole="button" accessibilityLabel="Continue with Email" onPress={() => change('signin')}
           style={({pressed}) => ({minHeight: 48, borderRadius: 24, backgroundColor: pressed ? color.border : color.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10})}>
-          <Ionicons name="mail-outline" size={20} color={color.ink} /><Text style={{color: color.ink, fontSize: 14, fontWeight: '600'}}>Continue with Email</Text>
+          <Icon name="mail" size={20} color={color.ink} /><Text style={{color: color.ink, fontSize: 14, fontWeight: '600'}}>Continue with Email</Text>
         </Pressable>
       </>}
       {expanded && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 22, fontWeight: '600'}}>{title}</Text>}

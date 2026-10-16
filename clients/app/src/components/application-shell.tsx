@@ -7,11 +7,12 @@ import {useTheme} from '../ui/theme.tsx'
 import {AccountMenu} from './account-menu.tsx'
 import {SettingRow, SettingsSection, SettingsChoices} from '../ui/settings.tsx'
 import {Navigation, type OpenView, type TaskbarPosition, type useTaskbarPosition} from './navigation.tsx'
+import type {Attention} from '../presentation.ts'
 
 /** Shared application chrome. Machine-backed views and account settings occupy
  * the same work area; neither transport owns a separate navigation shell. */
-export function ApplicationShell({account, position, place, items, dedicated = false, navigate, openAccount, settings, notifications, children}: {
-  account: AccountController; position: TaskbarPosition; place: string; items: readonly OpenView[]; dedicated?: boolean
+export function ApplicationShell({account, position, place, items, home, dedicated = false, navigate, openAccount, settings, notifications, children}: {
+  account: AccountController; position: TaskbarPosition; place: string; items: readonly OpenView[]; home?: Attention | undefined; dedicated?: boolean
   navigate(place: 'home' | 'agents' | 'resources' | 'settings'): void; openAccount(): void; settings(): void
   notifications?: ReactNode; children: ReactNode
 }) {
@@ -23,9 +24,9 @@ export function ApplicationShell({account, position, place, items, dedicated = f
       flexShrink: 0, backgroundColor: color.panel, borderColor: color.border,
       borderTopWidth: position === 'bottom' ? 1 : 0, borderBottomWidth: position === 'top' ? 1 : 0,
       borderRightWidth: position === 'left' ? 1 : 0, borderLeftWidth: position === 'right' ? 1 : 0}}>
-      <Navigation position={position} place={place} items={items} settingsInAccount navigate={navigate} trailing={<>
+      <Navigation position={position} place={place} items={items} home={home} settingsInAccount navigate={navigate} trailing={<>
         {notifications}
-        <AccountMenu account={account} position={position} selected={place === 'account'} openAccount={openAccount} settings={settings} />
+        <AccountMenu account={account} selected={place === 'account'} openAccount={openAccount} settings={settings} />
       </>} />
     </View>}
   </View>
@@ -54,8 +55,8 @@ export function AppearanceSettings({taskbar}: {taskbar: ReturnType<typeof useTas
   return <SettingsSection title="Appearance" description="Personalize this client. Your agents and conversations keep their settings.">
     <SettingRow label="Color theme" description="Follow your device, or choose a look for Berry.">
       <SettingsChoices value={mode} change={setMode} options={([
-        {value: 'system', label: 'System', icon: 'contrast-outline'}, {value: 'light', label: 'Light', icon: 'sunny-outline'},
-        {value: 'dark', label: 'Dark', icon: 'moon-outline'},
+        {value: 'system', label: 'System', icon: 'theme-system'}, {value: 'light', label: 'Light', icon: 'theme-light'},
+        {value: 'dark', label: 'Dark', icon: 'theme-dark'},
       ] as const)} />
       {!!error && <Text style={{color: color.danger}}>{error}</Text>}
     </SettingRow>

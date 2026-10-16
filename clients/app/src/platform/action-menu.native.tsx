@@ -1,42 +1,57 @@
 import {useRef, useState} from 'react'
-import {AccessibilityInfo, findNodeHandle, Modal, Pressable, ScrollView, Text, View} from 'react-native'
-import {SafeAreaView} from 'react-native-safe-area-context'
-import {Ionicons} from '@expo/vector-icons'
+import {AccessibilityInfo, findNodeHandle, Modal, Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
+import {Icon} from '../ui/icon.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import type {ActionMenuProps} from '../ui/contracts.ts'
 
-export function ActionMenu({label, title, groups, trigger: shown}: ActionMenuProps) {
-  const {color} = useTheme(), [open, setOpen] = useState(false), trigger = useRef<View>(null)
+type Box = Readonly<{x: number; y: number; width: number; height: number}>
+
+/** The app's one dropdown menu, anchored to the control that opens it. */
+export function ActionMenu({label, title, groups, header, trigger}: ActionMenuProps) {
+  const {color} = useTheme(), anchor = useRef<View>(null), screen = useWindowDimensions()
+  const [opened, setOpened] = useState<Box>(), [size, setSize] = useState<Readonly<{width: number; height: number}>>()
+  const open = () => anchor.current?.measureInWindow((x, y, width, height) => {setSize(undefined); setOpened({x, y, width, height})})
   const close = () => {
-    setOpen(false)
-    const handle = findNodeHandle(trigger.current)
+    setOpened(undefined)
+    const handle = findNodeHandle(anchor.current)
     if (handle) AccessibilityInfo.setAccessibilityFocus(handle)
   }
-  return <>
-    <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: open}} onPress={() => setOpen(true)}
-      style={({pressed}) => ({minWidth: 48, height: 48, paddingHorizontal: shown ? 8 : 0, borderRadius: 10, flexDirection: 'row', gap: 4,
-        alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? color.fill : 'transparent'})}>
-      {shown ? <>{shown}<Ionicons name="chevron-down" size={14} color={color.secondary} /></> : <Ionicons name="ellipsis-horizontal" size={21} color={color.secondary} />}
+  const control = typeof trigger === 'function' ? trigger({anchor, expanded: !!opened, open})
+    : <Pressable ref={anchor} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: !!opened}} onPress={open}
+      style={({pressed}) => ({flexShrink: 1, minWidth: 44, height: 44, paddingLeft: 8, paddingRight: 6, borderRadius: 10, flexDirection: 'row', gap: 4,
+        alignItems: 'center', backgroundColor: pressed || opened ? color.fill : 'transparent'})}>
+      {trigger}<Icon name="chevron-down" size={13} color={color.muted} />
     </Pressable>
-    <Modal visible={open} transparent animationType="none" onRequestClose={close}>
-      <SafeAreaView style={{flex: 1, justifyContent: 'flex-end', padding: 12, backgroundColor: 'rgba(0,0,0,0.2)'}}>
-        <Pressable accessibilityLabel="Dismiss agent options" onPress={close} style={{position: 'absolute', inset: 0}} />
-        <View accessibilityViewIsModal style={{maxHeight: '90%', width: '100%', maxWidth: 420, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 18, padding: 6}}>
-          <ScrollView accessibilityLabel={title}>
-            {groups.filter(group => group.length).map((group, index) => <View key={index}>
-              {index > 0 && <View style={{height: 1, backgroundColor: color.border, margin: 6}} />}
-              {group.map(action => <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label}
-                accessibilityState={{disabled: !!action.disabled, selected: !!action.selected}} disabled={action.disabled}
-                onPress={() => {close(); action.onPress()}} style={({pressed}) => ({minHeight: 48, padding: 12, borderRadius: 10,
-                  flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: pressed ? color.fill : 'transparent', opacity: action.disabled ? 0.45 : 1})}>
-                <Ionicons name={action.icon} size={20} color={color.secondary} />
-                <Text style={{flex: 1, color: color.ink, fontSize: 16}}>{action.label}</Text>
-                {action.selected && <Ionicons name="checkmark" size={20} color={color.accent} />}
-              </Pressable>)}
-            </View>)}
-          </ScrollView>
-        </View>
-      </SafeAreaView>
-    </Modal>
+  // Below the control unless only above has room, aligned with its nearer edge.
+  const edge = 8, place = opened && size ? {
+    left: Math.max(edge, Math.min(screen.width - size.width - edge, opened.x + size.width <= screen.width - edge ? opened.x : opened.x + opened.width - size.width)),
+    top: opened.y + opened.height + 4 + size.height <= screen.height - edge || opened.y - 4 - size.height < edge
+      ? Math.max(edge, Math.min(opened.y + opened.height + 4, screen.height - size.height - edge)) : opened.y - 4 - size.height,
+  } : undefined
+  return <>
+    {control}
+    {opened && <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={close}>
+      <Pressable accessibilityLabel={`Close ${title.toLowerCase()}`} onPress={close} style={{position: 'absolute', inset: 0}} />
+      <View accessibilityViewIsModal onLayout={({nativeEvent: {layout}}) => setSize({width: layout.width, height: layout.height})}
+        style={{position: 'absolute', left: place?.left ?? edge, top: place?.top ?? edge, opacity: place ? 1 : 0,
+          minWidth: 200, maxWidth: Math.min(300, screen.width - 2 * edge), maxHeight: screen.height - 2 * edge,
+          backgroundColor: color.surface, borderRadius: 12, borderWidth: 1, borderColor: color.border, padding: 4, elevation: 8}}>
+        <ScrollView accessibilityLabel={title}>
+          {!!header && <View style={{gap: 2, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6}}>{header}</View>}
+          {groups.filter(group => group.length).map((group, index) => <View key={index}>
+            {(index > 0 || !!header) && <View style={{height: 1, backgroundColor: color.border, marginVertical: 4, marginHorizontal: 6}} />}
+            {group.map(action => <Pressable key={action.label} accessibilityRole="menuitem" accessibilityLabel={action.label}
+              accessibilityState={{disabled: !!action.disabled, ...(action.selected === undefined ? {} : {checked: action.selected})}} disabled={action.disabled}
+              onPress={() => {close(); action.onPress()}} style={({pressed}) => ({minHeight: 44, paddingHorizontal: 10, borderRadius: 8,
+                flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: pressed ? color.fill : 'transparent', opacity: action.disabled ? 0.45 : 1})}>
+              <Icon name={action.icon} size={17} color={color.secondary} />
+              <Text numberOfLines={1} style={{flexShrink: 1, color: color.ink, fontSize: 15}}>{action.label}</Text>
+              <View style={{flex: 1}} />
+              {action.selected && <Icon name="check" size={16} color={color.accent} />}
+            </Pressable>)}
+          </View>)}
+        </ScrollView>
+      </View>
+    </Modal>}
   </>
 }

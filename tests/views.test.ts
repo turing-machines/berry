@@ -1,8 +1,56 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Views, instanceJoins, serviceHasView, serviceJoins} from '../clients/app/src/views.ts'
+import {Views, instanceJoins, seenRevisions, serviceHasView, serviceJoins, unseenAttention} from '../clients/app/src/views.ts'
 import type {Service} from '../machine/services.ts'
-import {resolveOffer} from '../clients/app/src/presentation.ts'
+import {instanceAttention, resolveOffer} from '../clients/app/src/presentation.ts'
+import type {Instance} from '../server/protocol.ts'
+
+const instance = (fields: Partial<Instance> = {}): Instance => ({id: 'b', target: 'agent', name: 'agent', description: '', executionId: 'b',
+  conversation: true, available: true, startedAt: 0, updatedAt: 0, revision: 1, preview: '', acceptsInput: true, opening: 'conversation',
+  status: 'idle', outcome: null, waitingInput: true, ...fields})
+
+test('work asks for the person by what it waits on or how it stopped; running or unconfirmed work asks nothing', () => {
+  assert.deepEqual(instanceAttention(instance()), {label: 'Finished'}, 'A conversation between turns waits for its next message')
+  assert.deepEqual(instanceAttention(instance({status: 'running', waitingInput: true})), {label: 'Needs your input'})
+  assert.deepEqual(instanceAttention(instance({conversation: false})), {label: 'Needs your input'})
+  assert.equal(instanceAttention(instance({status: 'running', waitingInput: false})), undefined)
+  assert.equal(instanceAttention(instance({status: 'unknown'})), undefined)
+  assert.equal(instanceAttention(instance({preparing: true})), undefined)
+  assert.deepEqual(instanceAttention(instance({status: 'terminated', outcome: {status: 'failed', content: null}})), {label: 'Failed', problem: true})
+  assert.deepEqual(instanceAttention(instance({outcome: {status: 'cancelled', content: null}})), {label: 'Stopped'})
+})
+
+test('an open agent asks for the person once it stops unseen, until they look at it, and its seen revision survives reload', async () => {
+  const saved = new Map<string, string>(), storage = {read: async (key: string) => saved.get(key) ?? null,
+    write: async (key: string, value: string) => {saved.set(key, value)}}
+  const views = new Views(storage, 'machine/1/main/views')
+  await views.open('b')
+  const elsewhere = new Set<string>(), looking = new Set(['b'])
+  const step = async (item: Instance, watched: ReadonlySet<string>) => {
+    const seen = seenRevisions([item], views.snapshot().seen, watched)
+    if (Object.keys(seen).length) await views.see(seen)
+    return unseenAttention(item, views.snapshot().seen, watched)
+  }
+  assert.equal(await step(instance({revision: 4}), elsewhere), undefined, 'The first observation is the baseline, not news')
+  assert.deepEqual(views.snapshot().seen, {b: 4})
+  assert.equal(await step(instance({revision: 6, status: 'running', waitingInput: false}), elsewhere), undefined, 'Work in progress asks nothing')
+  assert.deepEqual(await step(instance({revision: 9}), elsewhere), {label: 'Finished'})
+  assert.deepEqual(await step(instance({revision: 9}), elsewhere), {label: 'Finished'}, 'Nothing but looking clears it')
+  assert.equal(await step(instance({revision: 9}), looking), undefined, 'The agent in view never asks')
+  assert.deepEqual(views.snapshot().seen, {b: 9})
+  assert.equal(await step(instance({revision: 9}), elsewhere), undefined, 'Looking at it cleared it')
+  assert.equal(await step(instance({revision: 11, status: 'running', waitingInput: false}), looking), undefined)
+  assert.deepEqual(views.snapshot().seen, {b: 9}, 'Running work in view records nothing')
+  assert.deepEqual(await step(instance({revision: 12, status: 'running', waitingInput: true}), elsewhere), {label: 'Needs your input'})
+  const restored = new Views(storage, 'machine/1/main/views'); await restored.load()
+  assert.deepEqual(restored.snapshot().seen, {b: 9})
+  assert.deepEqual(unseenAttention(instance({revision: 12, status: 'running', waitingInput: true}), restored.snapshot().seen, elsewhere), {label: 'Needs your input'})
+  await restored.close('b')
+  assert.deepEqual(restored.snapshot().seen, {}, 'A closed view forgets what was seen in it')
+  const invalid = new Views({read: async () => JSON.stringify({opened: [], closed: [], seen: {b: -1}}), write: async () => {}}, 'views')
+  await invalid.load()
+  assert.match(invalid.snapshot().error!, /seen/)
+})
 
 test('instance interface choices and a closed dock survive navigation and reload without rebinding', async () => {
   const saved = new Map<string, string>()

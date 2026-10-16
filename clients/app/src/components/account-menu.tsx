@@ -1,41 +1,35 @@
-import {useState} from 'react'
 import {Text, View} from 'react-native'
 import type {AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
-import {Dialog} from '../platform/dialog'
-import {Button} from '../ui/button.tsx'
-import {TaskbarItem, type TaskbarPosition} from './navigation.tsx'
+import {ActionMenu} from '../platform/action-menu'
+import {TaskbarItem} from './navigation.tsx'
 
-export function AccountMenu({account, position, selected, openAccount, settings}: {
-  account: AccountController; position: TaskbarPosition; selected: boolean; openAccount(): void; settings(): void
+export function AccountMenu({account, selected, openAccount, settings}: {
+  account: AccountController; selected: boolean; openAccount(): void; settings(): void
 }) {
-  const {color} = useTheme(), [open, setOpen] = useState(false)
+  const {color} = useTheme()
   const value = account.value, connected = account.authenticated
   const attention = !connected && !!value && ['expired', 'pending', 'disconnecting', 'unavailable'].includes(value.phase)
   const name = connected ? value?.profile?.name || value?.email || 'Berry Account' : 'Berry Account'
   const initials = connected ? name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase() : ''
-  const navigate = (action: () => void) => {setOpen(false); action()}
+  const note = (text: string) => <Text style={{color: color.secondary, fontSize: 12, lineHeight: 17}}>{text}</Text>
   return <View testID="account-control" style={{flexShrink: 0}}>
-    <TaskbarItem label="Account" accessibilityLabel="Account menu" expanded={open} selected={selected} attention={attention}
-      hint={connected ? `Signed in as ${name}` : attention ? 'Your account needs attention' : 'Sign in or open settings'} onPress={() => setOpen(true)}
-      {...initials ? {glyph: (ink: string) => <View style={{width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: ink}}>
+    <ActionMenu label="Account menu" title="Your account" header={<>
+      <Text numberOfLines={1} style={{color: color.ink, fontSize: 13, fontWeight: '600'}}>{name}</Text>
+      {connected && <Text selectable numberOfLines={1} style={{color: color.secondary, fontSize: 12}}>{value?.profile?.email ?? value?.email}</Text>}
+      {connected && value?.phase === 'unavailable' && note('Cloud is temporarily unavailable. Reconnecting automatically.')}
+      {!account.connected && note('Refreshing account details…')}
+      {attention && note(value.phase === 'disconnecting' ? 'Sign-out is not confirmed yet.' : value.phase === 'expired' ? 'Sign in again to reconnect.' : 'Open your account to finish connecting.')}
+    </>} groups={[
+      [{label: value?.phase === 'signed-out' || value?.phase === 'expired' ? 'Sign in to Berry' : 'Manage account', icon: 'account', onPress: openAccount},
+        {label: 'Settings', icon: 'settings', onPress: settings}],
+      !!value && !['signed-out', 'disconnecting'].includes(value.phase) ? [{label: 'Sign out', icon: 'sign-out', disabled: account.disabled,
+        onPress: () => {openAccount(); void account.act({action: 'disconnect'})}}] : [],
+    ]} trigger={({anchor, expanded, open}) => <TaskbarItem ref={anchor} label="Account" accessibilityLabel="Account menu" popup="menu" expanded={expanded}
+      selected={selected} attention={attention ? {label: 'Your account needs attention', problem: true} : undefined}
+      hint={connected ? `Signed in as ${name}` : attention ? 'Your account needs attention' : 'Sign in or open settings'} onPress={open}
+      {...initials ? {glyph: (ink: string) => <View style={{width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: ink}}>
         <Text style={{color: color.surface, fontSize: 10, fontWeight: '700'}}>{initials}</Text>
-      </View>} : {icon: 'person-circle-outline' as const}} />
-    {open && <Dialog title="Your account" edge={position} close={() => setOpen(false)}>
-      <Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{name}</Text>
-      {connected && <Text selectable style={{color: color.secondary}}>{value?.profile?.email ?? value?.email}</Text>}
-      {connected && value?.phase === 'unavailable' && <Text style={{color: color.secondary}}>Cloud is temporarily unavailable. Reconnecting automatically.</Text>}
-      {!account.connected && <Text style={{color: color.secondary}}>Refreshing account details…</Text>}
-      {attention && <Text style={{color: color.secondary}}>{value.phase === 'disconnecting' ? 'Sign-out is not confirmed yet.' : value.phase === 'expired' ? 'Sign in again to reconnect.' : 'Open your account to finish connecting.'}</Text>}
-      <Button label={value?.phase === 'signed-out' || value?.phase === 'expired' ? 'Sign in to Berry' : 'Manage account'} icon="person-circle-outline"
-        onPress={() => navigate(openAccount)} />
-      <Button label="Settings" icon="settings-outline" onPress={() => navigate(settings)} />
-      {!!value && !['signed-out', 'disconnecting'].includes(value.phase) && <>
-        <View style={{height: 1, backgroundColor: color.border, marginVertical: 4}} />
-        <Button label="Sign out" icon="log-out-outline" disabled={account.disabled} onPress={() => {
-          navigate(openAccount); void account.act({action: 'disconnect'})
-        }} />
-      </>}
-    </Dialog>}
+      </View>} : {icon: 'account' as const}} />} />
   </View>
 }

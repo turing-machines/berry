@@ -14,7 +14,7 @@ export function AccountSettings({account, apply, connect, advanced, children}: {
   return <View style={{flex: 1}}>
     {children}
     <View pointerEvents="box-none" style={{position: 'absolute', top: 32, width: '100%', maxWidth: 808, alignSelf: 'center', alignItems: 'flex-end', paddingHorizontal: 18}}>
-      <Button label="Developer settings" icon="settings-outline" compact onPress={() => setOpen(true)} />
+      <Button label="Developer settings" icon="settings" compact onPress={() => setOpen(true)} />
     </View>
     {open && <Dialog title="Developer settings" close={() => setOpen(false)}>
       <Text style={{color: color.secondary, lineHeight: 21}}>Connection settings for development and testing.</Text>

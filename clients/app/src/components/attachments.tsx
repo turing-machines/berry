@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, memo, useEffect, useState, type ReactNode } from 'react'
 import {ActivityIndicator, Image, Pressable, ScrollView, Text, View } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import { MediaType } from '../../../../utils/media-type.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import type {Environment, MediaSource} from '../platform/contracts.ts'
@@ -64,7 +64,7 @@ function FileIcon({part, compact = false}: {part: MediaPart; compact?: boolean})
   const {color} = useTheme(), info = attachmentInfo(part)
   return <View style={{width: compact ? 34 : 44, height: compact ? 38 : 50, borderRadius: 9,
     backgroundColor: color.accentSoft, alignItems: 'center', justifyContent: 'center', gap: 2}}>
-    <Ionicons name={info.icon} size={compact ? 19 : 24} color={color.accent} />
+    <Icon name={info.icon} size={compact ? 19 : 24} color={color.accent} />
     {!compact && <Text numberOfLines={1} style={{fontSize: 8, fontWeight: '700', color: color.accent, maxWidth: 40}}>{info.type}</Text>}
   </View>
 }
@@ -85,7 +85,7 @@ function FileCard({part, onOpen, onRemove}: {part: MediaPart; onOpen?: () => voi
     style={({pressed}) => ({...card, paddingRight: 12, backgroundColor: pressed ? color.fill : color.panel})}>{content}</Pressable>
     : <View style={{...card, backgroundColor: color.panel}}>{content}
       <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${name(part)}`} onPress={onRemove} hitSlop={7}
-        style={{width: 40, height: 44, alignItems: 'center', justifyContent: 'center'}}><Ionicons name="close" size={14} color={color.muted} /></Pressable>
+        style={{width: 40, height: 44, alignItems: 'center', justifyContent: 'center'}}><Icon name="close" size={14} color={color.muted} /></Pressable>
     </View>
 }
 
@@ -97,7 +97,7 @@ export const ComposerStrip = memo(function ComposerStrip({ parts, onRemove }: { 
       <Thumbnail part={part} />
       <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${name(part)}`} onPress={() => onRemove(index)} hitSlop={7}
         style={{ position: 'absolute', top: 3, right: 3, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' }}>
-        <Ionicons name="close" size={14} color="#fff" />
+        <Icon name="close" size={14} color="#fff" />
       </Pressable>
     </View> : <FileCard key={index} part={part} onRemove={() => onRemove(index)} />)}
   </ScrollView>
@@ -118,7 +118,7 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
         return <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name(part)}`} onPress={() => onOpen(index)}
           style={{ backgroundColor: color.fill, width: pictures.length === 1 || pictures.length === 3 && at === 0 ? width : cell, height, overflow: 'hidden' }}>
           <Thumbnail part={part} {...(pictures.length === 1 ? { onAspect: setAspect } : {})} />
-          {new MediaType(part.mediaType).type === 'video' && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}><Ionicons name="play-circle" size={38} color="white" /></View>}
+          {new MediaType(part.mediaType).type === 'video' && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}><Icon name="play-video" size={38} color="white" /></View>}
         </Pressable>
       })}
     </View>}
@@ -142,8 +142,8 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
       <FileIcon part={part} compact />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
     </View>} actions={<>
-      <Button label="Download file" icon="download-outline" compact onPress={() => { setError(''); void environment.download(part, api).catch(() => setError('The file could not be downloaded')) }} />
-      <Button label={dock ? 'Expand viewer' : 'Open in side dock'} icon={dock ? 'expand-outline' : 'albums-outline'} compact onPress={onDock} />
+      <Button label="Download file" icon="download" compact onPress={() => { setError(''); void environment.download(part, api).catch(() => setError('The file could not be downloaded')) }} />
+      <Button label={dock ? 'Expand viewer' : 'Open in side dock'} icon={dock ? 'maximize' : 'dock'} compact onPress={onDock} />
     </>} />
     <View style={{ flex: 1, minHeight: 0, padding: 12, justifyContent: 'center', alignItems: 'center' }}>
       <Pressable accessible={false} tabIndex={-1} testID="viewer-background" onPress={close} style={{position: 'absolute', inset: 0}} />
@@ -153,9 +153,9 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
     </View>
     {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, padding: 12 }}>{error}</Text>}
     {parts.length > 1 && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 10, gap: 14 }}>
-      <Button label="Previous attachment" icon="chevron-back" compact disabled={index === 0} onPress={() => onIndex(index - 1)} />
+      <Button label="Previous attachment" icon="chevron-left" compact disabled={index === 0} onPress={() => onIndex(index - 1)} />
       <Text style={{ color: color.muted, fontSize: 12 }}>{index + 1} / {parts.length}</Text>
-      <Button label="Next attachment" icon="chevron-forward" compact disabled={index === parts.length - 1} onPress={() => onIndex(index + 1)} />
+      <Button label="Next attachment" icon="chevron-right" compact disabled={index === parts.length - 1} onPress={() => onIndex(index + 1)} />
     </View>}
   </View>
   return dock ? content : <Modal title="File viewer" close={close} fullscreen>{content}</Modal>

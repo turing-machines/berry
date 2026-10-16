@@ -1,7 +1,7 @@
 import {useEffect, useRef, type ReactNode} from 'react'
 import {Platform, Pressable, ScrollView, Text, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
-import type {IconName} from './contracts.ts'
+import {Icon} from './icon.tsx'
+import type {IconName} from './icon.tsx'
 import {Button} from './button.tsx'
 import {ToolbarControls} from './control-density.tsx'
 import {useTheme} from './theme.tsx'
@@ -41,7 +41,7 @@ export function Tabs({label, tabs, selected, select, close, leading, trailing, o
               onPress={() => select(tab.id)} {...(Platform.OS === 'web' && tab.description ? {title: tab.description} : {})}
               style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 28, paddingLeft: 8, paddingRight: tab.closable && close ? 0 : 8,
                 borderRadius: 6, backgroundColor: pressed && !active ? color.fill : 'transparent'})}>
-              {tab.icon && <Ionicons name={tab.icon} size={14} color={active ? color.accent : color.muted} />}
+              {tab.icon && <Icon name={tab.icon} size={14} color={active ? color.accent : color.muted} />}
               <Text numberOfLines={1} style={{maxWidth: 160, fontSize: 12, color: active ? color.accent : color.secondary, fontWeight: active ? '600' : '400'}}>{tab.title}</Text>
             </Pressable>
             {tab.closable && close && <Button label={`Close ${tab.title}`} icon="close" compact disabled={disabled} onPress={() => close(tab.id)} />}

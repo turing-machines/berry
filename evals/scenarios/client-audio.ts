@@ -273,7 +273,7 @@ export default scenario({id: 'client-audio', version: '7', boundary: 'contract',
     await page.getByText('Audio has ended.', {exact: true}).waitFor()
     const second = await open(2)
     await page.getByRole('button', {name: 'Account menu', exact: true}).click()
-    await page.getByRole('dialog', {name: 'Your account'}).getByRole('button', {name: 'Sign out', exact: true}).click()
+    await page.getByRole('menu', {name: 'Your account'}).getByRole('menuitem', {name: 'Sign out', exact: true}).click()
     await page.getByRole('button', {name: 'Continue with Email', exact: true}).waitFor()
     await wait(async () => (await observe('logout')).tracks.every((track: any) => track.state === 'ended'))
     await wait(async () => !!(await f.machine.read(second)).outcome)

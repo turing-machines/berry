@@ -78,20 +78,20 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
   // The browser's pages are tabs of the dock's one tab workspace.
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.surface }}>
     <AreaComment>{area => <Tabs label="Browser tabs" disabled={disabled} selected={state.active ?? undefined} select={id => send({ action: 'select', pageId: id })} close={id => send({ action: 'close', pageId: id })}
-      tabs={state.tabs.map((tab, index) => ({ id: tab.id, title: tab.title || `Tab ${index + 1}`, icon: 'globe-outline', description: tab.url, closable: true }))}
+      tabs={state.tabs.map((tab, index) => ({ id: tab.id, title: tab.title || `Tab ${index + 1}`, icon: 'globe', description: tab.url, closable: true }))}
       overlay={area.overlay} trailing={<>
         {!!active && area.tool}
         <Button label="New browser tab" icon="add" compact disabled={disabled} onPress={() => send({ action: 'new' })} />
         <Button label="Close browser dock" icon="close" compact onPress={close} />
       </>}>
     <ToolbarControls><View style={{ flexDirection: 'row', alignItems: 'center', padding: 4, gap: 2, borderBottomWidth: 1, borderColor: color.border }}>
-      <Button label="Browser back" icon="arrow-back" compact disabled={disabled || !active} onPress={() => send({ action: 'back', pageId: active!.id })} />
-      <Button label="Browser forward" icon="arrow-forward" compact disabled={disabled || !active} onPress={() => send({ action: 'forward', pageId: active!.id })} />
+      <Button label="Browser back" icon="back" compact disabled={disabled || !active} onPress={() => send({ action: 'back', pageId: active!.id })} />
+      <Button label="Browser forward" icon="forward" compact disabled={disabled || !active} onPress={() => send({ action: 'forward', pageId: active!.id })} />
       <Button label="Reload page" icon="reload" compact disabled={disabled || !active} onPress={() => send({ action: 'reload', pageId: active!.id })} />
       <TextInput accessibilityLabel="Browser address" value={address} onChangeText={setAddress} onFocus={() => { editing.current = true }} onBlur={() => { editing.current = false }}
         onSubmitEditing={navigate} autoCorrect={false} autoCapitalize="none" selectTextOnFocus
         style={{ flex: 1, minWidth: 0, backgroundColor: color.ground, color: color.ink, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, fontSize: 12 }} />
-      <Button label="Open address" icon="arrow-up" compact disabled={disabled || !address.trim()} onPress={navigate} />
+      <Button label="Open address" icon="send" compact disabled={disabled || !address.trim()} onPress={navigate} />
       <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{ color: color.muted, fontSize: 11, paddingHorizontal: 4 }}>{status}</Text>
     </View></ToolbarControls>
     {!!error && <View style={{ padding: 10, backgroundColor: color.notice, gap: 5 }}><Text accessibilityRole="alert" style={{ color: color.noticeInk, fontSize: 12 }}>{error}</Text>

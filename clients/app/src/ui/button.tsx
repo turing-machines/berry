@@ -1,5 +1,5 @@
 import type {ButtonProps} from './contracts.ts'
-import { Ionicons } from '@expo/vector-icons'
+import {Icon} from './icon.tsx'
 import { Platform, Pressable, Text, View } from 'react-native'
 import { useTheme } from './theme.tsx'
 import {useCompactControls, useToolbarControls} from './control-density.tsx'
@@ -16,7 +16,7 @@ export function Button({ label, accessibilityLabel, onPress, disabled = false, i
     style={({ pressed }) => ({ minWidth: size, minHeight: !small && Platform.OS === 'web' && dense && !compact ? 34 : size, paddingHorizontal: small ? compact ? 4 : 8 : compact ? 10 : 14, borderRadius: small ? 6 : dense ? 8 : 12,
       borderWidth: dense && !compact ? 1 : 0, borderColor: primary || selected ? 'transparent' : color.border,
       backgroundColor: idle ? color.fill : primary ? color.accent : selected ? color.accentSoft : pressed ? color.fill : dense && !compact ? color.surface : 'transparent', opacity: idle ? 1 : disabled ? 0.4 : pressed && primary ? 0.75 : 1, alignItems: 'center', justifyContent: 'center' })}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 5 : 7 }}>{icon && <Ionicons name={icon} size={small ? 16 : 20} color={ink} />}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 5 : 7 }}>{icon && <Icon name={icon} size={small ? 15 : 18} color={ink} />}
       {!compact && <Text style={{ color: ink, fontSize: dense || small ? 12 : 14, fontWeight: '600' }}>{label}</Text>}</View>
   </Pressable>
 }

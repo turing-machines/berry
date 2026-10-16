@@ -82,7 +82,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
           <Text style={{color: color.secondary, lineHeight: 21}}>Choose which tools this agent can use, including services already connected to Berry. Each service keeps its own sign-in. Access is saved when you confirm below.</Text>
           {review.tools.length ? review.tools.map(tool => <View key={tool.id} style={{gap: 4}}>
             <Button label={tool.title} selected={review.access?.includes(tool.id) === true} disabled={!!busy || !connected}
-              icon={review.access?.includes(tool.id) ? 'checkbox-outline' : 'square-outline'}
+              icon={review.access?.includes(tool.id) ? 'checked' : 'unchecked'}
               onPress={() => run(review.candidate, async signal => {
                 const access = review.access?.includes(tool.id) ? review.access.filter(id => id !== tool.id) : [...review.access ?? [], tool.id]
                 setReview(readHarnessReview(await api.resource('harnesses', signal, {action: 'review-update', candidate: review.candidate, access})))
@@ -95,10 +95,10 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         ? 'Applying this update reconnects the machine. Your existing conversations, history and drafts stay here; continue in the same chats when it finishes.'
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-        {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="arrow-forward" disabled={!!busy || !connected} onPress={() => {void open(added)}} />
-          : apply ? <Button label={applying ? 'Applying update…' : 'Apply and open'} primary icon="arrow-forward" disabled={!!busy || !connected} onPress={() => run(review.candidate, async () => {await activate(added)})} />
+        {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="forward" disabled={!!busy || !connected} onPress={() => {void open(added)}} />
+          : apply ? <Button label={applying ? 'Applying update…' : 'Apply and open'} primary icon="forward" disabled={!!busy || !connected} onPress={() => run(review.candidate, async () => {await activate(added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
-          : <Button label={busy ? 'Saving update…' : `Update connection for ${review.title}`} primary icon="refresh-outline" disabled={!!busy || !connected} onPress={() => run(review.candidate, async signal => {
+          : <Button label={busy ? 'Saving update…' : `Update connection for ${review.title}`} primary icon="refresh" disabled={!!busy || !connected} onPress={() => run(review.candidate, async signal => {
             const receipt = await api.resource('harnesses', signal, {action: 'update', candidate: review.candidate, review: review.review,
               ...(review.access ? {access: review.access} : {})}) as {agent?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
@@ -122,7 +122,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         {busy === item.id && !item.installed && <ActivityIndicator color={color.muted} size="small" />}
         <Button label={item.installed ? item.changed ? 'Review update' : 'Manage access' : busy === item.id ? 'Adding…' : 'Add'}
           accessibilityLabel={`${item.installed ? item.changed ? 'Review update for' : 'Manage access for' : 'Add'} ${item.title} from ${item.location}`}
-          icon={item.installed ? 'settings-outline' : 'add-outline'} disabled={!!busy || !connected}
+          icon={item.installed ? 'settings' : 'add'} disabled={!!busy || !connected}
           onPress={() => item.installed ? run(item.id, async signal => {
             const value = readHarnessReview(await api.resource('harnesses', signal, {action: 'review-update', candidate: item.id}))
             signal.throwIfAborted(); setReview(value); setAdded(undefined)

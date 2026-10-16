@@ -187,7 +187,7 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
     {!conversation && !viewport && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {owner && <AgentChip title={owner.title} icons={owner.icons} onPress={owner.open} />}
     {conversation && closed && value && <View style={{maxWidth: 420}}><ReferenceChip color={color} title={value.title} detail={value.fallback} testID="surface-chip"
-      hint={beside ? 'Opens in the side panel' : 'Shows it here'} icon={<CollectionIcon icon="albums-outline" />}
+      hint={beside ? 'Opens in the side panel' : 'Shows it here'} icon={<CollectionIcon icon="interface" />}
       onOpen={() => {if (beside) onPresent?.(value.title); else setOpened(true)}} /></View>}
     {value?.inputRequest && <InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={inactive || !outbox || pending.length>0}
@@ -226,7 +226,7 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
         outbox must be ready before executing any of that document's scripts. */}
     {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:conversation && !inline?{height,borderRadius:18,borderBottomLeftRadius:5,overflow:'hidden'}:{height}}>
       <SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inert={inactive} inline={inline} /></View>}
-    {!conversation && closed && value && <Button label={`Open ${value.title}`} icon="open-outline" onPress={() => setOpened(true)} />}
-    {!conversation && !viewport && !input && !unavailable && opened && value?.current && !inactive && <Button label={`Close ${value.title}`} icon="close-outline" onPress={() => setOpened(false)} />}
+    {!conversation && closed && value && <Button label={`Open ${value.title}`} icon="external" onPress={() => setOpened(true)} />}
+    {!conversation && !viewport && !input && !unavailable && opened && value?.current && !inactive && <Button label={`Close ${value.title}`} icon="close" onPress={() => setOpened(false)} />}
   </View>
 }

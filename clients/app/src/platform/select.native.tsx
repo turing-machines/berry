@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {Pressable, Text} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {SelectProps} from '../ui/contracts.ts'
 import {useControlDescription} from '../ui/control-density.tsx'
 import {useTheme} from '../ui/theme.tsx'
@@ -17,7 +17,7 @@ export function Select({label, value, options, disabled = false, change}: Select
         paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 8,
         backgroundColor: pressed ? color.fill : color.panel, opacity: disabled ? 0.6 : 1})}>
       <Text numberOfLines={1} style={{flex: 1, color: color.ink, fontSize: 13}}>{selected?.name ?? value}</Text>
-      <Ionicons name="chevron-down" size={14} color={color.muted} />
+      <Icon name="chevron-down" size={14} color={color.muted} />
     </Pressable>
     {!!selected?.description && <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18}}>{selected.description}</Text>}
     {open && <Dialog title={label} close={() => setOpen(false)}>

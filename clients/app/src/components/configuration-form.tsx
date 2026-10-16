@@ -90,7 +90,7 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
             onChange={next => onChange({...object, [name]: next})} />
             {!present && <Text style={{color: color.muted, fontSize: 12}}>Using default value</Text>}
             {present && (!required || Object.hasOwn(inherited, name)) && <View style={{alignItems: 'flex-start'}}><Button label={Object.hasOwn(inherited, name) ? "Use default" : "Remove value"} accessibilityLabel={`Unset ${name}`} disabled={disabled} onPress={() => {const next = {...object}; delete next[name]; onChange(next)}} /></View>}</>
-            : <View style={{alignItems: 'flex-start'}}><Button label={`Set ${title.toLowerCase()}`} accessibilityLabel={`Set ${name}`} icon="add-outline" disabled={disabled} onPress={() => onChange({...object, [name]: initialConfiguration(field)})} /></View>}
+            : <View style={{alignItems: 'flex-start'}}><Button label={`Set ${title.toLowerCase()}`} accessibilityLabel={`Set ${name}`} icon="add" disabled={disabled} onPress={() => onChange({...object, [name]: initialConfiguration(field)})} /></View>}
         </SettingRow>
       })}
       {schema.additionalProperties !== false && <View style={{gap: 6}}>
@@ -115,7 +115,7 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
           }} />}
         </View>
       </View>)}
-      <Button label="Add item" accessibilityLabel={`Add item to ${label}`} icon="add-outline" disabled={disabled || schema.maxItems !== undefined && array.length >= schema.maxItems}
+      <Button label="Add item" accessibilityLabel={`Add item to ${label}`} icon="add" disabled={disabled || schema.maxItems !== undefined && array.length >= schema.maxItems}
         onPress={() => onChange([...array, initialConfiguration(schema.items!)])} />
     </View>
   }

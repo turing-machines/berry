@@ -1,5 +1,5 @@
 import {createContext, useContext, useState, type ReactNode} from 'react'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import {Pressable, Text, View} from 'react-native'
 import {setStringAsync} from '../platform/clipboard.ts'
 import {useTheme} from '../ui/theme.tsx'
@@ -40,7 +40,7 @@ function EntryMetadata({at, text, status, near}: {at?: number | undefined; text?
     {!!text && <Pressable accessibilityRole="button" accessibilityLabel="Copy message" hitSlop={8} onPress={() => {void copy()}}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={({pressed}) => ({width: 18, height: 18, borderRadius: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? color.fill : 'transparent', ...quiet})}>
-      <Ionicons name="copy-outline" size={13} color={color.muted} />
+      <Icon name="copy" size={13} color={color.muted} />
     </Pressable>}
     {!!result && <Text accessibilityLiveRegion="polite" style={{fontSize: 11, lineHeight: 16, color: color.secondary}}>{result}</Text>}
   </View>

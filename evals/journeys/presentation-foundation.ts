@@ -94,8 +94,8 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     // The original reference keeps its format; same-name replacement never
     // silently inherits an already-open selection.
     await expect.poll(()=>interfaceRequests.length).toBe(admitted)
-    await options(page)
-    await page.getByRole('menuitem',{name:'Choose interface',exact:true}).click()
+    // Choosing again lives beside the interface, in the dock.
+    await page.locator('#workspace-dock:visible').getByRole('button',{name:'Choose interface',exact:true}).click()
     await expect(page.getByText('This client does not support this interface format.',{exact:true})).toBeVisible()
     await expect(composer).toHaveValue('Main window draft')
     assert.equal(interfaceRequests.length,admitted)

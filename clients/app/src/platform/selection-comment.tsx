@@ -165,7 +165,7 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
           backgroundColor: 'transparent'}, Platform.OS === 'web' ? {fieldSizing: 'content'} as TextStyle : {}]} />
       <ToolbarControls>
         <Button label="Cancel" icon="close" compact onPress={close} />
-        <Button label="Send" icon="arrow-up" compact primary disabled={!ready} onPress={() => {void send()}} />
+        <Button label="Send" icon="send" compact primary disabled={!ready} onPress={() => {void send()}} />
       </ToolbarControls>
     </View>
     {(refused || !!error) && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 11, paddingHorizontal: 6, paddingBottom: 3}}>
@@ -180,7 +180,7 @@ export function AreaComment({children}: AreaCommentProps) {
   const done = useCallback(() => setActive(false), [])
   const capture = window.berry?.capture
   if (!offer || !capture) return children({active: false})
-  return children({active, tool: <Button label="Comment on an area" icon="scan-outline" compact selected={active} onPress={() => setActive(value => !value)} />,
+  return children({active, tool: <Button label="Comment on an area" icon="area" compact selected={active} onPress={() => setActive(value => !value)} />,
     overlay: active ? <AreaLayer offer={offer} capture={capture} done={done} /> : undefined})
 }
 

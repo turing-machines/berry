@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState, useSyncExternalStore} from 'react'
 import {Text, TextInput, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -39,7 +39,7 @@ export function BundleInstall({api, state, environment, refresh, open, configure
   const done = () => {setShown(false); void installer.discard()}
   const actions = {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 4} as const
   return <View style={{gap: 8}}>
-    <Button label={unfinished ? 'Finish installation' : 'Add agent'} icon={unfinished ? 'arrow-forward' : 'add-outline'} disabled={!form.ready || !connected}
+    <Button label={unfinished ? 'Finish installation' : 'Add agent'} icon={unfinished ? 'forward' : 'add'} disabled={!form.ready || !connected}
       onPress={() => {setShown(true)}} />
     {unfinished && <Text style={{color: color.secondary, fontSize: 12}}>Unfinished: {inspection?.package.name ?? proposal.name}</Text>}
     {shown && <Dialog title={pendingSetup ? 'One more step' : installed ? 'Installed' : 'Add an agent'} close={() => setShown(false)}>
@@ -54,7 +54,7 @@ export function BundleInstall({api, state, environment, refresh, open, configure
         <Button label="Choose file" primary disabled={busy || !connected || !environment.pickBundle} onPress={() => {void installer.choose()}} />
       </> : installed ? <>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
-          <Ionicons name={pendingSetup ? 'time-outline' : 'checkmark-circle'} size={28} color={color.accent} />
+          <Icon name={pendingSetup ? 'pending' : 'done'} size={28} color={color.accent} />
           <Text style={{flex: 1, color: color.ink, fontSize: 16, lineHeight: 23}}>{pendingSetup
             ? `${listText(titles)} ${titles.length > 1 ? 'need' : 'needs'} a connection before ${titles.length > 1 ? 'they' : 'it'} can work.`
             : titles.length ? `${listText(titles)} ${titles.length > 1 ? 'are' : 'is'} ready.` : 'The library is ready for your agents to use.'}</Text>

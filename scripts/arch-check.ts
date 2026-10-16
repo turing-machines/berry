@@ -29,7 +29,9 @@ function allowed(from: string, to: string): boolean {
   // Visual primitives compose values and callbacks; feature and machine owners
   // cannot leak into this layer, including through type-only imports.
   if (from.startsWith('clients/app/src/ui/')) return to.startsWith('clients/app/src/ui/')
-    || ['react', 'react-native', '@expo/vector-icons', 'clients/shared/storage.ts'].includes(to)
+    || ['react', 'react-native', 'clients/shared/storage.ts'].includes(to)
+    // One icon owner draws every glyph from the app's own font.
+    || from === 'clients/app/src/ui/icon.tsx' && ['@expo/vector-icons/createIconSet', 'clients/app/assets/icons/lucide.ttf'].includes(to)
     || from === 'clients/app/src/ui/theme.tsx' && /^clients\/app\/src\/platform\/theme-styles(?:\.native)?\.tsx$/.test(to)
   if (from.startsWith('clients/app/src/platform/') && to.startsWith('clients/app/src/components/')) return false
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
@@ -85,7 +87,7 @@ function allowed(from: string, to: string): boolean {
     if (from === 'clients/app/src/platform/code.tsx' && to === 'highlight.js/lib/common') return true
     if (from === 'clients/app/src/platform/conversation-list.tsx' && to === 'react-virtuoso') return true
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
-    return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
+    return ['react', 'react-native', 'react-native-safe-area-context'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }
   if (from.startsWith('machine/memory/')) return to.startsWith('machine/memory/') || to === 'node:crypto'
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/')

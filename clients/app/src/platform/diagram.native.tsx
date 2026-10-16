@@ -43,8 +43,8 @@ export function Diagram({source, complete}: {source: string; complete: boolean})
     <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingHorizontal: 8}}>
       <Text style={{flex: 1, color: color.secondary}}>{message || 'Diagram'}</Text>
       <Button label={showSource ? 'Diagram' : 'Source'} onPress={() => setShowSource(!showSource)} />
-      <Button label="Copy diagram source" compact icon="copy-outline" onPress={() => {void setStringAsync(source).then(ok => setMessage(ok ? 'Copied' : 'Could not copy')).catch(() => setMessage('Could not copy'))}} />
-      {complete && <Button label="Expand diagram" compact icon="expand-outline" onPress={() => setExpanded(true)} />}
+      <Button label="Copy diagram source" compact icon="copy" onPress={() => {void setStringAsync(source).then(ok => setMessage(ok ? 'Copied' : 'Could not copy')).catch(() => setMessage('Could not copy'))}} />
+      {complete && <Button label="Expand diagram" compact icon="maximize" onPress={() => setExpanded(true)} />}
     </View>
     {showSource || !complete ? <ScrollView horizontal contentContainerStyle={{padding: 14}}><Text selectable style={{fontFamily: 'monospace', color: color.ink}}>{source}</Text></ScrollView> : <Preview source={source} />}
     {!complete && <Text style={{padding: 14, color: color.secondary}}>The diagram will appear when the answer is complete.</Text>}

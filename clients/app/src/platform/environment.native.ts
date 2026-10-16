@@ -6,11 +6,11 @@ import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
 import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { AppState, Linking, Share } from 'react-native'
+import { AppState, Linking } from 'react-native'
 import type { Environment } from './contracts.ts'
 import type { Connection } from '../../../shared/api.ts'
 import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
-import {destination, destinationURL, parseDestination, type Destination} from '../../../shared/destination.ts'
+import {destination, parseDestination, type Destination} from '../../../shared/destination.ts'
 import {ClientLogging} from '../../../shared/logging.ts'
 import {AccountSession} from '../../../shared/account-session.ts'
 import {defaultCloud} from '../../../../server/account.ts'
@@ -60,7 +60,6 @@ export const environment: Environment = {
       const subscription = Linking.addEventListener('url', event => receive(event.url))
       return () => { live = false; listeners.delete(listener); subscription.remove() }
     },
-    share: async target => { await Share.share({message: destinationURL(target)}) },
   },
   onResume: listener => {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') listener() })

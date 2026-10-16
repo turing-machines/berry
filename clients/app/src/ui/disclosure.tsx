@@ -1,6 +1,6 @@
 import {useState, type ReactNode} from 'react'
 import {Pressable, Text, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from './icon.tsx'
 import {useTheme} from './theme.tsx'
 
 /** Groups expand in document flow. The surrounding page or dialog owns scrolling. */
@@ -17,7 +17,7 @@ export function Disclosure({label = 'Technical details', description, actions, c
       <View style={{minWidth: 0, flexGrow: 1, flexShrink: 1, gap: 4}}>
         {collapsible ? <Pressable accessibilityRole="button" accessibilityLabel={label} aria-expanded={open} accessibilityState={{expanded: open}}
           onPress={() => setOpen(value => !value)} style={{minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', maxWidth: '100%'}}>
-          <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={color.muted} />
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} color={color.muted} />
           {title}
         </Pressable> : title}
         {!!description && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{description}</Text>}

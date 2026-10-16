@@ -90,7 +90,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
       <Text style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>This interface could not open</Text>
       <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The interface may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
       <Text selectable style={{color: color.secondary, fontSize: 12}}>{loadError}</Text>
-      <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh-outline" onPress={() => setAttempt(value => value + 1)} /></View>
+      <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh" onPress={() => setAttempt(value => value + 1)} /></View>
     </View>}<View style={{flex: 1, minHeight: 0, display: loadError ? 'none' : 'flex'}}>
     {/* A frame stays transparent until its page paints: the person sees the
         page opening behind it, never an empty white panel. */}

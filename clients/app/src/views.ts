@@ -2,7 +2,7 @@ import type {Storage} from '../../shared/storage.ts'
 import {ObservableState, snapshot} from '../../shared/state.ts'
 import {readClientState} from './client-storage.ts'
 import type {Service} from '../../../machine/services.ts'
-import type {OfferReference} from './presentation.ts'
+import {instanceAttention, type Attention, type OfferReference} from './presentation.ts'
 import {serviceRecipient, type ServiceView} from '../../../server/presentation.ts'
 import type {Instance} from '../../../server/protocol.ts'
 
@@ -28,9 +28,29 @@ export function instanceJoins(instance: Pick<Instance, 'opening'>): boolean {
   return instance.opening !== 'message'
 }
 
+// An open agent whose work stopped after the person last looked at it, while
+// they look elsewhere, asks for them; looking at it again clears that.
+export function unseenAttention(item: Instance, seen: Readonly<Record<string, number>> | undefined, watched: ReadonlySet<string>): Attention | undefined {
+  const revision = seen?.[item.id]
+  return watched.has(item.id) || revision === undefined || item.revision <= revision ? undefined : instanceAttention(item)
+}
+
+// An open agent's first observation is its baseline. A watched agent is seen
+// as it stands once its work stops; running work records nothing.
+export function seenRevisions(items: readonly Instance[], seen: Readonly<Record<string, number>> | undefined, watched: ReadonlySet<string>): Record<string, number> {
+  const next: Record<string, number> = {}
+  for (const item of items) {
+    const revision = seen?.[item.id]
+    if (revision === undefined || watched.has(item.id) && revision !== item.revision && instanceAttention(item)) next[item.id] = item.revision
+  }
+  return next
+}
+
 export type InterfaceChoice = {kind: 'offer'; reference: OfferReference} | {kind: 'service'; id: string} | null
 export type InterfaceView = Readonly<{open: boolean; choice?: InterfaceChoice; companion?: string; companionKind?: 'execution'}>
-type Snapshot = Readonly<{ ready: boolean; closed: readonly string[]; opened: readonly string[]; interfaces?: Readonly<Record<string, InterfaceView>>; error?: string }>
+// Seen is the History revision of an open agent that the person last looked at.
+type Saved = Readonly<{closed: readonly string[]; opened: readonly string[]; interfaces?: Readonly<Record<string, InterfaceView>>; seen?: Readonly<Record<string, number>>}>
+type Snapshot = Saved & Readonly<{ready: boolean; error?: string}>
 
 function readInterfaceView(value: unknown): InterfaceView {
   if (!value || typeof value !== 'object' || !('open' in value) || typeof value.open !== 'boolean') throw new Error('Invalid saved interface view')
@@ -79,30 +99,47 @@ export class Views extends ObservableState<Snapshot> {
           if (!value.interfaces || typeof value.interfaces !== 'object' || Array.isArray(value.interfaces)) throw new Error('Invalid saved interfaces')
           interfaces = Object.fromEntries(Object.entries(value.interfaces).map(([id, view]) => [id, readInterfaceView(view)]))
         }
-        this.replace({ready: true, closed, opened: [...new Set<string>(value.opened)].filter(id => !closed.includes(id)), ...(interfaces ? {interfaces} : {})})
+        let seen: Record<string, number> | undefined
+        if ('seen' in value) {
+          if (!value.seen || typeof value.seen !== 'object' || Array.isArray(value.seen)
+            || Object.values(value.seen).some(revision => !Number.isSafeInteger(revision) || revision < 0)) throw new Error('Invalid saved seen revisions')
+          seen = {...value.seen as Record<string, number>}
+        }
+        this.replace({ready: true, closed, opened: [...new Set<string>(value.opened)].filter(id => !closed.includes(id)),
+          ...(interfaces ? {interfaces} : {}), ...(seen ? {seen} : {})})
       } catch (error) {
         this.replace({ready: true, closed: [], opened: [], error: error instanceof Error ? error.message : 'Could not read saved views'})
       }
     })()
   }
-  open(id: string): Promise<void> { return this.#change((closed, opened) => {closed.delete(id); opened.add(id)}) }
-  close(id: string): Promise<void> { return this.#change((closed, opened) => {closed.add(id); opened.delete(id)}) }
-  interface(id: string, view: InterfaceView): Promise<void> { return this.#change(() => {}, {id, view: snapshot(readInterfaceView(view))}) }
+  open(id: string): Promise<void> { return this.#change(value => ({...value, closed: value.closed.filter(item => item !== id), opened: [...new Set([...value.opened, id])]})) }
+  // A closed view forgets what was seen in it; opening it again starts afresh.
+  close(id: string): Promise<void> {
+    return this.#change(({seen, ...value}) => {
+      const {[id]: _closed, ...rest} = seen ?? {}
+      return {...value, closed: [...new Set([...value.closed, id])], opened: value.opened.filter(item => item !== id), ...(seen ? {seen: rest} : {})}
+    })
+  }
+  interface(id: string, view: InterfaceView): Promise<void> {
+    const captured = snapshot(readInterfaceView(view))
+    return this.#change(value => ({...value, interfaces: {...value.interfaces, [id]: captured}}))
+  }
+  see(revisions: Readonly<Record<string, number>>): Promise<void> {
+    const captured = {...revisions}
+    return this.#change(value => ({...value, seen: {...value.seen, ...captured}}))
+  }
   // Discover live observations once. A later completion keeps its existing view;
   // observation cannot reopen an explicitly closed view or execute anything.
   observe(ids: readonly string[]): Promise<void> {
     const captured = [...ids]
-    return this.#change((closed, opened) => {for (const id of captured) if (!closed.has(id)) opened.add(id)})
+    return this.#change(value => ({...value, opened: [...new Set([...value.opened, ...captured.filter(id => !value.closed.includes(id))])]}))
   }
-  #change(update: (closed: Set<string>, opened: Set<string>) => void, selected?: {id: string; view: InterfaceView}): Promise<void> {
+  #change(update: (value: Saved) => Saved): Promise<void> {
     const change = this.#writes.then(async () => {
       await this.load()
-      const closed = new Set(this.state.closed), opened = new Set(this.state.opened)
-      update(closed, opened)
-      const interfaces = selected ? {...this.state.interfaces, [selected.id]: selected.view} : this.state.interfaces
-      const value = {closed: [...closed], opened: [...opened], ...(interfaces ? {interfaces} : {})}
-      if (JSON.stringify(value) === JSON.stringify({closed: this.state.closed, opened: this.state.opened,
-        ...(this.state.interfaces ? {interfaces: this.state.interfaces} : {})})) return
+      const {ready: _ready, error: _error, ...current} = this.state
+      const value = update(current)
+      if (JSON.stringify(value) === JSON.stringify(current)) return
       await this.#storage.write(this.#key, JSON.stringify(value))
       this.replace({ready: true, ...value})
     }).catch(error => {

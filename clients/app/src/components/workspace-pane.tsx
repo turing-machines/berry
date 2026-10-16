@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode} from 'react'
 import {ActivityIndicator, Pressable, ScrollView, Text, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
+import {Icon} from '../ui/icon.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Storage} from '../../../shared/storage.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
@@ -16,7 +16,7 @@ import {AreaComment} from '../platform/selection-comment'
 import {dragEntry} from '../platform/file-drop'
 import type {PickedFile, WorkspacePath} from '../platform/contracts.ts'
 import {attachmentLimitMessage} from '../attachment.ts'
-import type {IconName} from '../ui/contracts.ts'
+import type {IconName} from '../ui/icon.tsx'
 import {MediaType} from '../../../../utils/media-type.ts'
 
 type Folder = {listing: WorkspaceListing} | {error: string}
@@ -215,7 +215,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
         onPress={() => folderEntry ? toggle(target) : open(target)}
         style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingLeft: indent, paddingRight: 8,
           borderRadius: 6, backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
-        <Ionicons name={folderEntry ? unfolded ? 'chevron-down' : 'chevron-forward' : 'document-text-outline'} size={14} color={color.secondary} />
+        <Icon name={folderEntry ? unfolded ? 'chevron-down' : 'chevron-right' : 'document'} size={14} color={color.secondary} />
         <Text numberOfLines={1} style={{flex: 1, color: selected ? color.accent : entry.type === 'file' || folderEntry ? color.ink : color.muted, fontSize: 13}}>{entry.name}</Text>
       </Pressable>)
       if (unfolded) walk(target, depth + 1)
@@ -241,7 +241,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     </View>
   const icon = (file: WorkspaceFile | undefined): IconName => {
     const type = file && 'raw' in file ? new MediaType(file.mediaType).type : undefined
-    return type === 'image' ? 'image-outline' : type === 'video' ? 'videocam-outline' : type === 'audio' ? 'musical-note-outline' : 'document-text-outline'
+    return type === 'image' ? 'image' : type === 'video' ? 'video' : type === 'audio' ? 'audio' : 'document'
   }
   const strip: readonly TabItem[] = [...views.map(item => item.tab), ...tabs.map(tab => ({id: 'file:' + tab.path, icon: icon(tab.file), description: tab.path, closable: true,
     // Two open files of one name are told apart by their paths.
@@ -253,7 +253,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   }}>
     <AreaComment>{area => <Tabs label="Open tabs" tabs={strip} selected={current ? current.tab.id : active === undefined ? undefined : 'file:' + active}
       select={id => {if (id.startsWith('file:')) {setActive(id.slice(5)); show?.(undefined)} else show?.(id)}} close={id => close(id.slice(5))}
-      leading={view && <Button label="Files" icon={tree ? 'folder-open-outline' : 'folder-outline'} compact selected={tree}
+      leading={view && <Button label="Files" icon={tree ? 'folder-open' : 'folder'} compact selected={tree}
         onPress={() => !wide ? setBrowsing(tree ? undefined : selection) : current ? (setFiles(true), show?.(undefined)) : setFiles(value => !value)} />}
       trailing={<>{area.tool}{actions}</>} overlay={area.overlay}>
       {stopped && <Text accessibilityLiveRegion="polite"
