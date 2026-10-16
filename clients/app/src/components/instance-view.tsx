@@ -15,6 +15,7 @@ import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {ComponentViewPane} from './component-settings.tsx'
+import {WorkspacePane} from './workspace-pane.tsx'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readInterfaceOffers} from '../../../../server/presentation.ts'
 import {record} from '../../../../server/protocol.ts'
@@ -121,6 +122,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
+  // The project panel shows the workspace as Code and the result as Preview.
+  const [tab, setTab] = useState<'code' | 'preview'>()
   const [panelFocused, setPanelFocused] = useState(false)
   useEffect(() => {if (!active || panel?.type !== 'agent') setPanelFocused(false)}, [active, panel?.type])
   useEffect(() => {
@@ -167,6 +170,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   }
   const browserViews = componentViews.filter(view => view.available && view.profile === 'browser')
   const browser = browserViews.length === 1 ? browserViews[0] : undefined
+  const code = conversation ? componentViews.find(view => view.available && view.profile === 'workspace-v1') : undefined
   // The side panel does not follow the agent around the browser while it
   // works: a builder tests half-made pages and throwaway copies, which showed
   // the person broken pages and their failing requests. The browser stays in
@@ -214,12 +218,18 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     if (state.execution?.status === 'running' || !finishedSite.current) return
     finishedSite.current = undefined
     // The result takes the side panel from views of the work itself.
+    setTab('preview')
     if (conversation && !openAgent) setPanel(current => !current || current.type === 'activity' || current.type === 'component' && !!browser
       && current.view.owner === browser.owner && current.view.id === browser.id ? {type: 'interface'} : current)
   }, [state.execution?.status])
   const interfaceCount = (offers?.length ?? 0) + attached.length
   const interfaceTitle = selected?.title ?? (choice?.kind === 'service' ? service?.name : undefined)
     ?? (interfaceCount === 1 ? offers?.[0]?.title ?? attached[0]?.name : undefined) ?? 'Interface'
+  const previewable = !!interfaceCount || !!choice || !!error
+  // An explicit choice holds while sites come and go during work.
+  const shown = code && (!previewable || tab === 'code') ? 'code' : 'preview'
+  const openProject = (next: 'code' | 'preview' = previewable ? 'preview' : 'code') => {setTab(next); setPanel({type: 'interface'})}
+  const toggleProject = () => panel?.type === 'interface' ? setPanel(undefined) : openProject()
   // A site served on this computer also opens in the person's own browser.
   const siteUrl = choice?.kind === 'service' && api.sameHost ? service?.observation?.url || undefined : undefined
   const outcome = state.execution?.outcome
@@ -235,7 +245,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const closePanel = () => setPanel(undefined)
   const openSite: LinkResolver = href => {
     const site = serviceAt(services, href)
-    return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}}
+    return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); openProject('preview')}}
   }
   // A look beside the conversation pins nothing: the taskbar holds what the
   // person opened as its own view.
@@ -270,10 +280,15 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
         : panel.type === 'interface' ? <View style={{flex: 1, minHeight: 0}}>
-          <PanelHeader title={interfaceTitle} close={closePanel}
-            actions={siteUrl ? <Button label="Open in browser" icon="open-outline"
+          <PanelHeader title={<View style={{flexDirection: 'row', gap: 4}}>
+            {code && <Button label="Code" icon="code-slash-outline" selected={shown === 'code'} onPress={() => setTab('code')} />}
+            {previewable && <Button label="Preview" icon="eye-outline" selected={shown === 'preview'} onPress={() => setTab('preview')} />}
+          </View>} close={closePanel}
+            actions={shown === 'preview' && siteUrl ? <Button label="Open in browser" icon="open-outline"
               onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} /> : undefined} />
-          {interfaceContent}
+          {/* Both stay mounted: switching keeps the open files and the running page. */}
+          {code && <View style={{flex: 1, minHeight: 0, display: shown === 'code' ? 'flex' : 'none'}}><WorkspacePane api={api} view={code} /></View>}
+          {previewable && <View style={{flex: 1, minHeight: 0, display: shown === 'preview' ? 'flex' : 'none'}}>{interfaceContent}</View>}
         </View> : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={panel.title} close={closePanel} />
           <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />
@@ -286,13 +301,13 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(newConversation && !state.work ? [{label: 'New conversation', icon: 'add-outline' as const,
         disabled: !!state.selecting || !!state.launching || state.status !== 'connected', onPress: newConversation}] : []),
       {label: 'Activity', icon: 'pulse-outline', selected: panel?.type === 'activity', onPress: () => setPanel(panel?.type === 'activity' ? undefined : {type: 'activity'})},
-      ...(conversation && (!!interfaceCount || !!choice || !!error) ? [{label: 'Interface', icon: 'albums-outline' as const,
-        selected: panel?.type === 'interface', onPress: () => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})}] : []),
+      ...(conversation && previewable ? [{label: 'Interface', icon: 'albums-outline' as const,
+        selected: panel?.type === 'interface' && shown === 'preview', onPress: () => panel?.type === 'interface' && shown === 'preview' ? setPanel(undefined) : openProject('preview')}] : []),
       ...(choice && (interfaceCount > 1 || choice.kind==='offer' && !selected || choice.kind==='service' && !service) ? [{label: 'Choose interface', icon: 'list-outline' as const,
-        onPress: () => {setChoice(null); if (conversation) setPanel({type: 'interface'})}}] : []),
+        onPress: () => {setChoice(null); if (conversation) openProject('preview')}}] : []),
     ],
-    componentViews.map(view => ({label: view.title, icon: view === browser ? 'globe-outline' as const : 'cube-outline' as const,
-      disabled: !!componentViewUnavailable(view), onPress: () => setPanel({type: 'component', view:componentViewReference(view)})})),
+    componentViews.map(view => ({label: view.title, icon: view === browser ? 'globe-outline' as const : view === code ? 'code-slash-outline' as const : 'cube-outline' as const,
+      disabled: !!componentViewUnavailable(view), onPress: () => view === code ? openProject('code') : setPanel({type: 'component', view:componentViewReference(view)})})),
     target ? [
       ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'open-outline' as const,
         onPress: () => {void openInstanceWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
@@ -313,8 +328,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   // once, and its options open from that name.
   useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
     // An entry names what it opens and appears only while it has something to show.
-    actions: conversation && (!!interfaceCount || !!choice || !!error) ? <Button label={interfaceTitle} icon="albums-outline" selected={panel?.type === 'interface'}
-      onPress={() => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})} /> : undefined,
+    actions: conversation && (previewable || code) ? <Button label={previewable ? interfaceTitle : code!.title} icon={previewable ? 'albums-outline' : 'code-slash-outline'}
+      selected={panel?.type === 'interface'} onPress={toggleProject} /> : undefined,
     menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}>

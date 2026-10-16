@@ -5,6 +5,7 @@ import type {ComponentContribution, BindingContext} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord, ComponentPackage} from '../../machine/components.ts'
 import {LocalComputerResource} from './resource.ts'
+import {WorkspaceView} from './workspace-view.ts'
 import {DockerSandboxResource} from '../sandbox/resource.ts'
 import {RemoteSandbox} from './sandbox.ts'
 import {sandboxConfiguration} from '../sandbox/contract.ts'
@@ -48,7 +49,9 @@ export class LocalComputerComponent extends Component<ComponentContribution> {
       ? new LocalComputerResource(this.id, {}, clock, secrets, undefined, undefined, workspace, [], new RemoteSandbox(this.id, sandboxEndpoint, workspace!.root))
       : state ? new LocalComputerResource(this.id, environment, clock, secrets, boundary, state + '.processes', workspace, this.#projects) : undefined
     if (!resource) return {bindings: []}
+    const view = workspace && new WorkspaceView(this.id, workspace)
     return {resources: [resource], environment: workspace ? {'host.platform': resource.platform, 'host.runtime': resource.runtime, 'composition.workspace': workspace.root} : {},
+      ...(view ? {channels: [view], views: [{id: 'workspace', title: 'Code', profile: WorkspaceView.profile, resource: view.name}]} : {}),
       drivers: workspace && access ? [new ProcessServiceDriver(access.content, clock, workspace, resource, permissions)] : [],
       bindings: resource.bindings, bind: ({content}: BindingContext) => ({value: resource.bind(content)})}
   }

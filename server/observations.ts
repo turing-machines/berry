@@ -32,6 +32,24 @@ function list(value: unknown, label: string): Record<string, unknown>[] {
 function strings(value: unknown): boolean {return Array.isArray(value) && value.every(text)}
 function fields(item: Record<string, unknown>, names: readonly string[]) {return names.every(name => text(item[name]))}
 
+export type WorkspaceEntry = {name: string; type: 'directory' | 'file' | 'symlink' | 'special'}
+export type WorkspaceListing = {path: string; entries: WorkspaceEntry[]; truncated: boolean}
+export type WorkspaceFile = {path: string; text: string; bytes: number} | {path: string; refused: string}
+
+export function readWorkspaceListing(value: unknown): WorkspaceListing {
+  const item = record(value, 'workspace listing')
+  ensure(text(item.path) && typeof item.truncated === 'boolean', 'workspace listing')
+  for (const entry of list(item.entries, 'workspace entry'))
+    ensure(text(entry.name) && !!entry.name && ['directory', 'file', 'symlink', 'special'].includes(String(entry.type)), 'workspace entry')
+  return immutable(item) as WorkspaceListing
+}
+
+export function readWorkspaceFile(value: unknown): WorkspaceFile {
+  const item = record(value, 'workspace file')
+  ensure(text(item.path) && (text(item.text) && integer(item.bytes) || text(item.refused)), 'workspace file')
+  return immutable(item) as WorkspaceFile
+}
+
 export type MachineLimitsView = {version: number; selected: ChildLimits; applied: ChildLimits; reopenRequired: boolean}
 
 export function readMachineLimits(value: unknown): MachineLimitsView | null {

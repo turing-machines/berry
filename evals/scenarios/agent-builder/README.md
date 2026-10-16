@@ -27,15 +27,15 @@ agent_builder (conversation, generator)
 
 ## Structure
 
-The packaged Development review interface reads accepted AG-UI ActivitySnapshot
-and Tool Call events from its explicitly attached instance. Candidate versions,
-independent coverage, evidence and installation receipts come from those retained
-facts, without asking a model to copy them. It shows progress, the result and
-expandable independent checks; feedback stays in the conversation and detailed
-execution stays in Activity. `evals/scenarios/agent-builder-review.ts` checks
-two real candidate executions, retained iframe state across agent switching and
-explicit permission changes with controlled inference in the packaged desktop;
-this establishes UI and binding behavior, not model decision quality.
+The conversation's side panel shows the project beside it. **Code** is the
+Computer's read-only workspace view: a folder tree and the selected file with
+syntax highlighting, read from disk as the builder writes it. **Preview** shows
+the services and interfaces attached to the conversation; a site that becomes
+ready while the work runs opens there once the work finishes. Progress stays in
+the conversation and detailed execution in Activity.
+`evals/scenarios/agent-builder-workbench.ts` checks both tabs with the real
+Computer and a served candidate under controlled inference in the packaged
+desktop; this establishes UI and binding behavior, not model decision quality.
 
 Every arrow is a native `next` connection executed by the machine. Generators do
 the work, the classifier decides, and the connections carry exact data:
