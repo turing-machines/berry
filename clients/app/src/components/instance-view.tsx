@@ -16,7 +16,6 @@ import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {ComponentViewPane} from './component-settings.tsx'
 import {WorkspacePane, useHeldWorkspace, type PaneView} from './workspace-pane.tsx'
-import {Tabs} from '../ui/tabs.tsx'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readInterfaceOffers} from '../../../../server/presentation.ts'
 import {record} from '../../../../server/protocol.ts'
@@ -289,9 +288,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
-        : panel.type === 'interface' ? code ? <WorkspacePane api={api} view={code} storage={environment.storage} views={preview ? [preview] : []}
+        : panel.type === 'interface' ? <WorkspacePane api={api} view={code} storage={environment.storage} views={preview ? [preview] : []}
           shown={shown === 'preview' ? 'preview' : undefined} show={id => setTab(id === 'preview' ? 'preview' : 'code')} actions={projectActions} />
-          : <Tabs label="Open tabs" tabs={preview ? [preview.tab] : []} selected="preview" select={() => {}} trailing={projectActions}>{interfaceContent}</Tabs>
         : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={panel.title} close={closePanel} />
           <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />

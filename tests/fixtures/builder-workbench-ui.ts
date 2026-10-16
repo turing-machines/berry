@@ -42,6 +42,9 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   await project.click()
   // The site is a tab of the same strip as the files it is built from.
   await expect(tabs.getByRole('tab', {name:'Sample site',exact:true})).toHaveAttribute('aria-selected', 'true')
+  // The site takes the whole pane; Files returns to the files with their tree.
+  await expect(panel.getByLabel('Workspace files',{exact:true})).toHaveCount(0)
+  await panel.getByRole('button', {name:'Files',exact:true}).click()
   // The tree follows the disk; there is nothing to refresh by hand.
   await expect(panel.getByRole('button', {name:'Refresh files',exact:true})).toHaveCount(0)
   // The dock and the file tree resize with one splitter: the pane follows the pointer exactly.

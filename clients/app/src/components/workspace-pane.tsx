@@ -53,9 +53,11 @@ export function useHeldWorkspace(api: Api, view: InstalledComponentView | undefi
 
 // The workspace as an editor shows it: folders open in place, files open in
 // tabs beside them, and both follow the disk while agents change it. Reading
-// is all it does; agents own every change.
+// is all it does; agents own every change. The pane is the one home of a
+// caller's views whether or not there are files yet: files arriving add the
+// tree beside them, they never move a running page to another container.
 export function WorkspacePane({api, view, storage, views = [], shown, show, actions}: {
-  api: Api; view: InstalledComponentView; storage?: Storage | undefined
+  api: Api; view: InstalledComponentView | undefined; storage?: Storage | undefined
   views?: readonly PaneView[]; shown?: string | undefined; show?: ((id: string | undefined) => void) | undefined; actions?: ReactNode
 }) {
   const {color} = useTheme()
@@ -77,7 +79,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     const controller = new AbortController()
     lifetime.current = {signal: controller.signal, reading: new Map()}
     return () => controller.abort()
-  }, [api, view.resource])
+  }, [api, view?.resource])
   const once = useCallback(function once(key: string, run: (signal: AbortSignal) => Promise<void>) {
     const current = lifetime.current
     if (!current || current.signal.aborted) return
@@ -90,7 +92,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     })
   }, [])
   const send = useCallback((command: {operation: 'list' | 'read'; path: string}) =>
-    api.resource(view.resource, AbortSignal.timeout(30000), command), [api, view.resource])
+    api.resource(view!.resource, AbortSignal.timeout(30000), command), [api, view?.resource])
   const list = useCallback((path: string) => once('list:' + path, async signal => {
     let folder: Folder
     try {folder = {listing: readWorkspaceListing(await send({operation: 'list', path}))}}
@@ -103,7 +105,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     catch (error) {tab = {path, error: message(error)}}
     if (!signal.aborted) setTabs(current => current.map(item => item.path === path ? tab : item))
   }), [once, send])
-  useEffect(() => {list('.')}, [list])
+  useEffect(() => {if (view) list('.')}, [list, view])
   const latest = useRef({expanded, tabs})
   latest.current = {expanded, tabs}
   // The pane follows the workspace's own change reports, never a timer. The
@@ -111,6 +113,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   useEffect(() => {
     const controller = new AbortController()
     setStopped('')
+    if (!view) return
     void (async () => {
       for await (const value of api.observe(view.resource, controller.signal, true)) {
         const {changes} = readWorkspaceChanges(value), {expanded, tabs} = latest.current
@@ -123,14 +126,14 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
       throw new Error('The workspace stopped reporting changes')
     })().catch(error => {if (!controller.signal.aborted) setStopped(message(error))})
     return () => controller.abort()
-  }, [api, view.resource, attempt, list, read])
+  }, [api, view?.resource, attempt, list, read])
   const wide = width >= 560
   // A caller's view, such as the conversation's preview, is shown instead of
   // the files while selected; selecting a file returns to the files.
   const current = views.find(item => item.tab.id === shown)
   // Narrow, the tree takes the whole pane until something is selected.
   const selection = current ? 'view:' + current.tab.id : active ?? ''
-  const tree = wide ? files && !current : !selection || browsing === selection
+  const tree = !!view && (wide ? files && !current : !selection || browsing === selection)
   const toggle = (path: string) => {
     const next = new Set(expanded)
     if (next.delete(path)) {setExpanded(next); return}
@@ -203,7 +206,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   }}>
     <Tabs label="Open tabs" tabs={strip} selected={current ? current.tab.id : active === undefined ? undefined : 'file:' + active}
       select={id => {if (id.startsWith('file:')) {setActive(id.slice(5)); show?.(undefined)} else show?.(id)}} close={id => close(id.slice(5))}
-      leading={<Button label="Files" icon={tree ? 'folder-open-outline' : 'folder-outline'} compact selected={tree}
+      leading={view && <Button label="Files" icon={tree ? 'folder-open-outline' : 'folder-outline'} compact selected={tree}
         onPress={() => !wide ? setBrowsing(tree ? undefined : selection) : current ? (setFiles(true), show?.(undefined)) : setFiles(value => !value)} />} trailing={actions}>
       {!!stopped && <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderBottomWidth: 1, borderColor: color.border}}>
         <Text accessibilityRole="alert" style={{flex: 1, color: color.secondary, fontSize: 12}}>Files no longer follow the workspace. {stopped}</Text>
