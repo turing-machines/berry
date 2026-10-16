@@ -1,5 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto'
-import {readFileSync, mkdirSync, existsSync, renameSync, rmSync, utimesSync} from 'node:fs'
+import {readFileSync, mkdirSync, existsSync, renameSync, rmSync} from 'node:fs'
 import {join, dirname} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
@@ -17,8 +17,6 @@ const files = JSON.parse(readFileSync(join(source, '.berry-desktop-files.json'),
 if (files['.berry-desktop-capabilities.json'] !== hash(readFileSync(join(source, '.berry-desktop-capabilities.json')))) throw new Error('Desktop capabilities are not pinned by the build manifest')
 mkdirSync(root, {recursive: true})
 const {identity, destination} = prepareCachedDesktop(source, root)
-// Retention follows use, so an old artifact selected for a queued trial is fresh.
-utimesSync(destination, new Date(), new Date())
 const installedReceipt = join(process.env.LOCALAPPDATA ?? join(process.env.USERPROFILE, 'AppData/Local'), 'BerryDiagnostics/workloads/windows-job.json')
 const installed = existsSync(installedReceipt) ? JSON.parse(readFileSync(installedReceipt, 'utf8')) : undefined
 if (installed && (installed.protocol !== 'berry-workload-job/v1' || hash(readFileSync(installed.executable)) !== installed.sha256))
