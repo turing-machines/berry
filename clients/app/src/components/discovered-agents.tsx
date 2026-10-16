@@ -54,15 +54,13 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
           <Text style={{color: color.secondary}}>{review.location}</Text></View>
       </View>
       <Text style={{color: color.secondary, lineHeight: 22}}>{updating
-        ? 'Review this agent’s setup and permissions. Permissions apply to every existing and future instance; accepted work and earlier history stay unchanged.'
+        ? 'This update changes how Berry works with this agent. Your conversations and history stay as they are.'
         : added
         ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
           : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
-        : `${review.title} will use its existing sign-in, settings and tools. You can chat here and answer permission requests. Removing it from Berry keeps its original installation and data.`}</Text>
+        : `${review.title} keeps its own sign-in and settings. You chat with it here and answer when it asks for your permission.`}</Text>
       {!added && <View style={{gap: 5}}><Text style={{color: color.ink, fontWeight: '600'}}>Working folder</Text>
         <Text selectable style={{color: color.secondary, lineHeight: 21}}>{review.workspace}</Text>
-        <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
-        {review.permissions.includes("machine.ui.publish") && <Text style={{color: color.secondary, lineHeight: 21}}>In Berry, it can display interactive forms, receive your submissions in this conversation and save data belonging to this agent instance.</Text>}
       </View>}
       {!added && review.tools && <Details label={`Berry tools${review.access?.length ? ' · ' + review.access.length + ' selected' : ''}`}>
         <View style={{gap: 10}}>

@@ -451,7 +451,7 @@ for (const version of ['1','9']) test(`reviewed version-${version} presentation 
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '10')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '11')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
@@ -501,13 +501,14 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   await f.owner.machine.send(id,{id:'large-permission',content:'permission-large'})
   await wait(async()=>f.owner.machine.inspect(id).calls.some(call=>call.target?.id==="machine.user.request" && call.outcome?.status==='completed'))
   const approval=(await f.owner.machine.details(id)).calls.find(call=>call.target?.id==="machine.user.request")!
-  const question=await f.owner.machine.value(approval.args!) as {details:string;fields:{choices:{value:string;label:string}[]}[]}
-  assert.ok(question.details.length>2000)
-  assert.equal(JSON.parse(question.details).rawInput.content,'Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')
-  assert.deepEqual(question.fields[0]!.choices.map(choice=>choice.value),['choice_0','choice_1'])
-  assert.equal((await f.trace()).filter(item=>item.type==='permission').length,0,'Displaying details cannot approve the request')
+  // However large its original request, a permission is the component's plain question.
+  const question=await f.owner.machine.value(approval.args!) as {question:string;details:string;options:{id:string;label:string}[]}
+  assert.match(question.question,/^Allow .+ to do this\?$/)
+  assert.equal(question.details,'Write a controlled fixture file')
+  assert.deepEqual(question.options,[{id:'choice_0',label:'Write file'},{id:'choice_1',label:'Do not write'}])
+  assert.equal((await f.trace()).filter(item=>item.type==='permission').length,0,'Displaying the question cannot approve the request')
   const permissionAction=await ui.send!({operation:'act',machineId:f.owner.machine.id,generation:f.owner.machine.generation,
-    source:approval.outcome!.content as SurfaceReference,action:'answer',input:{action:'accept',values:{permission:'choice_1'}},requestId:'decline-large-operation'},signal()) as {executionId:string}
+    source:approval.outcome!.content as SurfaceReference,action:'answer',input:{status:'answered',selected:['choice_1'],text:''},requestId:'decline-large-operation'},signal()) as {executionId:string}
   assert.equal((await f.owner.machine.run(permissionAction.executionId)).status,'completed')
   await wait(async()=>f.owner.machine.inspect(id).waitingInput)
   assert.deepEqual((await f.trace()).filter(item=>item.type==='permission').map(item=>item.outcome),[{outcome:'selected',optionId:'no'}])

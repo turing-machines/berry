@@ -1,4 +1,4 @@
-import {homedir} from 'node:os'
+import {homedir, userInfo} from 'node:os'
 import {mkdir, realpath} from 'node:fs/promises'
 import {StringDecoder} from 'node:string_decoder'
 import {dirname, delimiter, win32, join} from 'node:path'
@@ -19,20 +19,36 @@ import type {ComputerWorkspace} from './contract.ts'
 // after explicit configuration, actual work uses the ordinary durable Computer.
 const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined
   && ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))) as Record<string, string>
-// WSL interoperability inherits a Linux PATH. Read only the native account's
-// registered search path through a fixed system command, without startup files.
 const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>()
+// Processes see the account's own search path, as its own terminal does.
+// Windows registers it; a Linux account assembles it in its login shell's
+// startup files (nvm, pyenv, ~/.local/bin), so that shell reports it, as VS
+// Code and Zed resolve it. Discovery never runs this; only configured work does.
+async function accountPath(): Promise<string | undefined> {
+  const run = promisify(execFile)
+  if (process.platform === 'win32') {
+    const root = process.env.SystemRoot ?? 'C:\\Windows'
+    const {stdout} = await run(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
+      {timeout: 5000, maxBuffer: 65536, windowsHide: true, signal: lifetime.signal})
+    return stdout.trim()
+  }
+  const shell = userInfo().shell
+  if (!shell) return
+  // Startup files may print; only the text between the markers is the path.
+  // A failing or slow startup file leaves the system path, not a broken Computer.
+  const shown = run(shell, ['-i', '-l', '-c', 'printf "\\001%s\\001" "$PATH"'], {env: environment, timeout: 5000, maxBuffer: 1048576, signal: lifetime.signal})
+  shown.child.stdin?.end()
+  return /\u0001([^\u0001]*)\u0001/.exec((await shown.catch(() => ({stdout: ''}))).stdout)?.[1]
+}
 let readyEnvironment: Promise<void> | undefined
 function prepareEnvironment(): Promise<void> {
   return readyEnvironment ??= (async () => {
-    if (process.platform === 'win32') {
-      const root = process.env.SystemRoot ?? 'C:\\Windows'
-      const {stdout} = await promisify(execFile)(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-          "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
-        {timeout: 5000, maxBuffer: 65536, windowsHide: true, signal: lifetime.signal})
+    const path = await accountPath()
+    if (path) {
       for (const name of Object.keys(environment)) if (name.toUpperCase() === 'PATH') delete environment[name]
-      environment.PATH = stdout.trim()
+      environment.PATH = path
     }
     environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
       + delimiter + join(homedir(), '.local', 'bin')

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, readFile, readdir, rm} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
+import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises'
+import {tmpdir, userInfo} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
@@ -43,6 +43,33 @@ test('host project workspaces retain their scope, file versions and verified tra
   assert.deepEqual(await bridge.request({...scope, action: 'write-text', path: '.berry-attachments/original.txt', content: 'Overwrite'}, signal()), {refused: true})
   await assert.rejects(bridge.request({...scope, workspaceVersion: 'changed', action: 'read-text', path: '.', line: 1}, signal()))
   await assert.rejects(bridge.request({...scope, action: 'import-file', source, path: 'wrong.txt', expected: {...expected, sha256: 'sha256:' + '0'.repeat(64)}}, signal()))
+})
+
+// Codex in WSL could not find npm: nvm adds itself in the interactive startup
+// file, which the helper's clean environment never ran.
+test('host processes see the search path the account assembles in its login shell, as its own terminal does',
+  {skip: !userInfo().shell?.endsWith('bash') && 'The account shell is not bash'}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-host-path-')), workspace = join(directory, 'workspace'), home = join(directory, 'home')
+  await Promise.all([mkdir(workspace), mkdir(home)])
+  await writeFile(join(home, '.profile'), 'if [ -n "$BASH_VERSION" ] && [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi\n')
+  await writeFile(join(home, '.bashrc'), 'case $- in *i*) ;; *) return;; esac\necho "Welcome"\nexport PATH="$HOME/tools:$PATH"\n')
+  const bridge = new HostBridge({command: process.execPath, args: [fileURLToPath(new URL('../components/computer/host-worker.ts', import.meta.url))],
+    environment: {PATH: '/usr/bin:/bin', HOME: home}})
+  t.after(async () => {await bridge.close(); await rm(directory, {recursive: true, force: true})})
+  const signal = () => AbortSignal.timeout(10000)
+  await bridge.request({action: 'configure', component: 'account-path', directory: join(directory, 'owners'), workspace}, signal())
+  await bridge.request({action: 'own', call: 'path', launch: {command: process.execPath, args: ['-e', 'process.stdout.write(process.env.PATH)'],
+    cwd: workspace, timeout: 10000, bytes: 65536, orderedOutput: true, inheritEnvironment: ['PATH']}, environment: []}, signal())
+  let output = ''
+  for (let cursor = 0, i = 0; i < 50; i++) {
+    const {observation} = await bridge.request<{observation: {cursor: number; output: string; state: string; more: boolean}}>({action: 'observe', call: 'path', after: cursor, milliseconds: 100}, signal())
+    output += observation.output; cursor = observation.cursor
+    if (observation.state === 'exited' && !observation.more) break
+  }
+  assert.ok(output.split(':').includes(join(home, 'tools')), output)
+  assert.ok(!output.includes('Welcome'), 'Startup output is not the path')
+  await bridge.request({action: 'stop', call: 'path'}, signal())
+  await ProcessOwners.erase(join(directory, 'owners'))
 })
 
 test('an idle host helper joins shutdown without paying the operation deadline', {timeout: 10000}, async t => {

@@ -96,8 +96,11 @@ acceptance means consent, not authentication or external completion.
 
 Native permission replies match a currently pending request on the original call
 Port. Only `allow_once` and `reject_once` options are offered. Foreign, stale and
-permanent choices do not authorize anything. Requests must fit the complete UI
-contract; a truncated operation cannot become misleading consent.
+permanent choices do not authorize anything. Each `acp.permission` event carries
+its `presentation`: one plain question naming the agent and what the ACP tool kind
+does, the operation title as `details`, and the agent's option names as answers.
+Requests must fit the complete UI contract; a truncated operation cannot become
+misleading consent. Permissions and elicitations share one question loop.
 
 Authentication is offered only after a setup refusal before a session/prompt
 exists. The exact reviewed invocation supplies native authentication methods;

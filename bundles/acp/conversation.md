@@ -161,27 +161,9 @@ export default async function(input, tools, context) {
           }
           if (event.type !== 'acp.permission' && event.type !== 'acp.interaction') continue;
           flush();
-          const elicitation = event.type === 'acp.interaction';
-          let interaction = elicitation;
-          let source, options;
-          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
-          else {
-            const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
-            if (event.options.some(option => option.name.length > 200))
-              throw new Error('The native operation exceeds the supported permission presentation bounds');
-            options = event.options.map((option, index) => ({id: 'choice_' + index,
-              label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
-            if (question.length <= 2000) source = await tools["machine.user.request"]({question, options, multiple: false, allowText: false});
-            else {
-              // Full operation details belong to the existing retained form,
-              // not a truncated question or an inferred approval.
-              interaction = true;
-              source = await tools["machine.user.request"]({kind:'form',title:'Review native operation',
-                message:'Native harness permission (one operation only). Open Details to review the complete request, then choose whether to allow it.',
-                details:JSON.stringify(event.native.toolCall,null,2),fields:[{id:'permission',label:'Decision',type:'string',required:true,
-                  choices:options.map(option=>({value:option.id,label:option.label}))}]});
-            }
-          }
+          // The native protocol owner presents each question in the person's words.
+          const interaction = event.type === 'acp.interaction';
+          const source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
           try {for (;;) {
             const next = await Promise.race([receive().then(value => ({message: value})),
               work.then(() => ({ended: true}), () => ({ended: true}))]);
@@ -194,14 +176,13 @@ export default async function(input, tools, context) {
               continue;
             }
             if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
-            if (elicitation) {
+            if (interaction) {
               const {source: _, ...answer} = response;
               await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
               break;
             }
-            if (interaction ? response.action !== 'accept' : response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
-            const selected = interaction ? [response.values?.permission] : response.selected;
-            const index = options.findIndex(option => selected?.length === 1 && option.id === selected[0]);
+            if (response.status === 'declined') {await tools["machine.call.cancel"]({call: receipt.callId}); break;}
+            const index = event.presentation.options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
             if (index < 0) continue;
             await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});

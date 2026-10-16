@@ -80,10 +80,21 @@ export default async function run(session: DesktopSession, input: Input) {
       console.log(JSON.stringify({phase: 'trajectory', execution: view.id, calls: view.calls.length,
         pending: view.calls.filter(call => !call.outcome).map(call => call.target?.definition.name), waitingInput: view.waitingInput}))
     }
-    const reopen = session.page.getByRole('button', {name: 'Answer question', exact: true})
-    if (await reopen.isVisible()) await reopen.click()
+    // A single choice is answered by choosing it; other questions are sent.
     const submit = session.page.getByRole('button', {name: 'Send answer', exact: true})
-    if (await submit.isVisible()) {
+    const answers = session.page.getByTestId('input-request').getByLabel('Answers', {exact: true}).getByRole('button', {disabled: false})
+    if (await answers.count()) {
+      const labels = await answers.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? ''))
+      const key = JSON.stringify(labels)
+      const index = labels.findIndex(label => /без.*(?:камер|скролл)|статич|static|без.*анимац|Свой кадр/i.test(label))
+      if (index >= 0 && !answeredQuestions.has(key)) {
+        const ordinal = answeredQuestions.size + 1
+        await session.evidence.json('question-options/' + ordinal, labels)
+        await session.evidence.save('question/' + ordinal + '.png', await session.page.screenshot(), 'image/png')
+        await answers.nth(index).click()
+        answeredQuestions.add(key); answered = true; idleAt = Date.now()
+      }
+    } else if (await submit.isVisible()) {
       const radios = session.page.getByRole('radio')
       const labels = await radios.evaluateAll(nodes => nodes.map(node => node.closest('label')?.textContent ?? node.getAttribute('aria-label') ?? ''))
       const key = JSON.stringify(labels)

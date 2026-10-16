@@ -76,14 +76,13 @@ original answer or turn ends; inert History never reopens an external URL.
 Concurrent or unsupported native questions refuse rather than choosing a user
 answer. These are ordinary non-secret forms; credentials belong in native auth.
 
-Native operation permissions retain every original detail. Short requests use
-the existing question controls; larger requests use the same host-owned form with
-one required decision and collapsible plain-text details. No option is selected
-by default, and only original once-options are offered. The common interaction
-limit remains 32 KiB of encoded JSON, with at most 24,000 characters of details;
-oversized requests refuse without clipping operation data or granting access.
-Details are retained with the original publication, outside editable answer
-drafts. Existing input and interaction Tool definitions/Targets remain exact.
+Native operation permissions are one plain question presented by the ACP
+component: "Allow <agent> to <what the ACP tool kind does>?", with the operation's
+own title as its `details` and the agent's once-options, named as the agent names
+them, as the answers. The original request stays in the component's event. No
+option is selected by default; a subject over 24,000 characters refuses without
+clipping operation data or granting access. Version 11 presents the component's
+question; earlier versions keep their own retained presentation.
 
 Opening inspects declared settings without sending a prompt. Its root
 `conversation.activity` distinguishes preparation from responding; the existing

@@ -97,42 +97,40 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
       }).finally(()=>acknowledging.current.delete(item.requestId))
     }
   },[outbox,inputResponse?.outcome,pending,refresh])
+  // Reading a publication lasts as long as its revision is shown. Opening and
+  // closing only mount and release a renderer; they never interrupt the read.
   useEffect(() => {
+    const controller = new AbortController()
+    let inputPoll: ReturnType<typeof setTimeout> | undefined
+    setValue(undefined); setError('')
+    const fail = (error: unknown) => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'UI is unavailable')}
+    // Resolve inert metadata before admitting a listener. Unknown or unsupported
+    // profiles keep their fallback and never mount an invisible renderer.
+    const read = async () => {
+      const resolved = readResolvedSurface(await api.resource('ui', controller.signal, {operation: 'resolve', source}), source)
+      if (controller.signal.aborted) return
+      setValue(previous => previous?.url ? {...resolved, url: previous.url, ...(previous.initial === undefined ? {} : {initial: previous.initial})} : resolved)
+      if (conversation && resolved.current && resolved.passive) setOpened(true)
+      // A question follows its answer until the delivery outcome is known.
+      if (resolved.format === 'input' && !(resolved.inputResponse ?? resolved.interactionResponse)?.outcome)
+        inputPoll = setTimeout(() => {void read().catch(fail)}, 1000)
+    }
+    void read().catch(fail)
+    const forgetDocument = onDocumentClose(() => {controller.abort(); clearTimeout(inputPoll)})
+    return () => {forgetDocument(); controller.abort(); clearTimeout(inputPoll)}
+  }, [api, source.surface, source.revision, attempt, conversation])
+  const format = value?.format
+  const mountable = !!value && !value.content && value.current && format !== 'input' && !publicationUnavailable(value.format, formats, api.sameHost)
+  useEffect(() => {
+    if (!opened || !mountable) return
     const mount = identity()
     const controller = new AbortController()
     let renewal: ReturnType<typeof setTimeout> | undefined
-    let inputPoll: ReturnType<typeof setTimeout> | undefined
-    let mounting: Promise<unknown> | undefined
-    setValue(previous => {
-      if (previous?.surface !== source.surface || previous.revision !== source.revision) return undefined
-      const {url: _, ...retained} = previous
-      return retained
-    }); setError('')
     const release = (keepalive = false) => api.resource('ui', new AbortController().signal, {operation: 'unmount', source, mount}, {keepalive}).catch(() => {})
+    const mounting = api.resource('ui', new AbortController().signal, {operation: 'mount', source, mount})
     // React cleanup does not run on document reload. A keepalive release can
     // outlive that document; the server lease still bounds crashes or lost IO.
-    const forgetDocument = onDocumentClose(() => {
-      controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll)
-      if (mounting) void release(true)
-    })
-    // Resolve inert metadata before admitting a listener. Unknown or unsupported
-    // profiles keep their fallback and never mount an invisible renderer.
-    const request = (async () => {
-      const resolved = readResolvedSurface(await api.resource('ui', controller.signal, {operation: 'resolve', source}), source)
-      controller.signal.throwIfAborted()
-      if (!opened && conversation && resolved.current && resolved.passive) setOpened(true)
-      if (resolved.content || !opened || !resolved.current || resolved.format==='input' || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
-      mounting = api.resource('ui', new AbortController().signal, {operation: 'mount', source, mount})
-      try {
-        const mounted = readResolvedSurface(await mounting, source)
-        if (mounted.format !== resolved.format) throw new Error('The interface format changed during opening.')
-        if (mounted.url) {
-          const reason = siteUnavailable(mounted.url, api.sameHost)
-          if (reason) throw new Error(reason)
-        }
-        return mounted
-      } catch (error) {void release(); throw error}
-    })()
+    const forgetDocument = onDocumentClose(() => {controller.abort(); clearTimeout(renewal); void release(true)})
     const renew = () => {
       renewal = setTimeout(() => {
         void api.resource('ui', controller.signal, {operation: 'renew', source, mount}).then(() => {
@@ -146,22 +144,27 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
         })
       }, 30000)
     }
-    void request.then(result => {
-      if (!controller.signal.aborted) {
-        const resolved=result
-        setValue(resolved)
-        if (resolved.format==='input') {
-          const poll=()=>{inputPoll=setTimeout(()=>{void api.resource('ui',controller.signal,{operation:'resolve',source}).then(next=>{
-            if (!controller.signal.aborted) {const resolved=readResolvedSurface(next, source);setValue(resolved);if (!(resolved.inputResponse ?? resolved.interactionResponse)?.outcome) poll()}
-          }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error ? error.message : 'Input is unavailable')})},1000)}
-          if (!(resolved.inputResponse ?? resolved.interactionResponse)?.outcome) poll()
-        } else if (opened && resolved.url) renew()
-      }
-    }).catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'UI is unavailable') })
+    void mounting.then(result => {
+      const mounted = readResolvedSurface(result, source)
+      if (mounted.format !== format) throw new Error('The interface format changed during opening.')
+      const reason = mounted.url ? siteUnavailable(mounted.url, api.sameHost) : undefined
+      if (reason) throw new Error(reason)
+      if (controller.signal.aborted) return
+      setValue(mounted)
+      if (mounted.url) renew()
+    }).catch(error => {void release(); if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'UI is unavailable')})
     // A late mount receipt must settle before release. Aborting observation
     // cannot cancel an uncertain admission or leak the acknowledged listener.
-    return () => { forgetDocument(); controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(() => release()).catch(() => {}) }
-  }, [api, source.surface, source.revision, opened, attempt, identity, conversation])
+    return () => {
+      forgetDocument(); controller.abort(); clearTimeout(renewal)
+      void mounting.finally(() => release()).catch(() => {})
+      setValue(previous => {
+        if (!previous?.url) return previous
+        const {url: _, initial: __, ...retained} = previous
+        return retained
+      })
+    }
+  }, [api, source.surface, source.revision, opened, mountable, format, attempt, identity])
   if(value?.content){
     const parts=value.content.parts.filter((part):part is MediaPart=>!('text' in part))
     return <Gallery parts={parts} onOpen={index=>onOpen?.(parts,index)}/>
@@ -183,31 +186,30 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
     {conversation && closed && value && <View style={{maxWidth: 420}}><ReferenceChip color={color} title={value.title} detail={value.fallback} testID="surface-chip"
       hint={beside ? 'Opens in the side panel' : 'Shows it here'} icon={<CollectionIcon icon="albums-outline" />}
       onOpen={() => {if (beside) onPresent?.(value.title); else setOpened(true)}} /></View>}
-    {input && value?.current && !inactive && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
-      disabled={!opened || inactive || !outbox || pending.length>0}
+      disabled={inactive || !outbox || pending.length>0}
       submit={async answer=>{
         try {await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}
         catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed')}
       }} /></View>}
     {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
       <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={dispatch}
-        disabled={!opened || inactive || !outbox || pending.length>0}
+        disabled={inactive || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />
     </View>}
-    {inputResponse && (!inputResponse.outcome || inputResponse.outcome.status==='completed'
-      ? <Text accessibilityLiveRegion="polite" style={{color:color.secondary}}>{inputResponse.outcome ? 'Answer delivered to agent' : 'Delivering answer…'}</Text>
-      : <Notice>{inputResponse.outcome.status==='unknown'
-        ? 'We could not confirm delivery to the agent. Your answer is saved. Check Activity before sending it again.'
-        : 'Your answer was saved, but delivery to the agent failed. Open Activity for the failure details.'}</Notice>)}
+    {inputResponse?.outcome && inputResponse.outcome.status!=='completed' && <Notice>{inputResponse.outcome.status==='unknown'
+      ? 'We could not confirm delivery to the agent. Your answer is saved. Check Activity before sending it again.'
+      : 'Your answer was saved, but delivery to the agent failed. Open Activity for the failure details.'}</Notice>}
     {!!error && <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
     {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
     {value && inactive && <>
       {!value.url && value.snapshot ? <Preview api={api} spec={value.snapshot.spec} renderer={value.snapshot.renderer} />
         : !value.url && !input && inline && <Text selectable style={{color:color.secondary}}>{value.fallback}</Text>}
-      <Text style={{color: color.muted}}>{input ? 'This question is closed.' : 'Saved version · controls are inactive.'}</Text>
+      {!inputResponse && <Text style={{color: color.muted}}>{input ? 'This question is closed.' : 'Saved version · controls are inactive.'}</Text>}
     </>}
-    {pending.map(item => <View key={item.requestId} style={{gap: 4}}>
+    {/* An accepted answer is acknowledged when its outcome arrives; only an
+        unconfirmed or refused one needs the person. */}
+    {pending.filter(item => !input || !item.receipt || 'refused' in item.receipt).map(item => <View key={item.requestId} style={{gap: 4}}>
       <Text selectable style={{color: color.secondary}}>{input ? 'Answer' : item.action}: {item.receipt ? 'refused' in item.receipt ? item.receipt.refused : 'Accepted; inspect result' : 'Delivery unconfirmed'}{!input && ` · ${item.requestId}`}</Text>
       <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
         <Button label={input ? 'Retry answer delivery' : `Recover action: ${item.action}`} onPress={() => {void recover(item)}} />
@@ -220,7 +222,6 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
         outbox must be ready before executing any of that document's scripts. */}
     {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:conversation && !inline?{height,borderRadius:18,borderBottomLeftRadius:5,overflow:'hidden'}:{height}}>
       <SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inert={inactive} inline={inline} /></View>}
-    {input && opened && !inline && value?.current && !inactive && !inputResponse && <Button label="Hide answer controls" icon="close-outline" onPress={() => setOpened(false)} />}
     {!conversation && closed && value && <Button label={`Open ${value.title}`} icon="open-outline" onPress={() => setOpened(true)} />}
     {!conversation && !viewport && !input && !unavailable && opened && value?.current && !inactive && <Button label={`Close ${value.title}`} icon="close-outline" onPress={() => setOpened(false)} />}
   </View>
