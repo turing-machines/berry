@@ -3232,7 +3232,11 @@ a report to the observer that wrote it without saying what was missing; a live
 run looped 15 times on unchanged all-passed rows until the deadline. Only the
 observer continues an observation (its report `status: incomplete` routes to
 `verify` itself); missing evidence in a completed report returns to the builder
-as revise. The conversation calls `develop({goal})` with
+as revise. Page verification (2026-10-16) is one `browser.run_code` script run
+whole: a Playwright function of page, replayed in the machine's QuickJS guest
+runtime (no host capability, clock or randomness), whose page operations alone
+reach the browser on a page of its own. The builder lists its scripts in
+`candidate.verification`; the observer reruns them and checks what they omit. The conversation calls `develop({goal})` with
 the user's request word for word; the machine then passes goal, candidate and
 observation between positions through `next.input`, so no model paraphrases
 them. `install_agent` is offered to no model. Do not reintroduce JavaScript

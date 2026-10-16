@@ -141,7 +141,7 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         // A revision keeps the existing selection: its ID and current version come from the machine.
         const selection = opened.machine.selections.find(item => item.id === 'notebook')
         return answer(JSON.stringify({summary: 'Prepared notebook ' + revision + ' revision.',
-          artifacts: [{root: result.root, kind: 'prepared'}], services: [], schedules: [], plan: [{item: 'Notebook formats a note.', status: 'done'}], limitations: [],
+          artifacts: [{root: result.root, kind: 'prepared'}], services: [], schedules: [], plan: [{item: 'Notebook formats a note.', status: 'done'}], verification: [], limitations: [],
           selection: {id: 'notebook', version: selection?.version ?? 0, root: result.root}}))
       }
       throw new Error('Unexpected controlled builder step: ' + previousTool)

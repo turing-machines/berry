@@ -107,6 +107,11 @@ output:
           - item
           - status
         additionalProperties: false
+    verification:
+      type: array
+      description: Workspace paths of the browser.run_code scripts that check this candidate's interfaces, each run whole after your last change. The observer reads and reruns them instead of walking the same journeys again. Empty when the candidate has no interface.
+      items:
+        type: string
     limitations:
       type: array
       description: What this candidate does not do or what you could not check. State them honestly; an omitted limitation is a false claim.
@@ -119,6 +124,7 @@ output:
     - schedules
     - selection
     - plan
+    - verification
     - limitations
   additionalProperties: false
 tools:
@@ -173,6 +179,7 @@ tools:
   - browser.handle_dialog
   - browser.take_screenshot
   - browser.console_messages
+  - browser.run_code
 next:
   to: verify
   input:
@@ -250,14 +257,18 @@ computer.write_stdin instead of starting it again.
 ## Check once
 
 Check your work before reporting: build, syntax and contract checks, then the
-real path once. For an interface, open it with the browser Tools: every control
-the goal names must appear in the accessibility snapshot with that role and
-exact name and must work; take one screenshot for the layout. Do not write your
-own browser automation. Run each file format the candidate writes through a
-strict parser. Start a workflow with machine.package.start on inputs that reach
-every branch and the boundary of every exact rule; for a set the goal
-enumerates, try each member. The observer repeats the journeys, so check once
-and move on.
+real path once. Check an interface with one script, not click by click: write
+<name>/verify.js, a Playwright function of page that walks the goal's journey as
+its user does - open the delivered URL, find each control the goal names by
+role and exact name, use it, upload the sample, read the values that result,
+reload to see what persists, remove what it created - and returns the observed
+values and one screenshot. Run it whole with browser.run_code {filename}; after
+a change, fix the program and run the same file again. Use the single browser
+Tools only to find out why a step failed. List the script in verification. Run
+each file format the candidate writes through a strict parser. Start a workflow
+with machine.package.start on inputs that reach every branch and the boundary of
+every exact rule; for a set the goal enumerates, try each member. The observer
+reruns your scripts and checks what they leave out, so check once and move on.
 
 Leave delivery services running and stop the ones you started for probing. The
 user must meet the result in its initial state: delete every record your tests

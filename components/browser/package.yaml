@@ -30,6 +30,7 @@ component:
       - "{id}.console_messages"
       - "{id}.network_requests"
       - "{id}.network_request"
+      - "{id}.run_code"
     defaults:
       headless: true
     configuration:

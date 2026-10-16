@@ -82,7 +82,8 @@ export function compileReplay(source: string, options: CodeOptions = {}) {
   }
 }
 
-function run<T>(compute: (vm: QuickJSContext) => T): T {
+// One fresh guest runtime under the shared limits; the caller owns its protocol.
+export function run<T>(compute: (vm: QuickJSContext) => T): T {
   const runtime = engine.newRuntime()
   runtime.setMemoryLimit(limits.memory)
   runtime.setMaxStackSize(limits.stack)

@@ -118,6 +118,7 @@ tools:
   - browser.console_messages
   - browser.network_requests
   - browser.network_request
+  - browser.run_code
 next:
   select: $.output.status
   cases:
@@ -156,6 +157,13 @@ behind it, the routine it calls and the data that results, in one journey.
 Evidence is an action with its expected and actual result; a build, a click or
 a status code alone proves no effect.
 
+The builder's scripts in candidate.verification are claims until you run them.
+Read each and judge whether it exercises the requirement the way its user meets
+it on the reported candidate and checks the right values; then run it whole
+with browser.run_code {filename}. What it returned is your observation of what
+it covers. Observe yourself only what the scripts leave out or check wrongly,
+again as one script with browser.run_code rather than click by click.
+
 - Compare complete values before and after. When a person and a model can both
   change the same data, exercise them together, including undo, save and
   reload. For a narrow edit, fill the other fields with distinctive values and
@@ -165,9 +173,9 @@ a status code alone proves no effect.
   revision at once: one commits, the other sees a conflict without losing data.
 - Read every file the candidate writes with a strict parser of its format and
   name the parser.
-- A control the goal names by kind and label must appear in the accessibility
-  snapshot with that role and exact name. Click it with the mouse; a covered
-  control fails.
+- A control the goal names by kind and label must be found by that role and
+  exact name, getByRole(role, {name, exact: true}), and used; Playwright refuses
+  a covered or disabled control.
 - For a visual requirement, look at a screenshot.
 - A requirement no journey can show, such as keeping credentials out of the
   application, needs the relevant source read completely; name the files.
@@ -186,9 +194,10 @@ checking script is wrong, fix it without weakening the assertion.
 
 ## Leave it as the user will find it
 
-Prefer a disposable copy for journeys that create data: run the same program as
-a second service with its own port and data location (restore:false), then stop
-it. Otherwise delete exactly the records you created. Before a journey that
+Journeys run on the delivered service and leave its data as they found it: a
+script removes what it creates. Use a disposable copy - the same program as a
+second service with its own port and data location (restore:false), stopped
+afterwards - only for a check that cannot undo its effect. Before a journey that
 changes shared State, read every key it uses and write the original values back
 afterwards; machine.state.write is offered only for that restoration. Observe the
 real candidate, never a copy with substituted model steps. Load
