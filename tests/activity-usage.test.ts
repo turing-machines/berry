@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {activityUsage, activityWait} from '../clients/app/src/activity.ts'
+import {activityUsage, activityWait, cloudRefusal} from '../clients/app/src/activity.ts'
 import {tokenUsage} from '../machine/models/usage.ts'
 import {Machine} from '../machine/machine.ts'
 import {setup, limits} from './helpers.ts'
@@ -80,3 +80,11 @@ test('usage keeps unknown separate from zero and includes cached input exactly o
   assert.equal(tokenUsage({input_tokens: 10, cache_read_input_tokens: null})!.input_tokens, null)
   assert.equal(tokenUsage({completion_tokens: null, output_tokens: 5})!.output_tokens, null)
 })
+
+test('a conversation shows Cloud\'s own refusal and nothing else as its reason', () => {
+  const message = 'Not enough credits for this use; buy credits or wait for the plan to renew. Nothing was reserved'
+  assert.equal(cloudRefusal({error: {type: 'cloud_refusal', code: 'capacity', message}}), message)
+  for (const content of [null, 'text', {error: 'text'}, {error: {type: 'tool_exception', message}}, {error: {type: 'cloud_refusal', message: ''}}, {error: {type: 'cloud_refusal'}}])
+    assert.equal(cloudRefusal(content), undefined)
+})
+

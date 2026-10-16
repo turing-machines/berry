@@ -14,6 +14,7 @@ import type {Conversation} from '../conversation.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
+import {cloudRefusal} from '../activity.ts'
 import {ComponentViewPane} from './component-settings.tsx'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readInterfaceOffers} from '../../../../server/presentation.ts'
@@ -223,6 +224,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const siteUrl = choice?.kind === 'service' && api.sameHost ? service?.observation?.url || undefined : undefined
   const outcome = state.execution?.outcome
   const failure = !!outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
+  const refusal = outcome?.status === 'failed' ? cloudRefusal(outcome.content) : undefined
   const responseStatus = outcome ? {completed:'Response completed',cancelled:'Response stopped',failed:'Response failed',deadline:'Time limit reached',unknown:'Response interrupted'}[outcome.status] : undefined
   const status = state.status === 'connected' || state.status === 'connecting' && state.execution
     ? state.execution?.status === 'running' ? 'Running' : failure ? responseStatus
@@ -320,6 +322,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       <Button label={updating ? 'Updating…' : 'Use selected connections'} primary disabled={updating} onPress={() => {void updateConnections(update)}} />
     </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
+    {!!refusal && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{refusal}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}
     {state.work && !state.work.acceptsInput && <Text style={{color:color.secondary,padding:12}}>This work is observed here. Send changes to its coordinating agent.</Text>}
     {/* Hosted interface documents survive navigation. The feed's measurements

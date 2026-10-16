@@ -1,4 +1,4 @@
-import {GatewayClient, GatewayFailure, type ClassificationProfile, type Replay} from '@berry/cloud-client/gateway'
+import {GatewayClient, GatewayFailure, type ClassificationProfile, type CloudRefusal, type Replay} from '@berry/cloud-client/gateway'
 import {readClassificationInput} from '@berry/cloud-client/classification'
 import {ClassificationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {ClassificationDescriptor} from '../../machine/models/descriptor.ts'
@@ -11,7 +11,7 @@ import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import {immutable, type Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {readRetry, waitForRetry} from '../../adapters/models/retry.ts'
-import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
+import {cloudSubmission, refusedSubmission} from '../../adapters/models/cloud-operation.ts'
 
 type Prepared = {serviceRevision: string; input: string; retry?: Json}
 
@@ -64,16 +64,16 @@ export class CloudClassification extends ClassificationResource {
   async execute(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult> {
     const request = this.#request(args, call.id)
     await waitForRetry(request.prepared.retry, this.#clock, call.signal)
-    let status: number | undefined
+    let status: number | undefined, refusal: CloudRefusal | undefined
     try {await this.#client.submit(request.submission, call.signal)} catch (error) {
       call.signal.throwIfAborted()
-      if (error instanceof GatewayFailure) status = error.status
+      if (error instanceof GatewayFailure) {status = error.status; refusal = error.refusal}
     }
     let replay: Replay
     try {replay = await this.#client.wait(request.submission, call.signal)} catch {
       throw new Error(`Cloud classification observation is unavailable${status === undefined ? '' : ` after HTTP ${status}`}. The original call and possible charge remain unresolved; recovery reads that operation only.`)
     }
-    const result = this.#result(request.questions, replay)
+    const result = this.#result(request.questions, replay) ?? refusedSubmission(refusal, replay.state)
     if (!result) throw new Error(`Cloud classification observation is ${replay.state}. A complete valid result was not established; preserve the original call and reconcile it without resubmitting.`)
     return result
   }
