@@ -5,7 +5,7 @@ import {createServer, connect, type Socket} from 'node:net'
 import {createServer as createHttpServer} from 'node:http'
 import {readContent} from '../machine/ports/content.ts'
 import type {Json} from '../machine/memory/value.ts'
-import {mkdtemp, mkdir, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, rm, symlink} from 'node:fs/promises'
 import {tmpdir, homedir} from 'node:os'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -175,6 +175,12 @@ test('a hosted machine\'s browser runs in its sandbox, keeps its profile there a
   const component = new PlaywrightBrowserComponent({clock, environment: {}, state: join(directory, 'state.sqlite'), workspace,
     sandboxEndpoint: {socket: host.socket, scope}}, {id: 'browser', version: 1, selection: {package: {id: 'browser'}, configuration: {}}} as unknown as ComponentRecord)
   t.after(async () => {await component.close(); await workspace.close(); page.closeAllConnections(); await new Promise<void>(resolve => page.close(() => resolve())); await rm(directory, {recursive: true, force: true})})
+  // A previous sandbox, with another host name, ended without releasing the profile.
+  const profile = join(host.home, '.config', 'berry', 'browser')
+  await mkdir(profile, {recursive: true})
+  await symlink('ended-sandbox-35', join(profile, 'SingletonLock'))
+  await symlink('13959436167516256705', join(profile, 'SingletonCookie'))
+  await symlink('/tmp/org.chromium.Chromium.ended/SingletonSocket', join(profile, 'SingletonSocket'))
   await component.start()
   assert.equal(host.workers.length, 0, 'Starting the browser component starts no browser')
   const navigate = component.resource!.tools.find(tool => tool.definition.name === 'browser.navigate')!
