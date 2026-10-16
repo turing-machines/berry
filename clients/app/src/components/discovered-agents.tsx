@@ -93,8 +93,12 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
             const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review,
               ...(review.access ? {access: review.access} : {})}) as {agent?: unknown; application?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
-            signal.throwIfAborted(); setAdded(receipt.agent)
-            if (receipt.application === 'new-instances') {await refresh(); open(receipt.agent)}
+            signal.throwIfAborted()
+            // Berry opens a ready agent itself; the saved state appears only
+            // when the person has something left to do, never as a dead button.
+            const ready = receipt.application === 'new-instances'
+            try {if (ready) await refresh()} finally {setAdded(receipt.agent)}
+            if (ready) open(receipt.agent)
             else if (apply) await activate(updating ? undefined : receipt.agent)
             else await refresh()
           })} />}
