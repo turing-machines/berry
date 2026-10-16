@@ -21,8 +21,8 @@ function rebuilt(error: unknown): unknown {
 export class RemoteSandbox {
   readonly description = 'Execution uses this machine\'s isolated Linux sandbox. Only the workspace and home directories persist; the sandbox stops while the machine sleeps, ending its processes.'
   readonly #connection: SandboxConnection
-  constructor(component: string, endpoint: SandboxEndpoint, workspace: string) {
-    this.#connection = new SandboxConnection(component, endpoint, workspace)
+  constructor(component: string, endpoint: SandboxEndpoint, workspace: string, idleMs?: number) {
+    this.#connection = new SandboxConnection(component, endpoint, workspace, idleMs)
   }
   get version(): string {return this.#connection.version}
   async #request<T>(value: Json, signal: AbortSignal, milliseconds?: number) {
@@ -31,7 +31,10 @@ export class RemoteSandbox {
   }
   async #open(id: string, request: Json, signal: AbortSignal, emit?: Parameters<HostProcess['watch']>[0]): Promise<ProcessHandle> {
     const {bridge, value} = await this.#request<{context: {cwd: string; deadline: number | null} | null}>(request, signal)
-    const handle = new HostProcess(bridge, id, value.context ?? undefined)
+    // A finite command's output lives only with its connection; a durable
+    // owner's journal lets a later read attach again.
+    const durable = id.startsWith('finite:') ? undefined : (signal: AbortSignal) => this.#connection.bridge(signal)
+    const handle = new HostProcess(bridge, id, value.context ?? undefined, durable)
     handle.watch(emit)
     return handle
   }

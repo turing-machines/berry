@@ -169,3 +169,23 @@ test('a hosted machine\'s browser runs in its sandbox, keeps its profile there a
   for (const deadline = Date.now() + 10000; host.workers.some(worker => worker.exitCode === null && worker.signalCode === null) && Date.now() < deadline;) await clock.wait(20)
   assert.ok(host.workers.every(worker => worker.exitCode !== null || worker.signalCode !== null), 'The sandbox browser ends with its connection')
 })
+
+test('an idle sandbox connection is released while the machine stays awake, and a finished session is read again', async t => {
+  const scope = randomUUID(), host = await sandboxHost(t, scope)
+  const directory = await mkdtemp(join(tmpdir(), 'berry-sandbox-idle-')), workspace = new Workspace(directory)
+  const computer = new LocalComputerResource('computer', {}, clock, undefined, undefined, undefined, workspace, [], new RemoteSandbox('computer', {socket: host.socket, scope}, directory, 300))
+  t.after(async () => {await computer.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  const running = await computer.commands!.exec({command: process.execPath, args: ['-e', "setTimeout(()=>{process.stdout.write('FINISHED');process.exit(0)},800)"], timeout: 20000, yield_time_ms: 100},
+    {id: 'durable-session', signal: AbortSignal.timeout(20000)})
+  const receipt = running.content as {session_id: string}
+  // A running process keeps its connection: the idle period passes while it runs.
+  await clock.wait(600)
+  assert.equal(host.workers.filter(worker => worker.exitCode === null && worker.signalCode === null).length, 1)
+  for (const deadline = Date.now() + 10000; computer.resident && Date.now() < deadline;) await clock.wait(20)
+  for (const deadline = Date.now() + 10000; host.workers.some(worker => worker.exitCode === null && worker.signalCode === null) && Date.now() < deadline;) await clock.wait(20)
+  assert.ok(host.workers.every(worker => worker.exitCode !== null || worker.signalCode !== null), 'The idle connection is released')
+  const read = await computer.commands!.write({session_id: receipt.session_id, after: 0, yield_time_ms: 100}, {id: 'read-after-rest', signal: AbortSignal.timeout(10000)})
+  assert.equal(read.isError, false, JSON.stringify(read.content))
+  assert.match((read.content as {stdout: string}).stdout, /FINISHED/, 'The durable owner\'s retained output is read through a new connection')
+  assert.equal(host.workers.length, 2)
+})

@@ -1,5 +1,6 @@
 import type {ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 import type {HostBridge} from '../../adapters/discovery/bridge.ts'
+import type {Json} from '../../machine/memory/value.ts'
 
 type Observation = Readonly<{observation: ProcessObservation; finished: boolean; cleanupFailure: string | null}>
 type Fragment = Readonly<{stream: 'stdout' | 'stderr'; text: string}>
@@ -11,7 +12,10 @@ export class HostProcess implements ProcessHandle {
   readonly ready = Promise.resolve()
   readonly done: Promise<void>
   readonly context?: {cwd: string; deadline: number | null}
-  readonly #bridge: HostBridge
+  #bridge: HostBridge
+  // A durable owner outlives its connection: after an idle connection was
+  // released, the next read attaches to the same owner through a new one.
+  readonly #reopen: ((signal: AbortSignal) => Promise<HostBridge>) | undefined
   readonly #id: string
   readonly #resolve: () => void
   readonly #reject: (error: Error) => void
@@ -19,8 +23,8 @@ export class HostProcess implements ProcessHandle {
   #failure: Error | undefined
   #cursor = 0
   #stopping: Promise<void> | undefined
-  constructor(bridge: HostBridge, id: string, context?: {cwd: string; deadline: number | null}) {
-    this.#bridge = bridge; this.#id = id
+  constructor(bridge: HostBridge, id: string, context?: {cwd: string; deadline: number | null}, reopen?: (signal: AbortSignal) => Promise<HostBridge>) {
+    this.#bridge = bridge; this.#id = id; this.#reopen = reopen
     if (context) this.context = context
     let resolve!: () => void, reject!: (error: Error) => void
     this.done = new Promise<void>((accept, refuse) => {resolve = accept; reject = refuse})
@@ -65,25 +69,33 @@ export class HostProcess implements ProcessHandle {
       this.#finish()
     })
   }
+  async #request<T>(value: Json, signal: AbortSignal, milliseconds?: number): Promise<T> {
+    if (this.#bridge.failed && this.#reopen) {
+      const bridge = await this.#reopen(signal)
+      await bridge.request({action: 'attach', call: this.#id}, signal, 35000)
+      this.#bridge = bridge
+    }
+    return this.#bridge.request<T>(value, signal, milliseconds)
+  }
   async read(after = this.#cursor): Promise<ProcessObservation> {
-    return this.#observe(await this.#bridge.request<Observation>({action: 'read', call: this.#id, after}, AbortSignal.timeout(5000)))
+    return this.#observe(await this.#request<Observation>({action: 'read', call: this.#id, after}, AbortSignal.timeout(5000)))
   }
   async observe(after: number, milliseconds: number, signal: AbortSignal): Promise<ProcessObservation> {
-    return this.#observe(await this.#bridge.request<Observation>({action: 'observe', call: this.#id, after, milliseconds}, signal, 5000))
+    return this.#observe(await this.#request<Observation>({action: 'observe', call: this.#id, after, milliseconds}, signal, 5000))
   }
   async discard(after: number): Promise<void> {
-    await this.#bridge.request({action: 'discard', call: this.#id, after}, AbortSignal.timeout(5000)); this.#cursor = after
+    await this.#request({action: 'discard', call: this.#id, after}, AbortSignal.timeout(5000)); this.#cursor = after
   }
   async write(chars: string, end: boolean, signal: AbortSignal): Promise<void> {
-    await this.#bridge.request({action: 'write', call: this.#id, chars, end}, signal, 5000)
+    await this.#request({action: 'write', call: this.#id, chars, end}, signal, 5000)
   }
   async resize(cols: number, rows: number): Promise<void> {
-    await this.#bridge.request({action: 'resize', call: this.#id, cols, rows}, AbortSignal.timeout(5000))
+    await this.#request({action: 'resize', call: this.#id, cols, rows}, AbortSignal.timeout(5000))
   }
   stop(): Promise<void> {
     return this.#stopping ??= (async () => {
       try {
-        const result = await this.#bridge.request<{cleanupFailure: string | null}>({action: 'stop', call: this.#id}, AbortSignal.timeout(35000), 35000)
+        const result = await this.#request<{cleanupFailure: string | null}>({action: 'stop', call: this.#id}, AbortSignal.timeout(35000), 35000)
         if (result.cleanupFailure) throw new Error(result.cleanupFailure)
         this.#finish()
       } catch (error) {

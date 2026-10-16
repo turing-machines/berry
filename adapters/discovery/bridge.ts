@@ -70,6 +70,8 @@ export class HostBridge {
     })
   }
   get failed(): boolean {return this.#failure !== undefined}
+  // Requests awaiting a response, including a process's long wait for its end.
+  get pending(): number {return this.#pending.size}
   #fail(error: Error): void {
     if (this.#failure) return
     this.#failure = error

@@ -56,21 +56,39 @@ async function handshake(endpoint: SandboxEndpoint, signal: AbortSignal, port?: 
 type Browser = Readonly<{bridge: HostBridge; server: Server; connections: Set<Socket>; endpoint: string}>
 
 // One component's connection to its machine's sandbox: a Computer worker
-// there, reached on first use and again after a lost connection. The host
-// starts the sandbox for the machine's first connection and ends it a short
-// grace after the last.
+// there, reached on first use and again after a lost or idle connection. The
+// host starts the sandbox for the machine's first connection and ends it a
+// short grace after the last, so an idle machine holds no sandbox even while
+// it stays awake for its next turn.
 export class SandboxConnection {
   readonly version: string
   readonly #component: string
   readonly #endpoint: SandboxEndpoint
   readonly #workspace: string
+  readonly #idleMs: number
   #bridge: HostBridge | undefined
   #connecting: Promise<HostBridge> | undefined
   #browser: Promise<Browser> | undefined
+  #idle: ReturnType<typeof setTimeout> | undefined
   #closed = false
-  constructor(component: string, endpoint: SandboxEndpoint, workspace: string) {
-    this.#component = component; this.#endpoint = sandboxEndpoint(endpoint); this.#workspace = workspace
+  constructor(component: string, endpoint: SandboxEndpoint, workspace: string, idleMs = 120_000) {
+    this.#component = component; this.#endpoint = sandboxEndpoint(endpoint); this.#workspace = workspace; this.#idleMs = idleMs
     this.version = address({implementation: sandboxContract, component, scope: this.#endpoint.scope, workspace})
+  }
+  // A connection with no request in flight, including no process's wait for
+  // its end, and no browser in use for the idle period is released; its next
+  // use reconnects. A running process always keeps a wait in flight.
+  #touch(): void {
+    clearTimeout(this.#idle)
+    this.#idle = setTimeout(() => {void this.#rest()}, this.#idleMs)
+    this.#idle.unref()
+  }
+  async #rest(): Promise<void> {
+    const bridge = this.#bridge, browser = await this.#browser?.catch(() => undefined)
+    if (!bridge || this.#closed || bridge.pending || browser?.connections.size) {if (bridge && !bridge.failed && !this.#closed) this.#touch(); return}
+    this.#bridge = undefined; this.#browser = undefined
+    if (browser) await SandboxConnection.#release(browser)
+    await bridge.close().catch(() => {})
   }
   get closed(): boolean {return this.#closed}
   async bridge(signal: AbortSignal): Promise<HostBridge> {
@@ -93,7 +111,9 @@ export class SandboxConnection {
   }
   async request<T>(value: Json, signal: AbortSignal, milliseconds = 35000): Promise<{bridge: HostBridge; value: T}> {
     const bridge = await this.bridge(signal)
-    return {bridge, value: await bridge.request<T>(value, signal, milliseconds)}
+    this.#touch()
+    try {return {bridge, value: await bridge.request<T>(value, signal, milliseconds)}}
+    finally {if (!this.#closed) this.#touch()}
   }
   /** A DevTools endpoint on this host's loopback for the browser running in
    * the sandbox. Each connection to it is a tunnel to the browser's port; the
@@ -123,6 +143,7 @@ export class SandboxConnection {
   }
   async close(): Promise<void> {
     this.#closed = true
+    clearTimeout(this.#idle)
     await this.#connecting?.catch(() => {})
     const browser = await this.#browser?.catch(() => undefined)
     if (browser) await SandboxConnection.#release(browser)
