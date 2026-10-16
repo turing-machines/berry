@@ -413,14 +413,15 @@ export default async function run(session: DesktopSession) {
           if (last) await expect(page.getByText(last.phrase).first()).toBeVisible({timeout: 30000})
           visibleHistory = !!last
         })
-        const before = [...run.turns].reverse().map(turn => turn.project?.tests?.tests).find(count => typeof count === 'number') ?? 0
         const turn = await ask(agent, run, 'request after the reload', asked.reload)
         turn.history = {shown: visibleHistory, requests: earlier.filter(request => inputs.some(input => input.includes(request.phrase))).length}
         const project = turn.project = await inspect(agent)
         turn.checks = {'the earlier conversation is shown after the reload': visibleHistory && turn.history.requests === earlier.length,
           'countWords returns 0 for null and undefined': value(project, words.length) === 0 && value(project, words.length + 1) === 0,
           'countWords counts words as asked': counted(project),
-          'a test for null and undefined was added': (project.tests?.tests ?? 0) > before && /null|undefined/.test(project.files['index.test.js']?.text ?? ''),
+          // The outcome the person asked for: their tests cover both values. An
+          // agent that finds such a test already there need not write it twice.
+          'the tests cover null and undefined': /\bnull\b/.test(project.files['index.test.js']?.text ?? '') && /\bundefined\b/.test(project.files['index.test.js']?.text ?? ''),
           'the tests pass when run here': passing(project), 'the reply reports the test result': reported(turn)}
         meets(agent, turn)
       })

@@ -473,6 +473,8 @@ export class ACPResource extends Resource {
     const admissionEnd = new AbortController()
     const admissionSignal = AbortSignal.any([this.#lifetime.signal, admissionEnd.signal])
     let operation = 'validate directories', failureReason = '', interrupted = false
+    // The turn's own failure, kept so a failed cleanup reports it instead of replacing it.
+    let failure: Error | undefined
     // The person knows this agent by the name they added it under, not its bridge package.
     const agentTitle = config.runtime.candidate.title
     let interactions = 0
@@ -1181,7 +1183,7 @@ export class ACPResource extends Resource {
         : failureReason || (deadline?.signal.aborted ? String(deadline.signal.reason.message) : signal.aborted ? 'use cancelled or expired' : 'operation failed')
       const cause = Object.assign(new Error(`ACP ${operation}: ${reason}; external message withheld`), code === undefined ? {} : {code})
       interrupted = claimAttempted
-      throw new Error('ACP turn was interrupted before a confirmed result. Original events remain in this call. Once its processes stop, the native session continues on its next use; no prompt was retried.', {cause})
+      throw failure = new Error('ACP turn was interrupted before a confirmed result. Original events remain in this call. Once its processes stop, the native session continues on its next use; no prompt was retried.', {cause})
     } finally {
       incomingEnd.abort();await incoming
       if (!keep) {
@@ -1197,7 +1199,7 @@ export class ACPResource extends Resource {
         if(cleanup.some(result=>result.status==='rejected'))throw new Error('ACP owner cleanup is unconfirmed')
         if (interrupted && !keep) await this.#interrupted(session, call.id).catch(() => {})
       }
-      catch {this.#cleanupFailed = true; throw new Error('ACP process cleanup is unconfirmed; native continuity remains pending')}
+      catch {this.#cleanupFailed = true; throw new Error('ACP process cleanup is unconfirmed; native continuity remains pending', failure ? {cause: failure} : undefined)}
       finally {
         clearTimeout(holding)
         await tail.catch(() => {})
