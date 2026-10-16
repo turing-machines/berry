@@ -12,7 +12,7 @@ import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
 import {Scenarios} from './scenarios.ts'
 import {Reviews} from './reviews.ts'
-import {Triage} from './triage.ts'
+import {Triage, rejectedSuggestion} from './triage.ts'
 
 // A local review page over a directory of evaluation runs. It shows each
 // trial's recorded steps, the graders' findings on them and the reviewers'
@@ -335,16 +335,18 @@ export async function serveDashboard(root: string, port: number, options: Readon
         return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status, active: inProgress(run.status),
           trials: (await dashboard.trials(run)).map(trial => ({id: trial.id, scenario: trial.scenario, status: trial.status}))}))))
       // `tested` says where the run's commit stands against main, so a run of an older product reads as one.
-      // A finding that duplicates an open task names it and where it stands; a
-      // view after new tasks appeared triages the trial again in the background.
+      // A finding that duplicates an open task names it and where it stands; one
+      // that repeats a rejected suggestion names that rejection and is not
+      // proposed. A view after new decisions appeared triages the trial again in the background.
       if (request.method === 'GET' && url.pathname === '/api/trial') {
         const view = await dashboard.trial(query('run'), query('trial')), trial = await dashboard.locate(query('run'), query('trial'))
         const duplicates = await triage.duplicates(trial), comments = await dashboard.comments()
         void triage.ensure(trial)
         const findings = await Promise.all(view.findings.map(async finding => {
-          const task = comments.find(comment => comment.id === duplicates.get(finding.summary) && comment.status === 'open')
-          return {...finding, task: task ? {id: task.id, scenario: task.scenario, run: task.run ?? null, trial: task.trial ?? null, step: task.step, text: task.text,
-            state: iterations ? await iterations.standing(task) : 'accepted'} : null}
+          const decision = comments.find(comment => comment.id === duplicates.get(finding.summary))
+          const place = (comment: Comment) => ({id: comment.id, scenario: comment.scenario, run: comment.run ?? null, trial: comment.trial ?? null, step: comment.step, text: comment.text})
+          return {...finding, task: decision && !rejectedSuggestion(decision) ? {...place(decision), state: iterations ? await iterations.standing(decision) : 'accepted'} : null,
+            rejected: decision && rejectedSuggestion(decision) ? place(decision) : null}
         }))
         return send(200, {...view, findings, tested: view.source ? await scenarios.revision(view.source.commit) : null, review: await reviews.state(trial)})
       }

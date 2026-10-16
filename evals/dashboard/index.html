@@ -180,6 +180,21 @@ function scenariosView() {
     })))
 }
 
+// Every rejected suggestion. The review's triage keeps a finding that repeats
+// one out of the proposals in every run; undoing a rejection removes it, so the
+// next review of any run may propose that problem again.
+function rejectedView() {
+  const rejected = state.comments.filter(rejectedSuggestion).sort((a, b) => b.at.localeCompare(a.at))
+  return el('div', {class: 'panel'},
+    el('h4', {}, 'Rejected suggestions'),
+    el('p', {class: 'meta'}, 'A model suggestion that repeats one of these is not proposed again, in any run or scenario. Undo a rejection to let reviews propose that problem again.'),
+    rejected.length ? el('ul', {class: 'list'}, rejected.map(comment => el('li', {class: 'item'}, comment.text,
+      el('div', {class: 'meta'}, `${scenarioName(comment.scenario)} · ${comment.step} · rejected ${when(comment.at)}`, comment.run ? [' · ',
+        el('button', {class: 'link', onclick: () => select(comment.run, comment.trial ?? '001')}, comment.run)] : null),
+      el('div', {class: 'actions'}, el('button', {onclick: () => undecide(comment)}, 'Undo reject')))))
+      : el('p', {class: 'empty'}, 'No rejected suggestions.'))
+}
+
 async function remove(path) {
   try {
     await api(path, {method: 'DELETE'})
@@ -273,8 +288,8 @@ function render() {
   const running = state.runs.flatMap(run => run.trials.filter(trial => trial.status === 'running').map(trial => ({run: run.id, trial: trial.id, scenario: trial.scenario})))
   const elsewhere = running.filter(item => item.run !== state.run || item.trial !== state.trial)
   document.getElementById('follow').replaceChildren(...nodes([
-    el('span', {class: 'views'}, ['runs', 'scenarios'].map(view => el('button', {class: state.view === view ? 'link on' : 'link',
-      onclick: () => {state.view = view; state.signature = ''; refresh()}}, view === 'runs' ? 'Runs' : 'Scenarios'))),
+    el('span', {class: 'views'}, ['runs', 'scenarios', 'rejected'].map(view => el('button', {class: state.view === view ? 'link on' : 'link',
+      onclick: () => {state.view = view; state.signature = ''; refresh()}}, {runs: 'Runs', scenarios: 'Scenarios', rejected: `Rejected (${state.comments.filter(rejectedSuggestion).length})`}[view]))),
     el('button', {class: 'primary-link', title: 'Hand the newest finished run of every scenario to the Berry UX session',
       disabled: !state.runs.some(run => run.trials.some(trial => trial.status !== 'running')),
       onclick: () => send('/api/handoffs', {all: true})}, 'Send all to Claude Code'),
@@ -300,7 +315,7 @@ function render() {
     run.trials.map(trial => el('button', {class: run.id === state.run && trial.id === state.trial ? 'trial active' : 'trial', onclick: () => select(run.id, trial.id)},
       el('span', {}, scenarioName(trial.scenario)), el('span', {class: tone(trial.status)}, trial.status === 'running' ? '● running' : trial.status))),
     !run.trials.length ? el('p', {class: 'empty'}, live(run) ? 'Preparing…' : 'Ended before any trial started.') : null))] : [el('p', {class: 'empty'}, 'No runs in this directory yet.')]))
-  document.getElementById('trial').replaceChildren(...nodes(state.view === 'scenarios' ? [scenariosView()]
+  document.getElementById('trial').replaceChildren(...nodes(state.view === 'scenarios' ? [scenariosView()] : state.view === 'rejected' ? [rejectedView()]
     : [state.settings ? workView() : null, state.data ? trialView(state.data) : el('p', {class: 'empty'}, 'Select a trial.')]))
   if (focused) {
     const node = document.querySelector(`[data-key="${CSS.escape(focused)}"]`)
@@ -329,8 +344,9 @@ function trialView(data) {
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const unplaced = data.findings.filter(finding => !finding.step)
   // A suggestion that duplicates an open task is not a new decision.
-  const undecided = data.findings.filter(finding => finding.step && !finding.task && !decided(finding, finding.step, comments)).length
+  const undecided = data.findings.filter(finding => finding.step && !finding.task && !finding.rejected && !decided(finding, finding.step, comments)).length
   const known = data.findings.filter(finding => finding.step && finding.task && !decided(finding, finding.step, comments)).length
+  const repeated = data.findings.filter(finding => finding.step && finding.rejected && !decided(finding, finding.step, comments)).length
   return [
     el('h2', {}, scenarioName(scenario)),
     el('p', {class: 'description'}, data.description),
@@ -346,6 +362,8 @@ function trialView(data) {
       el('span', {class: `chip ${errors ? 'bad' : ''}`}, `${errors} platform errors`),
       el('span', {class: `chip ${undecided ? 'warn' : ''}`}, `${undecided} suggestions to decide`),
       known ? el('span', {class: 'chip', title: 'Suggestions that repeat a task the review already has'}, `${known} already tasks`) : null,
+      repeated ? el('button', {class: 'chip link', title: 'Suggestions that repeat one a reviewer rejected; they are not proposed again',
+        onclick: () => {state.view = 'rejected'; state.signature = ''; refresh()}}, `${repeated} rejected before`) : null,
       el('span', {class: 'chip'}, `${comments.filter(comment => comment.status === 'open' && !suggested(comment)).length} open comments`),
       testedView(data),
       el('span', {class: 'chip'}, when(data.started))),
@@ -467,6 +485,8 @@ function trialSendView(data, comments) {
 // Automatic mode hands undecided ones off as comments of the agent; such a
 // comment is shown once the session answered it.
 const suggested = comment => comment.origin === 'model' && comment.author !== 'user'
+// A rejected suggestion is not proposed again in any run or scenario until the rejection is undone.
+const rejectedSuggestion = comment => comment.status === 'rejected' && comment.origin === 'model' && comment.author === 'user'
 // A decision is the reviewer's comment on the suggestion; removing it undoes the decision.
 const undecide = comment => (!comment.replies.length || confirm('Undo this decision? The replies to it are removed with it.'))
   && remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)
@@ -663,7 +683,9 @@ function stepView(data, step, comments) {
   // Every suggestion seen on this step, and the decisions on those first seen on an earlier step.
   const trial = state.comments.filter(comment => comment.run === data.run && comment.trial === data.trial)
   const covering = data.findings.filter(finding => finding.steps.includes(step.index))
-  const undecided = covering.filter(finding => !decided(finding, finding.step, trial))
+  // A suggestion that repeats a rejected one is not proposed again until that rejection is undone.
+  const undecided = covering.filter(finding => !finding.rejected && !decided(finding, finding.step, trial))
+  const repeated = covering.filter(finding => finding.rejected && !decided(finding, finding.step, trial))
   const shared = trial.filter(comment => comment.step !== step.name && covering.some(finding => decides(finding, comment)))
   const visible = [...comments, ...shared].filter(comment => comment.status !== 'rejected' && !(suggested(comment) && !comment.replies.length))
   const rejected = [...comments, ...shared].filter(comment => comment.status === 'rejected' && comment.origin === 'model' && comment.author === 'user')
@@ -715,6 +737,10 @@ function stepView(data, step, comments) {
       rejected.length ? el('details', {class: 'meta'}, el('summary', {}, `${rejected.length} rejected suggestion${rejected.length === 1 ? '' : 's'}`),
         el('ul', {class: 'list'}, rejected.map(comment => el('li', {class: 'item'}, comment.text,
           el('div', {class: 'actions'}, el('button', {class: 'link', onclick: () => undecide(comment)}, 'Undo reject')))))) : null,
+      repeated.length ? el('details', {class: 'meta'}, el('summary', {}, `${repeated.length} not proposed: rejected before`),
+        el('ul', {class: 'list'}, repeated.map(finding => el('li', {class: 'item'}, finding.summary,
+          el('div', {class: 'meta'}, 'Rejected as: ', finding.rejected.text, ' · ', `${scenarioName(finding.rejected.scenario)} · ${finding.rejected.step}`),
+          el('div', {class: 'actions'}, el('button', {class: 'link', title: 'Every run may propose this problem again', onclick: () => undecide(state.comments.find(comment => comment.id === finding.rejected.id))}, 'Undo reject')))))) : null,
       el('h4', {}, 'Comments'),
       visible.length ? el('ul', {class: 'list'}, visible.map(comment => commentView(comment, numbers.get(comment.id))))
         : el('p', {class: 'empty'}, 'No comments on this step.'),

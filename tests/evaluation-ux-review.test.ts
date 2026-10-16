@@ -19,8 +19,8 @@ import {guarded} from '../evals/dashboard/iteration.ts'
 
 const screen = new Uint8Array([137, 80, 78, 71, 1, 2, 3])
 const view = async () => ({screenshot: screen, aria: '- button "Send"', url: 'http://127.0.0.1:5000/', viewport: {width: 1180, height: 900}})
-// Triage answers from a model; tests that do not exercise it find no duplicates.
-const untriaged = async () => ({choices: [{message: {content: '{"duplicates":[]}'}}]}) as unknown as OpenAI.Chat.Completions.ChatCompletion
+// Triage answers from a model; tests that do not exercise it find no matches.
+const untriaged = async () => ({choices: [{message: {content: '{"matches":[]}'}}]}) as unknown as OpenAI.Chat.Completions.ChatCompletion
 const step = (index: number, name: string, durationMs = 300) => ({index, name, started: Date.parse('2026-10-15T10:00:00Z') + index, durationMs, status: 'done', errors: []})
 
 test('a journey step records its screen, duration and platform errors, and keeps the action outcome', async () => {
@@ -237,7 +237,7 @@ test('the review page shows finished and live steps with findings, the previous 
         [['run-3', 'preparing-desktop', true, undefined], ['run-2', 'running', true, 'running'], ['run-1', 'pass', false, 'pass'], ['run-0', 'interrupted', false, undefined]])
       const old = JSON.parse((await call(dashboard.url + 'api/trial?run=run-1&trial=001')).body.toString())
       assert.equal(old.live, false)
-      assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', steps: [1], also: [], task: null}])
+      assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', steps: [1], also: [], task: null, rejected: null}])
       assert.deepEqual([...(await call(dashboard.url + old.steps[0].screenshot.slice(1))).body], [...screen])
       assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=scenario')).body.toString()), {description: 'First use'})
       const live = JSON.parse((await call(dashboard.url + 'api/trial?run=run-2&trial=001')).body.toString())
@@ -749,13 +749,13 @@ test('a review session runs a journey through the page command, waits for it and
 test('triage marks a suggestion that repeats an open task of another run, and that task gathers where it was seen again', async () => {
   const root = await mkdtemp(join(tmpdir(), 'berry-review-triage-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
   const ux = 'evals/scenarios/client-ux.ts', tracker = 'evals/scenarios/consumer-calorie-tracker.ts', json = 'application/json'
-  const asked: {findings: {id: number; summary: string}[]; tasks: {id: string; journey: string; text: string}[]}[] = []
+  const asked: {findings: {id: number; summary: string}[]; decisions: {id: string; kind: string; journey: string; text: string}[]}[] = []
   // The model names the task about the bundle wording for the finding about it.
   const request = async (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) => {
     const input = JSON.parse(String(body.messages.at(-1)!.content)) as (typeof asked)[number]
     asked.push(input)
-    const task = input.tasks.find(item => /bundle/.test(item.text)), finding = input.findings.find(item => /bundle/.test(item.summary))
-    return {choices: [{message: {content: JSON.stringify({duplicates: task && finding ? [{finding: finding.id, task: task.id}, {finding: 99, task: 'unknown'}] : []})}}]} as unknown as OpenAI.Chat.Completions.ChatCompletion
+    const task = input.decisions.find(item => /bundle/.test(item.text)), finding = input.findings.find(item => /bundle/.test(item.summary))
+    return {choices: [{message: {content: JSON.stringify({matches: task && finding ? [{finding: finding.id, decision: task.id}, {finding: 99, decision: 'unknown'}] : []})}}]} as unknown as OpenAI.Chat.Completions.ChatCompletion
   }
   const trial = async (run: string, scenario: string, findings: readonly string[]) => {
     const directory = join(root, run, 'trials', '001')
@@ -795,7 +795,7 @@ test('triage marks a suggestion that repeats an open task of another run, and th
     const [same, other] = await findings()
     assert.deepEqual(same!.task, {id: task.id, scenario: ux, run: 'run-1', trial: '001', step: 'Open home', text: 'Rename "Install a bundle" in plain words.', state: 'accepted'})
     assert.equal(other!.task, null)
-    assert.deepEqual(asked[0]!.tasks.map(item => [item.id, item.journey]), [[task.id, 'client-ux']], 'Tasks of other runs, with their journey')
+    assert.deepEqual(asked[0]!.decisions.map(item => [item.id, item.kind, item.journey]), [[task.id, 'task', 'client-ux']], 'Tasks of other runs, with their journey')
     // Without new tasks a trial is not triaged again; a new task triages it again when it is viewed.
     await findings(); await new Promise(resolve => setTimeout(resolve, 100))
     assert.equal(asked.length, 1)
@@ -822,6 +822,64 @@ test('triage marks a suggestion that repeats an open task of another run, and th
   } finally {
     await dashboard.close()
     for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('a suggestion rejected in one run is not proposed again in any run until the rejection is undone', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-rejected-')), json = 'application/json'
+  const agents = 'evals/scenarios/consumer-coding-agents.ts', website = 'evals/scenarios/consumer-website.ts'
+  const asked: {findings: {id: number; summary: string}[]; decisions: {id: string; kind: string; journey: string; step: string; text: string}[]}[] = []
+  // The model takes the reworded icon finding for the rejected suggestion about the same icon.
+  const request = async (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) => {
+    const input = JSON.parse(String(body.messages.at(-1)!.content)) as (typeof asked)[number]
+    asked.push(input)
+    const rejected = input.decisions.find(item => item.kind === 'rejected' && /OpenCode/.test(item.text)), finding = input.findings.find(item => /OpenCode/.test(item.summary))
+    return {choices: [{message: {content: JSON.stringify({matches: rejected && finding ? [{finding: finding.id, decision: rejected.id}] : []})}}]} as unknown as OpenAI.Chat.Completions.ChatCompletion
+  }
+  const trial = async (run: string, scenario: string, findings: readonly string[]) => {
+    const directory = join(root, run, 'trials', '001')
+    await mkdir(join(directory, 'assessments'), {recursive: true})
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario, started: '2026-01-01T10:00:00.000Z'}))
+    await writeFile(join(directory, 'report.json'), JSON.stringify({status: 'pass'}))
+    const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
+    await evidence.json('scenario', {description: 'First use'})
+    await evidence.save('desktop/steps/001/screenshot.png', screen, 'image/png')
+    await evidence.json('desktop/steps/001/step', step(1, 'Open home'))
+    await evidence.seal()
+    await writeFile(join(directory, 'assessments', 'a.json'), JSON.stringify({at: '2026-01-01T10:10:00.000Z', status: 'pass', grades: [{id: 'ux', version: uxVersion, required: false,
+      status: 'inconclusive', explanation: 'Reviewed', evidence: ['desktop/steps/001/step'], metrics: {steps: 1},
+      findings: findings.map(summary => ({summary, layer: 'client', confidence: 'hypothesis', evidence: ['desktop/steps/001/step']}))}]}))
+    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started: '2026-01-01T10:00:00.000Z', status: 'pass'}))
+  }
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, triage: {request}})
+  type Place = {id: string; scenario: string; run: string; trial: string; step: string; text: string}
+  type Finding = {summary: string; task: Place | null; rejected: Place | null}
+  const findings = async (run: string) => (JSON.parse((await call(dashboard.url + `api/trial?run=${run}&trial=001`)).body.toString()) as {findings: Finding[]}).findings
+  const until = async (done: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
+    assert.fail('The expected triage did not arrive')
+  }
+  try {
+    const icon = 'Visual defect: The OpenCode icon in the bottom bar is a tiny hollow rectangle that looks like a missing-image placeholder.'
+    await trial('run-1', agents, [icon])
+    const rejection = (JSON.parse((await call(dashboard.url + 'api/comments', {method: 'POST', type: json,
+      body: {author: 'user', origin: 'model', status: 'rejected', scenario: agents, step: 'Open home', run: 'run-1', trial: '001', text: icon}})).body.toString()) as {id: string}[])[0]!
+    // Another scenario's review meets the same icon in other words.
+    await trial('run-2', website, ['Visual defect: The bottom bar shows an empty box instead of the OpenCode logo.', 'Friction: Sending takes two clicks.'])
+    await until(async () => (await findings('run-2'))[0]!.rejected !== null)
+    const [same, other] = await findings('run-2')
+    assert.deepEqual(same!.rejected, {id: rejection.id, scenario: agents, run: 'run-1', trial: '001', step: 'Open home', text: icon})
+    assert.equal(same!.task, null, 'A repeated rejection is not a task')
+    assert.deepEqual([other!.rejected, other!.task], [null, null], 'A different problem is still proposed')
+    assert.deepEqual(asked.at(-1)!.decisions.map(item => [item.id, item.kind, item.journey]), [[rejection.id, 'rejected', 'consumer-coding-agents']])
+    // Undoing the rejection lets the problem be proposed again at once, without asking the model again.
+    const count = asked.length
+    assert.equal((await call(dashboard.url + 'api/comments?id=' + rejection.id, {method: 'DELETE'})).status, 200)
+    assert.equal((await findings('run-2'))[0]!.rejected, null)
+    assert.equal(asked.length, count)
+  } finally {
+    await dashboard.close()
+    await rm(root, {recursive: true, force: true})
   }
 })
 

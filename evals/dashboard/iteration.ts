@@ -12,7 +12,7 @@ import type {Comment, Dashboard, Resolution, Trial} from './server.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
 import type {Reviews} from './reviews.ts'
 import {reviewCheckout, type Scenarios} from './scenarios.ts'
-import type {Triage} from './triage.ts'
+import {rejectedSuggestion, type Triage} from './triage.ts'
 import {pageCommand} from './guard.ts'
 import {inProgress} from '../runner.ts'
 
@@ -343,11 +343,15 @@ export class Iterations {
       if (!judge?.metrics.steps) notes.push(`The model review of ${scenarioName(selected.scenario)} (${selected.run}) did not complete: ${judge?.explanation ?? 'no review'}`)
       if (handoff.mode !== 'auto') continue
       // Without a reviewer, an undecided finding becomes an open comment of the
-      // agent, unless triage found it to duplicate an open task: it stays with that task.
+      // agent, unless triage matched it to a decision: a duplicate stays with
+      // its open task, a repeated rejection stays out.
       const trial = await this.#dashboard.locate(selected.run, selected.trial)
       await this.#triage.ensure(trial)
-      const duplicates = await this.#triage.duplicates(trial), kept = view.findings.filter(finding => duplicates.has(finding.summary)).length
+      const duplicates = await this.#triage.duplicates(trial)
+      const matched = view.findings.flatMap(finding => comments.filter(comment => comment.id === duplicates.get(finding.summary)))
+      const repeated = matched.filter(rejectedSuggestion).length, kept = matched.length - repeated
       if (kept) notes.push(`${kept} model finding${kept === 1 ? '' : 's'} of ${scenarioName(selected.scenario)} (${selected.run}) duplicate${kept === 1 ? 's' : ''} open tasks and stay${kept === 1 ? 's' : ''} with them.`)
+      if (repeated) notes.push(`${repeated} model finding${repeated === 1 ? '' : 's'} of ${scenarioName(selected.scenario)} (${selected.run}) repeat${repeated === 1 ? 's' : ''} rejected suggestions and stay${repeated === 1 ? 's' : ''} out.`)
       for (const finding of view.findings) {
         if (!finding.step || duplicates.has(finding.summary)) continue
         const text = finding.also.length ? `${finding.summary} Also seen on steps ${finding.also.join(', ')}.` : finding.summary

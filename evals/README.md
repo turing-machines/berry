@@ -1241,6 +1241,9 @@ steps as they complete. The model review of a finished trial that recorded
 steps starts as soon as the trial ends (two at a time); a failed review waits
 for **Review again**. Its findings are suggestions: none is accepted until a
 reviewer accepts it as a task or rejects it, and either decision can be undone.
+A rejection holds for every run and scenario: **Rejected** lists every rejected
+suggestion, and **Undo reject** there or on the step lets reviews propose that
+problem again.
 Reviewers comment on any step. Dragging on a step's screen marks one or more areas for the
 next comment; the page keeps that screen with the numbered areas drawn on it as
 `<runs>/marks/<comment id>.png`, and reports name the areas and that image.
@@ -1318,11 +1321,15 @@ session's process tree), cancels a queued one, and sends the session a message
 that continues it after its current work. A model suggestion may repeat a
 problem the review already holds as a task, a reviewer comment or accepted
 suggestion of another run that may be in work in another scenario's iteration.
-The review page triages each reviewed trial against the open tasks of other
-runs (`evals/dashboard/triage.ts`, a model call, since other words, screens and
-journeys can name one problem) when its review completes and again when it is
-viewed after new tasks appeared; the judge's own assessment stays a judgement
-of its run. Such a suggestion shows the task and where it stands (accepted, in
+The review page triages each reviewed trial against what the review already
+decided, the open tasks of other runs and every rejected suggestion
+(`evals/dashboard/triage.ts`, a model call, since other words, screens and
+journeys can name one problem), when its review completes and again when it is
+viewed after new decisions appeared; the judge's own assessment stays a
+judgement of its run. A suggestion that repeats a rejected one is not proposed:
+the step lists it collapsed under the rejection it repeats, and automatic mode
+leaves it out. A match lasts while its decision stands, so undoing a rejection
+proposes the problem again without another triage. Such a suggestion shows the task and where it stands (accepted, in
 work, fixed or blocked) and stays out of the count to decide; **Add to that
 task** records it as a duplicate of the task, resolved where it was seen, and
 the task's report lists every run and screen where it was seen again. A
