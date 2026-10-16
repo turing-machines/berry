@@ -6,19 +6,20 @@ import {useTheme} from '../ui/theme.tsx'
 const tints = ['#4f7cff', '#7a5cff', '#ff7a45', '#f2557a', '#22b07d', '#1fa2c8']
 
 // An agent's own icon, like an application icon on a desktop taskbar. Without
-// one, a monogram tile in its own colour, never a pale placeholder. Native
-// image views cannot draw SVG, so they use a raster.
-export function AgentIcon({name, icons, size = 42, round = false}: {name: string; icons?: readonly Icon[] | undefined; size?: number; round?: boolean}) {
-  const {scheme} = useTheme()
+// one, a monogram tile in its own colour, never a pale placeholder; the
+// taskbar gives it the bar's ink instead. Native image views cannot draw SVG,
+// so they use a raster.
+export function AgentIcon({name, icons, size = 42, round = false, tint}: {name: string; icons?: readonly Icon[] | undefined; size?: number; round?: boolean; tint?: string}) {
+  const {scheme, color} = useTheme()
   const usable = icons?.filter(icon => Platform.OS === 'web' || !icon.src.startsWith('data:image/svg+xml'))
   const icon = usable?.find(icon => icon.theme === scheme) ?? usable?.find(icon => !icon.theme)
   const radius = round ? size / 2 : Math.round(size * 0.3)
   if (icon) return <Image accessible={false} source={{uri: icon.src}} resizeMode="contain" style={{width: size, height: size, borderRadius: radius, flexShrink: 0}} />
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase()
-  const tint = tints[[...name].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % tints.length]
   return <View accessible={false} style={{width: size, height: size, borderRadius: radius,
-    backgroundColor: tint, alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
-    <Text style={{color: '#fff', fontSize: Math.round(size * 0.4), fontWeight: '600'}}>{initials || 'A'}</Text>
+    backgroundColor: tint ?? tints[[...name].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % tints.length],
+    alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
+    <Text style={{color: tint ? color.surface : '#fff', fontSize: Math.round(size * 0.4), fontWeight: '600'}}>{initials || 'A'}</Text>
   </View>
 }
 

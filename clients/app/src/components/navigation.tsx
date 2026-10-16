@@ -37,23 +37,25 @@ export type OpenView = Readonly<{id: string; title: string; label: string; icon?
 // Every taskbar entry has one shape: a glyph above a short plain label. A
 // horizontal bar widens a tile to its name, so "Agent Builder" reads whole;
 // a side rail keeps its width and ends longer labels in an ellipsis. The
-// accessible name stays complete.
+// accessible name stays complete. Every glyph takes the entry's one ink, as
+// tab bars draw their symbols: the selected entry is solid and dark, the rest
+// outlined and grey.
 export function TaskbarItem({label, accessibilityLabel, icon, glyph, selected = false, attention = false, expanded, hint, title, disabled = false, short = false, wide = false, onPress, onLayout}: {
-  label: string; accessibilityLabel?: string; icon?: IconName; glyph?: ReactNode; selected?: boolean; attention?: boolean
+  label: string; accessibilityLabel?: string; icon?: IconName; glyph?: (ink: string) => ReactNode; selected?: boolean; attention?: boolean
   expanded?: boolean; hint?: string; title?: string; disabled?: boolean; short?: boolean; wide?: boolean; onPress(): void
   onLayout?(start: number, size: number): void
 }) {
-  const {color} = useTheme()
+  const {color} = useTheme(), ink = selected ? color.ink : color.secondary
   return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={hint}
     accessibilityState={{selected, disabled, ...(expanded === undefined ? {} : {expanded})}} {...(title ? {title} : {})}
     aria-current={selected ? 'page' : undefined} disabled={disabled} onPress={onPress}
     {...(onLayout ? {onLayout: ({nativeEvent: {layout}}: LayoutChangeEvent) => onLayout(wide ? layout.x : layout.y, wide ? layout.width : layout.height)} : {})}
     style={({pressed}) => ({flexShrink: 0, ...(wide ? {minWidth: 56, maxWidth: 120} : {width: 56}), minHeight: short ? 44 : 56, paddingHorizontal: wide ? 8 : 2, paddingVertical: short ? 0 : 6,
       flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14, opacity: disabled ? 0.4 : 1,
-      backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
-    <View>{glyph ?? <Ionicons name={icon ?? 'ellipse-outline'} size={21} color={selected ? color.accent : color.secondary} />}
+      backgroundColor: selected || pressed ? color.fill : 'transparent'})}>
+    <View>{glyph?.(ink) ?? <Ionicons name={selected ? (icon ?? 'ellipse-outline').replace(/-outline$/, '') as IconName : icon ?? 'ellipse-outline'} size={21} color={ink} />}
       {attention && <View style={{position: 'absolute', top: -1, right: -3, width: 8, height: 8, borderRadius: 4, backgroundColor: color.danger}} />}</View>
-    {!short && <Text numberOfLines={1} style={{maxWidth: '100%', fontSize: 11, color: selected ? color.accent : color.secondary, fontWeight: '500'}}>{label}</Text>}
+    {!short && <Text numberOfLines={1} style={{maxWidth: '100%', fontSize: 11, color: ink, fontWeight: selected ? '600' : '500'}}>{label}</Text>}
   </Pressable>
 }
 
@@ -98,7 +100,7 @@ export function Navigation({position, place, items, navigate, settingsInAccount 
       {items.map(item => <TaskbarItem key={item.id} label={item.title} accessibilityLabel={item.label} title={`${item.title} · ${item.status}`}
         hint={item.status} short={short} wide={!vertical} selected={item.selected} disabled={item.disabled} attention={item.attention} onPress={item.open}
         onLayout={(start, size) => {placed.current.set(item.id, {start, size}); if (item.selected) revealSelected()}}
-        glyph={item.icon ? <Ionicons name={item.icon} size={21} color={item.selected ? color.accent : color.secondary} /> : <AgentIcon name={item.iconLabel ?? item.title} icons={item.icons} size={26} />} />)}
+        {...item.icon ? {icon: item.icon} : {glyph: ink => <AgentIcon name={item.iconLabel ?? item.title} icons={item.icons} size={26} tint={ink} />}} />)}
     </ScrollView>
     {trailing && <View testID="taskbar-account" style={group}>{trailing}</View>}
   </View>

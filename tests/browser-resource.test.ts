@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {access, mkdtemp, readFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:http'
@@ -86,6 +86,8 @@ test('component activation publishes one resource to Tools and UI and close fenc
     assert.equal(binding.tool, resource.tools.find(tool => tool.definition.name === binding.id))
   }
   assert.match(await call(independent, "independent.navigate", {url}), /Still open/)
+  // Browsing leaves nothing in the person's workspace until the browser saves a file there.
+  await assert.rejects(access(join(directory, 'browser')), {code: 'ENOENT'})
   const active = assert.rejects(call(resource, "browser.navigate", {url: url + '/hang'}))
   await arrived.promise
   const queued = assert.rejects(call(resource, "browser.navigate", {url: url + '/must-not-run'}))

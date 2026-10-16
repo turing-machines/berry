@@ -1,6 +1,5 @@
 import {useState} from 'react'
 import {Text, View} from 'react-native'
-import {Ionicons} from '@expo/vector-icons'
 import type {AccountController} from '../account.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Dialog} from '../platform/dialog'
@@ -19,9 +18,9 @@ export function AccountMenu({account, position, selected, openAccount, settings}
   return <View testID="account-control" style={{flexShrink: 0}}>
     <TaskbarItem label="Account" accessibilityLabel="Account menu" expanded={open} selected={selected} attention={attention}
       hint={connected ? `Signed in as ${name}` : attention ? 'Your account needs attention' : 'Sign in or open settings'} onPress={() => setOpen(true)}
-      glyph={<View style={{width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: initials ? color.accent : color.accentSoft}}>
-        {initials ? <Text style={{color: '#fff', fontSize: 10, fontWeight: '700'}}>{initials}</Text> : <Ionicons name="person-outline" size={15} color={color.accent} />}
-      </View>} />
+      {...initials ? {glyph: (ink: string) => <View style={{width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: ink}}>
+        <Text style={{color: color.surface, fontSize: 10, fontWeight: '700'}}>{initials}</Text>
+      </View>} : {icon: 'person-circle-outline' as const}} />
     {open && <Dialog title="Your account" edge={position} close={() => setOpen(false)}>
       <Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{name}</Text>
       {connected && <Text selectable style={{color: color.secondary}}>{value?.profile?.email ?? value?.email}</Text>}

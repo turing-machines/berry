@@ -34,6 +34,23 @@ const language = (path: string) => {
 // A caller's view shown as a tab beside the open files, such as the preview.
 export type PaneView = Readonly<{tab: TabItem; content: ReactNode}>
 
+// A workspace is offered once it holds something: an empty one has nothing to
+// show. It follows the workspace's own change reports, as the pane does.
+export function useHeldWorkspace(api: Api, view: InstalledComponentView | undefined): InstalledComponentView | undefined {
+  const [held, setHeld] = useState(false)
+  useEffect(() => {
+    setHeld(false)
+    if (!view) return
+    const controller = new AbortController()
+    void (async () => {
+      for await (const _change of api.observe(view.resource, controller.signal, true))
+        setHeld(readWorkspaceListing(await api.resource(view.resource, controller.signal, {operation: 'list', path: '.'})).entries.length > 0)
+    })().catch(() => {})
+    return () => controller.abort()
+  }, [api, view?.resource])
+  return held ? view : undefined
+}
+
 // The workspace as an editor shows it: folders open in place, files open in
 // tabs beside them, and both follow the disk while agents change it. Reading
 // is all it does; agents own every change.

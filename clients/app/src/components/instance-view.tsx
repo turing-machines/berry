@@ -15,7 +15,7 @@ import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {ComponentViewPane} from './component-settings.tsx'
-import {WorkspacePane, type PaneView} from './workspace-pane.tsx'
+import {WorkspacePane, useHeldWorkspace, type PaneView} from './workspace-pane.tsx'
 import {Tabs} from '../ui/tabs.tsx'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readInterfaceOffers} from '../../../../server/presentation.ts'
@@ -171,7 +171,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   }
   const browserViews = componentViews.filter(view => view.available && view.profile === 'browser')
   const browser = browserViews.length === 1 ? browserViews[0] : undefined
-  const code = conversation ? componentViews.find(view => view.available && view.profile === 'workspace-v1') : undefined
+  const workspace = conversation ? componentViews.find(view => view.available && view.profile === 'workspace-v1') : undefined
+  const code = useHeldWorkspace(api, workspace)
   // The side panel does not follow the agent around the browser while it
   // works: a builder tests half-made pages and throwaway copies, which showed
   // the person broken pages and their failing requests. The browser stays in
@@ -308,7 +309,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(choice && (interfaceCount > 1 || choice.kind==='offer' && !selected || choice.kind==='service' && !service) ? [{label: 'Choose interface', icon: 'list-outline' as const,
         onPress: () => {setChoice(null); if (conversation) openProject('preview')}}] : []),
     ],
-    componentViews.map(view => ({label: view.title, icon: view === browser ? 'globe-outline' as const : view === code ? 'code-slash-outline' as const : 'cube-outline' as const,
+    componentViews.filter(view => view !== workspace || code).map(view => ({label: view.title, icon: view === browser ? 'globe-outline' as const : view === code ? 'code-slash-outline' as const : 'cube-outline' as const,
       disabled: !!componentViewUnavailable(view), onPress: () => view === code ? openProject('code') : setPanel({type: 'component', view:componentViewReference(view)})})),
     target ? [
       ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'open-outline' as const,

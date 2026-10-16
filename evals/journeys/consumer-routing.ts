@@ -166,8 +166,12 @@ export default async function run(session: DesktopSession) {
     await ask(turns[1], {type: 'Type the follow-up question', send: 'Send the follow-up question'})
     await answer(turns[1], {working: 'See the follow-up work going on', early: 'Watch the follow-up for 30 seconds', later: 'Watch the follow-up for 2 minutes', ready: 'Wait until the follow-up answer is back',
       nudge: 'Ask about the follow-up again', nudged: 'Wait for the follow-up answer after asking again', read: 'Read the follow-up answer'})
-    // Handed-over work stays behind its reference: nothing opens beside Home by itself.
-    await session.step('See that nothing opened beside Home', () => expect(dock).toHaveCount(0))
+    // Handed-over work stays behind its reference: nothing opens beside Home by
+    // itself, and a workspace nobody wrote to offers no files.
+    await session.step('See that nothing opened beside Home', async () => {
+      await expect(dock).toHaveCount(0)
+      await expect(page.getByRole('button', {name: 'Code', exact: true})).toHaveCount(0)
+    })
   })
   // The evidence comes from the machine's own records: the home conversation,
   // its routing calls and every conversation of the inventory agent.

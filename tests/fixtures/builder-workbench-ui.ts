@@ -31,14 +31,9 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   const panel = page.locator('#workspace-dock:visible')
   await expect(composer).toBeVisible()
   await expect(page.getByRole('button', {name:'Development review',exact:true})).toHaveCount(0)
-  // Before any result the conversation offers its workspace as Code: files and no preview tab.
-  await page.getByRole('button', {name:'Code',exact:true}).click()
+  // An empty workspace has nothing to show: before any file the conversation offers no Code.
+  await expect(page.getByRole('button', {name:'Code',exact:true})).toHaveCount(0)
   const tabs = panel.getByRole('tablist', {name:'Open tabs',exact:true})
-  await expect(tabs.getByRole('tab')).toHaveCount(0)
-  await expect(panel.getByText('Select a file to read it.',{exact:true})).toBeVisible()
-  // The tree follows the disk; there is nothing to refresh by hand.
-  await expect(panel.getByRole('button', {name:'Refresh files',exact:true})).toHaveCount(0)
-  await panel.getByRole('button', {name:'Close side panel',exact:true}).click()
   await composer.fill('Create and install a sample site that shows its name.')
   await composer.press('Enter')
   // The served candidate attaches to this conversation and names the panel.
@@ -47,6 +42,8 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   await project.click()
   // The site is a tab of the same strip as the files it is built from.
   await expect(tabs.getByRole('tab', {name:'Sample site',exact:true})).toHaveAttribute('aria-selected', 'true')
+  // The tree follows the disk; there is nothing to refresh by hand.
+  await expect(panel.getByRole('button', {name:'Refresh files',exact:true})).toHaveCount(0)
   // The dock and the file tree resize with one splitter: the pane follows the pointer exactly.
   const dock = page.getByRole('separator', {name:'Resize dock',exact:true})
   const docked = await value(dock), dockMaximum = Number(await dock.getAttribute('aria-valuemax'))

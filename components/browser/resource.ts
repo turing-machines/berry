@@ -136,7 +136,6 @@ export class PlaywrightBrowserResource extends BrowserResource {
     if (!this.#context) {
       const configuration = this.#configuration, sandbox = this.#sandbox
       if (!sandbox) mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
-      mkdirSync(join(configuration.workspace, 'browser'), { recursive: true })
       const pending = sandbox ? sandbox.browser().then(endpoint => chromium.connectOverCDP(endpoint, {timeout: 20000}))
         .then(browser => browser.contexts()[0] ?? browser.newContext())
         : configuration.cdpEndpoint ? chromium.connectOverCDP(configuration.cdpEndpoint, {
