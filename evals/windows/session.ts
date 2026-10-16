@@ -331,6 +331,9 @@ export class DesktopSession {
         const accepted = await api.resource('account', this.signal, {action: 'signin', email: peer.email, password: peer.state.password}) as {access: unknown}
         if (!accepted.access) throw new Error('The controlled evaluation account could not sign in')
       }
+      // The account gate keeps the navigation, so Home alone does not show
+      // that the client has observed the sign-in.
+      await this.expect(this.page.getByTestId('account-gate')).toHaveCount(0, {timeout: Math.max(1, this.deadline - Date.now())})
       await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     }
     if (this.#config.executionProfile && !this.#usageObservation) {
