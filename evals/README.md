@@ -252,10 +252,10 @@ limits still apply.
 
 Independent qualifications and isolated desktop experiments run concurrently under
 the shared workload host. There is no implicit `eval-laptop` or `windows-desktop`
-execution mutex. Each experiment retains the desktop cache with its own use lease;
-cleanup and repair still respect those leases, and cache preparation retains its
-writer lock. Each trial owns its profile, ports, Playwright connection and Windows
-Job. An explicit `--resource` still serializes a genuinely shared device or account.
+execution mutex. Each experiment holds its staged desktop build with its own use
+lease, which retention respects; a build is published by one rename, so two
+preparations of one build need no lock. Each trial owns its profile, ports,
+Playwright connection and Windows Job. An explicit `--resource` still serializes a genuinely shared device or account.
 Installing into one destination retains the deployment owner's writer exclusion;
 installation preparation must not reserve every isolated test application.
 `waiting-for-resource` means an explicit resource was requested; `preparing-desktop`
@@ -1098,10 +1098,13 @@ does not deploy or stop the user's application. A desktop trial uses a completed
 distribution with `.berry-desktop-files.json` and its pinned capability declaration.
 It requires isolated-profile support: a custom `--user-data-dir` must not replace
 the user's OS protocol association. Pre-contract builds are refused before launch.
-It retains a cache keyed by that manifest, then runs the cached executable and
-its packaged Node. A new build reuses unchanged immutable files from a completed
-cache through hard links and verifies/copies only changed source bytes. Subsequent trials reuse that immutable
-cache; they do not scan/copy the installation again. Neither an existing user
+A build crosses into Windows once: one tar stream from WSL that Windows
+`tar.exe` unpacks under `%LOCALAPPDATA%\BerryEvaluations\d`, published by one
+rename, since reading thousands of files through `\\wsl.localhost` costs a
+round trip each and `%TEMP%` is cleaned by Windows. A published build is used as
+it is, so later trials of the same build start at once; the newest three builds
+stay with every build a lease holds. The trial runs that build's executable and
+its packaged Node. Neither an existing user
 profile nor the user's running backend participates. The distribution identity
 is recorded separately from the scenario source; this does not assert they were
 built from the same commit. Rebuild your worktree's distribution when changing

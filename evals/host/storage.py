@@ -108,16 +108,6 @@ def maintain(apply=False, projects=()):
             report['errors'].append({'owner': 'worktrees', 'message': str(error)})
 
         try:
-            script = Path(__file__).with_name('windows-cache.ps1')
-            windows = lambda path: subprocess.check_output(['wslpath', '-w', str(path)], text=True).strip()
-            report['windows'] = json.loads(run([config['powershell'], '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden',
-                '-ExecutionPolicy', 'Bypass', '-File', windows(script), '-Policy', windows(Path(__file__).with_name('limits.json')),
-                *(['-Apply'] if apply else [])]))
-            for error in report['windows'].get('errors', []):
-                report['errors'].append({'owner': 'windows-cache', 'message': str(error)})
-        except Exception as error:
-            report['errors'].append({'owner': 'windows-cache', 'message': str(error)})
-        try:
             docker = ['/usr/bin/docker', '--host', config['dockerHost']]
             # Build cache is owned by the daemon. It excludes in-use build records.
             if apply:
