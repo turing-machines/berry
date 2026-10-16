@@ -52,6 +52,15 @@ window.addEventListener('unhandledrejection', event => diagnostics.failure(event
 window.addEventListener('pagehide', event => {if (!event.persisted) void diagnostics.close()})
 let ready: Promise<void> | undefined
 const machineStreams = 'berry-machine://local'
+// The desktop relays streams to its own machine only. Any other machine, even
+// one on this device, is reached directly: relayed, its token met the wrong
+// machine and every observation of a remote connection was refused.
+const ownMachines = new Set<string>()
+const own = async <T extends Connection | null>(opening: Promise<T>): Promise<T> => {
+  const connection = await opening
+  if (connection) ownMachines.add(new URL(connection.url).origin)
+  return connection
+}
 export const environment: Environment = {
   diagnostics,
   ...(!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN ? {browserAccount: {
@@ -67,13 +76,13 @@ export const environment: Environment = {
     })
     void claim().catch(reject)
   }),
-  ...(window.berry ? { local: { connection: () => window.berry!.connection(), reopen: (machineId: string) => window.berry!.reopen(machineId),
+  ...(window.berry ? { local: { connection: () => own(window.berry!.connection()), reopen: (machineId: string) => own(window.berry!.reopen(machineId)),
     onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener),
     // The desktop process relays these with its own sockets: a window holding
     // several streams cannot exhaust the six connections it has per host.
     stream: (url: RequestInfo | URL, init?: RequestInit) => {
       const target = new URL(String(url))
-      return fetch(machineStreams + target.pathname + target.search, init)
+      return ownMachines.has(target.origin) ? fetch(machineStreams + target.pathname + target.search, init) : fetch(url, init)
     } } } : {}),
   request: (url, init) => fetch(url, init),
   ...(window.berry ? {notify: (notice: {title: string; text: string}) => window.berry!.notify(notice)} : {}),
