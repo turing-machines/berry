@@ -82,3 +82,17 @@ test('an exact implementation is usable while another preparation still holds th
   release()
   assert.ok(pending.get(target))
 })
+
+test('a prepared implementation is prepared again as itself, under the contract it was pinned with', async () => {
+  const executed: unknown[] = []
+  const tool = { definition: { name: 'echo', description: 'Echo input' }, async execute(args: unknown): Promise<ToolResult> {executed.push(args); return { isError: false, content: 'done' }} }
+  const first = new Bindings([{ id: 'echo', version: '1', tool }]).implementations[0]!
+  const again = new Bindings([first]), reused = again.implementations[0]!
+  assert.equal(reused, first, 'Preparing a pinned implementation adds no wrapper')
+  assert.equal(again.get('echo')!.target, new Bindings([first]).get('echo')!.target)
+  assert.ok('tool' in reused)
+  await reused.tool.execute('input', { id: 'call', signal: new AbortController().signal })
+  assert.deepEqual(executed, ['input'])
+  // The pinned contract still decides identity: another version is another Target.
+  assert.throws(() => again.prepare([{ id: 'echo', version: '2', tool }]), /identity cannot change/)
+})

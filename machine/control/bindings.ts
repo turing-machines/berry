@@ -20,6 +20,11 @@ function contract(value: Target): Target {
   return target
 }
 
+// Only preparation pins a callable surface. A pinned implementation is frozen
+// with the contract it was validated against, so preparing it again reuses that
+// contract and surface instead of validating and wrapping it anew.
+const pinned = new WeakMap<Binding, Readonly<{key: string; configured: Configured}>>()
+
 // A valid composition can outlive its resources or supported execution profile. Keep this expected
 // host mismatch distinct from malformed content or a broken loader.
 export class UnavailableBinding extends Error {}
@@ -111,10 +116,12 @@ export class Bindings {
     for (const binding of bindings) {
       if (!binding.id || !binding.version || !retained && names.has(binding.id)) throw new Error('Invalid or duplicate binding')
       names.add(binding.id)
-      const target = contract(targetOf(binding))
-      const key = address(target)
+      const known = pinned.get(binding)
+      const target = known?.configured.target ?? contract(targetOf(binding))
+      const key = known?.key ?? address(target)
       const previous = this.#bindings.get(key)
       if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
+      if (known) {added.set(key, previous ?? added.get(key) ?? known.configured); continue}
       const common = { id: target.id, version: target.version, ...(target.selection === undefined ? {} : {selection: target.selection}), ...(target.port ? { port: target.port } : {}),
         ...(binding.supplier === undefined ? {} : {supplier: Object.freeze({component: binding.supplier.component, configured: binding.supplier.configured})}) }
       // Pin the callable surface without freezing a stateful host adapter.
@@ -134,7 +141,9 @@ export class Bindings {
           ...(binding.interrupt ? {interrupt: binding.interrupt.bind(binding)} : {}),
           ...(binding.describeState ? { describeState: binding.describeState.bind(binding) } : {}),
           ...(binding.resume ? { resume: binding.resume.bind(binding), ...(binding.sourceUpdates ? {sourceUpdates: binding.sourceUpdates} : {}) } : {}) })
-      added.set(key, previous ?? added.get(key) ?? Object.freeze({ target, implementation }))
+      const configured = Object.freeze({ target, implementation })
+      pinned.set(implementation, {key, configured})
+      added.set(key, previous ?? added.get(key) ?? configured)
     }
     return () => {
       for (const [key, binding] of added) {
