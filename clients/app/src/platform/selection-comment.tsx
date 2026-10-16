@@ -5,12 +5,24 @@ import {canSend, unsupportedAttachments, type Conversation, type Draft} from '..
 import {commentMessage, type Selected} from '../selection-comment.ts'
 import {inlineAttachment, inlined} from '../attachment.ts'
 import {Button} from '../ui/button.tsx'
+import {ToolbarControls} from '../ui/control-density.tsx'
+import {metrics} from '../ui/tokens.ts'
 import {useTheme} from '../ui/theme.tsx'
 
 type Area = Readonly<{x: number; y: number; width: number; height: number}>
-// A surface offers what is selected, where it is on screen and how to clear it
-// once the comment is sent or cancelled. A host shows one offer at a time.
-type Offer = Readonly<{selected: Selected; anchor: Area; clear(): void; range?: Range}>
+// A surface offers what is selected, where it is on screen, whether it already
+// frames it, and how to clear it once the comment is sent or cancelled. A host
+// shows one offer at a time.
+type Offer = Readonly<{selected: Selected; anchor: Area; framed: boolean; clear(): void; range?: Range}>
+// The dialog's side that adjoins the selection's frame.
+type Side = 'top' | 'bottom' | 'left' | 'right'
+
+// A selection's frame lies outside it with a pixel to spare, so a capture of
+// the area never holds it. The comment dialog shares the frame's border.
+const edge = 2
+const frameOf = (area: Area): Area => ({x: area.x - edge - 1, y: area.y - edge - 1, width: area.width + 2 * edge + 2, height: area.height + 2 * edge + 2})
+const frameStyle = (accent: string) => ({boxSizing: 'border-box', border: `${edge}px solid ${accent}`, pointerEvents: 'none',
+  boxShadow: '0 0 0 1px rgb(255 255 255 / 80%)'} as const)
 
 const Host = createContext<((offer: Offer) => void) | undefined>(undefined)
 const highlight = 'berry-comment'
@@ -49,7 +61,7 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
       // The marked text stays visible while the comment field holds the focus.
       const marked = range.cloneRange(), mark = typeof Highlight === 'undefined' ? undefined : new Highlight(marked)
       if (mark) CSS.highlights.set(highlight, mark)
-      present({selected: {kind: 'text', text}, anchor: range.getBoundingClientRect(), range: marked, clear: () => {
+      present({selected: {kind: 'text', text}, anchor: range.getBoundingClientRect(), framed: false, range: marked, clear: () => {
         if (mark && CSS.highlights.get(highlight) === mark) CSS.highlights.delete(highlight)
         const current = document.getSelection()
         if (current?.rangeCount && sameRange(current.getRangeAt(0), marked)) current.removeAllRanges()
@@ -71,16 +83,17 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
   </Host.Provider>
 }
 
-// The comment dialog sits beside the selection without taking it: marked text
-// can still be copied, and typing starts the comment. An area was chosen to be
-// commented on, so its dialog takes the focus at once.
+// The comment dialog is the frame's own field: it adjoins the frame below it,
+// or above or beside it when there is no room, sharing its border, with square
+// corners where they meet. It sits there without taking a text selection, so
+// marked text can still be copied and typing starts the comment. An area was
+// chosen to be commented on, so its dialog takes the focus at once.
 function CommentDialog({offer, conversation, close}: {offer: Offer; conversation: Conversation; close(): void}) {
   const {color} = useTheme(), surface = useRef<HTMLDivElement>(null), input = useRef<TextInput>(null)
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const [comment, setComment] = useState(''), [sending, setSending] = useState(false), [error, setError] = useState('')
-  const {selected} = offer
-  const [picture] = useState(() => selected.kind === 'image' ? URL.createObjectURL(selected.image) : undefined)
-  useEffect(() => () => {if (picture) URL.revokeObjectURL(picture)}, [picture])
+  const [side, setSide] = useState<Side>('top')
+  const {selected} = offer, frame = frameOf(offer.anchor)
   // The rule the composer follows decides whether this comment can be sent now.
   const probe: Draft = selected.kind === 'image' ? {text: comment, attachments: [{mediaType: selected.image.type, raw: ''}]} : {text: selected.text, attachments: []}
   const refused = unsupportedAttachments(state, probe.attachments)
@@ -95,14 +108,22 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
     } catch (error) {setError(failure(error, 'The comment could not be sent')); setSending(false)}
   }
   useLayoutEffect(() => {
-    const element = surface.current!
+    const element = surface.current!, margin = 8
     element.showPopover()
     const place = () => {
-      const {x, y, height} = offer.anchor, margin = 8, gap = 8
-      const below = y + height + gap, above = y - gap - element.offsetHeight
-      element.style.top = `${below + element.offsetHeight <= innerHeight - margin ? below : above >= margin ? above
-        : Math.max(margin, innerHeight - element.offsetHeight - margin)}px`
-      element.style.left = `${Math.max(margin, Math.min(innerWidth - element.offsetWidth - margin, x))}px`
+      const width = Math.min(innerWidth - 2 * margin, Math.max(240, Math.min(420, frame.width)))
+      element.style.width = `${width}px`
+      const height = element.offsetHeight, along = Math.max(margin, Math.min(innerWidth - width - margin, frame.x))
+      const across = Math.max(margin, Math.min(innerHeight - height - margin, frame.y))
+      const below = frame.y + frame.height - edge, above = frame.y + edge - height
+      const right = frame.x + frame.width - edge, left = frame.x + edge - width
+      const [touching, x, y]: [Side, number, number] = below + height <= innerHeight - margin ? ['top', along, below]
+        : above >= margin ? ['bottom', along, above]
+        : right + width <= innerWidth - margin ? ['left', right, across]
+        : left >= margin ? ['right', left, across]
+        : ['top', along, innerHeight - height - margin]
+      element.style.left = `${x}px`; element.style.top = `${y}px`
+      setSide(touching)
     }
     place()
     const observer = new ResizeObserver(place)
@@ -125,26 +146,29 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
     window.addEventListener('keydown', key, true)
     return () => {document.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', key, true)}
   }, [close])
-  return <div ref={surface} popover="manual" role="dialog" aria-label="Comment on selection" data-testid="selection-comment"
-    style={{position: 'fixed', inset: 'auto', margin: 0, padding: 10, boxSizing: 'border-box', width: 'min(340px, calc(100vw - 16px))',
-      border: `1px solid ${color.border}`, borderRadius: 14, background: color.surface, color: color.ink, boxShadow: `0 12px 36px ${color.shadow}`, overflow: 'visible'}}>
-    <View style={{gap: 8}}>
-      {picture ? <img src={picture} alt="Selected area" style={{display: 'block', maxWidth: '100%', maxHeight: 96, alignSelf: 'flex-start', borderRadius: 6, border: `1px solid ${color.border}`}} />
-        : selected.kind === 'text' && <Text numberOfLines={3} style={{color: color.secondary, fontSize: 12, lineHeight: 17, borderLeftWidth: 2, borderColor: color.border, paddingLeft: 8}}>{selected.text.trim()}</Text>}
-      <TextInput ref={input} accessibilityLabel="Comment" multiline value={comment} onChangeText={setComment} placeholder="Add a comment" placeholderTextColor={color.faint}
+  const round = (one: Side, other: Side) => side === one || side === other ? 0 : metrics.radius.control
+  return <div ref={surface} popover="manual" role="dialog" aria-label="Comment on selection" data-testid="selection-comment" data-side={side}
+    style={{position: 'fixed', inset: 'auto', margin: 0, padding: 2, boxSizing: 'border-box', overflow: 'visible',
+      border: `${edge}px solid ${color.accent}`, background: color.surface, color: color.ink, boxShadow: `0 6px 18px ${color.shadow}`,
+      borderTopLeftRadius: round('top', 'left'), borderTopRightRadius: round('top', 'right'),
+      borderBottomLeftRadius: round('bottom', 'left'), borderBottomRightRadius: round('bottom', 'right')}}>
+    {/* Selected text has no frame of its own; the dialog draws it. */}
+    {!offer.framed && <div data-testid="selection-frame" style={{...frameStyle(color.accent), position: 'fixed', left: frame.x, top: frame.y, width: frame.width, height: frame.height}} />}
+    <View style={{flexDirection: 'row', alignItems: 'flex-end', gap: 2}}>
+      <TextInput ref={input} accessibilityLabel="Comment" multiline value={comment} onChangeText={setComment} placeholder="Comment" placeholderTextColor={color.faint}
         onKeyPress={event => {
           const key = event.nativeEvent as {key?: string; shiftKey?: boolean; isComposing?: boolean}
           if (key.key === 'Enter' && !key.shiftKey && !key.isComposing) {event.preventDefault(); void send()}
         }}
-        style={[{minHeight: 40, maxHeight: 148, fontSize: 14, lineHeight: 20, color: color.ink, paddingHorizontal: 8, paddingVertical: 9,
-          borderWidth: 1, borderColor: color.border, borderRadius: 8, backgroundColor: color.ground}, Platform.OS === 'web' ? {fieldSizing: 'content'} as TextStyle : {}]} />
-      {refused && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 12}}>This agent does not accept images.</Text>}
-      {!!error && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 12}}>{error}</Text>}
-      <View style={{flexDirection: 'row', justifyContent: 'flex-end', gap: 6}}>
-        <Button label="Cancel" onPress={close} />
-        <Button label="Send" icon="arrow-up" primary disabled={!ready} onPress={() => {void send()}} />
-      </View>
+        style={[{flex: 1, minWidth: 0, minHeight: 28, maxHeight: 96, fontSize: 13, lineHeight: 18, color: color.ink, paddingHorizontal: 6, paddingVertical: 5,
+          backgroundColor: 'transparent'}, Platform.OS === 'web' ? {fieldSizing: 'content'} as TextStyle : {}]} />
+      <ToolbarControls>
+        <Button label="Cancel" icon="close" compact onPress={close} />
+        <Button label="Send" icon="arrow-up" compact primary disabled={!ready} onPress={() => {void send()}} />
+      </ToolbarControls>
     </View>
+    {(refused || !!error) && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 11, paddingHorizontal: 6, paddingBottom: 3}}>
+      {error || 'This agent does not accept images.'}</Text>}
   </div>
 }
 
@@ -175,9 +199,9 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
   }
   const between = (a: {x: number; y: number}, b: {x: number; y: number}): Area =>
     ({x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y)})
-  // The frame and the shade around it lie outside the area with a pixel to
-  // spare, so the capture holds only what the view shows inside it.
-  const box = area && layer.current?.getBoundingClientRect()
+  // The frame and the shade around it lie outside the area, so the capture
+  // holds only what the view shows inside it.
+  const frame = area && frameOf(area), box = frame && layer.current?.getBoundingClientRect()
   return <div ref={layer} data-testid="area-selection" aria-label="Drag to select an area" style={{position: 'absolute', inset: 0, zIndex: 10, overflow: 'hidden',
     cursor: held ? 'default' : 'crosshair', touchAction: 'none', userSelect: 'none'}}
     onPointerDown={event => {
@@ -195,11 +219,10 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
       const selected = between(from, point(event))
       if (selected.width < 8 || selected.height < 8) {setArea(undefined); return}
       setArea(selected); setHeld(true)
-      void capture(selected).then(bytes => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'})}, anchor: selected, clear: done}),
+      void capture(selected).then(bytes => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'})}, anchor: selected, framed: true, clear: done}),
         error => {setHeld(false); setArea(undefined); setError(failure(error, 'The area could not be captured'))})
     }}>
-    {area && box ? <div style={{position: 'absolute', left: area.x - box.left - 3, top: area.y - box.top - 3, width: area.width + 6, height: area.height + 6,
-      boxSizing: 'border-box', border: `2px solid ${color.accent}`, pointerEvents: 'none',
+    {frame && box ? <div data-testid="selection-frame" style={{...frameStyle(color.accent), position: 'absolute', left: frame.x - box.left, top: frame.y - box.top, width: frame.width, height: frame.height,
       boxShadow: '0 0 0 1px rgb(255 255 255 / 80%), 0 0 0 100vmax rgb(0 0 0 / 28%)'}} />
       : <div style={{position: 'absolute', inset: 0, background: 'rgb(0 0 0 / 12%)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 12, pointerEvents: 'none'}}>
         <span role={error ? 'alert' : undefined} style={{padding: '6px 12px', borderRadius: 999, background: color.surface, color: error ? color.danger : color.secondary, fontSize: 12,

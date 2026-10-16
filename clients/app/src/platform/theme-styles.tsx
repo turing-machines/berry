@@ -6,7 +6,7 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
   return <style>{`
     :root { color-scheme: ${dark ? 'dark' : 'light'}; }
     :focus-visible { outline: 2px solid ${focus} !important; outline-offset: 3px; }
-    [data-composer] textarea:focus-visible { outline: none !important; }
+    [data-composer] textarea:focus-visible, [data-testid="selection-comment"] textarea:focus-visible { outline: none !important; }
     [data-composer]:has(textarea:focus-visible) { border-color: ${focus} !important; box-shadow: 0 0 0 1px ${focus} !important; }
     dialog::backdrop { background: rgb(0 0 0 / 35%); }
     .berry-action-menu::backdrop { background: transparent; }

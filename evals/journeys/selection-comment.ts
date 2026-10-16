@@ -38,6 +38,24 @@ async function colors(target: Page, raw: string) {
   }, raw)
 }
 
+// The dialog adjoins the selection's frame on one side: no gap, the frame's
+// border shared, square corners on that side and the app's radius on the other.
+async function adjoins(target: Page, side: 'top' | 'bottom') {
+  const found = await target.evaluate(side => {
+    const dialog = document.querySelector('[data-testid="selection-comment"]')!, frame = [...document.querySelectorAll('[data-testid="selection-frame"]')].at(-1)!
+    const box = dialog.getBoundingClientRect(), edge = frame.getBoundingClientRect(), style = getComputedStyle(dialog), lines = getComputedStyle(frame)
+    const corners = (vertical: 'Top' | 'Bottom') => [style.getPropertyValue(`border-${vertical.toLowerCase()}-left-radius`), style.getPropertyValue(`border-${vertical.toLowerCase()}-right-radius`)]
+    return {side: dialog.getAttribute('data-side'), gap: side === 'top' ? box.top - (edge.bottom - 2) : edge.top + 2 - box.bottom,
+      square: corners(side === 'top' ? 'Top' : 'Bottom'), round: corners(side === 'top' ? 'Bottom' : 'Top'),
+      border: [style.borderTopWidth, style.borderTopColor], frame: [lines.borderTopWidth, lines.borderTopColor]}
+  }, side)
+  assert.equal(found.side, side, JSON.stringify(found))
+  assert.ok(Math.abs(found.gap) <= 1, JSON.stringify(found))
+  assert.deepEqual(found.square, ['0px', '0px'], JSON.stringify(found))
+  assert.deepEqual(found.round, ['12px', '12px'], JSON.stringify(found))
+  assert.deepEqual(found.border, found.frame, JSON.stringify(found))
+}
+
 // Drags across exactly the text of one text node, from its first character to its last.
 async function selectText(target: Page, scope: Locator, text: string) {
   const box = await scope.evaluate((root, text) => {
@@ -106,7 +124,7 @@ export default async function run(session: DesktopSession) {
     await shot('area-selection.png')
     await window.mouse.up()
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByRole('img', {name: 'Selected area', exact: true})).toBeVisible()
+    await adjoins(window, 'top')
     const field = dialog.getByRole('textbox', {name: 'Comment', exact: true})
     await expect(field).toBeFocused()
     await window.keyboard.type('Darken this blue')
@@ -153,7 +171,7 @@ export default async function run(session: DesktopSession) {
     await selectText(window, code, 'Sample site')
     await expect(dialog).toBeVisible()
     assert.equal(await window.evaluate(() => document.getSelection()?.toString()), 'Sample site')
-    await expect(dialog).toContainText('Sample site')
+    await adjoins(window, 'top')
     await shot('text-dialog.png')
     await window.keyboard.type('Use a larger heading')
     await expect(dialog.getByRole('textbox', {name: 'Comment', exact: true})).toHaveValue('Use a larger heading')
@@ -176,10 +194,16 @@ export default async function run(session: DesktopSession) {
     assert.equal(await window.evaluate(() => document.getSelection()?.isCollapsed), true)
     assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), false)
     await panel.getByRole('button', {name: 'Comment on an area', exact: true}).click()
+    // An area at the bottom of the view leaves no room below once the comment
+    // grows over a few lines: the dialog moves above the frame.
     const view = (await code.boundingBox())!
-    await drag(window, {x: view.x + 40, y: view.y + 40}, {x: view.x + 140, y: view.y + 120})
+    await drag(window, {x: view.x + 40, y: view.y + view.height - 90}, {x: view.x + 300, y: view.y + view.height - 2})
     await expect(dialog).toBeVisible()
     await window.keyboard.type('Never sent')
+    for (const line of ['second line', 'third line', 'fourth line']) {await window.keyboard.press('Shift+Enter'); await window.keyboard.type(line)}
+    await expect(dialog).toHaveAttribute('data-side', 'bottom')
+    await adjoins(window, 'bottom')
+    await shot('area-dialog-above.png')
     await window.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(layer).toHaveCount(0)
