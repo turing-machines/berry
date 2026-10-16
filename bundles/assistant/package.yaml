@@ -2,15 +2,16 @@ kind: agent
 name: berry/assistant
 version: "1"
 title: Assistant
-description: Answers questions and helps with your plans, notes and files.
+description: Makes websites, pictures and videos, and helps with your plans, notes and files.
 entry: assistant
 icons:
   - src: icon.svg
 welcome:
   text: What would you like to work on?
   suggestions:
-    - Help me plan my day
-    - What can you help me with?
+    - Make a website for my café
+    - Create a picture of a cozy reading nook
+    - Plan my week
 exports:
   - remind
   - receive_mail

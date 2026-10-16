@@ -35,6 +35,28 @@ export async function desktopScreenshot(page: Pick<Page, 'screenshot' | 'isClose
   }
 }
 
+// Windows draws a frameless window's caption buttons over the page (Window
+// Controls Overlay), where the page leaves their area free; a page screenshot
+// lacks them. A recorded screen shows them as the person sees them, in the
+// colors the window gave the overlay, and the depiction leaves before anything else reads the page.
+export async function withWindowControls<T>(page: Pick<Page, 'evaluate'>, capture: () => Promise<T>): Promise<T> {
+  const shown = await page.evaluate(() => {
+    const overlay = (navigator as Navigator & {windowControlsOverlay?: {visible: boolean; getTitlebarAreaRect(): DOMRect}}).windowControlsOverlay
+    const area = overlay?.visible ? overlay.getTitlebarAreaRect() : undefined, left = area ? area.x + area.width : innerWidth
+    if (!area?.height || left >= innerWidth) return false
+    const bar = document.getElementById('window-bar'), style = bar && getComputedStyle(bar), controls = document.createElement('div')
+    controls.id = 'evaluation-window-controls'
+    Object.assign(controls.style, {position: 'fixed', top: '0', left: left + 'px', width: innerWidth - left + 'px', height: area.height + 'px',
+      display: 'flex', zIndex: '2147483647', pointerEvents: 'none', background: style?.backgroundColor ?? 'transparent',
+      color: style?.color ?? 'black', font: '10px "Segoe Fluent Icons", "Segoe MDL2 Assets"'})
+    for (const glyph of ['\uE921', '\uE922', '\uE8BB']) Object.assign(controls.appendChild(document.createElement('span')), {textContent: glyph}).style.cssText = 'flex: 1; display: grid; place-items: center'
+    document.body.append(controls)
+    return true
+  })
+  try {return await capture()}
+  finally {if (shown) await page.evaluate(() => document.getElementById('evaluation-window-controls')?.remove())}
+}
+
 export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
   environment: Record<string, string>; evidenceBytes: number
@@ -106,8 +128,8 @@ export class DesktopSession {
     this.#steps = new Steps(this.evidence, () => this.#view(this.page), () => this.#diagnostics, this.signal)
   }
   async #view(page: Page) {
-    const screenshot = await desktopScreenshot(page, this.signal, this.deadline,
-      error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), error: this.#redactor.error(error)}))
+    const screenshot = await withWindowControls(page, () => desktopScreenshot(page, this.signal, this.deadline,
+      error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), error: this.#redactor.error(error)})))
     return {screenshot, aria: await page.ariaSnapshot({mode: 'ai', timeout: 5000}), url: page.url(), viewport: page.viewportSize()}
   }
   // One user-visible action of a journey, recorded for review, and independent

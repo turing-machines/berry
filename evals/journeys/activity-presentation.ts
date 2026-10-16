@@ -28,8 +28,8 @@ export default async function run(session: DesktopSession) {
     await expect(feed.locator('[data-code-block]')).toHaveCount(0)
     const heights = await cards.evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height))
     assert.ok(heights.every(height => height <= 34), 'Closed actions fit a single compact journal line')
-    const entryHeights = await cards.evaluateAll(rows => rows.map(row => row.closest('[data-testid="feed-entry"]')!.getBoundingClientRect().height))
-    assert.ok(entryHeights.every(height => height <= 34), 'Per-action metadata cannot add another journal line')
+    // Steps share their activity account; none carries its own time or metadata line.
+    await expect(feed.getByLabel('Activity', {exact: true}).getByTestId('message-time')).toHaveCount(0)
     await expect(feed.getByText('Reported by agent', {exact: false})).toHaveCount(0)
     await expect(feed.getByText('Agent activity', {exact: true})).toHaveCount(0)
     await expect(cards.nth(1)).toHaveText(/mcp__playwright__browser_console_messages/)
@@ -85,7 +85,7 @@ export default async function run(session: DesktopSession) {
     assert.equal(f.machine.revision, revision, 'Inspection and reload never dispatch work or change History')
     await session.evidence.json('result', {retainedActivity: true, commonReports: true, foldedCode: true,
       exactCopy: true, compactHeaders: true, journalRows: true, joinedStatuses: true, singleDisclosure: true, foldedOutputAndDiff: true,
-      reload: true, immutableHistory: true, narrowOverflow: false, heights, entryHeights, narrowHeights})
+      reload: true, immutableHistory: true, narrowOverflow: false, heights, narrowHeights})
   } catch (error) {
     await session.evidence.save('failure-before-cleanup.png', await page.screenshot(), 'image/png')
     await session.evidence.json('failure-before-cleanup', {url: page.url(), text: (await page.locator('body').innerText()).slice(0, 12000)})

@@ -23,14 +23,31 @@ type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
   navigated?: readonly string[]}>
-// A progress message groups the lines of work reported through the conversation's
-// port: commentary beside Tool calls and connected work, not the assistant's answer.
+// One step of the work between a message and its reply: words the work said
+// about itself (its own or a connected child's) or a report of an operation.
+export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: ActivityReport})>
+// An activity message (AG-UI's role "activity") is the one account of that work:
+// every step in the order it happened, never the assistant's answer.
 export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
-  | Readonly<{role: 'progress'; content: readonly string[]}>
+  | Readonly<{role: 'activity'; content: readonly ActivityEntry[]}>
   | Readonly<{role: 'history'; content: Reference; notice?: string}>
   | Readonly<{role: 'navigation'; content: Navigation}>
-  | Readonly<{role: 'scheduled'; content: Json}>
-  | Readonly<{role: 'activity'; content: ActivityReport}>)
+  | Readonly<{role: 'scheduled'; content: Json}>)
+
+// A step joins the account it continues, or the one already holding its report
+// replaces that snapshot in place; otherwise it starts the next account.
+function recordActivity(messages: MessageView[], entry: ActivityEntry, start: Readonly<{id: string; at: number; position: number; inert?: boolean; transcript?: TranscriptPosition}>): void {
+  for (const [index, message] of messages.entries()) if (message.role === 'activity' && message.content.some(item => item.id === entry.id)) {
+    messages[index] = {...message, content: message.content.map(item => item.id === entry.id ? entry : item)}
+    return
+  }
+  const last = messages.at(-1)
+  if (last?.role !== 'activity') {messages.push({...start, role: 'activity', content: [entry]}); return}
+  // A line repeated verbatim, as a retried response restates its opening, is shown once.
+  const previous = last.content.at(-1)
+  if ('text' in entry && previous && 'text' in previous && previous.text === entry.text) return
+  messages[messages.length - 1] = {...last, content: [...last.content, entry]}
+}
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string
@@ -131,17 +148,19 @@ export class Conversation extends ObservableState<Snapshot> {
         notice: page.manifest.reason ?? 'Some messages are unavailable from this connection.'})
       const grouped = new Map<string, number>()
       for (const entry of page.entries) {
-        if (entry.role === 'activity' && !entry.report) continue
-        const key = entry.report ? JSON.stringify(['activity', entry.report.id]) : entry.nativeId && entry.role !== 'activity' ? JSON.stringify([entry.role, entry.nativeId]) : undefined
+        const start = {id: message.content.$ref + '/' + entry.ordinal, at: entry.at ? Date.parse(entry.at) || 0 : 0,
+          position: message.position, inert: true, transcript: {reference: message.content.$ref, ordinal: entry.ordinal}}
+        if (entry.role === 'activity') {
+          if (entry.report) recordActivity(messages, {id: message.content.$ref + '/' + entry.report.id, report: entry.report}, start)
+          continue
+        }
+        const key = entry.nativeId ? JSON.stringify([entry.role, entry.nativeId]) : undefined
         const index = key === undefined ? undefined : grouped.get(key), previous = index === undefined ? undefined : messages[index]
-        if (previous && index !== undefined && entry.report) messages[index] = {...previous, role: 'activity', content: entry.report}
-        else if (previous && index !== undefined && (previous.role === 'assistant' || previous.role === 'user'))
+        if (previous && index !== undefined && (previous.role === 'assistant' || previous.role === 'user'))
           messages[index] = {...previous, content: concatTranscriptContent(previous.content, entry.content ?? entry.text)}
         else {
           if (key !== undefined) grouped.set(key, messages.length)
-          messages.push({id: message.content.$ref + '/' + (key ?? entry.ordinal), at: entry.at ? Date.parse(entry.at) || 0 : 0,
-            position: message.position, inert: true, transcript: {reference: message.content.$ref, ordinal: entry.ordinal},
-            ...(entry.role === 'activity' ? {role: 'activity', content: entry.report!} : {role: entry.role, content: entry.content ?? entry.text})})
+          messages.push({...start, ...(key === undefined ? {} : {id: message.content.$ref + '/' + key}), role: entry.role, content: entry.content ?? entry.text})
         }
       }
       if (page.end < page.manifest.entries) break
@@ -668,25 +687,17 @@ export class Conversation extends ObservableState<Snapshot> {
         if (message) messages.push(message)
         preview = ''
       } else if (report) {
-        const id = activityReportId(executionId, sourceExecution ?? executionId, report.id)
-        const index = messages.findIndex(message => message.id === id && message.role === 'activity')
-        if (index < 0) messages.push({id, at: record.at, position, role: 'activity', content: report})
-        else messages[index] = {...messages[index]!, role: 'activity', content: report}
+        recordActivity(messages, {id: activityReportId(executionId, sourceExecution ?? executionId, report.id), report}, {id: record.id, at: record.at, position})
       } else if (audio) {
         messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
       } else if (record.kind === 'progress' || record.kind === 'message' && record.source !== undefined && sourceExecution !== executionId && !presentation && !inline && !attachments) {
-        // A routine's account of its work beside its Tool calls, or the words of
-        // a connected child forwarded through this port. Completed lines join one
-        // running progress group; a child's streamed fragments wait for their
-        // completion rather than typing as the assistant.
+        // A routine's words about its work beside its Tool calls, or the words of
+        // a connected child forwarded through this port, are steps of the work; a
+        // child's streamed fragments wait for their completion.
         const content = record.kind === 'progress' ? record.content : response?.content
-        // A progress line is one line of an account: surrounding whitespace is not part of it.
-        const line = typeof content === 'string' ? content.trim() : response ? JSON.stringify(content) : ''
-        const last = messages.at(-1)
-        // A line repeated verbatim, as a retried response restates its opening, is shown once.
-        if (!line) { /* nothing to show */ }
-        else if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
-        else messages.push({ id: record.id, at: record.at, position, role: 'progress', content: [line] })
+        // A step is one line of the account: surrounding whitespace is not part of it.
+        const text = typeof content === 'string' ? content.trim() : response ? JSON.stringify(content) : ''
+        if (text) recordActivity(messages, {id: record.id, text}, {id: record.id, at: record.at, position})
       } else if (record.kind === 'message') {
         if (response || presentation || declared || attachments) {
           const message = response ?? {id: record.id, content: record.content}

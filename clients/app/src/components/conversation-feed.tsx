@@ -12,8 +12,7 @@ import {messageContent} from '../message-content.ts'
 import {Composer} from './composer.tsx'
 import {Message} from './message.tsx'
 import {FeedEntry} from './feed-entry.tsx'
-import {Progress} from './progress.tsx'
-import {ActivityReport} from './activity-report.tsx'
+import {ActivityMessage} from './activity-message.tsx'
 import {Surface} from './surface.tsx'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Button} from '../ui/button.tsx'
@@ -63,6 +62,13 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   const working = (state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting')
     && !conversation.hasNewer
   const since = messages.findLast(message => message.role === 'user')?.at
+  // An account of work runs from the person's message to whatever follows it.
+  const spans = new Map<string, {since?: number; until?: number}>()
+  messages.forEach((message, index) => {
+    if (message.role !== 'activity') return
+    const start = messages.slice(0, index).findLast(item => item.role === 'user')?.at, end = messages[index + 1]?.at
+    spans.set(message.id, {...(start ? {since: start} : {}), ...(end ? {until: end} : {})})
+  })
   // A virtualizer index can lag a replaced history window. Rows find their
   // neighbour by identity, never by index arithmetic against another array.
   const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
@@ -83,11 +89,10 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
       renderItem={message => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
-        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: message.role === 'activity' ? 2 : 8, minWidth: 0}}>
+        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         <FeedEntry mine={message.role === 'user'} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'progress' ? <Progress lines={message.content} working={working && message.id === last && !state.preview} since={since} />
-          : message.role === 'activity' ? <ActivityReport report={message.content} />
+        {message.role === 'activity' ? <ActivityMessage entries={message.content} working={working && message.id === last && !state.preview} {...spans.get(message.id)} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
           : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
@@ -102,7 +107,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       </View>}
       footer={<View style={{gap: 10}}>
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
-        {working && !state.preview && state.messages.at(-1)?.role !== 'progress' && <Progress lines={[]} working since={since} />}
+        {working && !state.preview && state.messages.at(-1)?.role !== 'activity' && <ActivityMessage entries={[]} working since={since} />}
         {failure}
       </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}

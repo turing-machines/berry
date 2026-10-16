@@ -152,8 +152,8 @@ test('native message identity joins exact text and media chunks while missing id
   assert.equal(messages[1]!.content, 'Repeated without an ID'); assert.equal(messages[2]!.content, 'Repeated without an ID')
   assert.notEqual(messages[1]!.id, messages[2]!.id)
   assert.equal(messages[3]!.role, 'activity')
-  assert.deepEqual(messages[3]!.content, {type: 'activity.report', id: 'transcript-entry:5',
-    title: 'mcp__playwright__browser_console_messages', status: 'completed'})
+  assert.deepEqual(messages[3]!.content, [{id: reference + '/transcript-entry:5', report: {type: 'activity.report', id: 'transcript-entry:5',
+    title: 'mcp__playwright__browser_console_messages', status: 'completed'}}])
   assert.equal(messages[4]!.content, 'Checking console.', 'A later status updates the original row without moving it past narration')
 })
 

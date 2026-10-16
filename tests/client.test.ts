@@ -846,15 +846,16 @@ test('own progress and lines of connected work group into one progress message b
   await client.connect()
   await client.conversation!.edit({ text: 'Build it', attachments: [] }); await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.length === 3)
-  const [, progress, answer] = client.conversation!.snapshot().messages
-  assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Starting the work.', 'Checking the workspace.', 'Building the candidate.'] }, 'A verbatim repeat is shown once; surrounding whitespace is not part of a line; an empty line or a structured progress value is not shown')
+  const [, activity, answer] = client.conversation!.snapshot().messages
+  assert.equal(activity!.role, 'activity')
+  assert.deepEqual(activity!.role === 'activity' && activity!.content.map(entry => 'text' in entry && entry.text), ['Starting the work.', 'Checking the workspace.', 'Building the candidate.'], 'A verbatim repeat is shown once; surrounding whitespace is not part of a step; an empty line or a structured progress value is not shown')
   assert.deepEqual({ role: answer!.role, content: answer!.content }, { role: 'assistant', content: 'Complete answer' })
   assert.equal(client.conversation!.snapshot().preview, '')
   // Replay after reconnect groups the same lines again, once.
   const again = f.create()
   await again.connect()
   await until(() => again.conversation!.snapshot().messages.length === 3)
-  assert.deepEqual(again.conversation!.snapshot().messages.map(message => message.role), ['user', 'progress', 'assistant'])
+  assert.deepEqual(again.conversation!.snapshot().messages.map(message => message.role), ['user', 'activity', 'assistant'])
   await f.machine.cancel(client.snapshot().executionId!)
 })
 
@@ -933,7 +934,7 @@ test('advisory activity snapshots replace only their own source and replay witho
   assert.deepEqual(before.map(message => message.role), ['user', 'activity', 'assistant'])
   const activity = before[1]!
   assert.equal(activity.role, 'activity')
-  if (activity.role === 'activity') assert.equal(activity.content.status, 'completed')
+  if (activity.role === 'activity') assert.deepEqual(activity.content.map(entry => 'report' in entry && entry.report.status), ['completed'], 'A later snapshot replaces its step in place')
   assert.equal(f.machine.inspect(f.id).calls.length, 0, 'A native-looking operation report creates no Control call')
   client.close()
   const restored = f.create()
@@ -963,11 +964,12 @@ test('two connected sources cannot overwrite each other\'s reports or the conver
   }}
   const f = await fixture(t, fetch, program, workers), client = f.create()
   await client.connect(); await client.conversation!.edit({text: 'Work', attachments: []}); await client.conversation!.send()
-  await until(() => client.conversation!.snapshot().messages.length === 4)
-  const reports = client.conversation!.snapshot().messages.filter(message => message.role === 'activity')
-  assert.deepEqual(reports.map(message => message.content.title).sort(), ['one', 'two'])
-  assert.equal(new Set(reports.map(message => message.id)).size, 2)
-  assert.ok(reports.every(message => message.content.status === 'completed'))
+  await until(() => client.conversation!.snapshot().messages.length === 3)
+  const [activity] = client.conversation!.snapshot().messages.filter(message => message.role === 'activity')
+  const reports = activity?.role === 'activity' ? activity.content.flatMap(entry => 'report' in entry ? [{id: entry.id, report: entry.report}] : []) : []
+  assert.deepEqual(reports.map(entry => entry.report.title).sort(), ['one', 'two'], 'Both sources are steps of one account')
+  assert.equal(new Set(reports.map(entry => entry.id)).size, 2)
+  assert.ok(reports.every(entry => entry.report.status === 'completed'))
   assert.deepEqual(client.conversation!.snapshot().commands, commands)
   assert.equal(client.conversation!.snapshot().settings, undefined, 'A connected child cannot offer root conversation controls')
   await f.machine.cancel(client.snapshot().executionId!)
