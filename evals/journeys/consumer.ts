@@ -47,9 +47,18 @@ export async function watch(session: DesktopSession, instance: string, done: (vi
       await delay(2000, undefined, {signal: session.signal})
     }
   }
+  // The work's account never scrolls inside the conversation: a long one showed
+  // a scrollbar of its own, and its latest steps are what the person follows.
+  const seen = async (ms: number) => {
+    const view = await until(ms)
+    assert.ok(!await session.page.getByTestId('conversation-history').getByLabel('Activity', {exact: true}).evaluateAll(accounts => accounts.some(account =>
+      [account, ...account.querySelectorAll('*')].some(node => node.scrollHeight > node.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(node).overflowY)))),
+    'The work account scrolls inside the conversation')
+    return view
+  }
   let view = await current(session, instance)
-  for (const [name, ms] of [[names.early, 30000], [names.later, 120000]] as const) if (!done(view)) view = await session.step(name, () => until(ms))
-  return session.step(names.ready, () => until(Infinity))
+  for (const [name, ms] of [[names.early, 30000], [names.later, 120000]] as const) if (!done(view)) view = await session.step(name, () => seen(ms))
+  return session.step(names.ready, () => seen(Infinity))
 }
 
 // A running service the conversation produced, with its address.

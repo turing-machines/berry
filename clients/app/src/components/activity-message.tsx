@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import {Animated, Pressable, ScrollView, Text, View} from 'react-native'
+import {Animated, Pressable, Text, View} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {ActivityReport, ReportStatus} from '../../../../machine/ports/report.ts'
 import type {ActivityEntry} from '../conversation.ts'
@@ -14,13 +14,16 @@ const statusText: Record<ReportStatus, string> = {pending: 'Pending', running: '
 // between a message and its reply. While the work runs it shows its steps, the
 // running one pulsing, and how long it has taken; while it waits for the person
 // it says so. Once the reply or the person's next message follows, it folds into
-// one line that opens in place, like a thought summary. A long account scrolls
-// in place, following its latest step.
+// one line that opens in place, like a thought summary. Nothing scrolls inside
+// it: while it is open only its latest steps stay in view, following the work,
+// and the earlier ones open on request; an unfolded finished account is whole.
+const latest = 3
 export type ActivityState = 'working' | 'waiting' | 'open' | 'done'
 export function ActivityMessage({entries, state, since, until}: {entries: readonly ActivityEntry[]; state: ActivityState
   since?: number | undefined; until?: number | undefined}) {
-  const {color} = useTheme(), scroll = useRef<ScrollView>(null), working = state === 'working', now = useNow(working)
+  const {color} = useTheme(), working = state === 'working', now = useNow(working)
   const [expanded, setExpanded] = useState(false), shown = state !== 'done' || expanded
+  const [earlier, setEarlier] = useState(false), hidden = state === 'done' || earlier ? 0 : Math.max(0, entries.length - latest)
   const end = working ? now : until
   const seconds = since !== undefined && end !== undefined ? Math.max(0, Math.round((end - since) / 1000)) : undefined
   const duration = seconds === undefined ? '' : seconds < 1 ? 'a moment' : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`
@@ -34,10 +37,15 @@ export function ActivityMessage({entries, state, since, until}: {entries: readon
     </Pressable> : <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
       {working && !entries.some(running) && <Pulse color={color.accent} />}{label}
     </View>}
-    {shown && !!entries.length && <ScrollView ref={scroll} style={{maxHeight: 280}} nestedScrollEnabled
-      onContentSizeChange={() => {if (working) scroll.current?.scrollToEnd({animated: false})}}>
-      {entries.map((entry, index) => <Step key={entry.id} entry={entry} current={working && index === entries.length - 1 && running(entry)} last={index === entries.length - 1} />)}
-    </ScrollView>}
+    {shown && !!hidden && <Pressable accessibilityRole="button" onPress={() => setEarlier(true)}
+      style={{alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22, paddingLeft: 19}}>
+      <Text style={{color: color.muted, fontSize: 12, fontWeight: '500'}}>{hidden === 1 ? 'Show 1 earlier step' : `Show ${hidden} earlier steps`}</Text>
+      <Ionicons name="chevron-down" size={12} color={color.muted} />
+    </Pressable>}
+    {shown && !!entries.length && <View>
+      {entries.slice(hidden).map((entry, index) => <Step key={entry.id} entry={entry} current={working && hidden + index === entries.length - 1 && running(entry)}
+        last={hidden + index === entries.length - 1} />)}
+    </View>}
   </View>
 }
 
