@@ -297,7 +297,7 @@ export class DesktopSession {
     await this.attachLocal(signIn)
   }
   // Transport availability and completed initialization are separate facts.
-  // Journeys that compare the complete catalog explicitly join the latter.
+  // A signed-in attachment joins the latter; other journeys join it explicitly.
   async ready() {
     for (;;) {
       this.signal.throwIfAborted()
@@ -338,8 +338,10 @@ export class DesktopSession {
         if (!accepted.access) throw new Error('The controlled evaluation account could not sign in')
       }
       // The account gate keeps the navigation, so Home alone does not show
-      // that the client has observed the sign-in.
+      // that the client has observed the sign-in. A first launch installs its
+      // agents after sign-in; journeys begin on the initialized machine.
       await this.expect(this.page.getByTestId('account-gate')).toHaveCount(0, {timeout: Math.max(1, this.deadline - Date.now())})
+      await this.ready()
       await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     }
     if (this.#config.executionProfile && !this.#usageObservation) {

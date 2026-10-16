@@ -14,7 +14,8 @@ export function Home({state, pendingAgents, agents, configure, retry, open}: {
   const pending = pendingAgents.find(agent => state.home?.agentId ? agent.id === state.home.agentId : agent.installation === state.home?.installation)
   const selected = state.agents?.find(agent => agent.id === state.home?.agentId)
   const ready = !state.home?.instanceId && selected?.available && selected.conversation
-  const loading = !state.error && (state.status === 'connecting' || !!state.selecting)
+  // A machine still installing its agents has not decided Home yet.
+  const loading = !state.error && (state.status === 'connecting' || !!state.selecting || !!state.initializing && !selected && !pending)
   return <CollectionPage title="Home" description="Your ongoing conversation, always here."
     actions={<Button label="All agents" icon="grid-outline" onPress={agents} />}>
     {loading ? <ActivityIndicator accessibilityLabel="Opening Home" color={color.accent} />

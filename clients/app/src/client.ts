@@ -13,6 +13,8 @@ export type Snapshot = Readonly<{
   generation?: number
   revision?: number | undefined
   resettable?: boolean
+  // The machine is still installing and restoring its agents.
+  initializing?: boolean
   resetting?: boolean
   resetPhase?: string | undefined
   resources?: readonly string[]
@@ -143,7 +145,7 @@ export class Client extends ObservableState<Snapshot> {
         await this.#detach()
         this.#selected = undefined
         this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision,
-          resettable: info.resettable, resources: info.resources ?? [], entry: info.entry, home: info.home,
+          resettable: info.resettable, initializing: info.initializing === true, resources: info.resources ?? [], entry: info.entry, home: info.home,
           agents: info.agents, pending: info.pending ?? [], instances, instanceId: undefined, agentId: undefined, executionId: undefined,
           execution: undefined, selecting: false})
         log.emit('info', 'connection.ready', {machineId: info.machineId, generation: info.generation, durationMs: log.elapsed(started)})
@@ -176,7 +178,7 @@ export class Client extends ObservableState<Snapshot> {
       lifetime.signal.throwIfAborted()
       // A conversation's History/authentication can take longer than the
       // machine connection. Keep other agents and navigation usable meanwhile.
-      this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision, resettable: info.resettable,
+      this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision, resettable: info.resettable, initializing: info.initializing === true,
         resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, pending: info.pending ?? [], instances,
         instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined,work:this.#work?instance:undefined})
       if (agent.conversation) {
@@ -310,16 +312,18 @@ export class Client extends ObservableState<Snapshot> {
       // Restoration may expose an agent before its existing Home is ready.
       // Adopt only that same unopened launcher, retaining its Conversation and
       // draft. Observation cannot create work or replace another selected view.
-      const launcher = this.#conversation?.snapshot()
+      // A view that connected while the machine was still installing its agents
+      // has nothing selected; it opens Home once the machine publishes it.
+      const launcher = this.#conversation?.snapshot(), unselected = !this.#selected && !this.#conversation
       const unopenedHome = launcher && !launcher.instanceId && launcher.agentId === info.home?.agentId
         && this.#selected === launcher.agentId && !launcher.sending && !launcher.pending
-      if (this.#viewId === 'main' && !this.#expected && !this.#work
-        && (!this.#selected && !this.#conversation || unopenedHome)
-        && info.home?.instanceId && instances.some(instance => instance.id === info.home!.instanceId && instance.available)) {
+      if (this.#viewId === 'main' && !this.#expected && !this.#work && (unselected || unopenedHome)
+        && (info.home?.instanceId ? instances.some(instance => instance.id === info.home!.instanceId && instance.available)
+          : unselected && info.agents.some(agent => agent.id === info.home?.agentId && agent.available))) {
         await this.connect()
         return
       }
-      this.publish({revision: info.revision, agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
+      this.publish({revision: info.revision, initializing: info.initializing === true, agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
       const selected = this.#work ? await this.#api.workspace(this.#work,signal) : instances.find(item => item.id === this.state.instanceId)
       signal.throwIfAborted()
       if(this.#work)this.publish({work:selected})
