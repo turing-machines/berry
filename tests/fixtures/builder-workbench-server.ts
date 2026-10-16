@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto'
 import {join} from 'node:path'
-import {builderWorkbenchFixture} from './builder-workbench.ts'
+import {builderWorkbenchFixture, type WorkbenchOptions} from './builder-workbench.ts'
 import {Server} from '../../server/http.ts'
 import {Agents} from '../../machine/agents.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -11,8 +11,8 @@ import {Secrets} from '../../machine/secrets.ts'
 import {accountService} from '../../evals/fixtures/account-service.ts'
 import type {CodeRuntime} from '../../machine/code.ts'
 
-export async function builderWorkbenchServer(clientOrigin: string, runtime?: CodeRuntime) {
-  const f = await builderWorkbenchFixture(runtime), clock = new SystemClock(), peer = await accountService()
+export async function builderWorkbenchServer(clientOrigin: string, runtime?: CodeRuntime, options?: WorkbenchOptions) {
+  const f = await builderWorkbenchFixture(runtime, options), clock = new SystemClock(), peer = await accountService()
   Object.assign(peer.state, {registered:true, verified:true, password:'controlled-workbench-password', name:'Workbench evaluator'})
   const vault = new SecretVault('vault', join(f.directory, 'workbench-vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
   secrets.admit('vault', 'Workbench evaluation vault', vault)

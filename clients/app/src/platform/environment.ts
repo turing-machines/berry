@@ -24,7 +24,9 @@ declare global {
     onResume(listener: () => void): () => void
     onFrameFailure?(listener: (failure: {url: string; code: number; message: string}) => void): () => void
     onStartup(listener: (state: Startup) => void): () => void
-    browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> } } }
+    // An area of this window's page in CSS pixels, as PNG bytes at the display's scale.
+    capture(area: { x: number; y: number; width: number; height: number }): Promise<Uint8Array>
+    browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>; still(): Promise<Uint8Array> } } }
 }
 
 let viewId = window.berry?.view.id ?? sessionStorage.getItem('berry:view') ?? crypto.randomUUID()

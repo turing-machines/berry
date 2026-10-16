@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
   open: target => ipcRenderer.invoke('view:open', target),
   openExternal: url => ipcRenderer.invoke('view:external', url),
   showFiles: () => ipcRenderer.invoke('view:files'),
+  capture: area => ipcRenderer.invoke('view:capture', area),
   shortcut: target => ipcRenderer.invoke('view:shortcut', target),
   close: () => ipcRenderer.invoke('view:close'),
   notify: notice => ipcRenderer.invoke('notifications:show', notice),
@@ -47,5 +48,5 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
     ipcRenderer.on('app:resume', resume)
     return () => ipcRenderer.removeListener('app:resume', resume)
   },
-  browser: Object.freeze({ present: bounds => ipcRenderer.invoke('browser:present', bounds) }),
+  browser: Object.freeze({ present: bounds => ipcRenderer.invoke('browser:present', bounds), still: () => ipcRenderer.invoke('browser:still') }),
 }))

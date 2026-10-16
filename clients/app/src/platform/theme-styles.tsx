@@ -13,6 +13,7 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
     .berry-menu-trigger:hover, .berry-menu-item:hover, .berry-menu-item:focus { background: ${track} !important; }
     .berry-menu-item:focus-visible { outline-offset: -2px; }
     [data-testid="conversation-history"] { overflow-anchor: none; }
+    ::highlight(berry-comment) { background-color: color-mix(in srgb, ${color.accent} 30%, transparent); }
     .berry-prose p { margin: 8px 0; }
     .berry-prose ul, .berry-prose ol { margin: 8px 0; padding-left: 24px; }
     .berry-prose li { margin: 4px 0; }

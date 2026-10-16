@@ -99,6 +99,22 @@ export class BrowserHost {
     this.#layout()
   }
 
+  // A still of the page shown in the dock, so a selection can be drawn over it
+  // while the native page is hidden. Only a shown page is captured: a hidden
+  // guest's capture can hang.
+  async still(window) {
+    const tab = this.#active
+    if (this.#closed || window !== this.#window || !tab || tab.owner !== this.#window || !this.#bounds
+      || window.isDestroyed() || !window.isVisible() || window.isMinimized()) throw new Error('The browser page is not shown')
+    let timer
+    try {
+      const image = await Promise.race([tab.view.webContents.capturePage(),
+        new Promise((_resolve, reject) => {timer = setTimeout(() => reject(new Error('The browser page could not be captured in time')), 10000)})])
+      if (image.isEmpty()) throw new Error('The browser page could not be captured')
+      return image.toPNG()
+    } finally {clearTimeout(timer)}
+  }
+
   #layout() {
     if (this.#closed) return
     for (const tab of this.#tabs.values()) {

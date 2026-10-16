@@ -38,6 +38,9 @@
       "scenario": "evals/scenarios/client-attachments.ts"
     },
     {
+      "scenario": "evals/scenarios/selection-comment.ts"
+    },
+    {
       "scenario": "evals/scenarios/agent-workspace.ts"
     },
     {

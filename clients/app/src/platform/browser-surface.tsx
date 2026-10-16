@@ -5,12 +5,26 @@ export const embeddedBrowserSupported = !!window.berry?.browser
 
 // Page pixels never execute in the client renderer or inherit its credentials.
 export function BrowserSurface(props: BrowserSurfaceProps) {
-  return props.embedded ? <EmbeddedBrowser visible={props.visible} /> : <RemoteBrowser {...props} />
+  return props.embedded ? <EmbeddedBrowser visible={props.visible} still={props.still} /> : <RemoteBrowser {...props} />
 }
 
-function EmbeddedBrowser({ visible }: { visible: boolean }) {
+function EmbeddedBrowser({ visible, still }: { visible: boolean; still: boolean }) {
   const root = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
+  // The native page draws above the document. While an area is selected, a
+  // still taken while it is shown stands in for it, and the page is hidden.
+  const [picture, setPicture] = useState<string>()
+  useEffect(() => {
+    const browser = window.berry?.browser
+    if (!still || !browser) return
+    let url: string | undefined, live = true
+    void browser.still().then(bytes => {
+      if (!live) return
+      url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+      setPicture(url)
+    }).catch(error => { if (live) setError(error instanceof Error ? error.message : 'The browser page could not be captured') })
+    return () => { live = false; setPicture(undefined); if (url) URL.revokeObjectURL(url) }
+  }, [still])
   useEffect(() => {
     const browser = window.berry?.browser
     if (!browser) { setError('This browser belongs to the desktop window.'); return }
@@ -23,7 +37,7 @@ function EmbeddedBrowser({ visible }: { visible: boolean }) {
       if (disposed || !element.isConnected) return
       const rect = element.getBoundingClientRect()
       // The host converts CSS coordinates using the app renderer's zoom.
-      void browser.present(visible && document.visibilityState === 'visible' && !document.querySelector('dialog:modal')
+      void browser.present(visible && !picture && document.visibilityState === 'visible' && !document.querySelector('dialog:modal')
         ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null)
         .catch(error => { if (!disposed) setError(error instanceof Error ? error.message : 'Browser view failed') })
     }
@@ -41,9 +55,10 @@ function EmbeddedBrowser({ visible }: { visible: boolean }) {
       document.removeEventListener('visibilitychange', update)
       void browser.present(null).catch(() => {})
     }
-  }, [visible])
+  }, [visible, picture])
   return <div ref={root} data-testid="embedded-browser" style={{ flex: 1, minHeight: 0, background: '#fff' }}>
     {error && <p role="alert">{error}</p>}
+    {picture && <img src={picture} alt="Browser page" draggable={false} style={{ display: 'block', width: '100%', height: '100%' }} />}
   </div>
 }
 

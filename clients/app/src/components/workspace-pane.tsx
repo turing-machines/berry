@@ -12,6 +12,10 @@ import {usePaneSize} from './work-area.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {Tabs, type TabItem} from '../ui/tabs.tsx'
+import {AreaComment} from '../platform/selection-comment'
+import {dragEntry} from '../platform/file-drop'
+import type {PickedFile, WorkspacePath} from '../platform/contracts.ts'
+import {attachmentLimitMessage} from '../attachment.ts'
 import type {IconName} from '../ui/contracts.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
 
@@ -34,6 +38,54 @@ const language = (path: string) => {
 // A caller's view shown as a tab beside the open files, such as the preview.
 export type PaneView = Readonly<{tab: TabItem; content: ReactNode}>
 
+// Follows the workspace's own change reports until the signal ends. A
+// subscription's first report covers everything, so one that ends, as a lost
+// connection ends it, is followed by another and misses nothing. Attempts back
+// off to 15 s; only an outage that outlasts 30 s is reported, until a report
+// arrives again. The API records each failed observation.
+async function follow(api: Api, resource: string, signal: AbortSignal, changed: (changes: readonly string[]) => void | Promise<void>,
+  outage: (lasting: boolean) => void = () => {}): Promise<void> {
+  let delay = 500, lost: number | undefined
+  while (!signal.aborted) {
+    try {
+      for await (const value of api.observe(resource, signal, true)) {
+        delay = 500; lost = undefined; outage(false)
+        await changed(readWorkspaceChanges(value).changes)
+      }
+    } catch { /* followed by another subscription below */ }
+    if (signal.aborted) return
+    lost ??= Date.now()
+    if (Date.now() - lost >= 30000) outage(true)
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, delay)
+      signal.addEventListener('abort', () => {clearTimeout(timer); resolve()}, {once: true})
+    })
+    delay = Math.min(delay * 2, 15000)
+  }
+}
+
+// Workspace files dropped on a conversation are attached with the contents the
+// viewer reads: a message part has no form that refers to a workspace file. A
+// folder brings the files directly inside it. Reading stops at the allowance.
+export async function workspaceFiles(api: Api, paths: readonly WorkspacePath[], allowance: number): Promise<readonly PickedFile[]> {
+  const files: PickedFile[] = []
+  let total = 0
+  const add = async (resource: string, path: string) => {
+    const file = readWorkspaceFile(await api.resource(resource, AbortSignal.timeout(30000), {operation: 'read', path}))
+    if ('refused' in file) throw new Error(`${base(path)} cannot be attached. ${file.refused}`)
+    const blob = 'raw' in file ? new Blob([Uint8Array.from(atob(file.raw), character => character.charCodeAt(0))], {type: file.mediaType})
+      : new Blob([file.text], {type: 'text/plain'})
+    if ((total += blob.size) > allowance) throw new Error(attachmentLimitMessage)
+    files.push({file: blob, filename: base(path)})
+  }
+  for (const {resource, path, directory} of paths) {
+    if (!directory) {await add(resource, path); continue}
+    const listing = readWorkspaceListing(await api.resource(resource, AbortSignal.timeout(30000), {operation: 'list', path}))
+    for (const entry of listing.entries) if (entry.type === 'file') await add(resource, child(path, entry.name))
+  }
+  return files
+}
+
 // A workspace is offered once it holds something: an empty one has nothing to
 // show. It follows the workspace's own change reports, as the pane does.
 export function useHeldWorkspace(api: Api, view: InstalledComponentView | undefined): InstalledComponentView | undefined {
@@ -42,10 +94,8 @@ export function useHeldWorkspace(api: Api, view: InstalledComponentView | undefi
     setHeld(false)
     if (!view) return
     const controller = new AbortController()
-    void (async () => {
-      for await (const _change of api.observe(view.resource, controller.signal, true))
-        setHeld(readWorkspaceListing(await api.resource(view.resource, controller.signal, {operation: 'list', path: '.'})).entries.length > 0)
-    })().catch(() => {})
+    void follow(api, view.resource, controller.signal, async () =>
+      setHeld(readWorkspaceListing(await api.resource(view.resource, controller.signal, {operation: 'list', path: '.'})).entries.length > 0))
     return () => controller.abort()
   }, [api, view?.resource])
   return held ? view : undefined
@@ -66,8 +116,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   const [tabs, setTabs] = useState<readonly Tab[]>([])
   const [active, setActive] = useState<string>()
   const [files, setFiles] = useState(true)
-  const [stopped, setStopped] = useState('')
-  const [attempt, setAttempt] = useState(0)
+  const [stopped, setStopped] = useState(false)
   const [width, setWidth] = useState(0)
   const paneSize = usePaneSize(storage, 'workspace-files-width', 160), treeId = useId()
   const [browsing, setBrowsing] = useState<string>()
@@ -108,25 +157,21 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   useEffect(() => {if (view) list('.')}, [list, view])
   const latest = useRef({expanded, tabs})
   latest.current = {expanded, tabs}
-  // The pane follows the workspace's own change reports, never a timer. The
-  // first report covers everything, so a reconnected pane misses nothing.
+  // The pane follows the workspace's own change reports, never a timer.
   useEffect(() => {
     const controller = new AbortController()
-    setStopped('')
+    setStopped(false)
     if (!view) return
-    void (async () => {
-      for await (const value of api.observe(view.resource, controller.signal, true)) {
-        const {changes} = readWorkspaceChanges(value), {expanded, tabs} = latest.current
-        const changed = (path: string) => changes.some(change => covers(change, path))
-        // A folder inside a closed one is listed again when it is shown again.
-        const visible = (folder: string): boolean => folder === '.' || expanded.has(folder) && visible(parent(folder))
-        for (const folder of expanded) if (visible(folder) && (changed(folder) || changes.some(change => parent(change) === folder))) list(folder)
-        for (const tab of tabs) if (changed(tab.path)) read(tab.path)
-      }
-      throw new Error('The workspace stopped reporting changes')
-    })().catch(error => {if (!controller.signal.aborted) setStopped(message(error))})
+    void follow(api, view.resource, controller.signal, changes => {
+      const {expanded, tabs} = latest.current
+      const changed = (path: string) => changes.some(change => covers(change, path))
+      // A folder inside a closed one is listed again when it is shown again.
+      const visible = (folder: string): boolean => folder === '.' || expanded.has(folder) && visible(parent(folder))
+      for (const folder of expanded) if (visible(folder) && (changed(folder) || changes.some(change => parent(change) === folder))) list(folder)
+      for (const tab of tabs) if (changed(tab.path)) read(tab.path)
+    }, lasting => {if (!controller.signal.aborted) setStopped(lasting)})
     return () => controller.abort()
-  }, [api, view?.resource, attempt, list, read])
+  }, [api, view?.resource, list, read])
   const wide = width >= 560
   // A caller's view, such as the conversation's preview, is shown instead of
   // the files while selected; selecting a file returns to the files.
@@ -163,7 +208,9 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     for (const entry of entries) {
       const target = child(path, entry.name), folderEntry = entry.type === 'directory', unfolded = folderEntry && expanded.has(target)
       const selected = !folderEntry && !current && active === target
-      rows.push(<Pressable key={target} accessibilityRole="button" accessibilityLabel={entry.name}
+      // A file or folder can be dragged into a conversation to attach it.
+      rows.push(<Pressable key={target} ref={view && (folderEntry || entry.type === 'file') ? dragEntry({resource: view.resource, path: target, directory: folderEntry}) : undefined}
+        accessibilityRole="button" accessibilityLabel={entry.name}
         accessibilityState={folderEntry ? {expanded: unfolded} : {selected}} disabled={!folderEntry && entry.type !== 'file'}
         onPress={() => folderEntry ? toggle(target) : open(target)}
         style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingLeft: indent, paddingRight: 8,
@@ -204,14 +251,13 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     const next = event.nativeEvent.layout.width
     if (next > 0) setWidth(next)
   }}>
-    <Tabs label="Open tabs" tabs={strip} selected={current ? current.tab.id : active === undefined ? undefined : 'file:' + active}
+    <AreaComment>{area => <Tabs label="Open tabs" tabs={strip} selected={current ? current.tab.id : active === undefined ? undefined : 'file:' + active}
       select={id => {if (id.startsWith('file:')) {setActive(id.slice(5)); show?.(undefined)} else show?.(id)}} close={id => close(id.slice(5))}
       leading={view && <Button label="Files" icon={tree ? 'folder-open-outline' : 'folder-outline'} compact selected={tree}
-        onPress={() => !wide ? setBrowsing(tree ? undefined : selection) : current ? (setFiles(true), show?.(undefined)) : setFiles(value => !value)} />} trailing={actions}>
-      {!!stopped && <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderBottomWidth: 1, borderColor: color.border}}>
-        <Text accessibilityRole="alert" style={{flex: 1, color: color.secondary, fontSize: 12}}>Files no longer follow the workspace. {stopped}</Text>
-        <Button label="Reconnect" onPress={() => setAttempt(value => value + 1)} />
-      </View>}
+        onPress={() => !wide ? setBrowsing(tree ? undefined : selection) : current ? (setFiles(true), show?.(undefined)) : setFiles(value => !value)} />}
+      trailing={<>{area.tool}{actions}</>} overlay={area.overlay}>
+      {stopped && <Text accessibilityLiveRegion="polite"
+        style={{color: color.muted, fontSize: 12, paddingHorizontal: 12, paddingVertical: 4, borderBottomWidth: 1, borderColor: color.border}}>Reconnecting to the workspace…</Text>}
       <View style={{flex: 1, minHeight: 0, flexDirection: 'row'}}>
         {tree && <View nativeID={treeId} style={wide ? {width: size, minHeight: 0} : {flex: 1, minHeight: 0}}>
           <ScrollView accessibilityLabel="Workspace files" style={{flex: 1}} contentContainerStyle={{padding: 4, paddingBottom: 12}}>{rows}</ScrollView>
@@ -224,6 +270,6 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
           {!current && content}
         </View>
       </View>
-    </Tabs>
+    </Tabs>}</AreaComment>
   </View>
 }

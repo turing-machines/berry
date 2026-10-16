@@ -16,6 +16,7 @@ import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {ComponentViewPane} from './component-settings.tsx'
 import {WorkspacePane, useHeldWorkspace, type PaneView} from './workspace-pane.tsx'
+import {SelectionComment} from '../platform/selection-comment'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readInterfaceOffers} from '../../../../server/presentation.ts'
 import {record} from '../../../../server/protocol.ts'
@@ -333,7 +334,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     actions: conversation && (previewable || code) ? <Button label={previewable ? interfaceTitle : code!.title} icon={previewable ? 'albums-outline' : 'code-slash-outline'}
       selected={panel?.type === 'interface'} onPress={toggleProject} /> : undefined,
     menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active && focused && !(panelFocused && panel?.type === 'agent'))
+  // A comment on something selected here, in the conversation or its dock, is sent to this conversation.
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
+    <SelectionComment conversation={state.work && !state.work.acceptsInput ? undefined : feed}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
@@ -362,6 +365,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     </FocusRegion>
     </LinkDestinations.Provider>
   </WorkArea>
+    </SelectionComment>
   </View>
 }
 

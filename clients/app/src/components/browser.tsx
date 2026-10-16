@@ -1,4 +1,5 @@
 import {Tabs} from '../ui/tabs.tsx'
+import {AreaComment} from '../platform/selection-comment'
 import {ToolbarControls} from '../ui/control-density.tsx'
 import type {BrowserFrame} from '../platform/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
@@ -76,9 +77,10 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
   const status = state.busy ? 'Working…' : connected ? 'Shared with Berry' : 'Connecting…'
   // The browser's pages are tabs of the dock's one tab workspace.
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.surface }}>
-    <Tabs label="Browser tabs" disabled={disabled} selected={state.active ?? undefined} select={id => send({ action: 'select', pageId: id })} close={id => send({ action: 'close', pageId: id })}
+    <AreaComment>{area => <Tabs label="Browser tabs" disabled={disabled} selected={state.active ?? undefined} select={id => send({ action: 'select', pageId: id })} close={id => send({ action: 'close', pageId: id })}
       tabs={state.tabs.map((tab, index) => ({ id: tab.id, title: tab.title || `Tab ${index + 1}`, icon: 'globe-outline', description: tab.url, closable: true }))}
-      trailing={<>
+      overlay={area.overlay} trailing={<>
+        {!!active && area.tool}
         <Button label="New browser tab" icon="add" compact disabled={disabled} onPress={() => send({ action: 'new' })} />
         <Button label="Close browser dock" icon="close" compact onPress={close} />
       </>}>
@@ -96,13 +98,13 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
       {!connected && <Button label="Reconnect browser" onPress={() => setRetry(value => value + 1)} />}</View>}
     <View style={{ flex: 1, minHeight: 0 }}>
       {unavailable ? <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{unavailable}</Text> : <BrowserSurface frame={frame?.pageId === state.active ? frame : undefined}
-        embedded={!!state.embedded} visible={connected && foreground && !!active && !resizing}
+        embedded={!!state.embedded} visible={connected && foreground && !!active && !resizing} still={area.active}
         disabled={disabled || frame?.width !== viewport.width || frame?.height !== viewport.height}
         send={send} resize={(width, height) => setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })} />}
       {!active && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', padding: 28, backgroundColor: color.surface }}>
         <Text style={{ color: color.muted, textAlign: 'center', fontSize: 13 }}>Enter an address or ask Berry to open a page.</Text>
       </View>}
     </View>
-    </Tabs>
+    </Tabs>}</AreaComment>
   </View>
 }

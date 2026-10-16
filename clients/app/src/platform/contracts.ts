@@ -5,6 +5,8 @@ import type {ClientLogging} from '../../../shared/logging.ts'
 
 import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
+import type {ReactNode} from 'react'
+import type {Conversation} from '../conversation.ts'
 
 export type PickedFile = Readonly<{file: Blob; filename: string; release?(): void}>
 export type MediaSource = Readonly<{part: Exclude<Part, {text: string} | RetainedPart>; release(): void}>
@@ -58,6 +60,8 @@ export type BrowserSurfaceProps = {
   frame: BrowserFrame | undefined
   embedded: boolean
   visible: boolean
+  // A still of the page stands in for a native page while an area is selected over it.
+  still: boolean
   disabled: boolean
   send(command: Record<string, string | number>): void
   resize(width: number, height: number): void
@@ -71,3 +75,16 @@ export type SiteViewProps = Readonly<{
   bridge?: ((command: unknown) => Promise<Json>) | undefined
 }>
 export type PreviewProps = Readonly<{api: Api; spec: Json; renderer?: string}>
+
+// Commenting on a selection: the host sends comments to its conversation; an
+// area tool gives a view its toolbar button and the layer drawn over it, and
+// says while it selects. A client that cannot capture what it shows has none.
+export type SelectionCommentProps = Readonly<{conversation: Conversation | undefined; children: ReactNode}>
+export type AreaSelection = Readonly<{active: boolean; tool?: ReactNode; overlay?: ReactNode}>
+export type AreaCommentProps = Readonly<{children(area: AreaSelection): ReactNode}>
+
+// Files dropped on a conversation: from the system, or a file or folder dragged
+// from a workspace's files, named by the workspace view's resource and its path.
+export type WorkspacePath = Readonly<{resource: string; path: string; directory: boolean}>
+export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]}>
+export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; children: ReactNode}>

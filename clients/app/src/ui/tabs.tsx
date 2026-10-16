@@ -11,10 +11,11 @@ import {useTheme} from './theme.tsx'
 export type TabItem = Readonly<{id: string; title: string; icon?: IconName; description?: string; closable?: boolean}>
 
 /** One compact strip of open views over the selected view's content. Every
- * tabbed view of the dock is this one workspace; actions sit at its ends. */
-export function Tabs({label, tabs, selected, select, close, leading, trailing, disabled = false, children}: {
+ * tabbed view of the dock is this one workspace; actions sit at its ends, and
+ * an overlay, such as an area selection, lies over the content. */
+export function Tabs({label, tabs, selected, select, close, leading, trailing, overlay, disabled = false, children}: {
   label: string; tabs: readonly TabItem[]; selected: string | undefined; select(id: string): void; close?: ((id: string) => void) | undefined
-  leading?: ReactNode; trailing?: ReactNode; disabled?: boolean; children: ReactNode
+  leading?: ReactNode; trailing?: ReactNode; overlay?: ReactNode; disabled?: boolean; children: ReactNode
 }) {
   const {color} = useTheme()
   const strip = useRef<ScrollView>(null), places = useRef(new Map<string, {x: number; width: number}>()), view = useRef({width: 0, offset: 0})
@@ -49,6 +50,6 @@ export function Tabs({label, tabs, selected, select, close, leading, trailing, d
       </ScrollView>
       {trailing}
     </View></ToolbarControls>
-    <View style={{flex: 1, minHeight: 0}}>{children}</View>
+    <View style={{flex: 1, minHeight: 0}}>{children}{overlay}</View>
   </View>
 }

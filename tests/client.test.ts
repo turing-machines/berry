@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Api, ApiError, TransportError } from '../clients/shared/api.ts'
 import { Client } from '../clients/app/src/client.ts'
-import {Conversation, conversationWorking} from '../clients/app/src/conversation.ts'
+import {Conversation, canSend, conversationWorking} from '../clients/app/src/conversation.ts'
+import {commentMessage} from '../clients/app/src/selection-comment.ts'
+import {inlineAttachment} from '../clients/app/src/attachment.ts'
 
 import { Host } from '../composition/host.ts'
 import {Agents} from '../machine/agents.ts'
@@ -314,6 +316,27 @@ test('client captures draft values before asynchronous storage and exposes immut
   assert.equal(input.parts[0]!.text, 'Original input')
   assert.equal(input.parts[1]!.filename, 'original.png')
   assert.ok(Object.isFrozen(input.parts[1]))
+})
+
+test('a comment on a selection takes the draft path as one ordinary message and leaves the draft', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  const conversation = client.conversation!
+  await conversation.edit({text: 'Unsent draft', attachments: []})
+  const quoted = await commentMessage({kind: 'text', text: 'Sample site'}, 'Make this bigger', inlineAttachment)
+  assert.ok(canSend(conversation.snapshot(), quoted))
+  await conversation.send(quoted)
+  await until(() => conversation.snapshot().messages.length === 2)
+  assert.equal(conversation.snapshot().messages[0]!.content, '> Sample site\n\nMake this bigger')
+  assert.equal(conversation.snapshot().draft.text, 'Unsent draft')
+  const area = await commentMessage({kind: 'image', image: new Blob([new Uint8Array([137, 80, 78, 71])], {type: 'image/png'})}, 'Too dark', inlineAttachment)
+  await conversation.send(area)
+  await until(() => conversation.snapshot().messages.length === 4)
+  assert.deepEqual(conversation.snapshot().messages[2]!.content, {parts: [{text: 'Too dark'}, {mediaType: 'image/png', filename: 'selection.png', raw: 'iVBORw=='}]})
+  assert.equal(conversation.snapshot().draft.text, 'Unsent draft')
+  // The rule the composer follows: nothing is sent while an input is still on its way.
+  assert.equal(canSend({...conversation.snapshot(), sending: true}, quoted), false)
+  assert.equal(canSend({...conversation.snapshot(), settings: {type: 'conversation.settings', revision: 'current', options: [], attachments: []}}, area), false)
 })
 
 test('client replays media and complete answers after reconnect without duplicating streamed text or losing a draft', async t => {

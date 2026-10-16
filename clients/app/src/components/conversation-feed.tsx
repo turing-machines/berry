@@ -9,7 +9,10 @@ import {useTheme} from '../ui/theme.tsx'
 import {ConversationList} from '../platform/conversation-list'
 import type {ConversationListHandle} from '../platform/conversation-list.types.ts'
 import {messageContent} from '../message-content.ts'
-import {Composer} from './composer.tsx'
+import {Composer, useAttachments} from './composer.tsx'
+import {workspaceFiles} from './workspace-pane.tsx'
+import {FileDrop} from '../platform/file-drop'
+import type {Dropped} from '../platform/contracts.ts'
 import {Message} from './message.tsx'
 import {FeedEntry} from './feed-entry.tsx'
 import {ActivityMessage, type ActivityState} from './activity-message.tsx'
@@ -47,6 +50,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   const list = useRef<ConversationListHandle>(null)
   const [atBottom, setAtBottom] = useState(!state.anchor && !conversation.hasNewer)
   const [composerHeight, setComposerHeight] = useState(85)
+  const attachments = useAttachments(conversation)
   // Streaming and completion occupy the same keyed row, never a footer that
   // disappears while the virtual list measures a newly inserted message.
   const pending = state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
@@ -101,7 +105,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
     {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
   </View>
-  return <KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+  // Files dropped anywhere on the conversation join the composer's draft; nothing is sent.
+  const drop = !readOnly && agent?.conversation ? (dropped: Dropped) => {
+    void attachments.add(async allowance => [...dropped.files, ...await workspaceFiles(api, dropped.entries, allowance)])
+  } : undefined
+  return <FileDrop onDrop={drop}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     {hydrated.current === identity ? <ConversationList key={identity}
       ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
@@ -140,7 +148,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadow}`}}>
       <Button label="Latest messages" icon="arrow-down" compact disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
     </View>}
-    {!readOnly && agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight}
+    {!readOnly && agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} attachments={attachments} onHeight={setComposerHeight}
       newConversation={newConversation} manage={manage} />}
-  </KeyboardAvoidingView>
+  </KeyboardAvoidingView></FileDrop>
 }

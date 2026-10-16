@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import {dirname, join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import type {Locator, Page} from '../../clients/app/node_modules/@playwright/test/index.js'
+import type {DesktopSession} from '../windows/session.ts'
+import {Api} from '../../clients/shared/api.ts'
+import {builderWorkbenchServer} from '../../tests/fixtures/builder-workbench-server.ts'
+
+// The served page holds one block of a known color to select an area of.
+const swatch = [30, 144, 255] as const
+const page = '<!doctype html>\n<html lang="en">\n<head><title>Sample site</title>\n'
+  + '<style>body{margin:0;padding:24px;font-family:sans-serif}#swatch{width:360px;height:240px;background:rgb(30 144 255)}</style></head>\n'
+  + '<body><h1>Sample site</h1>\n<div id="swatch"></div></body>\n</html>\n'
+
+// The pointer drags as a person does, in steps.
+async function drag(target: Page, from: {x: number; y: number}, to: {x: number; y: number}) {
+  await target.mouse.move(from.x, from.y); await target.mouse.down()
+  for (let step = 1; step <= 10; step++) await target.mouse.move(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10)
+  await target.mouse.up()
+}
+
+// The most frequent color of a PNG and the share of pixels within 6 of it.
+async function colors(target: Page, raw: string) {
+  return target.evaluate(async raw => {
+    const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + raw)).blob())
+    const canvas = new OffscreenCanvas(image.width, image.height), context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const data = context.getImageData(0, 0, image.width, image.height).data, counts = new Map<number, number>()
+    for (let index = 0; index < data.length; index += 4) {
+      const key = data[index]! << 16 | data[index + 1]! << 8 | data[index + 2]!
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const key = [...counts].sort((a, b) => b[1] - a[1])[0]![0], mode = [key >> 16 & 255, key >> 8 & 255, key & 255]
+    let near = 0
+    for (let index = 0; index < data.length; index += 4)
+      if (Math.abs(data[index]! - mode[0]!) <= 6 && Math.abs(data[index + 1]! - mode[1]!) <= 6 && Math.abs(data[index + 2]! - mode[2]!) <= 6) near++
+    return {width: image.width, height: image.height, mode, share: near / (data.length / 4)}
+  }, raw)
+}
+
+// Drags across exactly the text of one text node, from its first character to its last.
+async function selectText(target: Page, scope: Locator, text: string) {
+  const box = await scope.evaluate((root, text) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let found: Text | undefined
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent === text) found = node as Text
+    if (!found) throw new Error('The text to select is not shown: ' + text)
+    const range = document.createRange()
+    range.selectNodeContents(found)
+    const rect = range.getBoundingClientRect()
+    return {left: rect.left, right: rect.right, y: rect.top + rect.height / 2}
+  }, text)
+  await drag(target, {x: box.left + 1, y: box.y}, {x: box.right - 1, y: box.y})
+}
+
+export default async function run(session: DesktopSession) {
+  assert.equal(process.platform, 'win32')
+  const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
+  const runtime = new packaged.JavaScript()
+  // Later messages, the comments, are answered briefly; the build is scripted as in the workbench.
+  const f = await builderWorkbenchServer(new URL(session.page.url()).origin, runtime,
+    {page, conversation: text => text.startsWith('Create and install') ? undefined : {answer: 'Noted.'}})
+  const errors: string[] = []
+  session.page.on('pageerror', error => errors.push(error.message))
+  const shot = async (name: string) => session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')
+  try {
+    await session.connectRemote(f.connection)
+    const {page: window, expect} = session
+    await window.setViewportSize({width: 1400, height: 900})
+    const api = new Api(f.connection, fetch)
+    const main = window.locator('#workspace-main:visible'), panel = window.locator('#workspace-dock:visible')
+    const composer = main.getByRole('textbox', {name: 'Message', exact: true})
+    const dialog = window.getByRole('dialog', {name: 'Comment on selection', exact: true})
+    await expect(composer).toBeVisible()
+    await composer.fill('Create and install a sample site that shows its name.')
+    await composer.press('Enter')
+    // The served candidate names the panel while the work runs; it is opened before the work finishes.
+    await window.getByRole('button', {name: 'Sample site', exact: true}).click({timeout: 60000})
+    await expect(panel.getByRole('tab', {name: 'Sample site', exact: true})).toHaveAttribute('aria-selected', 'true')
+    f.releaseVerification()
+    const site = panel.frameLocator('iframe[title="Sample site"]')
+    await expect(site.getByRole('heading', {name: 'Sample site', exact: true})).toBeVisible({timeout: 60000})
+    // Comments are made once the build is installed and done; the composer's rules decide while it works.
+    await session.wait(async () => f.installs().length, count => count === 1)
+    await expect(main.getByRole('button', {name: 'Stop response', exact: true})).toHaveCount(0, {timeout: 120000})
+    const instance = (await window.getByTestId('agent-workspace').first().getAttribute('data-instance-id'))!
+    const inputs = async () => {
+      const records = []
+      let history = await api.history(instance, session.signal, {after: 0})
+      records.push(...history.records)
+      while (history.more) {history = await api.history(instance, session.signal, {after: history.cursor}); records.push(...history.records)}
+      return records.filter(record => record.direction === 'input' && record.kind === 'message').map(record => record.content)
+    }
+    const before = (await inputs()).length
+    await composer.fill('Unsent draft')
+
+    // An area of the preview: the tool shades the view, the drag frames the area,
+    // and the comment is sent with a picture of exactly that area.
+    const block = (await site.locator('#swatch').boundingBox())!
+    await panel.getByRole('button', {name: 'Comment on an area', exact: true}).click()
+    const layer = panel.getByTestId('area-selection')
+    await expect(layer).toBeVisible()
+    const from = {x: Math.round(block.x) + 40, y: Math.round(block.y) + 30}
+    await window.mouse.move(from.x, from.y); await window.mouse.down()
+    for (let step = 1; step <= 10; step++) await window.mouse.move(from.x + 16 * step, from.y + 10 * step)
+    await shot('area-selection.png')
+    await window.mouse.up()
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('img', {name: 'Selected area', exact: true})).toBeVisible()
+    const field = dialog.getByRole('textbox', {name: 'Comment', exact: true})
+    await expect(field).toBeFocused()
+    await window.keyboard.type('Darken this blue')
+    await window.keyboard.press('Shift+Enter')
+    await window.keyboard.type('and round its corners')
+    await shot('area-dialog.png')
+    await window.keyboard.press('Enter')
+    await expect(dialog).toBeHidden()
+    await expect(layer).toHaveCount(0)
+    const areaText = 'Darken this blue\nand round its corners'
+    const sent = await session.wait(inputs, values => values.length === before + 1)
+    const area = sent.at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
+    assert.equal(area.parts.length, 2)
+    assert.equal(area.parts[0]!.text, areaText)
+    assert.equal(area.parts[1]!.mediaType, 'image/png')
+    assert.equal(area.parts[1]!.filename, 'selection.png')
+    const bubble = main.getByTestId('message-bubble').filter({hasText: 'Darken this blue'})
+    await expect(bubble).toHaveCount(1)
+    await expect(main.getByTestId('attachment-gallery').last().locator('img')).toHaveCount(1)
+    // The picture is the selected area at the display's own scale, which the
+    // window's page may not report while it is driven, and it holds only the block's color.
+    const display = await session.app.evaluate(({BrowserWindow, screen}) => {
+      const shown = BrowserWindow.getAllWindows().find((item: {isVisible(): boolean}) => item.isVisible())!
+      return {scale: screen.getDisplayMatching(shown.getBounds()).scaleFactor, zoom: shown.webContents.getZoomFactor()}
+    })
+    const ratio = display.scale * display.zoom, pixels = await colors(window, area.parts[1]!.raw!)
+    assert.ok(Math.abs(pixels.width - 160 * ratio) <= 1 && Math.abs(pixels.height - 100 * ratio) <= 1, `Captured ${pixels.width}x${pixels.height} at ratio ${ratio}`)
+    assert.ok(pixels.share >= 0.99, `Only ${pixels.share} of the captured pixels are one color`)
+    // The PNG carries the display's color profile; decoded with it, it is the page's own color.
+    pixels.mode.forEach((value, index) => assert.ok(Math.abs(value - swatch[index]!) <= 3, `Captured ${pixels.mode}`))
+    // The comment did not touch what the composer holds.
+    await expect(composer).toHaveValue('Unsent draft')
+    await shot('area-message.png')
+
+    // Text of a workspace file: the dialog appears beside the selection without
+    // taking it, typing starts the comment, and the text is quoted above it.
+    await panel.getByRole('button', {name: 'Files', exact: true}).click()
+    const files = panel.getByLabel('Workspace files', {exact: true})
+    await files.getByRole('button', {name: 'sample', exact: true}).click()
+    await files.getByRole('button', {name: 'program', exact: true}).click()
+    await files.getByRole('button', {name: 'index.html', exact: true}).click()
+    const code = panel.getByRole('region', {name: 'html code', exact: true})
+    await expect(code).toContainText('<h1>Sample site</h1>')
+    await selectText(window, code, 'Sample site')
+    await expect(dialog).toBeVisible()
+    assert.equal(await window.evaluate(() => document.getSelection()?.toString()), 'Sample site')
+    await expect(dialog).toContainText('Sample site')
+    await shot('text-dialog.png')
+    await window.keyboard.type('Use a larger heading')
+    await expect(dialog.getByRole('textbox', {name: 'Comment', exact: true})).toHaveValue('Use a larger heading')
+    // The quoted text stays marked while the comment holds the focus.
+    assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), true)
+    await shot('text-comment.png')
+    await window.keyboard.press('Enter')
+    await expect(dialog).toBeHidden()
+    const quoted = '> Sample site\n\nUse a larger heading'
+    const after = await session.wait(inputs, values => values.length === before + 2)
+    assert.equal(after.at(-1), quoted)
+    await expect(main.getByTestId('message-bubble').filter({hasText: 'Use a larger heading'})).toHaveCount(1)
+    assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), false)
+
+    // Cancel, Escape and clicking away each clear the selection and send nothing.
+    await selectText(window, main, 'Create and install a sample site that shows its name.')
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', {name: 'Cancel', exact: true}).click()
+    await expect(dialog).toBeHidden()
+    assert.equal(await window.evaluate(() => document.getSelection()?.isCollapsed), true)
+    assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), false)
+    await panel.getByRole('button', {name: 'Comment on an area', exact: true}).click()
+    const view = (await code.boundingBox())!
+    await drag(window, {x: view.x + 40, y: view.y + 40}, {x: view.x + 140, y: view.y + 120})
+    await expect(dialog).toBeVisible()
+    await window.keyboard.type('Never sent')
+    await window.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(layer).toHaveCount(0)
+    await selectText(window, code, 'Sample site')
+    await expect(dialog).toBeVisible()
+    const empty = (await code.boundingBox())!
+    await window.mouse.click(empty.x + 200, empty.y + empty.height - 40)
+    await expect(dialog).toBeHidden()
+    await shot('cancelled.png')
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    assert.equal((await inputs()).length, before + 2)
+    await expect(composer).toHaveValue('Unsent draft')
+    await shot('chat.png')
+
+    // Files dropped on the conversation join the draft, from the workspace tree
+    // and from the system; nothing is sent until the person sends the message.
+    await files.getByRole('button', {name: 'index.html', exact: true}).dragTo(main.getByTestId('conversation-message').first())
+    await expect(main.getByRole('button', {name: 'Remove index.html', exact: true})).toBeVisible()
+    const system = await window.evaluateHandle(() => {
+      const transfer = new DataTransfer()
+      transfer.items.add(new File(['Notes from the system.'], 'notes.txt', {type: 'text/plain'}))
+      return transfer
+    })
+    const target = main.getByTestId('conversation-message').first()
+    await target.dispatchEvent('dragenter', {dataTransfer: system})
+    await target.dispatchEvent('dragover', {dataTransfer: system})
+    await expect(main.getByTestId('file-drop')).toBeVisible()
+    await shot('drop-zone.png')
+    await target.dispatchEvent('drop', {dataTransfer: system})
+    await expect(main.getByTestId('file-drop')).toHaveCount(0)
+    await expect(main.getByRole('button', {name: 'Remove notes.txt', exact: true})).toBeVisible()
+    await shot('drop-draft.png')
+    assert.equal((await inputs()).length, before + 2)
+    await composer.press('Enter')
+    const dropped = (await session.wait(inputs, values => values.length === before + 3)).at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
+    assert.deepEqual(dropped.parts.map(part => part.text ?? part.filename), ['Unsent draft', 'index.html', 'notes.txt'])
+    assert.equal(Buffer.from(dropped.parts[1]!.raw!, 'base64').toString(), page)
+    assert.equal(Buffer.from(dropped.parts[2]!.raw!, 'base64').toString(), 'Notes from the system.')
+    await expect(composer).toHaveValue('')
+    await shot('drop-message.png')
+    const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: dropped.parts.map(part => part.text ?? part.filename), errors}
+    await session.evidence.json('result', result)
+    assert.deepEqual(errors, [])
+  } finally {
+    try {
+      await session.evidence.save('selection-comment-history.bundle', await f.machine.export(), 'application/json')
+      await session.capture()
+    } finally {await session.close(); await f.close(); await runtime.close()}
+  }
+}

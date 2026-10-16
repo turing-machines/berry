@@ -2,7 +2,8 @@ import type {Storage} from '../../shared/storage.ts'
 import { Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type HistoryPage, type Page } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation, type PresentedSurface} from '../../../machine/ui/content.ts'
-import { readContent, type Part } from '../../../machine/ports/content.ts'
+import { modality, readContent, type Part } from '../../../machine/ports/content.ts'
+import {MediaType} from '../../../utils/media-type.ts'
 import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
 import {readConversationActivity, type ConversationActivity} from '../../../machine/ports/activity.ts'
 import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
@@ -97,6 +98,28 @@ export type ConversationContext = Readonly<{machineId: string; generation: numbe
 // may read its settings before any user turn exists; that is not work.
 export function conversationWorking(state: Snapshot): boolean {
   return state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting'
+}
+
+// Retained files are agent-readable references; other parts must be a kind the
+// conversation's agent declared it accepts.
+export function unsupportedAttachments(state: Snapshot, attachments: readonly Part[]): boolean {
+  const accepted = state.settings?.revision ? state.settings.attachments : undefined
+  return !!accepted && attachments.some(part => {
+    if ('file' in part) return false
+    const kind = modality(part)
+    if ('raw' in part && kind !== 'image' && kind !== 'audio' && new MediaType(part.mediaType).textual && accepted.includes('text-file')) return false
+    return !accepted.includes('url' in part ? 'link' : kind === 'image' || kind === 'audio' ? kind : 'file')
+  })
+}
+
+// One rule decides whether a message can be sent now, whether the composer
+// wrote it or it comments on a selection.
+export function canSend(state: Snapshot, message: Draft): boolean {
+  const agent = state.agent, recovery = state.settings?.recovery
+  return !!state.machineId && state.status === 'connected' && !state.selecting && !!agent?.conversation && agent.available
+    && !['new-conversation', 'restart-session', 'reconnect-session', 'blocked-session'].includes(recovery ?? '')
+    && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupportedAttachments(state, message.attachments)
+    && !state.pending && !state.sending && (!!message.text.trim() || !!message.attachments.length)
 }
 
 const empty: Draft = immutable({ text: '', attachments: [] })
@@ -463,7 +486,9 @@ export class Conversation extends ObservableState<Snapshot> {
     await this.#submit({type: 'conversation.configure', revision: settings.revision, id, value})
   }
 
-  async send(): Promise<void> {await this.#submit()}
+  // A message composed elsewhere, such as a comment on a selection, takes the
+  // draft's path and leaves the draft as it is.
+  async send(message?: Draft): Promise<void> {await this.#submit(undefined, message)}
   async restartSession(): Promise<void> {
     if (this.state.settings?.recovery !== 'restart-session' || this.state.pending) return
     await this.#submit({type:'conversation.restart'})
@@ -473,7 +498,9 @@ export class Conversation extends ObservableState<Snapshot> {
     await this.#submit({type: 'conversation.reconnect'})
   }
 
-  async #submit(change?: ConversationConfigure | ConversationRestart): Promise<void> {
+  async #submit(change?: ConversationConfigure | ConversationRestart, message?: Draft): Promise<void> {
+    // An unsent pending input goes first; another message never replaces it.
+    if (message && this.#saved.pending) return
     if (this.hasNewer) await this.history('latest')
     let id = this.state.executionId
     const agent = this.state.agent
@@ -485,23 +512,24 @@ export class Conversation extends ObservableState<Snapshot> {
       return
     }
     if (!this.state.instanceId) {
-      if (!this.#saved.pending && !this.#saved.draft.text.trim() && !this.#saved.draft.attachments.length) return
+      const sent = message ?? this.#saved.draft
+      if (!this.#saved.pending && !sent.text.trim() && !sent.attachments.length) return
       // Opening selects the same instance-owned draft path used by every other
       // entry point before any message identity is persisted or dispatched.
       this.publish({selecting: true})
       const opened = await this.#open()
-      if (opened?.snapshot().instanceId && opened.snapshot().agentId === this.state.agentId) await opened.send()
+      if (opened?.snapshot().instanceId && opened.snapshot().agentId === this.state.agentId) await opened.send(message)
       return
     }
     const signal = this.#lifetime.signal
     try {
       let pending = this.#saved.pending
       if (!pending) {
-        const { text, attachments } = this.#saved.draft
+        const { text, attachments } = message ?? this.#saved.draft
         if (!change && !text.trim() && !attachments.length) return
         const content: Json = change ?? (attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text)
         pending = { id: this.#identity(), content, at: Date.now() }
-        const draft = change ? this.#saved.draft : empty
+        const draft = change || message ? this.#saved.draft : empty
         this.#saved = { ...this.#saved, pending, draft }
         if (!change) this.#submittedHere = pending.id
         this.publish({pending, draft, ...(this.state.settings ? {settings: {...this.state.settings, revision: null}} : {})})
