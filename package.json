@@ -88,6 +88,7 @@
     "openai": "7.23.0",
     "playwright-core": "1.64.0-alpha-1789764292000",
     "quickjs-emscripten": "0.32.0",
+    "sharp": "0.35.5",
     "undici": "7.29.1",
     "ws": "8.21.0",
     "yaml": "2.9.1",

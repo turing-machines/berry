@@ -1,4 +1,5 @@
 import {BrowserResource} from '../../machine/browser.ts'
+import {fitImage} from '../../adapters/images/image.ts'
 import { createConnection } from '@playwright/mcp'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -253,8 +254,13 @@ export class PlaywrightBrowserResource extends BrowserResource {
             + '\n[Observation truncated. Request a narrower snapshot; do not repeat the preceding action.]'
           parts.push({ text }); remaining -= Math.min(bytes.length, limit)
         } else if (block.type === 'image' && typeof block.data === 'string' && typeof block.mimeType === 'string') {
-          if (block.data.length <= remaining) { parts.push({ mediaType: block.mimeType, raw: block.data }); remaining -= block.data.length }
-          else parts.push({ text: 'Screenshot exceeds the result limit. Request a smaller element screenshot.' })
+          // A full page beyond the result is seen smaller, not lost.
+          let image = {mediaType: block.mimeType, raw: block.data}
+          if (block.data.length > remaining) {
+            try { const fitted = await fitImage(Buffer.from(block.data, 'base64'), Math.floor(remaining * 3 / 4)); image = {mediaType: fitted.mediaType, raw: fitted.bytes.toString('base64')} }
+            catch { parts.push({ text: 'Screenshot exceeds the result limit. Request a smaller element screenshot.' }); continue }
+          }
+          parts.push(image); remaining -= image.raw.length
         } else throw new Error('Unsupported browser result content')
       }
       return { isError: response.isError === true, content: { parts: parts.length ? parts : [{ text: 'Browser operation completed.' }] } }

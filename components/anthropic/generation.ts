@@ -1,5 +1,6 @@
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import {presentInput} from '../../adapters/models/input.ts'
+import {fitWireImages} from '../../adapters/models/images.ts'
 import {anthropicPublicTurn} from '../../adapters/models/replay.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import { transportError } from '../../adapters/models/transport.ts'
@@ -127,7 +128,7 @@ export class AnthropicGeneration extends GenerationResource {
     await waitForRetry(request.retry, this.#clock, call.signal)
     let body: Record<string, Json>
     try {
-      body = await this.#client.messages.create(request.body as unknown as Anthropic.MessageCreateParamsNonStreaming,
+      body = await this.#client.messages.create(await fitWireImages(request.body as Json) as unknown as Anthropic.MessageCreateParamsNonStreaming,
         { signal: call.signal }) as unknown as Record<string, Json>
     } catch (error) {
       call.signal.throwIfAborted()

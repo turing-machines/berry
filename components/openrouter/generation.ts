@@ -11,6 +11,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../../adapters/models/transport.ts'
+import {fitWireImages} from '../../adapters/models/images.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
 import { toolSchema, outputSchema, outputInstructions } from '../../adapters/models/format.ts'
 import { completion } from './completion.ts'
@@ -164,11 +165,12 @@ export class OpenRouterGeneration extends GenerationResource {
     const timeout = request.body.stream ? new StreamTimeout(streamTimeouts(request.stream_timeout), this.#clock, call.signal) : undefined
     let response
     try {
+      const body = await fitWireImages(request.body as Json)
       // OpenRouter extensions remain in the prepared body and opaque response.
       // The SDK serializes them without filtering by its OpenAI-specific types.
       response = request.body.stream
-        ? await timeout!.wait(() => this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: timeout!.signal }))
-        : await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
+        ? await timeout!.wait(() => this.#client.chat.completions.create(body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: timeout!.signal }))
+        : await this.#client.chat.completions.create(body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
           { signal: call.signal })
     } catch (error) {
       call.signal.throwIfAborted()

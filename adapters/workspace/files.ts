@@ -3,6 +3,7 @@ import { validateInput, type Schema } from '../../machine/control/tool-definitio
 import type { Json } from '../../machine/memory/value.ts'
 import { Workspace, Refusal, workspacePath, type Edit } from './workspace.ts'
 import { readContent } from '../../machine/ports/content.ts'
+import { fitImage, imageMediaType } from '../images/image.ts'
 
 const text: Schema = { type: 'string' }
 const replaceAll: Schema = { type: 'boolean', description: 'Replace every occurrence of oldText instead of requiring exactly one.' }
@@ -38,7 +39,17 @@ export function fileTools(installation: string, workspace: Workspace): readonly 
       { path: workspacePath, mediaType: {...text, description: 'Actual MIME type of the bytes, such as image/png. Declaring another type does not convert the file or add model support.'} }, ['path', 'mediaType'], async (a, s) => {
         const path = a.path as string, mediaType = a.mediaType as string
         readContent({ parts: [{ mediaType, raw: '', filename: path }] })
-        const file = await workspace.bytes(path, s)
+        // A larger image is seen as a smaller copy rather than refused: the file
+        // stays as it is and its copy is what the result retains.
+        const file = await workspace.bytes(path, s, imageMediaType(mediaType) ? 64 * 1048576 : workspace.maxBytes)
+        if (file.bytes > workspace.maxBytes) {
+          let shown
+          try { shown = await fitImage(file.content, workspace.maxBytes) }
+          catch { throw new Refusal(`The file is not a readable ${mediaType} image`) }
+          return { parts: [{ text: JSON.stringify({ path, version: file.version, bytes: file.bytes,
+            shown: {mediaType: shown.mediaType, width: shown.width, height: shown.height, bytes: shown.bytes.length}}) },
+            { mediaType: shown.mediaType, raw: shown.bytes.toString('base64'), filename: path }] }
+        }
         return { parts: [{ text: JSON.stringify({ path, version: file.version, bytes: file.bytes }) },
           { mediaType, raw: file.content.toString('base64'), filename: path }] }
       }, true),

@@ -143,6 +143,8 @@ function allowed(from: string, to: string): boolean {
     || from === 'adapters/http/events.ts' && to === 'eventsource-parser'
     || from === 'adapters/oauth/client.ts' && ['@modelcontextprotocol/client', '@modelcontextprotocol/core'].includes(to)
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
+    // One owner decodes and encodes raster images for every host.
+    || from === 'adapters/images/image.ts' && to === 'sharp'
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
     || from.startsWith('adapters/mcp/') && ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio', '@modelcontextprotocol/node'].includes(to)

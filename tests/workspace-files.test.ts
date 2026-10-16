@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, rm, symlink, mkdir, readdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import sharp from 'sharp'
 import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
 import {compose} from '../composition/compose.ts'
@@ -365,4 +366,26 @@ test('an empty replacement version refuses before path creation and identifies t
   assert.equal((await f.call("computer.write_text", {path: 'new/index.html', content: 'hello'})).isError, false)
   assert.equal((await f.call("computer.write_text", {path: 'new/index.html', content: 'overwrite', version: ''})).isError, true)
   assert.equal(await readFile(join(f.root, 'new/index.html'), 'utf8'), 'hello')
+})
+
+test('a larger image is read as a smaller copy within the media limit, its file unchanged', async t => {
+  const f = await fixture(t)
+  const png = await sharp(randomBytes(1800 * 1200 * 3), {raw: {width: 1800, height: 1200, channels: 3}}).png().toBuffer()
+  assert.ok(png.length > f.workspace.maxBytes)
+  await writeFile(join(f.root, 'photo.png'), png)
+  const read = await f.call("computer.read_media", {path: 'photo.png', mediaType: 'image/png'})
+  assert.equal(read.isError, false, JSON.stringify(read.content))
+  const [summary, image] = (read.content as {parts: {text?: string; raw?: string; mediaType?: string}[]}).parts
+  const described = JSON.parse(summary!.text!)
+  assert.equal(described.bytes, png.length)
+  assert.equal(described.version, `sha256:${createHash('sha256').update(png).digest('hex')}`, 'The version names the file, not its copy')
+  assert.equal(image!.mediaType, 'image/jpeg')
+  const shown = Buffer.from(image!.raw!, 'base64')
+  assert.ok(shown.length <= f.workspace.maxBytes && shown.length === described.shown.bytes)
+  assert.equal((await sharp(shown).metadata()).width, described.shown.width)
+  assert.deepEqual(await readFile(join(f.root, 'photo.png')), png)
+  await writeFile(join(f.root, 'large.bin'), Buffer.alloc(f.workspace.maxBytes + 1))
+  assert.equal((await f.call("computer.read_media", {path: 'large.bin', mediaType: 'application/octet-stream'})).isError, true, 'Other media keeps its limit')
+  await writeFile(join(f.root, 'broken.png'), Buffer.alloc(f.workspace.maxBytes + 1, 7))
+  assert.match(String((await f.call("computer.read_media", {path: 'broken.png', mediaType: 'image/png'})).content), /not a readable image\/png image/)
 })
