@@ -34,7 +34,9 @@ async function accountPath(): Promise<string | undefined> {
       {timeout: 5000, maxBuffer: 65536, windowsHide: true, signal: lifetime.signal})
     return stdout.trim()
   }
-  const shell = userInfo().shell
+  // A process may run as an account the system's database does not name, as
+  // a hosted sandbox runs as its storage owner's uid; it has no login shell.
+  const shell = (() => {try {return userInfo().shell} catch {return null}})()
   if (!shell) return
   // Startup files may print; only the text between the markers is the path.
   // A failing or slow startup file leaves the system path, not a broken Computer.
