@@ -56,11 +56,13 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   const {color} = useTheme()
   const virtuoso = useRef<VirtuosoHandle>(null)
   const [node, setNode] = useState<HTMLElement | null>(null)
+  // The virtualizer hides its list until it sees itself scroll to an initial
+  // index. A window already showing its latest row never scrolls, so it stayed
+  // blank until the person scrolled. Only a reader's bookmark is such an index;
+  // the latest row is reached by following, as for every new message.
   const [initial] = useState(() => {
     const index = state.anchor ? state.messages.findIndex(message => message.id === state.anchor!.id) : -1
-    return index >= 0 ? {index, align: 'start' as const, offset: state.anchor!.offset}
-      : state.anchor || conversation.hasNewer ? {index: 0, align: 'start' as const}
-        : {index: Math.max(0, state.messages.length - 1), align: 'end' as const}
+    return index >= 0 ? {index, align: 'start' as const, offset: state.anchor!.offset} : undefined
   })
   const following = useRef(!state.anchor && !conversation.hasNewer)
   const readingMode = useRef<'gesture' | 'disclosure' | undefined>(undefined)
@@ -188,7 +190,7 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     // Messages leave at the top edge softly instead of being cut under the title.
     style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable',
       maskImage: 'linear-gradient(to bottom, transparent 0, #000 24px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 24px)'}}
-    defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={false}
+    defaultItemHeight={120} {...(initial ? {initialTopMostItemIndex: initial} : {})} followOutput={false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}
     isScrolling={value => {scrolling.current = value; if (!value && readingMode.current === 'gesture') captureReading()}}

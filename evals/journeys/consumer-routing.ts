@@ -161,6 +161,8 @@ export default async function run(session: DesktopSession) {
     })
   })
   const followed = requested && await section('Follow-up', async () => {
+    // A reopened conversation shows its latest exchange at once, not after a scroll.
+    await session.step('See the earlier answer', () => expect(feed.getByText(fact(turns[0])).last()).toBeInViewport())
     await ask(turns[1], {type: 'Type the follow-up question', send: 'Send the follow-up question'})
     await answer(turns[1], {working: 'See the follow-up work going on', early: 'Watch the follow-up for 30 seconds', later: 'Watch the follow-up for 2 minutes', ready: 'Wait until the follow-up answer is back',
       nudge: 'Ask about the follow-up again', nudged: 'Wait for the follow-up answer after asking again', read: 'Read the follow-up answer'})
