@@ -12,18 +12,10 @@ export class Resident {
       if (!this.#quitting) { event.preventDefault(); options.window.hide() }
     })
     options.app.on('activate', () => this.open())
-    options.app.on('before-quit', event => {
-      if (this.#quitting) return
-      event.preventDefault()
-      this.#quitting = true
-      void options.stop().then(() => { this.#tray.destroy(); options.app.quit() }, error => {
-        this.#quitting = false
-        options.failed(error)
-        this.open()
-      })
-    })
+    options.app.on('before-quit', () => { this.#quitting = true })
     this.refresh()
   }
+  close() { this.#tray.destroy() }
   open() {
     const { window } = this.#options
     if (this.#quitting) return
@@ -42,4 +34,18 @@ export class Resident {
       { label: 'Quit Berry', click: () => app.quit() },
     ]))
   }
+}
+
+// A quit waits for the app's teardown, run once, and then ends the app whether
+// or not the teardown confirmed every stop: no window waits to be reopened.
+export function quitAfter(app, teardown) {
+  let phase = 'running'
+  app.on('before-quit', event => {
+    if (phase === 'closed') return
+    event.preventDefault()
+    if (phase === 'closing') return
+    phase = 'closing'
+    const closed = () => { phase = 'closed'; app.quit() }
+    void teardown().then(closed, closed)
+  })
 }

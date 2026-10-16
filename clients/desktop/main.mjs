@@ -9,7 +9,7 @@ import {readFile, writeFile, mkdir, rm, stat} from 'node:fs/promises'
 import {realpathSync} from 'node:fs'
 import {serveAssets} from './assets.mjs'
 import {DesktopMachine, backendEnvironmentKeys} from './machine.mjs'
-import {Resident} from './resident.mjs'
+import {Resident, quitAfter} from './resident.mjs'
 import {BrowserHost} from './browser.mjs'
 import {Presentations} from './presentations.mjs'
 import {destination, destinationURL, parseDestination} from './generated/destination.mjs'
@@ -55,6 +55,16 @@ if (app.isPackaged && process.platform === 'darwin' && !quit) {
 if (!available || !app.requestSingleInstanceLock({quit, executable}) || quit) app.quit()
 else {
   let assets, resident, machine, browser, presentations, logging, lifetime
+  // Every quit, during startup or after it, runs this one teardown. Each part
+  // closes after the parts that use it: the windows before the machine they
+  // show, so none sees its machine vanish; the tray, which shows the machine
+  // stopping, and the browser it drives after the machine; the log last.
+  // A stop that cannot be confirmed is recorded; the quit still ends the app.
+  quitAfter(app, async () => {
+    try {await presentations?.close(); await machine?.stop(); resident?.close(); await browser?.close(); await assets?.close()}
+    catch (error) {logging?.log.scope('desktop').emit('error', 'backend.failed', logError(error))}
+    finally {await logging?.close(); await lifetime?.close()}
+  })
   app.on('second-instance', (_event, args, _directory, request) => {
     if (desktopQuit(request, executable)) {app.quit(); return}
     const links = args.filter(value => value.startsWith('berry://'))
@@ -267,8 +277,7 @@ else {
     })
     resident = new Resident({app, window, Tray, Menu, machine, icon: icon.resize({width: process.platform === 'darwin' ? 18 : 32}),
       present: () => presentations.create(undefined),
-      failed: error => log.emit('error', 'backend.failed', logError(error)),
-      stop: async () => {await machine.stop(); await browser.close(); await presentations.close(); await assets.close(); await logging.close(); await lifetime.close()}})
+      failed: error => log.emit('error', 'backend.failed', logError(error))})
     installApplicationMenu(Menu, process.platform, () => resident.open())
     // An explicitly isolated profile must not replace the user's OS association.
     if (app.isPackaged && !profile) app.setAsDefaultProtocolClient('berry')
@@ -283,10 +292,9 @@ else {
     for (const target of activations.splice(0)) await activate(target)
     if (invalidActivation) dialog.showErrorBox('Could not open agent link', invalidActivation)
     log.emit('info', 'desktop.ready')
-  }).catch(async error => {
+  }).catch(error => {
     logging?.log.scope('desktop').emit('error', 'desktop.failed', logError(error))
     dialog.showErrorBox('Berry could not start', error.message)
-    try {await machine?.stop(); await browser?.close(); await assets?.close()}
-    finally {await logging?.close(); await lifetime?.close(); app.quit()}
+    app.quit()
   })
 }
