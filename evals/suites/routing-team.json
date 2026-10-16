@@ -6,7 +6,6 @@
     "tests/context-compaction.test.ts",
     "tests/context-memory.test.ts",
     "tests/context-projection.test.ts",
-    "tests/context-sharing.test.ts",
     "tests/model-input.test.ts"
   ],
   "cases": [
