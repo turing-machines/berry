@@ -272,12 +272,12 @@ test('native format and Tool snapshots are generated from owners, grant-scoped a
     assert.deepEqual(listed[0].definition, bindings[0]!.tool.definition)
     assert.doesNotMatch(system, /Exact denied/)
     const described = catalog.describe(new Set(['openrouter-jev'])).models[0]!
-    assert.equal((described as any).context_length, 32000)
+    assert.equal((described as any).context_length, 262144)
     assert.equal(described.admission, undefined, 'The provider, not a local byte estimate, decides whether an input fits')
   } finally {await machine.close(); rmSync(directory, {recursive: true, force: true})}
 })
 
-test('an accepted catalog observation survives supplier discovery while new preparations see the new catalog', async () => {
+test('an accepted catalog observation survives supplier discovery, and its preparation is offered the granted supplier', async () => {
   const requests: any[] = []
   const catalog = models(catalogText, {openrouter: 'fixture'}, async (_url, init) => {
     requests.push(JSON.parse(String(init?.body)))
@@ -299,7 +299,9 @@ test('an accepted catalog observation survives supplier discovery while new prep
     const oldCall = await machine.invoke(original, 'main', {}, allowance())
     assert.equal((await machine.run(oldCall)).status, 'completed')
     assert.equal(requests[0].messages.find((message: any) => message.role === 'system').content, '[]')
-    assert.ok(!(requests[0].tools ?? []).some((tool: any) => tool.function.name === 'later'), 'Supplier discovery cannot widen the original invocation grants')
+    // An installed agent's grant is computed at admission: a granted supplier the
+    // machine provides now is offered to the existing preparation (42d9467b).
+    assert.ok((requests[0].tools ?? []).some((tool: any) => tool.function.name === 'later'), 'An existing preparation is offered a granted supplier the machine now provides')
     const fresh = await machine.prepare(bytes, grants)
     assert.notEqual(fresh, original)
     const newCall = await machine.invoke(fresh, 'main', {}, allowance())
