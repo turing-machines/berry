@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {spawn, type ChildProcess} from 'node:child_process'
+import {spawn, spawnSync, type ChildProcess} from 'node:child_process'
 import {createServer, connect, type Socket} from 'node:net'
 import {createServer as createHttpServer} from 'node:http'
 import {readContent} from '../machine/ports/content.ts'
@@ -25,7 +25,7 @@ const clock = new SystemClock()
 
 // The host's side of the contract without a container engine: one worker per
 // admitted connection, with its own home, alive exactly as long as the stream.
-async function sandboxHost(t: {after(fn: () => Promise<void>): void}, admitted: string) {
+async function sandboxHost(t: {after(fn: () => Promise<void>): void}, admitted: string, account: readonly string[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'berry-sandbox-host-')), socket = join(root, 'sandbox.sock'), home = join(root, 'home')
   await mkdir(home)
   const workers: ChildProcess[] = [], connections: Socket[] = []
@@ -44,7 +44,8 @@ async function sandboxHost(t: {after(fn: () => Promise<void>): void}, admitted: 
         port.once('close', () => connection.destroy()); connection.once('close', () => port.destroy())
         return
       }
-      const worker = spawn(process.execPath, [fileURLToPath(new URL('../components/computer/host-worker.ts', import.meta.url))],
+      const command = [...account, process.execPath, fileURLToPath(new URL('../components/computer/host-worker.ts', import.meta.url))]
+      const worker = spawn(command[0]!, command.slice(1),
         {env: {PATH: process.env.PATH!, HOME: home, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright')},
           stdio: ['pipe', 'pipe', 'ignore']})
       workers.push(worker)
@@ -102,6 +103,23 @@ test('a hosted machine runs every program in its sandbox, connects only on first
   for (const deadline = Date.now() + 5000; computer.resident && Date.now() < deadline;) await clock.wait(20)
   assert.equal(computer.resident, false)
   assert.equal(host.workers.length, 1, 'One sandbox serves the machine')
+})
+
+// A hosted sandbox runs as its storage owner's uid, which the image's account
+// database does not name. A user namespace reproduces that account here.
+test('a sandbox worker runs programs as an account the system does not name', {timeout: 60000}, async t => {
+  const uid = 4242
+  const named = spawnSync('getent', ['passwd', String(uid)]).status === 0
+  const probe = spawnSync('unshare', ['--user', `--map-user=${uid}`, `--map-group=${uid}`, process.execPath, '-e', "require('os').userInfo()"], {encoding: 'utf8'})
+  if (process.platform !== 'linux' || named || !/uv_os_get_passwd/.test(probe.stderr)) {t.skip('Needs an unprivileged user namespace for an unnamed uid'); return}
+  const scope = randomUUID(), host = await sandboxHost(t, scope, ['unshare', '--user', `--map-user=${uid}`, `--map-group=${uid}`])
+  const directory = await mkdtemp(join(tmpdir(), 'berry-sandbox-account-')), workspace = new Workspace(directory)
+  const computer = new LocalComputerResource('computer', {}, clock, undefined, undefined, undefined, workspace, [], new RemoteSandbox('computer', {socket: host.socket, scope}, directory))
+  t.after(async () => {await computer.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  const ran = await computer.commands!.exec({command: process.execPath, args: ['-e', 'process.stdout.write(String(process.getuid()))']},
+    {id: 'unnamed-account', signal: AbortSignal.timeout(20000)})
+  assert.equal(ran.isError, false)
+  assert.equal((ran.content as {stdout: string}).stdout, String(uid))
 })
 
 test('a lost sandbox ends its processes as unconfirmed and the next use starts a new one', async t => {
