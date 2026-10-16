@@ -103,7 +103,8 @@ try {
           const imports = await installed!.channels(machine).find(resource => resource.name === 'secrets')!
             .read(new AbortController().signal) as {imports: readonly unknown[]}
           readable = true
-          process.send!({type: 'ready', connection, credentialsImported: imports.imports.length === 0})
+          // The working folder travels with readiness, so the shell can show it without knowing its layout.
+          process.send!({type: 'ready', connection, credentialsImported: imports.imports.length === 0, workspace})
           // Component imports block this thread for hundreds of milliseconds
           // at a time. The opening client reads what is open first (about 0.4 s
           // measured); activation starts when a request needs it, or after

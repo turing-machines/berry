@@ -259,7 +259,7 @@ test('background backend preparation preserves a readable desktop connection', a
     process.on('message', message => {
       if (message.type === 'stop') return process.disconnect()
       if (message.type !== 'boot') return
-      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
+      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid},workspace:'/fixture/workspace'})
       setImmediate(() => process.send({type:'progress',phase:'services',background:true}))
     })
   `)
@@ -272,6 +272,7 @@ test('background backend preparation preserves a readable desktop connection', a
   await prepared.promise
   assert.equal(machine.status, 'Running')
   assert.equal(machine.owns(connection, 'fixture'), true)
+  assert.equal(machine.workspace, '/fixture/workspace', 'Readiness names the working folder the shell shows as the person\'s files')
   assert.deepEqual(await machine.ensure(), connection)
 })
 

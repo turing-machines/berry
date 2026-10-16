@@ -11,27 +11,38 @@ import {Code} from '../platform/code'
 const statusText: Record<ReportStatus, string> = {pending: 'Pending', running: 'In progress', completed: 'Completed', failed: 'Failed', unknown: 'Unknown'}
 
 // An activity message (AG-UI's role "activity") is the one account of the work
-// between a message and its reply, in one style while it runs and after: its
-// steps in order along a path, the latest one pulsing while the work goes on, and
-// how long the work has taken. A long account scrolls in place, following its latest step.
-export function ActivityMessage({entries, working = false, since, until}: {entries: readonly ActivityEntry[]; working?: boolean
+// between a message and its reply. While the work runs it shows its steps, the
+// running one pulsing, and how long it has taken; while it waits for the person
+// it says so. Once the reply or the person's next message follows, it folds into
+// one line that opens in place, like a thought summary. A long account scrolls
+// in place, following its latest step.
+export type ActivityState = 'working' | 'waiting' | 'open' | 'done'
+export function ActivityMessage({entries, state, since, until}: {entries: readonly ActivityEntry[]; state: ActivityState
   since?: number | undefined; until?: number | undefined}) {
-  const {color} = useTheme(), scroll = useRef<ScrollView>(null), now = useNow(working)
+  const {color} = useTheme(), scroll = useRef<ScrollView>(null), working = state === 'working', now = useNow(working)
+  const [expanded, setExpanded] = useState(false), shown = state !== 'done' || expanded
   const end = working ? now : until
   const seconds = since !== undefined && end !== undefined ? Math.max(0, Math.round((end - since) / 1000)) : undefined
-  const duration = !seconds ? '' : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`
-  const heading = working ? duration ? `Working · ${duration}` : 'Working' : duration && `Worked for ${duration}`
+  const duration = seconds === undefined ? '' : seconds < 1 ? 'a moment' : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`
+  const heading = working ? duration ? `Working · ${duration}` : 'Working' : state === 'waiting' ? 'Waiting for you'
+    : duration ? `Worked for ${duration}` : entries.length === 1 ? '1 step' : `${entries.length} steps`
+  const label = <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 12, fontWeight: '500'}}>{heading}</Text>
   return <View accessibilityLabel="Activity" style={{alignSelf: 'stretch', gap: 8, minWidth: 0}}>
-    {!!heading && <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-      {working && !entries.length && <Pulse color={color.accent} />}
-      <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 12, fontWeight: '500'}}>{heading}</Text>
+    {state === 'done' && entries.length ? <Pressable accessibilityRole="button" accessibilityLabel={heading} aria-expanded={expanded}
+      accessibilityState={{expanded}} onPress={() => setExpanded(value => !value)} style={{alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22}}>
+      {label}<Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={12} color={color.muted} />
+    </Pressable> : <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
+      {working && !entries.some(running) && <Pulse color={color.accent} />}{label}
     </View>}
-    {!!entries.length && <ScrollView ref={scroll} style={{maxHeight: 280}} nestedScrollEnabled
+    {shown && !!entries.length && <ScrollView ref={scroll} style={{maxHeight: 280}} nestedScrollEnabled
       onContentSizeChange={() => {if (working) scroll.current?.scrollToEnd({animated: false})}}>
-      {entries.map((entry, index) => <Step key={entry.id} entry={entry} current={working && index === entries.length - 1} last={index === entries.length - 1} />)}
+      {entries.map((entry, index) => <Step key={entry.id} entry={entry} current={working && index === entries.length - 1 && running(entry)} last={index === entries.length - 1} />)}
     </ScrollView>}
   </View>
 }
+
+// Only a step that is still under way pulses; a finished or failed one rests.
+const running = (entry: ActivityEntry) => !('report' in entry) || ['pending', 'running', 'unknown'].includes(entry.report.status)
 
 function Step({entry, current, last}: {entry: ActivityEntry; current: boolean; last: boolean}) {
   const {color} = useTheme(), report = 'report' in entry ? entry.report : undefined

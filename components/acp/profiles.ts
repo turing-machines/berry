@@ -24,11 +24,13 @@ export abstract class HarnessProfile {
   // What the person reads about the agent and how its first conversation opens.
   abstract readonly description: string
   get icons(): readonly Icon[] {return registryIcons(this.id)}
-  readonly welcome: AgentWelcome = {text: 'What should we make?', suggestions: [
-    'Make a simple web page about my favorite recipes',
-    'Write a small script that renames my photos by date',
-    'Explain what is in my working folder',
-  ]}
+  get welcome(): AgentWelcome {
+    return {text: `${this.title} is ready. What should we make?`, suggestions: [
+      'Make a simple web page about my favorite recipes',
+      'Write a small script that renames my photos by date',
+      'Explain what is in my working folder',
+    ]}
+  }
   abstract readonly commands: readonly string[]
   abstract readonly bridge: Readonly<{package: string; version: string; executableVariable: string}> | undefined
   readonly bridgeCorrection: BridgeCorrection | undefined = undefined

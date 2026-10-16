@@ -6,7 +6,6 @@ import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
 import {Details} from '../ui/collection.tsx'
-import {SessionSettings} from './conversation-settings.tsx'
 import {modality} from '../../../../machine/ports/content.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
 import {attachmentAllowance, attachmentBytes, inlineAttachment, inlineAttachmentLimit} from '../attachment.ts'
@@ -95,7 +94,6 @@ export function Composer({ conversation, state, environment, onHeight, newConver
       </ScrollView>}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
         {picking ? <ActivityIndicator color={color.secondary} style={{ width: 44, height: 44 }} /> : <Button label="Attach files" icon="add" compact onPress={() => { void attach() }} disabled={!editable} />}
-        <SessionSettings conversation={conversation} state={state} />
         <TextInput ref={input} accessibilityLabel="Message" editable={editable} multiline value={state.draft.text}
           onChangeText={text => { void conversation.edit({ ...state.draft, text }) }}
           onKeyPress={event => {
@@ -104,7 +102,7 @@ export function Composer({ conversation, state, environment, onHeight, newConver
           }} placeholder="Message" placeholderTextColor={color.faint}
           style={[{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: 'transparent' },
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
-        {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.stop() }} />}
+        {busy && <Button label="Stop response" icon="stop" compact primary onPress={() => { void conversation.stop() }} />}
         {/* Send appears with something to send, as in Messages. */}
         {(!!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>

@@ -15,6 +15,7 @@ declare global {
     saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
     open(target: Destination): Promise<PresentationResult>
     openExternal(url: string): Promise<void>
+    showFiles(): Promise<void>
     shortcut(target: Destination): Promise<PresentationResult>
     close(): Promise<void>
     notify(notice: {title: string; text: string}): Promise<boolean>
@@ -102,6 +103,7 @@ export const environment: Environment = {
     },
     ...(window.berry ? {close: () => window.berry!.close()} : {}),
     ...(window.berry ? {shortcut: (target: Destination) => window.berry!.shortcut(target)} : {}),
+    ...(window.berry ? {showFiles: () => window.berry!.showFiles()} : {}),
     share: async target => { await navigator.clipboard.writeText(destinationURL(target, window.berry ? undefined : location.origin)) },
   },
   onResume: listener => {

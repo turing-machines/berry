@@ -45,9 +45,6 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
   const candidates = snapshot.value?.candidates.filter(item => !item.pending && (agent ? item.installed === agent : !item.installed || item.changed)
     && (item.title + ' ' + item.location).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []
   const pending = snapshot.value?.candidates.filter(item => item.installed && item.pending && (!agent || item.installed === agent)) ?? []
-  // Where an agent lives matters only when the same agent is found twice.
-  const place = (item: Pick<HarnessCandidateView, 'title' | 'location'>) =>
-    (snapshot.value?.candidates.filter(other => other.title === item.title).length ?? 0) > 1 ? item.location : undefined
   const updating = review?.operation === 'update'
   const activate = async (id?: string) => {setApplying(true); await apply?.(id)}
   // One tap adds a found agent with its standard access and opens it; Berry
@@ -74,8 +71,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
     </View>}
     {review ? <View ref={card} style={{padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={review.title} icons={snapshot.value?.candidates.find(item => item.id === review.candidate)?.icons} />
-        <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : `Update ${review.title}`}</Text>
-          {!!place(review) && <Text style={{color: color.secondary}}>{review.location}</Text>}</View>
+        <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : `Update ${review.title}`}</Text></View>
       </View>
       <Text style={{color: color.secondary, lineHeight: 22}}>{added
         ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
@@ -120,7 +116,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center'}}>
         <AgentIcon name={item.title} icons={item.icons} /><View style={{flex: 1, gap: 5}}>
           <Text style={{color: color.ink, fontSize: 17, fontWeight: '600'}}>{item.title}</Text>
-          {!!place(item) && <Text style={{color: color.secondary}}>{item.location}</Text>}
+          <Text style={{color: color.secondary, lineHeight: 20}}>{item.description}</Text>
           {!!item.installed && item.changed && <StatusLabel label="Update available" attention />}
         </View>
         {busy === item.id && !item.installed && <ActivityIndicator color={color.muted} size="small" />}

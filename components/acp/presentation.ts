@@ -46,6 +46,8 @@ export class ACPReports {
   readonly #reports = new Map<string, {report: ActivityReport; codeAbbreviated: boolean}>()
   readonly #place: (text: string) => string
   constructor(prefix: string, limit: number, cwd: string) {this.#prefix = prefix; this.#limit = limit; this.#place = workingFolder(cwd)}
+  /** Whether this tool call is already shown to the person as a step of the work. */
+  reported(toolCallId: string): boolean {return this.#reports.has(toolCallId)}
   update(update: SessionUpdate): ActivityReport | undefined {
     if (update.sessionUpdate !== 'plan' && update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
     let abbreviated = false

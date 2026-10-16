@@ -1,7 +1,7 @@
 import {record, immutable} from './protocol.ts'
 import {isIcons, type Icon} from '../machine/icon.ts'
 
-export type HarnessCandidateView = Readonly<{id: string; title: string; icons: readonly Icon[]; location: string; path: string; installed?: string; pending?: boolean; changed?: boolean}>
+export type HarnessCandidateView = Readonly<{id: string; title: string; description: string; icons: readonly Icon[]; location: string; path: string; installed?: string; pending?: boolean; changed?: boolean}>
 export type HarnessSnapshot = Readonly<{contract: 'harnesses-v1'; observedAt: number | null; attemptedAt: number | null; scanning: boolean; candidates: readonly HarnessCandidateView[]; unavailable: readonly string[]; incomplete: boolean}>
 export type HarnessReview = Readonly<{candidate: string; title: string; location: string; path: string; workspace: string; review: string; installation: string; permissions: readonly string[]; application: 'next-host-open' | 'new-instances'; operation?: 'add' | 'update';
   access?: readonly string[]; tools?: readonly Readonly<{id: string; title: string; description: string}>[] }>
@@ -15,7 +15,7 @@ export function readHarnesses(value: unknown): HarnessSnapshot {
     throw new Error('Unsupported installed-agent discovery')
   for (const candidate of data.candidates) {
     const item = record(candidate, 'detected agent')
-    if (!['id', 'title', 'location', 'path'].every(key => text(item[key])) || !isIcons(item.icons) || item.installed !== undefined && !text(item.installed)
+    if (!['id', 'title', 'description', 'location', 'path'].every(key => text(item[key])) || !isIcons(item.icons) || item.installed !== undefined && !text(item.installed)
       || item.pending !== undefined && typeof item.pending !== 'boolean'
       || item.changed !== undefined && typeof item.changed !== 'boolean') throw new Error('Invalid detected agent')
   }

@@ -22,6 +22,8 @@ export type Presentation = Readonly<{
   share(target: Destination): Promise<void>
   title?(value: string): void
   shortcut?(target: Destination): Promise<PresentationResult>
+  /** Shows the machine's working folder in the system's file browser, where it is on this device. */
+  showFiles?(): Promise<void>
 }>
 
 export interface Environment {
