@@ -130,7 +130,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   const current = views.find(item => item.tab.id === shown)
   // Narrow, the tree takes the whole pane until something is selected.
   const selection = current ? 'view:' + current.tab.id : active ?? ''
-  const tree = wide ? files : !selection || browsing === selection
+  const tree = wide ? files && !current : !selection || browsing === selection
   const toggle = (path: string) => {
     const next = new Set(expanded)
     if (next.delete(path)) {setExpanded(next); return}
@@ -204,7 +204,7 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     <Tabs label="Open tabs" tabs={strip} selected={current ? current.tab.id : active === undefined ? undefined : 'file:' + active}
       select={id => {if (id.startsWith('file:')) {setActive(id.slice(5)); show?.(undefined)} else show?.(id)}} close={id => close(id.slice(5))}
       leading={<Button label="Files" icon={tree ? 'folder-open-outline' : 'folder-outline'} compact selected={tree}
-        onPress={() => wide ? setFiles(value => !value) : setBrowsing(tree ? undefined : selection)} />} trailing={actions}>
+        onPress={() => !wide ? setBrowsing(tree ? undefined : selection) : current ? (setFiles(true), show?.(undefined)) : setFiles(value => !value)} />} trailing={actions}>
       {!!stopped && <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderBottomWidth: 1, borderColor: color.border}}>
         <Text accessibilityRole="alert" style={{flex: 1, color: color.secondary, fontSize: 12}}>Files no longer follow the workspace. {stopped}</Text>
         <Button label="Reconnect" onPress={() => setAttempt(value => value + 1)} />

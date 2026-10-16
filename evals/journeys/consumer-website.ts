@@ -67,7 +67,11 @@ export default async function run(session: DesktopSession) {
         await session.wait(() => current(session, instance!), finished(after))
       })
     }
-    assert.ok(await served(session), 'The Assistant finished without a running site')
+    const result = await served(session)
+    assert.ok(result, 'The Assistant finished without a running site')
+    // The finished site takes the side panel whole; the files stay one tap away.
+    await expect(page.getByTitle(result.name, {exact: true})).toBeVisible()
+    await expect(page.getByLabel('Workspace files', {exact: true})).toHaveCount(0)
   })
   const service = instance ? await served(session) : undefined
   const site: Record<string, Json> = {url: service?.observation?.url ?? null}
