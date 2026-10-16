@@ -116,7 +116,8 @@ export class HarnessDiscovery implements HostChannel {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
         const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
         const packaged = machinePackage(this.#machine, selected?.preparation)
-        return {id, title: item.profile.title, description: item.profile.description, icons: item.profile.icons, location: item.source.location.label, path: item.runtime.path,
+        const icons = item.profile.icons
+        return {id, title: item.profile.title, description: item.profile.description, ...(icons ? {icons} : {}), location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
               || packaged?.name === 'berry/harness-' + item.profile.id && previousConversationVersions.includes(packaged.version))} : {})}
@@ -241,7 +242,7 @@ export class HarnessDiscovery implements HostChannel {
     const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
     return this.#machine.admit(packageBundle(exportBundle(memory, packaged.content.$ref),
       {name: 'berry/harness-' + profile.id, version: conversationVersion},
-      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, icons: profile.icons, entry: 'conversation'}}))
+      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, ...(profile.icons ? {icons: profile.icons} : {}), entry: 'conversation'}}))
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()

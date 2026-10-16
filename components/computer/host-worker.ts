@@ -1,10 +1,11 @@
 import {homedir, userInfo} from 'node:os'
 import {mkdir, realpath} from 'node:fs/promises'
 import {StringDecoder} from 'node:string_decoder'
-import {dirname, delimiter, win32, join} from 'node:path'
+import {dirname, delimiter, join} from 'node:path'
 import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
-import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
+import {LocalExecutableSource, discoveryEnvironment} from '../../adapters/discovery/locations.ts'
+import {registeredEnvironment} from '../../adapters/discovery/account.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
 import {Workspace, Refusal} from '../../adapters/workspace/workspace.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -26,14 +27,7 @@ const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>
 // Code and Zed resolve it. Discovery never runs this; only configured work does.
 async function accountPath(): Promise<string | undefined> {
   const run = promisify(execFile)
-  if (process.platform === 'win32') {
-    const root = process.env.SystemRoot ?? 'C:\\Windows'
-    const {stdout} = await run(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
-      {timeout: 5000, maxBuffer: 65536, windowsHide: true, signal: lifetime.signal})
-    return stdout.trim()
-  }
+  if (process.platform === 'win32') return (await registeredEnvironment(lifetime.signal)).Path
   const shell = userInfo().shell
   if (!shell) return
   // Startup files may print; only the text between the markers is the path.
@@ -96,9 +90,9 @@ async function execute(input: Json): Promise<unknown> {
     principal: process.getuid?.().toString() ?? process.env.USERNAME ?? '', node: process.execPath}
   if (input.action === 'scan' || input.action === 'review') {
     if (typeof input.workspace !== 'string' || !Array.isArray(input.profiles)) throw new Error('Discovery requires an explicit workspace and profiles')
-    await prepareEnvironment()
-    signal.throwIfAborted()
-    const source = new LocalExecutableSource(input.workspace, environment)
+    // Discovery derives its search path from documented conventions and
+    // Windows' registered environment; it never runs a login shell.
+    const source = new LocalExecutableSource(input.workspace, discoveryEnvironment(process.env, input.profiles as unknown as RuntimeProfile[]))
     return input.action === 'scan' ? source.scan(input.profiles as unknown as RuntimeProfile[], signal)
       : source.review(input.candidate as RuntimeCandidate, input.profiles as unknown as RuntimeProfile[], signal)
   }

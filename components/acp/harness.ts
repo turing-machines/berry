@@ -8,6 +8,7 @@ import type {ComponentHost} from '../host.ts'
 import {computerResource, hostComputerAccess} from '../computer/contract.ts'
 import type {HostEndpoint} from '../../adapters/discovery/locations.ts'
 import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
+import {entrypointLaunch} from '../../adapters/discovery/executables.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
@@ -84,9 +85,10 @@ export class HarnessComponent extends Component<ComponentContribution> {
             if (reviewed.integrity !== configuration.runtime.integrity)
               throw new Error('The selected harness or bridge changed; no native prompt was sent')
           },
+          // A bridge, like a Node script entrypoint, runs on the shipped Node runtime.
           launch: async (configuration, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {
-            command: entry ? executable : configuration.runtime.candidate.path,
-            args: entry ? [entry] : configuration.runtime.candidate.args, cwd, timeout: acpTimeout(configuration),
+            ...entry ? {command: executable, args: [entry]} : entrypointLaunch(configuration.runtime.candidate, executable),
+            cwd, timeout: acpTimeout(configuration),
             ...limits, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
           }, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home},
             ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: config.runtime.candidate.path}] : []),

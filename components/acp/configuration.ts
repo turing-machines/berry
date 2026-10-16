@@ -57,7 +57,8 @@ export function readACPConfiguration(input: Json): ACPConfiguration {
   const candidate = config.runtime.candidate
   const isAbsolute = candidate.platform === 'win32' ? win32.isAbsolute : posix.isAbsolute
   if (!isAbsolute(config.cwd) || !isAbsolute(config.home)) throw new Error('ACP requires absolute paths in its original execution scope')
-  if (!hasKeys(candidate, ['id', 'profile', 'title', 'platform', 'path', 'resolved', 'args', 'observation'], ['link'])
+  if (!hasKeys(candidate, ['id', 'profile', 'title', 'platform', 'path', 'resolved', 'args', 'observation'], ['link', 'interpreter'])
+    || candidate.interpreter !== undefined && candidate.interpreter !== 'node'
     || ![candidate.id, candidate.profile, candidate.title, candidate.platform, candidate.path, candidate.resolved].every(value => typeof value === 'string' && !!value)
     || !isAbsolute(candidate.path) || !isAbsolute(candidate.resolved) || !Array.isArray(candidate.args)
     || !isObject(candidate.observation)) throw new Error('ACP runtime must be an unchanged discovery candidate')

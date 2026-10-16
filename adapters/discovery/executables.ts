@@ -1,14 +1,20 @@
-import {lstat, realpath, readlink, open} from 'node:fs/promises'
+import {lstat, opendir, realpath, open} from 'node:fs/promises'
 import {constants, type BigIntStats} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {posix, win32} from 'node:path'
 import {immutable, address} from '../../machine/memory/value.ts'
+import {entrypointForms} from './entrypoints.ts'
+import {validLocations, type Locations} from './search-paths.ts'
 
 export type RuntimeProfile = Readonly<{
   id: string
   title: string
   commands: Readonly<Record<string, readonly string[]>>
   args: readonly string[]
+  // npm packages whose Windows cmd-shims start their Node bin; see CmdShim.
+  packages?: readonly string[]
+  // Directories this program's own installers use, in every execution scope.
+  locations?: Locations
 }>
 export type DiscoveryScope = Readonly<{
   platform: string
@@ -24,8 +30,33 @@ export type RuntimeCandidate = Readonly<{
   resolved: string
   args: readonly string[]
   link?: string
+  interpreter?: 'node'
   observation: Readonly<{device: string; inode: string; bytes: string; modified: string; changed: string}>
 }>
+
+// How a reviewed entrypoint starts: a Node script on the given Node runtime,
+// anything else as the program itself.
+export function entrypointLaunch(candidate: RuntimeCandidate, node: string): Readonly<{command: string; args: readonly string[]}> {
+  return candidate.interpreter === 'node' ? {command: node, args: [candidate.resolved, ...candidate.args]} : {command: candidate.path, args: candidate.args}
+}
+
+export function validateProfiles(profiles: readonly RuntimeProfile[], platform: string): void {
+  const path = platform === 'win32' ? win32 : posix
+  if (profiles.length > 64 || new Set(profiles.map(profile => profile.id)).size !== profiles.length)
+    throw new Error('Discovery requires at most 64 distinct supported profiles')
+  for (const profile of profiles) {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(profile.id) || !profile.title.trim() || profile.title.length > 200
+      || profile.args.length > 16 || profile.args.some(arg => typeof arg !== 'string' || arg.length > 1024 || arg.includes('\0'))
+      || profile.packages !== undefined && (!Array.isArray(profile.packages) || profile.packages.length > 8
+        || profile.packages.some(name => typeof name !== 'string' || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]{0,213}$/.test(name)))
+      || profile.locations !== undefined && !validLocations(profile.locations))
+      throw new Error('Invalid runtime discovery profile')
+    const commands = profile.commands[platform] ?? []
+    if (commands.length > 8 || commands.some(command => !command || path.basename(command) !== command
+      || command === '.' || command === '..' || command.includes('\0')))
+      throw new Error('Invalid runtime discovery command')
+  }
+}
 
 // A discovery result describes an entrypoint, not its dependencies, identity,
 // credentials or protocol compatibility. Review and handshake are separate.
@@ -41,26 +72,18 @@ export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scop
   // An explicitly supplied workspace may be a WSL share. Search locations
   // remain local drive paths; this does not enumerate network shares.
   if (!path.isAbsolute(scope.workspace)) throw new Error('Discovery requires an absolute workspace boundary')
-  if (profiles.length > 16 || new Set(profiles.map(profile => profile.id)).size !== profiles.length)
-    throw new Error('Discovery requires at most 16 distinct supported profiles')
-  for (const profile of profiles) {
-    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(profile.id) || !profile.title.trim() || profile.title.length > 200
-      || profile.args.length > 16 || profile.args.some(arg => typeof arg !== 'string' || arg.length > 1024 || arg.includes('\0')))
-      throw new Error('Invalid runtime discovery profile')
-    const commands = profile.commands[scope.platform] ?? []
-    if (commands.length > 8 || commands.some(command => !command || path.basename(command) !== command
-      || command === '.' || command === '..' || command.includes('\0')))
-      throw new Error('Invalid runtime discovery command')
-  }
+  validateProfiles(profiles, scope.platform)
   const inside = (root: string, candidate: string) => {
     const relative = path.relative(root, candidate)
     return !relative || relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
   }
+  // Windows and default macOS volumes match names regardless of case.
+  const fold = scope.platform === 'linux' ? (name: string) => name : (name: string) => name.toLowerCase()
   const workspace = await realpath(scope.workspace)
   const eligible = [...new Set(scope.paths.filter(absolute).map(directory => path.normalize(directory)))]
-  const directories = eligible.slice(0, 64)
+  const directories = eligible.slice(0, 128)
   const candidates: RuntimeCandidate[] = []
-  let inaccessible = 0, inspected = 0
+  let inaccessible = 0, truncated = eligible.length > directories.length
   for (const directory of directories) {
     signal.throwIfAborted()
     if (inside(scope.workspace, directory)) continue
@@ -68,28 +91,40 @@ export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scop
     try {physical = await realpath(directory)}
     catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') inaccessible++; continue}
     if (inside(workspace, physical)) continue
+    // One listing per directory, not one lookup per command: the search path
+    // is long and the catalog grows, while a directory is read only once.
+    const names = new Set<string>()
+    try {
+      const listing = await opendir(physical)
+      for await (const entry of listing) {
+        if (names.size >= 65536) {truncated = true; break}
+        names.add(fold(entry.name))
+      }
+    } catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') inaccessible++; continue}
     for (const profile of profiles) for (const command of profile.commands[scope.platform] ?? []) {
+      if (!names.has(fold(command))) continue
       signal.throwIfAborted()
-      if (candidates.length >= 32 || inspected >= 256) return immutable({candidates, incomplete: true, inaccessible})
+      if (candidates.length >= 128) return immutable({candidates, incomplete: true, inaccessible})
       const location = path.join(directory, command)
-      inspected++
       try {
-        const entry = await lstat(location), resolved = await realpath(location)
-        if (inside(workspace, resolved)) continue
-        const file = await lstat(resolved, {bigint: true})
+        const form = entrypointForms.find(form => form.accepts(command, profile, scope.platform))!
+        const entry = await form.resolve(location, profile, path)
+        if (!entry || inside(workspace, entry.resolved)) continue
+        const file = await lstat(entry.resolved, {bigint: true})
         // Current standalone Codex binaries exceed 256 MiB. Discovery reads
         // metadata only; explicit review still streams a bounded 512 MiB file.
         if (!file.isFile() || file.isSymbolicLink() || file.size === 0n || file.size > 536_870_912n) continue
-        if (scope.platform !== 'win32' && !(file.mode & 0o111n)) continue
+        if (scope.platform !== 'win32' && !entry.interpreter && !(file.mode & 0o111n)) continue
         const observation = {device: String(file.dev), inode: String(file.ino), bytes: String(file.size), modified: String(file.mtimeNs), changed: String(file.ctimeNs)}
-        const value = {profile: profile.id, title: profile.title, platform: scope.platform, path: location, resolved,
-          args: profile.args, observation, ...(entry.isSymbolicLink() ? {link: await readlink(location)} : {})}
+        const value = {profile: profile.id, title: profile.title, platform: scope.platform, path: location, resolved: entry.resolved,
+          args: profile.args, observation, ...(entry.link === undefined ? {} : {link: entry.link}),
+          ...(entry.interpreter ? {interpreter: entry.interpreter} : {})}
         candidates.push({id: address(value), ...value})
       } catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') inaccessible++}
     }
   }
   signal.throwIfAborted()
-  return immutable({candidates, incomplete: eligible.length > 64 || inaccessible > 0, inaccessible})
+  return immutable({candidates, incomplete: truncated || inaccessible > 0, inaccessible})
 }
 
 // Called after a person chooses the observed candidate. Pin only bytes that
@@ -119,7 +154,9 @@ export async function inspectRuntime(candidate: RuntimeCandidate, scope: Discove
       digest.update(buffer.subarray(0, part.bytesRead))
     }
     if (offset !== Number(info.size) || !same(await file.stat({bigint: true}))) throw new Error('The detected runtime changed during review')
-    if (await realpath(found.path) !== found.resolved || !same(await lstat(found.resolved, {bigint: true})))
+    const path = scope.platform === 'win32' ? win32 : posix, profile = profiles.find(item => item.id === found.profile)!
+    const form = entrypointForms.find(form => form.accepts(path.basename(found.path), profile, scope.platform))!
+    if ((await form.resolve(found.path, profile, path))?.resolved !== found.resolved || !same(await lstat(found.resolved, {bigint: true})))
       throw new Error('The detected runtime location changed during review')
     signal.throwIfAborted()
     return immutable({candidate: found, integrity: 'sha256:' + digest.digest('hex')})

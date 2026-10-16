@@ -64,12 +64,12 @@ test('aliases remain distinct observations and a changed selected link cannot be
 
 test('bounded discovery refuses unsupported scopes and honors cancellation before filesystem observation', async t => {
   const f = await fixture(t), paths: string[] = []
-  for (let i = 0; i < 35; i++) {
+  for (let i = 0; i < 130; i++) {
     const directory = join(f.root, String(i)); await mkdir(directory)
     await writeFile(join(directory, 'controlled'), f.bytes, {mode: 0o700}); paths.push(directory)
   }
   const observed = await discoverRuntimes([profile], {...f.scope, paths}, f.signal)
-  assert.equal(observed.candidates.length, 32); assert.equal(observed.incomplete, true)
+  assert.equal(observed.candidates.length, 128); assert.equal(observed.incomplete, true)
   await assert.rejects(discoverRuntimes([profile], {...f.scope, platform: 'another-host'}, f.signal), /execution scope/)
   await assert.rejects(discoverRuntimes([{...profile, commands: {[process.platform]: ['../controlled']}}], f.scope, f.signal), /command/)
   await assert.rejects(discoverRuntimes([profile], {...f.scope, workspace: 'relative'}, f.signal), /absolute/)
