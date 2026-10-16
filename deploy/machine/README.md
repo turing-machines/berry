@@ -136,23 +136,50 @@ reacquisition and same-ID activation replacement while a peer continues. A Host
 accepts the machine before starting fallible listener IO; assembly initialization
 cannot reclaim that writer after an HTTP failure. Synchronous listener errors,
 failed channel cleanup and pending releases keep their original evidence.
-These controlled cases do not qualify arbitrary tenant native code, OS/filesystem
-isolation, multi-host failover or performance at scale. In particular, unrestricted
-Computer/stdio/browser implementations cannot enter a shared tenant process
-until their OS effects have an independently qualified isolation boundary.
-Production Fleet deployment remains per-machine until those gates and pooled
-activation transport, demand loading and recovery have passed.
+These controlled cases do not qualify multi-host failover or performance at
+scale. Tenant native code never runs in the shared process: see Machine
+sandboxes below.
+
+### Machine sandboxes
+
+A pooled activation receives `sandboxEndpoint` (`{socket, scope}`): the host's
+private sandbox socket and the activation's storage volume. Computer keeps its
+tools, workspace file access and credential custody in the pool and runs every
+program, PTY, service and MCP stdio server through the existing Computer worker
+protocol in that machine's sandbox (`components/computer/sandbox.ts`). The
+browser runs headless Chromium in the same sandbox and is driven over DevTools
+through a tunnel (`adapters/sandbox/connection.ts`), so a page served by a
+program there is what the browser sees. Credentials are resolved in the pool;
+only their values cross, and output withholds them as before.
+
+A component reaches the sandbox on first use, so a turn that runs no program
+starts none. The host gives each machine one sandbox container, mounting only
+its `workspace` and `home` at the pool's paths, and ends it a short grace after
+the machine's last connection: a sleeping machine holds no sandbox, and the
+processes of a lost sandbox end as unconfirmed. A live command session keeps
+its machine awake (`Resource.resident`). Docker services and installed host
+modules are refused in a hosted machine; the hosted assembly omits Docker
+services. Cloud owns the sandbox host (`src/sandboxes.ts`): gVisor in
+deployment, an operator bridge that reaches only the public Internet, and
+per-sandbox memory, CPU, PID and temporary-storage bounds.
+
+The Dockerfile's `sandbox` target is the sandbox image: Debian with Chromium,
+ffmpeg and this runtime. `sandbox-base` is the same without the runtime, for a
+development host that mounts its checkout's code. `pool` is the default target.
 
 ### Private pool process control
 
 The same artifact also publishes `node composition/serve-pool.ts <config.json>`
 for the supervised pooled placement driver. This entrypoint composes the same
 `HostPool`/`runHost`; it does not import private Cloud implementation or schedule
-agent steps. Configuration contains `socket`, `root`, `bundle`, `capacity`,
-`codeWorkers`, `codeQueue` and optional `bind`/`clientOrigin`. The immutable bundle
-is loaded once. The explicit capacity bounds retained control receipts, including
-failed releases; it is not an account's machine allowance or a measured sizing
-recommendation. Native capability constraints still use `BERRY_HOST_CONFIG`.
+agent steps. Configuration contains `endpoint`, `root`, the required `sandbox`
+socket, `artifacts` (each admitted artifact's bundle and runtime code directory),
+`codeWorkers`, `codeQueue` and optional `storageWorkers`, `leaseMs`, `idleMs`,
+`residentLimit`, `bind` and `clientOrigin`. SIGHUP reloads the admitted artifact
+set without ending running machines; every other setting is fixed for the
+process. Machine workers run their artifact's own code directory, so machines
+of several runtime releases share one pool. Native capability constraints still
+use `BERRY_HOST_CONFIG`.
 Process-wide workspace identity is refused. No ambient provider credentials or
 host account session are imported into a machine.
 
@@ -163,7 +190,7 @@ process and removes an old path only after positively fencing its old process.
 This is trusted operator IPC, never a tenant endpoint or a sandbox. The transport
 bounds headers, JSON bodies (16 KiB), connections and incomplete-request time.
 
-`GET /` reports `berry-host-pool-v1`, a randomly generated process `incarnation`,
+`GET /` reports `berry-host-pool-v5`, a randomly generated process `incarnation`,
 the admitted sequence high-water mark `through`, and the retained receipt count.
 Every POST captures that exact incarnation and a positive safe integer `sequence`:
 
