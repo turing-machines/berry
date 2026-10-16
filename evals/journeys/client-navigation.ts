@@ -166,6 +166,9 @@ export default async function run(session: DesktopSession) {
   })
   await page.getByRole('button', {name: 'Open Browser', exact: true}).click()
   await page.getByRole('button', {name: 'New browser tab', exact: true}).click()
+  // Browser pages are tabs of the dock's one tab workspace.
+  await expect(page.getByRole('tablist', {name: 'Browser tabs', exact: true}).getByRole('tab', {selected: true})).toHaveCount(1)
+  await session.evidence.save('browser-tabs.png', await page.screenshot(), 'image/png')
   const browserVisible = () => session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().some((window: {
     isVisible(): boolean; webContents: unknown; contentView: {children: {webContents?: unknown; getVisible(): boolean}[]}
   }) =>

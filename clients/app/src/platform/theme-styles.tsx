@@ -25,6 +25,8 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
     [data-code-theme] .hljs-number, [data-code-theme] .hljs-title { color: ${dark ? '#aac9f6' : '#215ea2'}; }
     [data-code-theme] .hljs-addition { color: ${color.added}; background: ${color.addedSoft}; }
     [data-code-theme] .hljs-deletion { color: ${color.removed}; background: ${color.removedSoft}; }
+    [data-code-theme] [data-frontmatter] .hljs-attr { color: ${color.accent}; }
+    [data-code-theme] [data-frontmatter] .hljs-meta { color: ${color.muted}; }
     @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: ${thumb} ${track}; } }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: ${track}; }

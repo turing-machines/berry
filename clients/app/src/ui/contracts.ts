@@ -20,7 +20,9 @@ export type MenuAction = {label: string; icon: IconName; onPress(): void; disabl
 export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]; trigger?: ReactNode}
 export type CheckboxProps = {label: string; accessibilityLabel: string; checked: boolean; disabled: boolean; change(): void}
 export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; maxWidth?: number; edge?: 'left' | 'right' | 'top' | 'bottom'}
-export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void}
+// A splitter sizes one pane, which lies before or after it, and names that pane.
+export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void
+  label: string; controls: string; pane: 'before' | 'after'}
 // A window's own menu is its title, opening what the window shows.
 export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode
   menu?: Omit<ActionMenuProps, 'trigger'> | undefined}

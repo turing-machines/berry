@@ -1,6 +1,6 @@
 import {memo, useEffect, useMemo, useState} from 'react'
 import hljs from 'highlight.js/lib/common'
-import {codeLines, displayCode} from '../rendering.ts'
+import {codeLines, codeParts, displayCode} from '../rendering.ts'
 import {metrics} from '../ui/tokens.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {setStringAsync} from './clipboard.ts'
@@ -17,10 +17,12 @@ export const Code = memo(function Code({text, language = '', title, embedded = f
   }, [message])
   const lines = useMemo(() => codeLines(displayCode(text)), [text]), framed = !embedded && !fill, folded = framed && (lines.length > 18 || text.length > 12000)
   const preview = !expanded && folded ? lines.slice(0, 12).map(line => line.slice(0, 1000)).join('\n') : displayCode(text)
-  const highlighted = useMemo(() => {
-    if (preview.length > 32768 || !language || !hljs.getLanguage(language)) return undefined
-    try {return hljs.highlight(preview, {language, ignoreIllegals: true}).value} catch {return undefined}
-  }, [preview, language])
+  // A frontmatter block ends its own line, so it carries no final line break.
+  const parts = useMemo(() => codeParts(preview, language).map(part => part.frontmatter ? {...part, text: part.text.replace(/\r?\n$/, '')} : part), [preview, language])
+  const highlighted = useMemo(() => parts.map(part => {
+    if (preview.length > 32768 || !part.language || !hljs.getLanguage(part.language)) return undefined
+    try {return hljs.highlight(part.text, {language: part.language, ignoreIllegals: true}).value} catch {return undefined}
+  }), [parts, preview.length])
   const button = {minHeight: 36, padding: '0 10px', color: color.secondary, background: 'none', border: 0, cursor: 'pointer', font: 'inherit'}
   return <figure data-code-block="" style={{margin: framed ? '10px 0' : 0, minWidth: 0, maxWidth: '100%', borderRadius: framed ? 12 : 0, overflow: 'hidden', border: framed ? `1px solid ${color.border}` : undefined, background: embedded ? undefined : color.panel, color: color.ink,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', ...(fill ? {display: 'flex', flexDirection: 'column', height: '100%'} : {})}}>
@@ -39,8 +41,13 @@ export const Code = memo(function Code({text, language = '', title, embedded = f
       <div aria-hidden="true" style={{position: 'sticky', left: 0, flexShrink: 0, padding: '0 12px', textAlign: 'right', color: color.muted, background: color.panel, userSelect: 'none', borderRight: `1px solid ${color.border}`}}>
         {(expanded || !folded ? lines : lines.slice(0, 12)).map((_, i) => <div key={i}>{i + 1}</div>)}
       </div>
-      <pre style={{margin: 0, padding: '0 14px', flexShrink: 0, font: 'inherit', lineHeight: 'inherit', tabSize: 2}}>
-        {highlighted ? <code dangerouslySetInnerHTML={{__html: highlighted}} /> : <code>{preview}</code>}
+      <pre style={{margin: 0, padding: '0 14px', flexGrow: 1, flexShrink: 0, font: 'inherit', lineHeight: 'inherit', tabSize: 2}}>
+        {parts.map((part, index) => {
+          const html = highlighted[index], frontmatter = part.frontmatter ? {'data-frontmatter': '',
+            style: {display: 'block', margin: '0 -14px', padding: '0 14px', background: color.fill}} : {}
+          return html === undefined ? <code key={index} {...frontmatter}>{part.text}</code>
+            : <code key={index} {...frontmatter} dangerouslySetInnerHTML={{__html: html}} />
+        })}
       </pre>
     </div>
   </figure>

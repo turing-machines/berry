@@ -34,7 +34,9 @@ function fields(item: Record<string, unknown>, names: readonly string[]) {return
 
 export type WorkspaceEntry = {name: string; type: 'directory' | 'file' | 'symlink' | 'special'}
 export type WorkspaceListing = {path: string; entries: WorkspaceEntry[]; truncated: boolean}
-export type WorkspaceFile = {path: string; text: string; bytes: number} | {path: string; refused: string}
+export type WorkspaceFile = {path: string; text: string; bytes: number} | {path: string; mediaType: string; raw: string; bytes: number} | {path: string; refused: string}
+// Paths that changed, relative to the workspace root; "." stands for all of it.
+export type WorkspaceChanges = {changes: string[]}
 
 export function readWorkspaceListing(value: unknown): WorkspaceListing {
   const item = record(value, 'workspace listing')
@@ -46,8 +48,15 @@ export function readWorkspaceListing(value: unknown): WorkspaceListing {
 
 export function readWorkspaceFile(value: unknown): WorkspaceFile {
   const item = record(value, 'workspace file')
-  ensure(text(item.path) && (text(item.text) && integer(item.bytes) || text(item.refused)), 'workspace file')
+  ensure(text(item.path) && (text(item.text) && integer(item.bytes) || text(item.mediaType) && text(item.raw) && integer(item.bytes) || text(item.refused)), 'workspace file')
   return immutable(item) as WorkspaceFile
+}
+
+export function readWorkspaceChanges(value: unknown): WorkspaceChanges {
+  const item = record(value, 'workspace changes')
+  ensure(Array.isArray(item.changes) && item.changes.length > 0 && item.changes.length <= 256 && strings(item.changes)
+    && item.changes.every(path => !!path), 'workspace changes')
+  return immutable(item) as WorkspaceChanges
 }
 
 export type MachineLimitsView = {version: number; selected: ChildLimits; applied: ChildLimits; reopenRequired: boolean}

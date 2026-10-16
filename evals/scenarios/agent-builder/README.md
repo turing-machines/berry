@@ -27,13 +27,15 @@ agent_builder (conversation, generator)
 
 ## Structure
 
-The conversation's side panel shows the project beside it. **Code** is the
-Computer's read-only workspace view: a folder tree and the selected file with
-syntax highlighting, read from disk as the builder writes it. **Preview** shows
-the services and interfaces attached to the conversation; a site that becomes
-ready while the work runs opens there once the work finishes. Progress stays in
-the conversation and detailed execution in Activity.
-`evals/scenarios/agent-builder-workbench.ts` checks both tabs with the real
+The conversation's side panel shows the project beside it as one strip of tabs.
+**Code** is the Computer's read-only workspace view: a folder tree and open files,
+which follow the disk's change reports as the builder writes. Code is
+highlighted, with agent and skill frontmatter set apart; images, audio and video
+play in the attachment viewer's players. The **preview** tab shows the services
+and interfaces attached to the conversation; a site that becomes ready while the
+work runs is selected once the work finishes. Progress stays in the conversation
+and detailed execution in Activity.
+`evals/scenarios/agent-builder-workbench.ts` checks the panel with the real
 Computer and a served candidate under controlled inference in the packaged
 desktop; this establishes UI and binding behavior, not model decision quality.
 

@@ -1,8 +1,21 @@
 import type {ProseNode} from './markdown.ts'
+import {frontmatter} from '../../../utils/markdown.ts'
 
 /** Keep source bytes separately: gutters, previews and terminal escapes are presentation only. */
 export const codeLines = (text: string): readonly string[] => (text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n'))
 export const displayCode = (text: string): string => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
+
+// Agents and skills are Markdown with YAML frontmatter. The frontmatter, with
+// its delimiters, reads as YAML; the body in its own language, which is
+// JavaScript for a code routine. The parts join back into the exact text.
+export type CodePart = Readonly<{text: string; language: string; frontmatter: boolean}>
+export function codeParts(text: string, language: string): readonly CodePart[] {
+  const header = ['md', 'markdown'].includes(language.toLowerCase()) ? frontmatter(text) : undefined
+  if (!header) return [{text, language, frontmatter: false}]
+  const code = /^language:[ \t]*(['"]?)javascript\1[ \t]*$/m.test(header.yaml)
+  return [{text: text.slice(0, text.length - header.body.length), language: 'yaml', frontmatter: true},
+    {text: header.body, language: code ? 'javascript' : 'markdown', frontmatter: false}]
+}
 
 export type DiffLine = Readonly<{kind: 'context' | 'added' | 'removed'; text: string; old?: number; next?: number}>
 const sourceLines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? []

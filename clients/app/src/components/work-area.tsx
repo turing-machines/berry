@@ -6,6 +6,26 @@ import {Splitter} from '../platform/splitter'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 
+// A pane resized by a Splitter keeps the size it was dragged to. The size is
+// stored once a drag settles, never on every pointer move.
+export function usePaneSize(storage: Storage | undefined, key: string, min: number) {
+  const [size, setSize] = useState<number>()
+  const [resizing, setResizing] = useState(false)
+  useEffect(() => {
+    let active = true
+    void storage?.read(key).then(value => {
+      if (active && value !== null && Number.isFinite(Number(value)) && Number(value) >= min) setSize(Number(value))
+    }).catch(() => {})
+    return () => {active = false}
+  }, [storage, key, min])
+  useEffect(() => {
+    if (size === undefined || resizing) return
+    const timer = setTimeout(() => {void storage?.write(key, String(size)).catch(() => {})}, 250)
+    return () => clearTimeout(timer)
+  }, [size, resizing, storage, key])
+  return {size, setSize, resizing, setResizing}
+}
+
 // The frame owns presentation geometry only. Closing a view, stopping work and
 // selecting an auxiliary panel remain explicit actions of its caller.
 export function WorkArea({title, status, problem = false, actions, close, auxiliary, wide = false, storage, children, header = true}: {
@@ -14,23 +34,10 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
 }) {
   const {color} = useTheme()
   const [width, setWidth] = useState(0)
-  const [dockWidth, setDockWidth] = useState<number>()
-  const [resizing, setResizing] = useState(false)
+  const dock = usePaneSize(storage, 'dock-width', 280), resizing = dock.resizing
   const maximum = Math.max(280, width - 8 - 320)
-  const size = Math.max(280, Math.min(maximum, dockWidth ?? (wide ? width * 0.55 : 420)))
+  const size = Math.max(280, Math.min(maximum, dock.size ?? (wide ? width * 0.55 : 420)))
   const docked = width >= 832
-  useEffect(() => {
-    let active = true
-    void storage?.read('dock-width').then(value => {
-      if (active && value !== null && Number.isFinite(Number(value)) && Number(value) >= 280) setDockWidth(Number(value))
-    }).catch(() => {})
-    return () => {active = false}
-  }, [storage])
-  useEffect(() => {
-    if (dockWidth === undefined || resizing) return
-    const timer = setTimeout(() => {void storage?.write('dock-width', String(dockWidth)).catch(() => {})}, 250)
-    return () => clearTimeout(timer)
-  }, [dockWidth, resizing, storage])
   return <View style={{flex: 1, minWidth: 0, minHeight: 0, backgroundColor: color.ground}}>
     {header && <View nativeID="workspace-header" style={{minHeight: 52, paddingHorizontal: 12, paddingVertical: 2,
       flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: color.border, backgroundColor: color.panel}}>
@@ -51,7 +58,8 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
     }}>
       <View nativeID="workspace-main" style={{flex: 1, minWidth: 0, minHeight: 0}}>{children}</View>
       {auxiliary && <>
-        {docked && <Splitter value={size} min={280} max={maximum} onChange={setDockWidth} onDrag={setResizing} />}
+        {docked && <Splitter value={size} min={280} max={maximum} onChange={dock.setSize} onDrag={dock.setResizing}
+          label="Resize dock" controls="workspace-dock" pane="after" />}
         {/* Pointer capture owns DOM dragging. Toggling iframe hit testing here
             can strand a Windows wheel gesture outside the embedded document.
             Native browser guests manage their own visibility via resizing. */}

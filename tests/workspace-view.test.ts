@@ -8,7 +8,8 @@ import {LocalComputerComponent} from '../components/computer/component.ts'
 import {WorkspaceView} from '../components/computer/workspace-view.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {readWorkspaceFile, readWorkspaceListing} from '../server/observations.ts'
+import {readWorkspaceChanges, readWorkspaceFile, readWorkspaceListing} from '../server/observations.ts'
+import type {Json} from '../machine/memory/value.ts'
 
 const signal = () => AbortSignal.timeout(10000)
 
@@ -45,4 +46,47 @@ test('the Computer offers its workspace as a read-only Code view through an owne
   await assert.rejects(channel.send({operation: 'write', path: 'site/new.txt'}, signal()), /Unknown workspace view operation/)
   await assert.rejects(channel.send({operation: 'read', path: 'site/program/index.html', text: 'replaced'}, signal()), /Expected operation and path/)
   assert.deepEqual(await readdir(join(root, 'site')), ['logo.bin', 'outside.txt', 'program'])
+})
+
+test('the Workspace view reports changes on disk to every observer and shows media by its extension', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-workspace-changes-')), root = join(directory, 'workspace')
+  await mkdir(join(root, 'site'), {recursive: true})
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const view = new WorkspaceView('computer', new Workspace(root)), lifetime = new AbortController()
+  t.after(() => lifetime.abort())
+  const observe = () => view.subscribe(lifetime.signal)[Symbol.asyncIterator]()
+  // Reports arrive until one covers the path; "." alone is the first report.
+  const until = async (changes: AsyncIterator<Json>, path: string) => {
+    const deadline = AbortSignal.timeout(10000)
+    for (;;) {
+      const next = await Promise.race([changes.next(), new Promise<never>((_, reject) =>
+        deadline.addEventListener('abort', () => reject(new Error(`No change reported for ${path}`)), {once: true}))])
+      assert.equal(next.done, false)
+      if (readWorkspaceChanges(next.value).changes.some(change => change !== '.' && (path === change || path.startsWith(change + '/')))) return
+    }
+  }
+  const first = observe(), second = observe()
+  // The first report covers whatever changed before the observer joined.
+  assert.deepEqual((await first.next()).value, {changes: ['.']})
+  assert.deepEqual((await second.next()).value, {changes: ['.']})
+  await mkdir(join(root, 'site', 'program'))
+  await writeFile(join(root, 'site', 'program', 'index.html'), '<h1>Site</h1>\n')
+  for (const changes of [first, second]) await until(changes, 'site/program/index.html')
+  await first.return!(); await second.return!()
+  // The last observer closed the watcher; a new one hears only later changes.
+  const third = observe()
+  assert.deepEqual((await third.next()).value, {changes: ['.']})
+  await writeFile(join(root, 'site', 'program', 'index.html'), '<h1>Changed</h1>\n')
+  await until(third, 'site/program/index.html')
+  await third.return!()
+
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64')
+  await writeFile(join(root, 'site', 'Pixel.PNG'), pixel)
+  assert.deepEqual(readWorkspaceFile(await view.send({operation: 'read', path: 'site/Pixel.PNG'}, signal())),
+    {path: 'site/Pixel.PNG', mediaType: 'image/png', raw: pixel.toString('base64'), bytes: pixel.length})
+  await writeFile(join(root, 'site', 'large.mp4'), Buffer.alloc(WorkspaceView.mediaBytes + 1))
+  assert.match((readWorkspaceFile(await view.send({operation: 'read', path: 'site/large.mp4'}, signal())) as {refused: string}).refused, /at most 16 MiB/)
+  // Everything else is still read as text.
+  assert.deepEqual(readWorkspaceFile(await view.send({operation: 'read', path: 'site/program/index.html'}, signal())),
+    {path: 'site/program/index.html', text: '<h1>Changed</h1>\n', bytes: 17})
 })

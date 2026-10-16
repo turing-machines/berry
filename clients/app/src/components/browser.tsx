@@ -1,7 +1,8 @@
-import {PanelHeader} from '../ui/panel-header.tsx'
+import {Tabs} from '../ui/tabs.tsx'
+import {ToolbarControls} from '../ui/control-density.tsx'
 import type {BrowserFrame} from '../platform/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
-import { AppState, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { AppState, Text, TextInput, View } from 'react-native'
 import type { Api } from '../../../shared/api.ts'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
@@ -72,29 +73,25 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
     send({ action: 'navigate', url: /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}` })
   }
   const disabled = !connected || state.model || !!unavailable
+  const status = state.busy ? 'Working…' : connected ? 'Shared with Berry' : 'Connecting…'
+  // The browser's pages are tabs of the dock's one tab workspace.
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.surface }}>
-    <PanelHeader title="Browser" close={close} closeLabel="Close browser dock"
-      detail={<Text style={{color: color.muted, fontSize: 11}}>{state.busy ? 'Working…' : connected ? 'Shared with Berry' : 'Connecting…'}</Text>} />
-    <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.border }}>
-      <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8, gap: 4 }}>
-        {state.tabs.map((tab, index) => <View key={tab.id} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: 200, borderRadius: 8, backgroundColor: tab.id === state.active ? color.ground : 'transparent' }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={tab.title || `Tab ${index + 1}`} accessibilityState={{ selected: tab.id === state.active, disabled }} disabled={disabled}
-            onPress={() => send({ action: 'select', pageId: tab.id })} style={{ flexShrink: 1, padding: 10 }}>
-            <Text numberOfLines={1} style={{ color: tab.id === state.active ? color.accent : color.secondary, fontSize: 12 }}>{tab.title || `Tab ${index + 1}`}</Text>
-          </Pressable>
-          <Button label={`Close tab ${index + 1}`} icon="close" compact disabled={disabled} onPress={() => send({ action: 'close', pageId: tab.id })} />
-        </View>)}
-      </ScrollView>
-      <Button label="New browser tab" icon="add" compact disabled={disabled} onPress={() => send({ action: 'new' })} />
-    </View>
-    <View style={{ flexDirection: 'row', alignItems: 'center', padding: 6, gap: 2, borderBottomWidth: 1, borderColor: color.border }}>
+    <Tabs label="Browser tabs" disabled={disabled} selected={state.active ?? undefined} select={id => send({ action: 'select', pageId: id })} close={id => send({ action: 'close', pageId: id })}
+      tabs={state.tabs.map((tab, index) => ({ id: tab.id, title: tab.title || `Tab ${index + 1}`, icon: 'globe-outline', description: tab.url, closable: true }))}
+      trailing={<>
+        <Button label="New browser tab" icon="add" compact disabled={disabled} onPress={() => send({ action: 'new' })} />
+        <Button label="Close browser dock" icon="close" compact onPress={close} />
+      </>}>
+    <ToolbarControls><View style={{ flexDirection: 'row', alignItems: 'center', padding: 4, gap: 2, borderBottomWidth: 1, borderColor: color.border }}>
       <Button label="Browser back" icon="arrow-back" compact disabled={disabled || !active} onPress={() => send({ action: 'back', pageId: active!.id })} />
       <Button label="Browser forward" icon="arrow-forward" compact disabled={disabled || !active} onPress={() => send({ action: 'forward', pageId: active!.id })} />
       <Button label="Reload page" icon="reload" compact disabled={disabled || !active} onPress={() => send({ action: 'reload', pageId: active!.id })} />
       <TextInput accessibilityLabel="Browser address" value={address} onChangeText={setAddress} onFocus={() => { editing.current = true }} onBlur={() => { editing.current = false }}
-        onSubmitEditing={navigate} autoCorrect={false} autoCapitalize="none" selectTextOnFocus style={{ flex: 1, minWidth: 0, backgroundColor: color.ground, color: color.ink, borderRadius: 8, padding: 9, fontSize: 12 }} />
+        onSubmitEditing={navigate} autoCorrect={false} autoCapitalize="none" selectTextOnFocus
+        style={{ flex: 1, minWidth: 0, backgroundColor: color.ground, color: color.ink, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, fontSize: 12 }} />
       <Button label="Open address" icon="arrow-up" compact disabled={disabled || !address.trim()} onPress={navigate} />
-    </View>
+      <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{ color: color.muted, fontSize: 11, paddingHorizontal: 4 }}>{status}</Text>
+    </View></ToolbarControls>
     {!!error && <View style={{ padding: 10, backgroundColor: color.notice, gap: 5 }}><Text accessibilityRole="alert" style={{ color: color.noticeInk, fontSize: 12 }}>{error}</Text>
       {!connected && <Button label="Reconnect browser" onPress={() => setRetry(value => value + 1)} />}</View>}
     <View style={{ flex: 1, minHeight: 0 }}>
@@ -106,5 +103,6 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
         <Text style={{ color: color.muted, textAlign: 'center', fontSize: 13 }}>Enter an address or ask Berry to open a page.</Text>
       </View>}
     </View>
+    </Tabs>
   </View>
 }

@@ -2,18 +2,19 @@ import type {SplitterProps} from '../ui/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
 import { useTheme } from '../ui/theme.tsx'
 
-
-export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
+// The pane's size follows the pointer exactly: moving toward the pane shrinks it.
+export function Splitter({ value, min, max, onChange, onDrag, label, controls, pane }: SplitterProps) {
   const { color } = useTheme()
   const [active, setActive] = useState(false), [near, setNear] = useState(false)
   const start = useRef<{ x: number; value: number; pointer: number } | undefined>(undefined)
+  const toward = pane === 'after' ? -1 : 1
   const change = (next: number) => onChange(Math.round(Math.max(min, Math.min(max, next))))
   useEffect(() => {
     const finish = () => { start.current = undefined; setActive(false); onDrag(false) }
     const move = (event: PointerEvent) => {
       const drag = start.current
       if (drag && drag.pointer === event.pointerId && (event.buttons & 1)) {
-        onChange(Math.round(Math.max(min, Math.min(max, drag.value + drag.x - event.clientX))))
+        onChange(Math.round(Math.max(min, Math.min(max, drag.value + toward * (event.clientX - drag.x)))))
       }
     }
     // Hiding a native Electron guest can release Chromium's pointer capture.
@@ -29,8 +30,8 @@ export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
       window.removeEventListener('blur', finish)
       onDrag(false)
     }
-  }, [min, max, onChange, onDrag])
-  return <div role="separator" aria-label="Resize dock" aria-orientation="vertical" aria-controls="workspace-dock"
+  }, [min, max, toward, onChange, onDrag])
+  return <div role="separator" aria-label={label} aria-orientation="vertical" aria-controls={controls}
     aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.round(value)} aria-valuetext={`${Math.round(value)} pixels`} tabIndex={0}
     style={{ width: 8, flexShrink: 0, cursor: 'col-resize', touchAction: 'none', userSelect: 'none',
       display: 'flex', alignItems: 'center', justifyContent: 'center', background: active ? color.accentSoft : color.ground,
@@ -49,7 +50,7 @@ export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
     onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
-      change(event.key === 'Home' ? min : event.key === 'End' ? max : value + (event.key === 'ArrowLeft' ? 24 : -24))
+      change(event.key === 'Home' ? min : event.key === 'End' ? max : value + toward * (event.key === 'ArrowRight' ? 24 : -24))
     }}>
     <div style={{ width: 2, height: 36, borderRadius: 2, background: active ? color.accent : near ? color.border : 'transparent', pointerEvents: 'none' }} />
   </div>

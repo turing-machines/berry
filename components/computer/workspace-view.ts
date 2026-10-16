@@ -1,15 +1,30 @@
+import {watch, type FSWatcher} from 'node:fs'
+import {sep} from 'node:path'
 import {address, type Json} from '../../machine/memory/value.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
 import {hasKeys} from '../../utils/object.ts'
+
+// Files the viewer shows as images, audio and video, named by their extension.
+const media: Readonly<Record<string, string>> = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', weba: 'audio/webm',
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime'}
+
+type Observer = (path: string | undefined, failure?: unknown) => void
 
 // The owner's read-only view of the workspace files agents write: the project
 // as it is on disk now. Reading records, retains and changes nothing.
 export class WorkspaceView implements HostChannel {
   static readonly profile = 'workspace-v1'
   static readonly limit = 1000
+  static readonly mediaBytes = 16_777_216
+  // An observer that falls this many paths behind is told that everything changed.
+  static readonly changes = 256
   readonly name: string
   readonly #workspace: Workspace
+  readonly #observers = new Set<Observer>()
+  #watcher: FSWatcher | undefined
 
   constructor(component: string, workspace: Workspace) {
     this.name = 'workspace-' + address({component, channel: 'berry.workspace'}).slice(7, 60)
@@ -23,8 +38,13 @@ export class WorkspaceView implements HostChannel {
     const {operation, path} = value as {operation: unknown; path: string}
     if (operation === 'list') return this.#list(path, signal)
     if (operation !== 'read') throw new Refusal('Unknown workspace view operation')
-    // A file the viewer cannot show as text is an answer about that file.
+    const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase(), mediaType = name.includes('.') ? media[name.slice(name.lastIndexOf('.') + 1)] : undefined
+    // A file the viewer cannot show is an answer about that file.
     try {
+      if (mediaType) {
+        const file = await this.#workspace.bytes(path, signal, WorkspaceView.mediaBytes)
+        return {path, mediaType, raw: file.content.toString('base64'), bytes: file.bytes}
+      }
       const file = await this.#workspace.read(path, signal)
       return {path, text: file.content, bytes: file.bytes}
     } catch (error) {
@@ -38,5 +58,52 @@ export class WorkspaceView implements HostChannel {
     return {path, entries, truncated}
   }
 
-  async *subscribe(signal: AbortSignal): AsyncIterable<Json> {yield await this.read(signal)}
+  // The paths that changed since the observer's previous answer. The first
+  // answer is the whole workspace: it covers whatever changed before it joined.
+  async *subscribe(signal: AbortSignal): AsyncIterable<Json> {
+    signal.throwIfAborted()
+    let pending = new Set(['.']), failure: {cause: unknown} | undefined, wake: (() => void) | undefined
+    const observer: Observer = (path, cause) => {
+      if (cause !== undefined) failure ??= {cause}
+      else if (path === undefined || pending.size >= WorkspaceView.changes) pending = new Set(['.'])
+      else if (!pending.has('.')) pending.add(path)
+      wake?.()
+    }
+    const abort = () => wake?.()
+    signal.addEventListener('abort', abort, {once: true})
+    this.#observe(observer)
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        if (failure) throw failure.cause
+        if (!pending.size) {await new Promise<void>(resolve => {wake = resolve}); continue}
+        const changes = [...pending]
+        pending = new Set()
+        yield {changes}
+      }
+    } finally {
+      signal.removeEventListener('abort', abort)
+      this.#observers.delete(observer)
+      if (!this.#observers.size) {this.#watcher?.close(); this.#watcher = undefined}
+    }
+  }
+
+  // One watcher serves every observer while any is present.
+  #observe(observer: Observer): void {
+    this.#observers.add(observer)
+    if (this.#watcher) return
+    let watcher: FSWatcher
+    try {
+      watcher = watch(this.#workspace.root, {recursive: true, persistent: false}, (_event, file) => {
+        const path = file ? file.split(sep).join('/') : undefined
+        for (const each of this.#observers) each(path)
+      })
+    } catch (error) {observer(undefined, error); return}
+    this.#watcher = watcher
+    watcher.on('error', error => {
+      if (this.#watcher === watcher) this.#watcher = undefined
+      watcher.close()
+      for (const each of this.#observers) each(undefined, error)
+    })
+  }
 }

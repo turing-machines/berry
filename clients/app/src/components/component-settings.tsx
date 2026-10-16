@@ -407,8 +407,8 @@ export function ComponentViewPane({api, view, environment, close, resizing = fal
   if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} resizing={resizing} close={close} />
   if (view.available && view.profile === 'retrieval-v2') return <RetrievalPane api={api} view={view} environment={environment} close={close} />
   if (view.available && view.profile === 'oauth-connections-v1') return <AuthorizationPane api={api} view={view} close={close} />
-  if (view.available && view.profile === 'workspace-v1') return <View style={{flex: 1, minHeight: 0}}>
-    <PanelHeader title={view.title} close={close} closeLabel="Close component view" /><WorkspacePane api={api} view={view} /></View>
+  if (view.available && view.profile === 'workspace-v1') return <WorkspacePane api={api} view={view} storage={environment.storage}
+    actions={<Button label="Close component view" icon="close" compact onPress={close} />} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
     <PanelHeader title={view.title} close={close} closeLabel="Close component view" />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'

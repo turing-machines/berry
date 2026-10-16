@@ -14,8 +14,8 @@ export default async function run(session: DesktopSession) {
   session.page.on('pageerror',error => errors.push(error.message))
   try {
     await session.connectRemote(f.connection)
-    await session.page.setViewportSize({width:1200,height:900})
-    await builderWorkbenchUI(session.page,session.expect,async name => session.evidence.save(name,await session.page.screenshot({fullPage:true}),'image/png'),f.releaseVerification)
+    await session.page.setViewportSize({width:1400,height:900})
+    await builderWorkbenchUI(session.page,session.expect,async name => session.evidence.save(name,await session.page.screenshot({fullPage:true}),'image/png'),f.releaseVerification,join(f.directory,'workspace'))
     const result = {installations:f.installs().length,errors}
     assert.deepEqual(result,{installations:1,errors:[]})
     await session.evidence.json('result',result)

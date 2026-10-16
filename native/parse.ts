@@ -1,4 +1,5 @@
 import {utf8Length} from '../utils/utf8.ts'
+import {frontmatter} from '../utils/markdown.ts'
 import {validateTools, validatePermissions, validateNext, toolNames, connection, connectionPresentation, type ToolLink, type Next} from './links.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import {readFrontmatter, type SourceReference} from './references.ts'
@@ -105,12 +106,12 @@ export function parseRoutine(source: string): RoutineDefinition {
 }
 
 export function parseSource(source: string, references?: SourceReference[]): SourceDefinition {
-  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
+  const match = frontmatter(source)
   if (!match) throw new Error('Native source requires YAML frontmatter followed by its body. Supply the complete Markdown source, including opening and closing --- lines; a code or instructions field from inspection is only the body, not a source file.')
-  const frontmatter = readFrontmatter(match[1]!)
-  if (frontmatter.references.length && !references) throw new Error('Source contains !ref values; compile the complete source closure before binding')
-  references?.push(...frontmatter.references)
-  const raw = frontmatter.value as Record<string, Json>
+  const header = readFrontmatter(match.yaml)
+  if (header.references.length && !references) throw new Error('Source contains !ref values; compile the complete source closure before binding')
+  references?.push(...header.references)
+  const raw = header.value as Record<string, Json>
   if (!isObject(raw)) throw new Error('Native source frontmatter must be an object')
   const kind = Object.hasOwn(raw, 'language') ? 'code' : Object.hasOwn(raw, 'model') ? 'model' : 'instructions'
   const fields = sourceFields[kind]
@@ -121,16 +122,16 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
     : kind === 'model' ? 'Model settings belong inside model, alongside select.' : 'This source declares language, so it is a code routine.'}`)
   if (Object.hasOwn(raw, 'language')) {
     const { language, tools = [], permissions, next, port, conversation, catalog, ...definition } = raw
-    return readCodeRoutine({ definition, language: language!, tools, code: match[2]!, ...(next === undefined ? {} : {next}),
+    return readCodeRoutine({ definition, language: language!, tools, code: match.body, ...(next === undefined ? {} : {next}),
       ...(permissions === undefined ? {} : {permissions}),
       ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : {conversation}), ...(catalog===undefined ? {} : {catalog}) })
   }
   if (!Object.hasOwn(raw, 'model')) {
     const { tools, ...definition } = raw
-    return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
+    return readInstructions({ definition, instructions: match.body, ...(tools === undefined ? {} : { tools }) })
   }
   const { model, tools = [], permissions, next, compaction, port, conversation, configure, ...definition } = raw
-  return readModelRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(next === undefined ? {} : {next}),
+  return readModelRoutine({ definition, model: model ?? null, tools, instructions: match.body, ...(next === undefined ? {} : {next}),
     ...(permissions === undefined ? {} : {permissions}),
     ...(compaction === undefined ? {} : { compaction }), ...(configure === undefined ? {} : {configure}),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })

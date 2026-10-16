@@ -7,3 +7,10 @@ export function CompactControls({children, description}: {children: ReactNode; d
 }
 export const useCompactControls = () => useContext(Context).compact
 export const useControlDescription = () => useContext(Context).description
+
+const Toolbar = createContext(false)
+/** A toolbar's controls are as small as its row, as in a tab strip of a narrow dock. */
+export function ToolbarControls({children}: {children: ReactNode}) {
+  return <Toolbar.Provider value>{children}</Toolbar.Provider>
+}
+export const useToolbarControls = () => useContext(Toolbar)

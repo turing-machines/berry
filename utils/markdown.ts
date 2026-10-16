@@ -19,3 +19,11 @@ export function fencedCode(text: string, language: string): {before: string; bod
   }
   if (start >= 0) return {before: lines.slice(0, start).join('\n').trimEnd(), body: lines.slice(start + 1).join('\n'), after: '', closed: false}
 }
+
+// YAML frontmatter as native sources and Agent Skills write it: a first line of
+// three hyphens (after an optional byte order mark), the YAML, and a closing
+// line of three hyphens. The body is everything after it. Neither is parsed here.
+export function frontmatter(text: string): {yaml: string; body: string} | undefined {
+  const match = /^(?:﻿)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  return match ? {yaml: match[1]!, body: text.slice(match[0].length)} : undefined
+}

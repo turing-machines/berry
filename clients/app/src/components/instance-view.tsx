@@ -15,7 +15,8 @@ import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {ComponentViewPane} from './component-settings.tsx'
-import {WorkspacePane} from './workspace-pane.tsx'
+import {WorkspacePane, type PaneView} from './workspace-pane.tsx'
+import {Tabs} from '../ui/tabs.tsx'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readInterfaceOffers} from '../../../../server/presentation.ts'
 import {record} from '../../../../server/protocol.ts'
@@ -266,6 +267,14 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           {!!reason && <Text style={{color:color.secondary}}>{reason}</Text>}</View>})}
         {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>setChoice({kind:'service',id:service.id})} />)}
       </ScrollView>
+  // The project panel is one workspace of tabs: the result beside the open files.
+  const preview: PaneView | undefined = previewable ? {content: interfaceContent,
+    tab: {id: 'preview', title: interfaceTitle, icon: choice?.kind === 'service' ? 'globe-outline' : 'albums-outline'}} : undefined
+  const projectActions = <>
+    {shown === 'preview' && siteUrl && <Button label="Open in browser" icon="open-outline" compact
+      onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} />}
+    <Button label="Close side panel" icon="close" compact onPress={closePanel} />
+  </>
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} api={api} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
@@ -279,17 +288,10 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
-        : panel.type === 'interface' ? <View style={{flex: 1, minHeight: 0}}>
-          <PanelHeader title={<View style={{flexDirection: 'row', gap: 4}}>
-            {code && <Button label="Code" icon="code-slash-outline" selected={shown === 'code'} onPress={() => setTab('code')} />}
-            {previewable && <Button label="Preview" icon="eye-outline" selected={shown === 'preview'} onPress={() => setTab('preview')} />}
-          </View>} close={closePanel}
-            actions={shown === 'preview' && siteUrl ? <Button label="Open in browser" icon="open-outline"
-              onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} /> : undefined} />
-          {/* Both stay mounted: switching keeps the open files and the running page. */}
-          {code && <View style={{flex: 1, minHeight: 0, display: shown === 'code' ? 'flex' : 'none'}}><WorkspacePane api={api} view={code} /></View>}
-          {previewable && <View style={{flex: 1, minHeight: 0, display: shown === 'preview' ? 'flex' : 'none'}}>{interfaceContent}</View>}
-        </View> : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
+        : panel.type === 'interface' ? code ? <WorkspacePane api={api} view={code} storage={environment.storage} views={preview ? [preview] : []}
+          shown={shown === 'preview' ? 'preview' : undefined} show={id => setTab(id === 'preview' ? 'preview' : 'code')} actions={projectActions} />
+          : <Tabs label="Open tabs" tabs={preview ? [preview.tab] : []} selected="preview" select={() => {}} trailing={projectActions}>{interfaceContent}</Tabs>
+        : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={panel.title} close={closePanel} />
           <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />
         </View> : viewer : undefined

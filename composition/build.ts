@@ -16,6 +16,7 @@ import {iconType} from '../machine/icon.ts'
 import {readManifest} from './manifest.ts'
 import { compare } from '../utils/string.ts'
 import {decodeUtf8} from '../utils/utf8.ts'
+import {frontmatter} from '../utils/markdown.ts'
 import { parseYaml } from '../utils/yaml.ts'
 import type { Workspace } from '../adapters/workspace/workspace.ts'
 
@@ -114,10 +115,10 @@ export class SourceCapture {
         if (entry.type !== 'file') throw new Error('Source entries must be regular files')
         const content = sourceText((await this.read(file)).content, file)
         if (entry.name.endsWith('.md')) {
-          const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)
+          const header = frontmatter(content)
           if (!header) continue
           try {
-            const metadata = readFrontmatter(header[1]!).value
+            const metadata = readFrontmatter(header.yaml).value
             if (!isObject(metadata) || !Object.hasOwn(metadata, 'name')) continue
           } catch {
             // Compiler diagnostics preserve file labels and bounded error batches.

@@ -1,8 +1,24 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {codeLines, diffLines, diffPreview, displayCode, prosePreview} from '../clients/app/src/rendering.ts'
+import {codeLines, codeParts, diffLines, diffPreview, displayCode, prosePreview} from '../clients/app/src/rendering.ts'
 import {parseProse, type ProseNode} from '../clients/app/src/markdown.ts'
 import {presentationAnswer, presentationCode} from './fixtures/consumer-presentation.ts'
+import {parseSource} from '../native/parse.ts'
+
+test('agent and skill sources show their frontmatter as YAML and their body in its own language, as the parser splits them', () => {
+  const agent = '---\nname: greeter\ndescription: Greet the person.\nmodel:\n  select:\n    operation: generation\n---\n# Greet\n\nSay hello.\n'
+  const code = '﻿---\r\nname: echo\r\ndescription: Return the input.\r\nlanguage: "javascript"\r\ninput:\r\n  type: string\r\n---\r\nexport default function(input) { return input }\r\n'
+  const parts = codeParts(agent, 'md')
+  assert.deepEqual(parts.map(part => [part.language, part.frontmatter]), [['yaml', true], ['markdown', false]])
+  assert.equal(parts.map(part => part.text).join(''), agent)
+  assert.equal(parts[1]!.text, (parseSource(agent) as {instructions: string}).instructions)
+  const routine = codeParts(code, 'markdown')
+  assert.deepEqual(routine.map(part => part.language), ['yaml', 'javascript'])
+  assert.equal(routine[1]!.text, (parseSource(code) as {code: string}).code)
+  // Without frontmatter, or in another language, the text is one part.
+  assert.deepEqual(codeParts('# Notes\n\n---\n', 'md'), [{text: '# Notes\n\n---\n', language: 'md', frontmatter: false}])
+  assert.deepEqual(codeParts(agent, 'txt'), [{text: agent, language: 'txt', frontmatter: false}])
+})
 
 test('line diffs reconstruct both exact sources, including endings, empty files and bounded replacements', () => {
   const examples: readonly [string | null, string][] = [[null, 'new\n'], ['', ''], ['a\nb\nc\n', 'a\nx\nc\n'], ['a\r\n🍓\r\n', 'a\n🍓\n'], ['a\n', 'a'], ['remove\n', ''], ['same', 'same'], ['\n'.repeat(1000), 'x\n'.repeat(1000)]]
