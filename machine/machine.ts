@@ -61,6 +61,7 @@ export class Machine {
   supply(bindings: readonly Binding[]): void {this.#control.supply(bindings)}
   hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
   supportsSourceUpdate(target: Target, fresh = false): boolean { return this.#control.supportsSourceUpdate(target, fresh) }
+  tools(target: Target): readonly string[] | undefined { return this.#control.tools(target) }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
     const held = immutable({permissions, ...(origin === undefined ? {} : {origin})})
@@ -150,9 +151,12 @@ export class Machine {
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
   prepare(bytes: Uint8Array, permissions: readonly string[], connections?: InstallationConnections): Promise<string> { return this.#installed().prepare(bytes, permissions, connections) }
   inspectBundle(root: string, connections?: InstallationConnections) { return this.#installed().inspect(root, connections) }
-  async invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
+  // within bounds what an agent started under another execution's authority
+  // receives beyond its pinned permissions.
+  async invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal,
+    within?: readonly string[]): Promise<string> {
     await this.#installed().ready(root, signal)
-    const accepted = this.#installed().entry(root, entry)
+    const accepted = this.#installed().entry(root, entry, within)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin, signal)
   }
   retainedConfiguration() {return this.#installations?.retainConfiguration() ?? Promise.resolve({entries: [], values: []})}

@@ -301,7 +301,7 @@ export default async function(input, tools) { return tools['echo'](input) }`}
   assert.equal((await read(root)).isError, true, 'Execution observation never guesses a preparation subject')
 })
 
-test('missing or changed resources isolate an installation, preserve history, and recover when restored', async t => {
+test('missing or revoked resources isolate an installation and recover when restored; a changed model description keeps it', async t => {
   for (const scenario of ['missing', 'changed', 'revoked'] as const) {
     const dir = directory(), path = join(dir, 'state.sqlite'), m = model()
     const options = { load: compositionLoader(m.catalog, ['model'], javascript) }
@@ -318,12 +318,21 @@ export default function(input) { return 'Healthy' }
     const unfinished = await machine.invoke(old, 'agent', 'Retained input', liveLimits())
     const snapshot = (await machine.export()), accepted = machine.inspect(unfinished)
     await machine.close()
-    const catalog = scenario === 'missing' ? new ModelCatalog([]) : scenario === 'changed'
-      ? model(undefined, { ...descriptor, version: '2' }).catalog : m.catalog
+    const replacement = model(undefined, { ...descriptor, version: '2' })
+    const catalog = scenario === 'missing' ? new ModelCatalog([]) : scenario === 'changed' ? replacement.catalog : m.catalog
     const reopened = await compose(path, catalog.bindings, 1, { load: compositionLoader(catalog, scenario === 'revoked' ? [] : ['model'], javascript) })
     t.after(() => reopened.close())
     assert.deepEqual((await reopened.export()), snapshot, 'binding observations never rewrite history')
     assert.deepEqual(reopened.inspect(unfinished), accepted)
+    if (scenario === 'changed') {
+      // A model connection is bound by its ID. A changed description keeps the
+      // installation, and accepted work runs on the connection as described now.
+      assert.equal(reopened.installations.find(item => item.root === old)!.available, true)
+      assert.equal((await reopened.run(unfinished)).status, 'completed')
+      assert.deepEqual([m.requests.length, replacement.requests.length], [0, 1])
+      await reopened.close()
+      continue
+    }
     assert.equal(reopened.installations.find(item => item.root === old)!.available, false)
     assert.equal(reopened.installations.find(item => item.root === healthy)!.available, true)
     const prepare = new Development(developmentAccess(reopened), ['model'],

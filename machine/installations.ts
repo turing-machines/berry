@@ -18,6 +18,7 @@ import {validateDelegation, type ToolDelegation} from './control/tool.ts'
 import {packageContent, readPackage, type AgentDeclaration, type AgentDeclarations, type PackageDefinition} from './package.ts'
 import type {ContentResource} from './content-resources.ts'
 import type {InterfaceOffer} from './interfaces.ts'
+import {admits, grant, type Optional} from './permissions.ts'
 
 export type Entry = Readonly<{ name: string; target: string; permissions: readonly string[]; conversation?: true }>
 export function installedExport(installation: Readonly<{exports: readonly Entry[]}> | undefined, name: string): Entry {
@@ -27,7 +28,10 @@ export function installedExport(installation: Readonly<{exports: readonly Entry[
     : 'Unknown installed export: no accepted preparation has this root')
   return entry
 }
-export type BoundComposition = Readonly<{ bindings: readonly Binding[]; targets?: readonly Target[]; exports: readonly Entry[]; captures?: readonly Json[] }>
+// Optional permissions are keyed by export name. The loader derives them from
+// the retained content on every load; they are not part of the Installation.
+export type BoundComposition = Readonly<{ bindings: readonly Binding[]; targets?: readonly Target[]; exports: readonly Entry[]; captures?: readonly Json[];
+  optional?: Readonly<Record<string, Optional>>; supplied?: readonly string[] }>
 export type CompositionDescription = Readonly<{entry?: string; resources?: readonly ContentResource[]; interfaces?: readonly InterfaceOffer[]}>
 export type CompositionRequirements = Readonly<{
   permissions: readonly Readonly<{id: string; title: string; description: string; available: boolean; optional?: true; reason?: string; delegation?: ToolDelegation;
@@ -62,9 +66,21 @@ export type Installation = Readonly<{
   package?: Reference
   connections?: InstallationConnections
 }>
-type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; preparing?: true; reason?: string }>
-type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string }>
+type Offer = Readonly<{optional?: Readonly<Record<string, Optional>>; supplied?: readonly string[]}>
+type Installed = Offer & Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; preparing?: true; reason?: string }>
+type Observed = Offer & Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string }>
+const offer = (bound: BoundComposition): Offer => bound.optional ? {optional: bound.optional, supplied: bound.supplied ?? []} : {}
 type RetainedExport = Readonly<{prepared: Installed; entry: Entry; agent?: AgentDeclaration & Readonly<{id: string}>}>
+
+// What an installed export is granted now: its pinned permissions plus its
+// optional permissions among the Tools the machine supplies. Earlier preparations
+// also captured the Tools present then; those no longer supplied are not granted.
+// A preparation whose content could not be loaded grants only what it pins.
+export function exportGrant(prepared: Offer & Pick<Installed, 'installation'>, entry: Entry, targets: readonly Target[], within?: readonly string[]): readonly string[] {
+  const known = new Set([...prepared.installation.bindings, ...targets].map(target => target.id))
+  return grant(entry.permissions.filter(id => known.has(id)), prepared.optional?.[entry.name], lent(prepared), targets, within)
+}
+const lent = (prepared: Offer & Pick<Installed, 'installation'>) => (prepared.supplied ?? []).filter(id => prepared.installation.permissions.includes(id))
 // Several packages can export the same exact callable. Presentation names all
 // known owners; it never chooses one as authority or changes the Target.
 export function preparedCallablePresentation(target: Target, preparations: readonly Installed[]): CallablePresentation {
@@ -86,11 +102,14 @@ type Candidate = {memory: Memory; id: string; installed: Installation; content: 
 // A root opening pins its preparation when provenance is present. Older or
 // explicitly technical openings can establish only matching bindings and grants;
 // several matching preparations do not establish which package was invoked.
+// Grants are computed at admission, so an opening holds at most the export's
+// pinned and optional permissions; unknown optional permissions (content that
+// could not be loaded) leave the exact Target and provenance to decide.
 export function retainedExports(installed: readonly Installed[], opening: Pick<ExecutionView, 'target' | 'permissions' | 'origin'>): readonly RetainedExport[] {
   const {origin, target, permissions} = opening
   const matches = (prepared: Installed, entry: Entry) => entry.target === target.id
     && address(prepared.installation.bindings.find(binding => binding.id === target.id)) === address(target)
-    && address(entry.permissions) === address(permissions)
+    && permissions.every(id => entry.permissions.includes(id) || admits(prepared.optional?.[entry.name], lent(prepared), id))
   if (origin !== undefined) {
     if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
       || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return []
@@ -105,7 +124,10 @@ export function retainedExports(installed: readonly Installed[], opening: Pick<E
 function resourceWarning(targets: readonly Target[], bindings: Bindings): string | undefined {
   const absent = targets.filter(target => {
     if (target.kind !== 'tool' || bindings.preparing(target)) return false
-    const binding = bindings.get(target)?.implementation
+    // A loaded preparation binds its model connections by ID; their description
+    // may have changed since acceptance while the same contract stays supplied.
+    const current = bindings.get(target) ?? bindings.get(target.id)
+    const binding = current && address(current.target.definition) === address(target.definition) ? current.implementation : undefined
     return !binding || 'tool' in binding && !!binding.tool.unavailable
   }).map(target => target.id)
   return absent.length ? 'Work may be incomplete. Unavailable resources: ' + absent.join(', ') + '. Available capabilities remain usable; missing operations refuse before dispatch.' : undefined
@@ -308,7 +330,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
               captured.map(value => ({type: 'content.added', root: reference(address(value))})), captured)
             publish()
           })
-          next = {installation, ...(observed.package ? {package: observed.package} : {}), ...projection}
+          next = {installation, ...(observed.package ? {package: observed.package} : {}), ...projection, ...offer(bound)}
         } catch (error) {
           if (!(error instanceof UnavailableBinding)) throw error
           next = {installation, ...(observed.package ? {package: observed.package} : {}), ...projection, reason: error.message}
@@ -363,6 +385,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       const message = reason ?? (preparing ? undefined : resourceWarning(observed.installation.bindings, this.#bindings))
       const description = observed.description ?? {}
       return Object.freeze({ root, installation: observed.installation, description, agents: observed.package?.agents ?? {}, ...(observed.package ? {package: observed.package} : {}),
+        ...(observed.optional ? {optional: observed.optional, supplied: observed.supplied ?? []} : {}),
         available: !preparing && reason === undefined, ...(preparing ? {preparing: true as const} : {}),
         ...(message === undefined ? {} : { reason: message }) })
     }))
@@ -547,7 +570,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
         [...Array.from(memory.closure(id), ref => memory.get(ref)), ...bound.captures ?? []])
       publish()
-      this.#installed.set(id, {installation: installed, ...(content.package ? {package: content.package} : {}), ...projection})
+      this.#installed.set(id, {installation: installed, ...(content.package ? {package: content.package} : {}), ...projection, ...offer(bound)})
       this.#entries = undefined
       return id
   }
@@ -618,11 +641,12 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       problems: [...needs.problems, ...missing.map(([id, agent]) => `Agent ${id} requires an exported entry: ${agent.entry}`)]})
   }
 
-  entry(root: string, name: string): Entry {
+  entry(root: string, name: string, within?: readonly string[]): Entry {
     if (!this.#load) throw new Error('Installed execution requires a configured composition loader')
     if (this.#loading.has(root)) throw new Error('Installed preparation is still loading')
     const installed = this.#installed.get(root)
     if (installed?.reason !== undefined) throw new UnavailableBinding(installed.reason)
-    return installedExport(installed?.installation, name)
+    const entry = installedExport(installed?.installation, name)
+    return {...entry, permissions: exportGrant(installed!, entry, this.#bindings.targets, within)}
   }
 }

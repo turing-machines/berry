@@ -278,9 +278,18 @@ on confirmation. Existing instances keep their prior contracts and history;
 the confirmed view can start a new conversation instance with the selected
 resources. This neither resumes old effects nor migrates instance state.
 
-Component installation never grants access to an existing agent. Agent access
-uses the separate permissions owner. Accepted executions retain their original
-bindings and refuse unavailable replacements instead of redirecting calls.
+Installed means authorized (2026-10-15), and an agent's grant is computed, not
+captured: at each opening, continuation boundary or invocation it is what its
+preparation pins plus its optional permissions among the Tools the machine
+supplies now (`grant` in `machine/permissions.ts`). A model routine that declares
+tools lists its optional ones in `permissions:` and receives them whenever the
+machine supplies them; code and a model routine without declared tools act within
+the supplied Tools their preparation was granted. A component installed later
+therefore reaches existing agents and their conversations without re-preparation
+or State writes; removing it removes the grant. Model connections are bound by connection
+ID, so a refreshed catalog description keeps preparations and conversations.
+Accepted executions retain their original grants and bindings and refuse
+unavailable replacements instead of redirecting calls.
 
 An absent external Tool can retain an exact refusal binding so the prepared agent
 stays openable with a warning. Available capabilities remain usable; missing new

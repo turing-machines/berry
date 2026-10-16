@@ -18,6 +18,32 @@ export function authorized(retained: readonly string[], targets: readonly Target
   return [...new Set([...retained, ...targets.flatMap(target => target.kind === 'tool' && target.definition.visibility !== 'contextual' ? [target.id] : [])])]
 }
 
+// Optional permissions are declared by an agent's content, never captured from
+// a machine. listed names the Tools a model routine uses whenever this machine
+// supplies them; granted marks code and tool-less routines, which act within
+// any supplied Tool their preparation was granted.
+export type Optional = Readonly<{listed: readonly string[]; granted: boolean}>
+export const joinOptional = (items: readonly Optional[]): Optional =>
+  ({listed: [...new Set(items.flatMap(item => item.listed))].sort(), granted: items.some(item => item.granted)})
+// Whether an admitted grant can hold id under these declarations; lent names the
+// Tools that granted routines may use. Unknown declarations decide nothing.
+export const admits = (optional: Optional | undefined, lent: readonly string[], id: string): boolean =>
+  optional === undefined || optional.listed.includes(id) || optional.granted && lent.includes(id)
+
+// An installed agent's grant is computed at each admission, never frozen at
+// preparation: what its preparation pins, plus its optional permissions among the
+// Tools this machine authorizes now. A Tool supplied later reaches existing
+// preparations without State writes; a removed one is no longer granted.
+// Accepted executions keep the grant they were admitted with. lent names the
+// supplied non-model Tools within the preparation's grants. An agent started
+// under another execution's authority receives optional permissions only within
+// that authority's grants.
+export function grant(pinned: readonly string[], optional: Optional | undefined, lent: readonly string[], targets: readonly Target[],
+  within?: readonly string[]): readonly string[] {
+  return [...new Set([...pinned, ...optional === undefined ? [] : authorized([], targets).filter(id =>
+    admits(optional, lent, id) && (within === undefined || within.includes(id)))])].sort()
+}
+
 // State retains the host ceiling: distribution defaults and host-written grants.
 export class MachinePermissions {
   readonly #state: State

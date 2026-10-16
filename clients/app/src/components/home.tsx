@@ -20,12 +20,12 @@ export function Home({state, pendingAgents, configure, retry, open}: {
   return <CollectionPage title="Home" description="Your ongoing conversation, always here.">
     {loading ? <ActivityIndicator accessibilityLabel="Opening Home" color={color.accent} />
       : <CollectionEmpty icon="chatbubble-ellipses-outline" title={pending ? `Set up ${pending.title}`
-        : state.home?.instanceId ? 'Your conversation could not be opened' : ready ? 'Your Home is ready' : 'Your Home agent is unavailable'}
+        : state.home?.instanceId ? 'Your conversation couldn’t open' : ready ? 'Your Home is ready' : `${selected?.title || selected?.name || 'Your assistant'} couldn’t start`}
         description={pending ? `${pending.title} needs one more step before it can chat with you.`
-          : state.home?.instanceId ? 'Your saved conversation is still on this machine. Reconnect to try opening it again.'
-            : ready ? 'Open your Home conversation to start.' : 'Review your agents and machine setup. Earlier conversations remain in History.'}>
+          : state.home?.instanceId ? 'It is safe. Try again to open it.'
+            : ready ? 'Open your Home conversation to start.' : 'Try again. It opens here as soon as it starts.'}>
         {pending || selected && !selected.available ? <Button label="Finish setup" primary onPress={configure} />
-          : ready ? <Button label="Open Home" primary onPress={open} /> : <Button label="Reconnect" primary onPress={retry} />}
+          : ready ? <Button label="Open Home" primary onPress={open} /> : <Button label="Try again" primary onPress={retry} />}
       </CollectionEmpty>}
     {/* The card says what to do; its exact reason belongs to the setup it opens. */}
   </CollectionPage>

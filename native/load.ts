@@ -18,6 +18,8 @@ import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
 import {compare} from '../utils/string.ts'
 import {callablePresentation} from '../machine/control/callable-presentation.ts'
+import {joinOptional} from '../machine/permissions.ts'
+import {toolNames} from './links.ts'
 import type {Target} from '../machine/control/call.ts'
 
 // One preparation selects external dependencies across its complete import
@@ -93,17 +95,22 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
           description: target?.definition.description ?? 'Required by this bundle.', available: reason === undefined, ...(reason ? {reason} : {}),
           ...(target?.delegation === undefined ? {} : {delegation: target.delegation})})
       }
-      if (source.routines.length) {
-        const modelIds = new Set(catalog.bindings.map(binding => binding.id))
-        for (const binding of resources) if ('tool' in binding && binding.tool.definition.visibility !== 'contextual'
-          && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)) {
-          const {definition, unavailable, delegation} = binding.tool
-          permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name, optional: true,
-            presentation: callablePresentation(targetOf(binding)),
-            description: 'Available directly when included in this preparation’s permissions. ' + definition.description,
-            available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {}), ...(delegation === undefined ? {} : {delegation})})
-        }
+      // Optional permissions are what the routines declare they may use when this
+      // machine supplies it; preparation grants them at admission, not here.
+      const rule = joinOptional(source.routines.map(routine => 'model' in routine && (toolNames(routine).length || routine.model.select?.operation === 'classification')
+        ? {listed: toolNames(routine).length ? routine.permissions ?? [] : [], granted: false}
+        : routine.permissions ? {listed: routine.permissions, granted: false} : {listed: [], granted: true}))
+      const modelIds = new Set(catalog.bindings.map(binding => binding.id))
+      for (const binding of resources) if ('tool' in binding && binding.tool.definition.visibility !== 'contextual'
+        && allowed.has(binding.id) && (rule.listed.includes(binding.id) || rule.granted && !modelIds.has(binding.id)) && !permissions.has(binding.id)) {
+        const {definition, unavailable, delegation} = binding.tool
+        permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name, optional: true,
+          presentation: callablePresentation(targetOf(binding)),
+          description: 'Offered whenever this machine supplies it. ' + definition.description,
+          available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {}), ...(delegation === undefined ? {} : {delegation})})
       }
+      for (const id of rule.listed) if (!permissions.has(id)) permissions.set(id, {id, title: id, optional: true,
+        description: 'Offered whenever this machine supplies it.', available: false, reason: 'This machine does not supply it now'})
       for (const routine of source.routines) if ('model' in routine) {
         try {
           const needs = {tools: routine.tools.length > 0, structured_output: routine.definition.output !== undefined}
@@ -213,7 +220,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       if (isRoutine(definition)) {
         const entry = dependency.exports.find(entry => entry.name === item.export)!
         const binding = dependency.bindings.find(binding => binding.id === entry.target)!
-        imports.set(item.name, {target: targetOf(binding), permissions: entry.permissions, source: definition})
+        imports.set(item.name, {target: targetOf(binding), permissions: entry.permissions, source: definition, optional: dependency.optional![item.export]!})
       }
       for (const [ref, tools] of dependency.interfaces) {
         const named = tools.map(tool => {
@@ -237,7 +244,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     const retained = [...captures.values()].filter(value => isObject(value) && value.implementation === 'routine-v1' && value.content === reader.root)
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
     const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
-    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture, dependencies: requiredBindings, targets: requiredTargets } = composeRoutines(management, source.routines, catalog, tools,
+    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture, dependencies: requiredBindings, targets: requiredTargets, optional } = composeRoutines(management, source.routines, catalog, tools,
       granted, new Map(), scoped, imports, code, {reader, sources: source.sources, interfaces, readers}, environment, retained[0],
       ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined, retainedTargets)
     const used = new Set(routines.flatMap(routine => routine.permissions))
@@ -255,15 +262,17 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     }
     const exposed = new Set([source.definition.entry, ...source.exports.map(definition => definition.definition.name)])
     capturedValues.set(address(capture), capture)
-    const result = {content: reader, interfaces: boundInterfaces, readers: boundReaders, targets: [...targets.values()], bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
+    const exports = routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
       name: targetOf(routine.binding).definition.name, target: routine.binding.id, permissions: routine.permissions,
       ...(source.routines.some(item => item.definition.name === targetOf(routine.binding).definition.name && 'conversation' in item && item.conversation)
         ? { conversation: true as const } : {}),
-    })) }
+    }))
+    const result = {content: reader, interfaces: boundInterfaces, readers: boundReaders, targets: [...targets.values()], bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports,
+      optional: Object.fromEntries(exports.map(entry => [entry.name, optional.get(entry.name)!]))}
     active.delete(ref)
     loaded.set(ref, result)
     return result
   }
   const {content: _content, ...result} = load(root, scoped)
-  return {...result, captures: [...capturedValues.values()]}
+  return {...result, captures: [...capturedValues.values()], supplied: tools.map(binding => binding.id)}
 }

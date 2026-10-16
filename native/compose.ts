@@ -29,9 +29,10 @@ import {nativeFormat} from './format.ts'
 import {InstructionTemplate} from './template.ts'
 import {isObject} from '../utils/object.ts'
 import type {InstallationConnections} from '../machine/installations.ts'
+import {joinOptional, type Optional} from '../machine/permissions.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
-export type ImportedBinding = Readonly<{target: Target; permissions: readonly string[]; source?: RoutineDefinition}>
+export type ImportedBinding = Readonly<{target: Target; permissions: readonly string[]; source?: RoutineDefinition; optional?: Optional}>
 
 export function composeRoutines(management: ContextManagement, definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
@@ -39,6 +40,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
   environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections, retainedTargets: readonly Target[] = []): Readonly<{
     routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json; dependencies: readonly Binding[]; targets: readonly Target[]
+    optional: ReadonlyMap<string, Optional>
   }> {
   management = contextManagement(management)
   if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
@@ -83,7 +85,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
   const available = availableTools(bindings)
   // A listed optional tool may also be a model operation, such as image generation.
   const listedAvailable = availableTools([...bindings, ...catalog.bindings])
-  const existing = new Set(external.map(binding => binding.id))
+  // Supplied Tools within this preparation's grants, for routines acting within any.
+  const lent = bindings.map(binding => binding.id).filter(id => grants.has(id))
   const templates = new Map(sources.flatMap(source => 'model' in source ? [[source.definition.name, new InstructionTemplate(source.instructions)] as const] : []))
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
@@ -192,17 +195,27 @@ export function composeRoutines(management: ContextManagement, definitions: read
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
   const declaresTools = (node: typeof nodes[number]) => !!node.model && toolNames(node.source).length > 0
+  // A model routine that declares tools may also use its listed permissions;
+  // code, and a model routine that declares none, act within any Tool their
+  // preparation was granted, or within a listed selection. These declarations
+  // are content, so the machine's current Tools are matched at admission.
+  const declaredOptional = (node: typeof nodes[number]): Optional => declaresTools(node) ? {listed: node.source.permissions ?? [], granted: false}
+    : !node.model || !('classification' in node.model) && node.model.descriptor.tools
+      ? node.source.permissions ? {listed: node.source.permissions.filter(id => grants.has(id)), granted: false} : {listed: [], granted: true}
+      : {listed: [], granted: false}
+  const optional = new Map<string, Optional>()
   const required = new Map<string, readonly string[]>()
   const transferred = new Map(sources.map(source => [source.definition.name,
     [...new Set(nextNames(source.next))].filter(name => targets.get(name)?.kind === 'tool')]))
   const requiredOperations = new Map<string, readonly string[]>()
   for (const node of nodes) {
-    // Reopening preserves accepted authority when supplier discovery changes.
-    // A new preparation computes its grants from the current supplied Tools.
+    // A preparation pins what its content depends on. Earlier preparations also
+    // captured the Tools present then; reopening keeps that exact construction.
     const heldPermissions = isObject(node.retained) ? node.retained.permissions : undefined
     if (heldPermissions !== undefined && (!Array.isArray(heldPermissions) || heldPermissions.some(id => typeof id !== 'string')
       || new Set(heldPermissions).size !== heldPermissions.length)) throw new UnavailableBinding('Invalid retained native permissions')
     const needed = new Set<string>(heldPermissions as readonly string[] | undefined), operations = new Set<string>()
+    const declared: Optional[] = []
     const visited = new Set<string>()
     const pending = [node.source.definition.name]
     while (pending.length) {
@@ -210,24 +223,17 @@ export function composeRoutines(management: ContextManagement, definitions: read
       if (visited.has(name)) continue
       visited.add(name)
       const current = byName.get(name)!
-      // Code, and a model routine that declares no tools, act within their
-      // granted authority, which a caller narrows. A model routine that declares
-      // tools uses those; its listed permissions are optional external tools,
-      // held only where they exist and are granted.
-      if (heldPermissions === undefined && declaresTools(current)) {
-        for (const id of current.source.permissions ?? []) if (grants.has(id) && existing.has(id)) needed.add(id)
-      } else if (heldPermissions === undefined && (!current.model || !('classification' in current.model) && current.model.descriptor.tools)) {
-        for (const binding of bindings) if (grants.has(binding.id)
-          && (current.source.permissions === undefined || current.source.permissions.includes(binding.id))) needed.add(binding.id)
-      }
+      declared.push(declaredOptional(current))
       if (current.model) needed.add(current.model.descriptor.connection)
       if (current.model && 'session' in current.model) for (const id of sessionConnections(current.model.descriptor)) needed.add(id)
       for (const id of current.configuration?.connections ?? []) needed.add(id)
       for (const target of transferred.get(name)!) operations.add(name + ':' + target)
       for (const id of dependencies(current.source)) {
         const imported = imports.get(id)
-        if (imported) for (const permission of [imported.target.id, ...imported.permissions]) needed.add(permission)
-        else needed.add(externalNames.get(id) ?? id)
+        if (imported) {
+          for (const permission of [imported.target.id, ...imported.permissions]) needed.add(permission)
+          declared.push(imported.optional ?? {listed: [], granted: false})
+        } else needed.add(externalNames.get(id) ?? id)
         if (byName.has(id)) pending.push(id)
       }
     }
@@ -237,10 +243,23 @@ export function composeRoutines(management: ContextManagement, definitions: read
     required.set(node.source.definition.name, Object.freeze([...needed].filter(id =>
       selection === undefined || !externalTools.has(id) || selection.includes(id)).sort()))
     requiredOperations.set(node.source.definition.name, [...operations].sort())
+    // A listed selection on code or a tool-less routine bounds everything it calls.
+    const joined = joinOptional(declared)
+    optional.set(node.source.definition.name, selection === undefined ? joined : {listed: joined.listed.filter(id => selection.includes(id)), granted: false})
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []),
     ...(node.model && 'session' in node.model ? sessionConnections(node.model.descriptor) : []),
     ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
+  // A model connection is bound by its connection ID. A reopened construction
+  // keeps the description it was accepted with, so a refreshed catalog entry (a
+  // new context length, say) neither renames its routines nor strands their
+  // conversations, while requests use the connection's current description.
+  const connectionIds = new Set([...models.values()].map(model => model.descriptor.connection))
+  const accepted = new Map((isObject(captured) && Array.isArray(captured.tools) ? captured.tools : []).flatMap(item =>
+    isObject(item) && typeof item.id === 'string' && connectionIds.has(item.id) ? [[item.id, item as Target] as const] : []))
+  const described = ({model, retained}: typeof nodes[number]): Readonly<{model: Json; settings: Json}> =>
+    isObject(retained) && isObject(retained.model) && retained.model.connection === model!.descriptor.connection
+      ? {model: retained.model as Json, settings: retained.settings as Json} : {model: modelExecution(model!.descriptor), settings: model!.settings}
   const composition = immutable({ implementation: 'routine-v1', connections: 'values-and-calls-v1', calls: callProtocol,
     authority: 'workflow',
     catalogs: 'direct-tools-v1',
@@ -248,13 +267,16 @@ export function composeRoutines(management: ContextManagement, definitions: read
     retry: resourceRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model, environment, configuration, template }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),
-      ...(template ? {templates: 'singular-jsonpath'} : {}),
-      ...(configuration ? {configuration: configuration.snapshot} : {}),
-      ...(environment && Object.keys(environment).length ? { environment } : {}),
-      permissions: required.get(source.definition.name)!,
-      ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
-    tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, target])).values()]
+    routines: nodes.map(node => {
+      const { source, model, environment, configuration, template } = node
+      return { source, ...(model ? described(node) : { runtime: code!.version }),
+        ...(template ? {templates: 'singular-jsonpath'} : {}),
+        ...(configuration ? {configuration: configuration.snapshot} : {}),
+        ...(environment && Object.keys(environment).length ? { environment } : {}),
+        permissions: required.get(source.definition.name)!,
+        ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) }
+    }),
+    tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, accepted.get(target.id) ?? target])).values()]
       .sort((a, b) => compare(a.id, b.id)),
     ...(connections ? {externalConnections: immutable(connections)} : {}),
     ...(imports.size ? { imports: [...imports].map(([name, item]) => ({ name, target: item.target, permissions: item.permissions }))
@@ -322,6 +344,23 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return {target: adapter ? targetOf(adapter) : target, args: route.args,
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
+  // A model is offered what its routine declares: a declared supplier adds its
+  // current catalog entries, a listed permission its granted optional tool.
+  // Other authority stays out of the model's request.
+  const suppliersOf = (source: RoutineDefinition) => {
+    const model = models.get(source.definition.name)
+    return 'model' in source && toolNames(source).length
+      ? new Set([...toolNames(source).map(name => targets.get(externalNames.get(name) ?? name)?.id ?? name), ...source.permissions ?? [],
+        ...model && 'session' in model ? sessionConnections(model.descriptor) : []]) : undefined
+  }
+  // Everything a routine can ever be offered: a model that declares tools adds
+  // the tools of content it can load; others add their optional permissions.
+  // Readers of machine metadata present only these as callable.
+  const offers = (node: typeof nodes[number]): readonly string[] => {
+    const suppliers = suppliersOf(node.source), rule = declaredOptional(node)
+    return [...new Set(suppliers ? [...suppliers, ...toolNames(node.source).includes('load') ? [...interfaces.values()].flat().map(item => item.target.id) : []]
+      : [...offeredNames(node.source).map(name => targets.get(name)!.id), ...rule.listed, ...rule.granted ? lent : []])].sort()
+  }
   const routines = nodes.map(({ source, model, instructions, configuration, template, templateParts }): BoundRoutine => {
     const supplied = async (permissions: readonly string[], output = false, join = true, from = available) => (await from(permissions, output, join)).map(dependency => {
       const name = toolNames(source).find(name => targets.get(name)?.id === dependency.target.id)
@@ -329,12 +368,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     })
     const declared = new Map<string, Dependency>(offeredNames(source).map(name => [name,
       {target: targets.get(name)!, permissions: granted(name), ...connection(source, name)}]))
-    // A model is offered what its routine declares: a declared supplier adds its
-    // current catalog entries, a listed permission its granted optional tool.
-    // Other authority stays out of the model's request.
-    const suppliers = 'model' in source && toolNames(source).length
-      ? new Set([...toolNames(source).map(name => targets.get(externalNames.get(name) ?? name)?.id ?? name), ...source.permissions ?? [],
-        ...model && 'session' in model ? sessionConnections(model.descriptor) : []]) : undefined
+    const suppliers = suppliersOf(source)
     const declaredSupply = (permissions: readonly string[], output = false, join = true) =>
       suppliers ? supplied(permissions.filter(id => suppliers.has(id)), output, join, listedAvailable) : supplied(permissions, output, join)
     if ('code' in source) return new CodeRoutine(source, async input => {
@@ -408,23 +442,35 @@ export function composeRoutines(management: ContextManagement, definitions: read
     })
     return {permissions: routine.permissions, binding: presentCalls(routine.binding, declarations,capability,formats)}
   })
-  // One immutable preparation supplies the ceiling; Control supplies the actual
-  // invocation. Intersect at every native boundary, including transfers, so a
-  // shared or imported worker cannot recover rights removed by its caller.
-  const admitted = presented.map(routine => {
+  // Control supplies the admitted grant; the preparation's pinned permissions
+  // and the routine's declared optional ones bound it. Intersect at every native
+  // boundary, including transfers, so a shared or imported worker cannot recover
+  // rights removed by its caller. A delegate receives what its call names plus
+  // its own optional permissions that the caller holds now.
+  const matches = (rule: Optional, id: string) => rule.listed.includes(id) || rule.granted && lent.includes(id)
+  const delegated = new Map<string, Optional>([...nodes.map(node => [identity(node.source.definition.name), optional.get(node.source.definition.name)!] as const),
+    ...[...imports.values()].flatMap(item => item.optional === undefined ? [] : [[item.target.id, item.optional] as const])])
+  const admitted = presented.map((routine, index) => {
     const binding = routine.binding
     if ('tool' in binding) return routine
-    const inputFor = <T extends StepInput>(input: T): T => ({...input,
-      permissions: routine.permissions.filter(id => (input.permissions ?? routine.permissions).includes(id))})
-    return {...routine, binding: {...binding,
+    const source = nodes[index]!.source, rule = optional.get(source.definition.name)!, tools = offers(nodes[index]!)
+    const admits = (id: string) => routine.permissions.includes(id) || matches(rule, id)
+    // A direct host that supplies no grant lends the whole bound authority.
+    const bound = [...new Set([...routine.permissions, ...[...lent, ...catalog.bindings.map(item => item.id)]
+      .filter(id => grants.has(id) && matches(rule, id))])]
+    const inputFor = <T extends StepInput>(input: T): T => ({...input, permissions: (input.permissions ?? bound).filter(admits)})
+    return {...routine, binding: {...binding, tools,
       ...(binding.resume ? {resume: (input: Parameters<NonNullable<typeof binding.resume>>[0]) => binding.resume!(inputFor(input))} : {}),
       ...(binding.interrupt ? {interrupt: (input: Parameters<NonNullable<typeof binding.interrupt>>[0]) => binding.interrupt!(inputFor(input))} : {}),
       step: (input: StepInput): Step | Promise<Step> => {
         const current = inputFor(input)
-        const restrict = (permissions: readonly string[] | undefined) =>
-          (permissions ?? current.permissions!).filter(id => current.permissions!.includes(id))
-        const finish = (step: Step): Step => ({...step, calls: step.calls.map(call => ({...call, permissions: restrict(call.permissions)})),
-          ...(step.next ? {next: {...step.next, permissions: restrict(step.next.permissions)}} : {})})
+        const restrict = (permissions: readonly string[] | undefined, target: string | Target) => {
+          const rule = delegated.get(typeof target === 'string' ? target : target.id)
+          return [...new Set([...permissions ?? current.permissions!, ...rule === undefined ? [] : current.permissions!.filter(id => matches(rule, id))])]
+            .filter(id => current.permissions!.includes(id))
+        }
+        const finish = (step: Step): Step => ({...step, calls: step.calls.map(call => ({...call, permissions: restrict(call.permissions, call.target)})),
+          ...(step.next ? {next: {...step.next, permissions: restrict(step.next.permissions, step.next.target)}} : {})})
         const step = binding.step(current)
         return step instanceof Promise ? step.then(finish) : finish(step)
       },
@@ -441,6 +487,6 @@ export function composeRoutines(management: ContextManagement, definitions: read
       : 'Retained native construction is unavailable or changed')
   }
   return Object.freeze({ routines: Object.freeze(admitted), bindings: Object.freeze([...admitted.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition,
-    dependencies: Object.freeze(external.filter(binding => composition.tools.some(target => target.id === binding.id))),
-    targets: Object.freeze(composition.tools) })
+    dependencies: Object.freeze(external.filter(binding => composition.tools.some(target => address(target) === address(targetOf(binding))))),
+    targets: Object.freeze(composition.tools), optional })
 }

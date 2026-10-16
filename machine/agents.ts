@@ -6,7 +6,7 @@ import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
-import {retainedExports, type Entry} from './installations.ts'
+import {exportGrant, retainedExports, type Entry} from './installations.ts'
 import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
@@ -53,7 +53,7 @@ export function selectedAgentEntries(machine: Machine): ReadonlyMap<string, List
       const binding = installation.bindings.find(binding => binding.id === entry.target)!
       let acceptsEmptyInput = false
       try {validateInput(binding.definition, undefined); acceptsEmptyInput = true} catch { /* Explicit input is required. */ }
-      entries.set(agentId(selection.id, name), {...entry, ...agent, name, selection,
+      entries.set(agentId(selection.id, name), {...entry, ...agent, permissions: exportGrant(selected, entry, machine.targets), name, selection,
         origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available, acceptsEmptyInput,
         ...(preparing ? {preparing} : {}),
         ...(reason === undefined ? {} : {reason})})
@@ -219,7 +219,9 @@ export class Agents {
     const candidates = [...this.#public()].filter(([, entry]) => selection
       ? entry.selection.id === selection.id && (selection.agent === undefined || entry.name === selection.agent)
       : origin === undefined
-      ? entry.target === configured!.target && address(entry.permissions) === address(configured!.permissions)
+      // A configured export names the permissions its preparation records.
+      ? entry.target === configured!.target && address(this.#machine.installations.find(item => item.root === entry.selection.preparation)
+        ?.installation.exports.find(item => item.name === entry.entry)?.permissions ?? null) === address(configured!.permissions)
       : isObject(origin) && isObject(entry.origin) && entry.origin.selection === origin.selection && entry.name === origin.agent)
     return candidates.length === 1 ? candidates[0]![0] : undefined
   }
@@ -308,7 +310,7 @@ export class Agents {
       // identify earlier work. A matching package cannot supply public labels.
       const definition = agent ? {name: agent.id, title: agent.title, description: agent.description,
         ...(agent.welcome === undefined ? {} : {welcome: agent.welcome})} : initial.target.definition
-      return {...entry, ...definition, welcome: agent?.welcome, icons: agent?.icons, available: prepared.available,
+      return {...entry, ...definition, permissions: exportGrant(prepared, entry, this.#machine.targets), welcome: agent?.welcome, icons: agent?.icons, available: prepared.available,
         ...(prepared.preparing ? {preparing: prepared.preparing} : {}),
         ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
@@ -495,7 +497,7 @@ export class Agents {
       || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
     const next = machine.queries.latest(instanceId)
     if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; review its latest execution')
-    return {previous, target, prepared: after, retained: before.prepared, permissions: entry.permissions,
+    return {previous, target, prepared: after, retained: before.prepared, permissions: exportGrant(after, entry, machine.targets),
       origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
   }
 
@@ -551,6 +553,7 @@ export class Agents {
     validateLimits(held.limits, this.#clock.now())
     await this.#readyInstance(instanceId, signal)
     await this.#applySettings(instanceId)
+    await this.#regrant(instanceId)
     signal?.throwIfAborted()
     const permissions = machine.inspect(machine.queries.latest(instanceId)).permissions
     return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions, conditions: []})
@@ -589,6 +592,27 @@ export class Agents {
       // Input and another selection can win the transaction. The durable choice
       // remains pending, with compatibility failures projected by settings().
       if (!this.#machine.available) throw error
+    }
+  }
+
+  // Input continues a conversation under its agent's current grant: at an idle
+  // boundary, an ordinary continuation of the same preparation admits the Tools
+  // the machine supplies now and drops removed ones. Running work keeps the
+  // grant it was admitted with. Nothing is prepared and no State is written.
+  async #regrant(instanceId: string): Promise<void> {
+    const machine = this.#machine, previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
+    if (previous.status === 'running' || !machine.state || !isObject(origin) || typeof origin.selection !== 'string') return
+    const applied = retainedExports(machine.installations, {...previous, origin})[0]?.prepared
+    if (!applied?.available) return
+    try {
+      const selected = this.#continuation(instanceId, previous.id, applied.root)
+      if (address([...previous.permissions].sort()) === address(selected.permissions)) return
+      const selection = await machine.state.get(settingsNamespace, origin.selection)
+      await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
+        [{namespace: settingsNamespace, key: origin.selection, version: selection.version}])
+    } catch (error) {
+      // An incompatible or concurrently advanced conversation keeps its grant.
+      if (!machine.available) throw error
     }
   }
 

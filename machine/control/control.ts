@@ -145,6 +145,10 @@ export class Control {
     const binding = this.#bindings.get(target)?.implementation
     return !!binding && 'step' in binding && !!binding.resume && (binding.sourceUpdates === true || fresh && binding.sourceUpdates === 'fresh')
   }
+  tools(target: Target): readonly string[] | undefined {
+    const binding = this.#bindings.get(target)?.implementation
+    return binding && 'step' in binding ? binding.tools : undefined
+  }
   canResume(id: string): boolean { return this.#continuation(this.view(id)) !== undefined }
   watch(notify: (error?: Error) => void): () => void {
     this.#available()

@@ -10,6 +10,7 @@ import {InstanceInputRefusal} from '../machine/control/control.ts'
 import type {Message} from '../machine/ports/port.ts'
 import type {Limits} from '../machine/control/limits.ts'
 import {InvocationAccess} from '../machine/invocation-authority.ts'
+import {exportGrant} from '../machine/installations.ts'
 
 export type ToolAction = Readonly<{name: string; tool: string; uses: number; limits: UIAction['limits']; access?: UIAction['access']}>
 
@@ -88,10 +89,10 @@ export function bindInterfaceActions(machine: Machine, root: string, actions: re
   const access = new InvocationAccess(machine)
   return actions.map(item => {
     access.check(root, item.entry, grants)
-    const installation = machine.installations.find(item => item.root === root)!.installation
+    const prepared = machine.installations.find(item => item.root === root)!, installation = prepared.installation
     const entry = installation.exports.find(entry => entry.name === item.entry)
     if (!entry || entry.conversation) throw new Error('UI action requires a finite prepared export')
     const target = installation.bindings.find(binding => binding.id === entry.target)!
-    return {name: item.name, root: reference(root), target: entry.target, permissions: entry.permissions, definition: target.definition, limits: item.limits, uses: item.uses, ...(item.access ? {access: item.access} : {})}
+    return {name: item.name, root: reference(root), target: entry.target, permissions: exportGrant(prepared, entry, machine.targets, grants), definition: target.definition, limits: item.limits, uses: item.uses, ...(item.access ? {access: item.access} : {})}
   })
 }

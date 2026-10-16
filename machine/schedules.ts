@@ -301,11 +301,11 @@ export class Schedules {
         const {pending: _, ...settled} = item
         return this.#save({...settled, skipped: item.skipped + 1, status: config.interval === undefined ? 'completed' : 'active'})
       }
-      if (!receipt) await this.#access.verify(config.root.$ref, config.entry, item.authority)
+      const within = receipt ? undefined : await this.#access.verify(config.root.$ref, config.entry, item.authority)
       this.#lifetime.signal.throwIfAborted()
       const executionId = receipt ?? (config.instance === undefined
         ? await this.#machine.invoke(config.root.$ref, config.entry, config.input,
-          {...limits, deadline: at + timeout}, requestId, item.origin, this.#lifetime.signal)
+          {...limits, deadline: at + timeout}, requestId, item.origin, this.#lifetime.signal, within)
         : (await this.#machine.sendInstance(config.instance, {id: requestId, content: config.input!, source: {schedule: item.id, at}},
           {...limits, deadline: at + timeout}, this.#lifetime.signal, this.#instance(config))).executionId)
       const {pending: _, ...settled} = item

@@ -943,11 +943,11 @@ models:
     tools: true
     structured_output: true
     context_length: 1048576
-    max_output_tokens: 131072
+    max_output_tokens: 943718
     settings:
       type: object
       properties:
-        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943718 }
         effort: { type: string, enum: [ low, high, max ] }
       required: [ max_output_tokens, effort ]
       additionalProperties: false
@@ -985,7 +985,7 @@ models:
           amount: '0.006'
         }
     source: https://openrouter.ai/api/v1/models
-    observed_at: '2026-09-29'
+    observed_at: '2026-10-16'
   - connection: deepseek-v4.1-flash
     version: openai-chat-sdk-v4-media
     id: deepseek/deepseek-v4.1-flash
@@ -995,12 +995,12 @@ models:
     interaction: request
     tools: true
     structured_output: true
-    context_length: 1040000
-    max_output_tokens: 131072
+    context_length: 1048576
+    max_output_tokens: 943718
     settings:
       type: object
       properties:
-        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943718 }
         effort: { type: string, enum: [ low, high, max ] }
       required: [ max_output_tokens, effort ]
       additionalProperties: false
@@ -1035,7 +1035,7 @@ models:
           amount: '0.001'
         }
     source: https://openrouter.ai/api/v1/models
-    observed_at: '2026-09-27'
+    observed_at: '2026-10-16'
   - connection: deepseek-flash
     version: openai-chat-sdk-v4-media
     id: deepseek/deepseek-v4-flash
@@ -1045,12 +1045,12 @@ models:
     interaction: request
     tools: true
     structured_output: true
-    context_length: 1024000
-    max_output_tokens: 131072
+    context_length: 1048575
+    max_output_tokens: 943717
     settings:
       type: object
       properties:
-        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943717 }
         effort: { type: string, enum: [ high, xhigh ] }
       required: [ max_output_tokens ]
       additionalProperties: false
@@ -1082,7 +1082,7 @@ models:
           amount: '0.009408'
         }
     source: https://openrouter.ai/api/v1/models
-    observed_at: '2026-09-26'
+    observed_at: '2026-10-16'
   - connection: deepseek-flash-stream
     version: openai-chat-stream-sdk-v4-media
     id: deepseek/deepseek-v4-flash
@@ -1096,12 +1096,12 @@ models:
       limits: { messages: 8192, bytes: 8388608, pending: 1 }
     tools: true
     structured_output: true
-    context_length: 1024000
-    max_output_tokens: 131072
+    context_length: 1048575
+    max_output_tokens: 943717
     settings:
       type: object
       properties:
-        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943717 }
         effort: { type: string, enum: [ high, xhigh ] }
       required: [ max_output_tokens ]
       additionalProperties: false
@@ -1136,7 +1136,7 @@ models:
           amount: '0.009408'
         }
     source: https://openrouter.ai/api/v1/models
-    observed_at: '2026-09-26'
+    observed_at: '2026-10-16'
   # Preserve accepted request/stream descriptors; this is another configured mode.
   - connection: deepseek-flash-non-thinking
     version: openai-chat-sdk-v4-media
@@ -1147,12 +1147,12 @@ models:
     interaction: request
     tools: true
     structured_output: true
-    context_length: 1024000
-    max_output_tokens: 131072
+    context_length: 1048575
+    max_output_tokens: 943717
     settings:
       type: object
       properties:
-        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943717 }
         effort: { type: string, enum: [ none ] }
       required: [ max_output_tokens, effort ]
       additionalProperties: false
@@ -1185,7 +1185,7 @@ models:
           amount: '0.009408'
         }
     source: https://openrouter.ai/api/v1/models
-    observed_at: '2026-09-26'
+    observed_at: '2026-10-16'
   - connection: haiku-stream
     version: openai-chat-stream-sdk-v4-media
     id: anthropic/claude-haiku-4.5
@@ -1231,8 +1231,8 @@ models:
     input_modalities: [ text ]
     output_modalities: [ decisions ]
     interaction: request
-    context_length: 32000
-    max_input_tokens: 64000
+    context_length: 262144
+    max_input_tokens: 262144
     settings: { type: object, additionalProperties: false }
     defaults: {}
     pricing:
@@ -1244,7 +1244,7 @@ models:
         }
       - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
     source: https://openrouter.ai/api/v1/models?output_modalities=all
-    observed_at: '2026-09-25'
+    observed_at: '2026-10-16'
   - connection: haiku
     version: openai-chat-sdk-v4-media
     id: anthropic/claude-haiku-4.5

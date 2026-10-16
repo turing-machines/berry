@@ -207,32 +207,44 @@ test('copied bytes must match the candidate before a successful installation rec
   assert.doesNotThrow(() => requireCompleteDeployment(target))
 })
 
-test('resident window close hides the UI; explicit quit waits for machine shutdown', async () => {
-  const { Resident } = await import(new URL('../clients/desktop/resident.mjs', import.meta.url).href)
-  let hidden = false, destroyed = false, quit = false, release!: () => void
+test('resident window close hides the UI; every quit waits for one teardown and then ends the app', async () => {
+  const { Resident, quitAfter } = await import(new URL('../clients/desktop/resident.mjs', import.meta.url).href)
+  let hidden = false, destroyed = false, quits = 0, prevented = 0, teardowns = 0, release!: () => void
   let template: any[] = []
   class Tray extends EventEmitter {
     setToolTip() {}
     setContextMenu(value: any[]) { template = value }
     destroy() { destroyed = true }
   }
-  const app = Object.assign(new EventEmitter(), { quit: () => { quit = true } })
+  // Electron's quit asks every before-quit listener first; one that prevents it holds the app.
+  const app: EventEmitter & {quit(): void} = Object.assign(new EventEmitter(), { quit: () => { quits++; app.emit('before-quit', { preventDefault: () => prevented++ }) } })
   const window = Object.assign(new EventEmitter(), { hide: () => { hidden = true }, isMinimized: () => false, show() {}, focus() {} })
-  new Resident({ app, window, Tray, Menu: { buildFromTemplate: (value: any[]) => value }, machine: { status: 'Running' },
-    stop: () => new Promise<void>(done => { release = done }), ensure: async () => {}, failed: (error: Error) => { throw error } })
-  let prevented = 0
+  const resident = new Resident({ app, window, Tray, Menu: { buildFromTemplate: (value: any[]) => value }, machine: { status: 'Running' }, failed: (error: Error) => { throw error } })
+  quitAfter(app, async () => { teardowns++; await new Promise<void>(done => { release = done }); resident.close() })
   window.emit('close', { preventDefault: () => prevented++ })
   assert.equal(hidden, true)
-  assert.equal(quit, false)
+  assert.equal(prevented, 1)
   assert.ok(template.some(item => item.label === 'Machine: Running'))
-  app.emit('before-quit', { preventDefault: () => prevented++ })
-  assert.equal(quit, false)
+  app.quit()
+  app.quit()
+  assert.equal(teardowns, 1, 'a second quit joins the teardown under way')
+  assert.equal(prevented, 3)
   assert.equal(destroyed, false)
   release()
-  await Promise.resolve()
-  assert.equal(quit, true)
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(destroyed, true)
-  assert.equal(prevented, 2)
+  assert.equal(quits, 3, 'the finished teardown ends the app')
+  assert.equal(prevented, 3)
+  window.emit('close', { preventDefault: () => prevented++ })
+  assert.equal(prevented, 3, 'a quitting app lets its windows close')
+
+  // A teardown that could not confirm every stop still ends the app.
+  let failedQuits = 0
+  const failing: EventEmitter & {quit(): void} = Object.assign(new EventEmitter(), { quit: () => { failedQuits++; failing.emit('before-quit', { preventDefault() {} }) } })
+  quitAfter(failing, async () => { throw new Error('Local machine termination could not be confirmed') })
+  failing.quit()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(failedQuits, 2)
 })
 
 test('cancelling desktop startup while credentials load cannot spawn a later backend', async () => {

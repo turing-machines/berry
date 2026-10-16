@@ -9,7 +9,7 @@ import {Observations} from '../machine/observations.ts'
 import {HistorySearch, type HistorySearchCursor, type HistorySelection} from '../machine/history-search.ts'
 import type {HistorySource} from '../machine/history-source.ts'
 import type {HostChannel} from '../server/channel.ts'
-import type {Entry} from '../machine/installations.ts'
+import {exportGrant, type Entry} from '../machine/installations.ts'
 import {agentId, describeExecution, describeWork, executionEvidence, executionAccess, openConversation} from '../machine/agents.ts'
 import {reference} from '../machine/memory/memory.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
@@ -114,7 +114,7 @@ export class Communication {
       binding('machine.agent.open', 'Open a public conversation with its exact structured initial input, reusing the original instance for the same agent and input. Omitted input opens the default conversation. Returns admission, not native readiness or screen presentation. Use machine.execution.start for independent new work.', {
         agent: {...string, description: 'Exact public agent ID from discovery.'}, input: {},
       }, ['agent'], async (args, caller) => {
-        const entries = this.#entries(grants).filter(entry => entry.agents.includes(String(args.agent)))
+        const entries = this.#entries(grants, executionPermissions(caller)).filter(entry => entry.agents.includes(String(args.agent)))
         if (entries.length !== 1 || !entries[0]!.conversation) throw new Error('Choose one permitted public conversation agent')
         const id = await openConversation(machine, String(args.agent), entries[0]!, args.input, caller.limits)
         this.#recipient(id, false, caller, grants)
@@ -165,7 +165,7 @@ export class Communication {
       }, [], async (args, caller) => {
         const page = await describeWork(machine, {caller, grants, configured: this.#configured?.entries()},
           {...(args.after === undefined ? {} : {after: Number(args.after)}), limit: Number(args.limit ?? 16), roots: args.roots !== false})
-        const entries = this.#entries(grants)
+        const entries = this.#entries(grants, executionPermissions(caller))
         const ids = [...new Set(entries.map(entry => entry.agents[0] ?? entry.target))]
         return {...page,
           targets: ids.flatMap(id => {
@@ -236,7 +236,7 @@ export class Communication {
         const target = String(args.target), requestId = `message:${address(call.id).slice(7)}`
         const prior = machine.queries.request(requestId)
         if (prior) return this.#openingReceipt(prior)
-        const entries = this.#entries(grants).filter(entry => entry.agents.includes(target) || entry.target === target), entry = entries[0]
+        const entries = this.#entries(grants, executionPermissions(caller)).filter(entry => entry.agents.includes(target) || entry.target === target), entry = entries[0]
         if (!entry) throw new Error('Target is outside the communication grant')
         if (entries.some(candidate => address(candidate.permissions) !== address(entry.permissions)))
           throw new Error('Target has multiple selected delegations; resolve its configured preparations before starting work')
@@ -305,7 +305,9 @@ export class Communication {
     return work.agent?.title ?? view.target.definition.title ?? view.target.definition.name
   }
 
-  #entries(grants: readonly string[]): readonly DelegatedEntry[] {
+  // An agent opened by another conversation's work receives its optional
+  // permissions only within that caller's grants.
+  #entries(grants: readonly string[], within?: readonly string[]): readonly DelegatedEntry[] {
     const configured = this.#configured?.entries().filter(entry => grants.includes(entry.target))
       .map(entry => ({...entry, configured: true, agents: []})) ?? []
     const installed = this.#machine.selections.flatMap(selection => {
@@ -313,9 +315,10 @@ export class Communication {
       if (!item?.available || !item.installation.permissions.every(id => grants.includes(id))) return []
       return item.installation.exports.flatMap<DelegatedEntry>(entry => {
         const names = Object.entries(item.agents).filter(([, agent]) => agent.entry === entry.name).map(([name]) => name)
-        return names.length ? names.map(name => ({...entry, configured: false, agents: [agentId(selection.id, name)],
+        const permissions = exportGrant(item, entry, this.#machine.targets, within)
+        return names.length ? names.map(name => ({...entry, permissions, configured: false, agents: [agentId(selection.id, name)],
           origin: {preparation: reference(item.root), agent: name, selection: selection.id}}))
-          : [{...entry, configured: false, agents: []}]
+          : [{...entry, permissions, configured: false, agents: []}]
       })
     })
     return [...configured, ...installed]

@@ -11,7 +11,7 @@ const observed = () => ({
     context_length: 500000, max_completion_tokens: 450000, max_prompt_tokens: null,
     pricing: {prompt: '0.000002', completion: '0.000006', overrides: [{prompt: '0.000004', completion: '0.000012'}]}}],
   'typesafe/jev-1.13': [{model_id: 'typesafe/jev-1.13', name: 'TypeSafe | typesafe/jev-1.13-20260917', provider_name: 'TypeSafe', tag: 'typesafe',
-    context_length: 64000, max_completion_tokens: 57600, max_prompt_tokens: 32000, pricing: {prompt: '0.000000042', completion: '0'}}],
+    context_length: 262144, max_completion_tokens: 235929, max_prompt_tokens: 262144, pricing: {prompt: '0.000000042', completion: '0'}}],
 })
 
 test('Cloud release projects selected roles and reserves the highest supplier tariff without changing token plans', () => {
@@ -24,7 +24,7 @@ test('Cloud release projects selected roles and reserves the highest supplier ta
   assert.equal(policy.generation.outputTokens, 131072)
   assert.deepEqual(policy.generation.reasoningEfforts, ['low', 'medium', 'high', 'xhigh'])
   assert.equal(policy.classification.model, 'typesafe/jev-1.13')
-  assert.equal(policy.classification.outputTokens, 57600)
+  assert.equal(policy.classification.outputTokens, 235929)
   assert.equal(policy.classification.inputNanoPerToken, '42')
   assert.ok(!JSON.stringify(policy).includes('credits'))
 })

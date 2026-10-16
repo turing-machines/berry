@@ -1,3 +1,25 @@
+Computed agent grants (2026-10-16): an installed agent's grant is computed at each
+admission, never captured at preparation: the permissions its preparation pins that
+are still bound, plus its optional permissions among the Tools the machine supplies
+now (`grant` in `machine/permissions.ts`). Optional permissions are declared content:
+a model routine that declares tools lists them in `permissions:` and receives them
+whenever the machine supplies them; code and a model routine without declared tools
+act within the supplied non-model Tools their preparation was granted. New
+preparations no longer capture the Tool inventory; earlier ones keep their exact
+constructions. A conversation takes the current grant at the idle boundary where
+input arrives, as an ordinary continuation of the same preparation; accepted
+segments keep theirs. An agent started under another execution's authority
+(schedule, site, Development start, another conversation) receives optional
+permissions only within that authority's grants. Model connections are bound by
+connection ID: a reopened construction keeps the description it was accepted with,
+so catalog refreshes keep preparations and conversations while requests use the
+current description. `machine.catalog.read` marks granted-name only for Tools the
+reading routine can be offered. This applies the 2026-10-15 decision (installed means
+authorized) to grants; History, accepted calls and State are never rewritten.
+Preinstalled content still reaches existing machines only through explicit delivery.
+Witnesses: `tests/agent-offer.test.ts` and the changed-model case in
+`tests/installations.test.ts`.
+
 Startup readiness delivery (2026-10-15): desktop starts its runtime before the
 shell window; HTTP and chat publish before component activation; a GET for a channel
 that background activation has not yet published joins initialization like its
