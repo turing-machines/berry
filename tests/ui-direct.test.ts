@@ -82,7 +82,7 @@ test('an existing agent publishes interactive UI and durable Tool actions withou
   assert.equal(f.machine.installations.length,0)
   assert.deepEqual(f.machine.inspect(id).calls.map(call=>call.target!.definition.name),["machine.ui.publish"])
   const records=(await f.machine.read(id)).records
-  assert.deepEqual(records[0]!.content,{presentation:[source]})
+  assert.deepEqual(records[0]!.content,{presentation:[{...source,format:'html'}]})
   const before=f.machine.revision,url=await f.ui.mount(source,'direct-mount')
   assert.match(await(await fetch(url)).text(),/Interactive content/)
   assert.equal(f.machine.revision,before,'Rendering does not create work')

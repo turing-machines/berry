@@ -976,6 +976,27 @@ test('a message another conversation sent is shown as its sender\'s, never as th
   assert.ok(person?.role === 'user' && person.sender === undefined)
 })
 
+test('a question the work asks is a step of its one account, which never splits around it', async t => {
+  const step = (id: string) => ({type: 'activity.report', id, title: id, status: 'completed'})
+  const question = {presentation: [{surface: 'surface:' + 'a'.repeat(64), revision: 1, format: 'input'}]}
+  const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id), updates: messages.flatMap(() => [
+      {kind: 'message' as const, content: step('mkdir')}, {kind: 'message' as const, content: question},
+      {kind: 'message' as const, content: step('write')},
+      {kind: 'message' as const, content: {type: 'response.completed', response: {id: 'answer', content: 'Done'}}},
+    ])})}
+  const f = await fixture(t, fetch, program), client = f.create()
+  await client.connect()
+  await f.machine.send(f.id, {id: 'user-question', content: 'Make the project'})
+  await until(() => client.conversation!.snapshot().messages.some(message => message.role === 'assistant'))
+  const messages = client.conversation!.snapshot().messages
+  assert.deepEqual(messages.map(message => message.role), ['user', 'activity', 'assistant'])
+  const account = messages[1]!
+  assert.deepEqual(account.role === 'activity' && account.content.map(entry => 'question' in entry ? 'question' : 'report' in entry ? entry.report.id : entry.text),
+    ['mkdir', 'question', 'write'], 'The question stands between the steps it came between, in the same account')
+  client.close()
+})
+
 test('advisory activity snapshots replace only their own source and replay without executing work', async t => {
   const report = {type: 'activity.report', id: 'operation', title: 'Inspect input', status: 'running'}
   const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true,

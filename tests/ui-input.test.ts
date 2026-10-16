@@ -9,7 +9,7 @@ test('structured input publishes native controls and delivers one answer to the 
   const f=await inputFixture();t.after(f.close)
   const a=await f.ask(),b=await f.ask()
   assert.deepEqual(f.machine.inspect(a.id).calls.map(call=>call.target?.id),["machine.user.request"])
-  assert.deepEqual((await f.machine.read(a.id)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[a.source]}])
+  assert.deepEqual((await f.machine.read(a.id)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[{...a.source,format:'input'}]}])
   assert.notEqual(a.source.surface,b.source.surface)
   const publication=await f.ui.surfaces.resolve(a.source)
   assert.equal(publication.document.format,'input');assert.equal(publication.instanceId,a.id)

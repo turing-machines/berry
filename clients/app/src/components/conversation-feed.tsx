@@ -111,7 +111,9 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         {!!names.get(message.id) && <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600', marginBottom: 4}}>{names.get(message.id)}</Text>}
         <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)} />
+        {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)}
+            question={source => <Surface key={`${state.machineId}/${state.generation}/${source.surface}/${source.revision}`} api={api} source={source}
+              identity={environment.identity} conversation onInstance={onInstance} onOpen={onOpen} />} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
           : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>

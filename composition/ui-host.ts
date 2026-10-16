@@ -133,7 +133,7 @@ export class UIHost {
             if (!call.port || !receipt.output) throw new UIRefusal('UI output requires an explicitly connected output port')
             const result=await this.#publish(owner,caller.rootId,call.id,input as PublicationInput,accepted.position?.permissions ?? accepted.permissions,call.signal,profile.selected.get((input as PublicationInput).format))
             const source={surface:result.surface,revision:result.revision}
-            await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
+            await call.port.emit({id:call.id,kind:'message',content:{presentation:[{...source,format:result.document.format}]}})
             return {isError:false,content:source}
           }
           if (definition.name === update.name || definition.name === sendInstance.name) {

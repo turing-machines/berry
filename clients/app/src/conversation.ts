@@ -1,7 +1,7 @@
 import type {Storage} from '../../shared/storage.ts'
 import { Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type HistoryPage, type Page } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
-import {readPresentation} from '../../../machine/ui/content.ts'
+import {readPresentation, type PresentedSurface} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
 import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
 import {readConversationActivity, type ConversationActivity} from '../../../machine/ports/activity.ts'
@@ -25,8 +25,10 @@ export type ReadingAnchor = Readonly<{id: string; position: number; offset: numb
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
   navigated?: readonly string[]}>
 // One step of the work between a message and its reply: words the work said
-// about itself (its own or a connected child's) or a report of an operation.
-export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: ActivityReport})>
+// about itself (its own or a connected child's), a report of an operation, or a
+// question it asked the person, as an ACP permission request belongs to the
+// tool call it gates. A question never splits the account it is part of.
+export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: ActivityReport} | {question: PresentedSurface})>
 // An activity message (AG-UI's role "activity") is the one account of that work:
 // every step in the order it happened, never the assistant's answer.
 // A message another conversation sent here names its sender: it is not the person's.
@@ -35,6 +37,14 @@ export type MessageView = Readonly<{id: string; at: number; position: number; pr
   | Readonly<{role: 'history'; content: Reference; notice?: string}>
   | Readonly<{role: 'navigation'; content: Navigation}>
   | Readonly<{role: 'scheduled'; content: Json}>)
+
+// A presented input surface is a question of the work, whatever it asks.
+function askedQuestion(content: Json): PresentedSurface | undefined {
+  let presentation
+  try {presentation = readPresentation(content)} catch {return undefined}
+  const [item, ...rest] = presentation?.presentation ?? []
+  return item && !rest.length && 'surface' in item && item.format === 'input' ? item : undefined
+}
 
 // A step joins the account it continues, or the one already holding its report
 // replaces that snapshot in place; otherwise it starts the next account.
@@ -649,6 +659,7 @@ export class Conversation extends ObservableState<Snapshot> {
       const inline = declared || typeof response?.content === 'string' && !!fencedCode(response.content,'spec')
       const audio = record.kind === 'message' && audioInvitation(record.content)
       const report = record.kind === 'message' && record.direction === 'output' && readActivityReport(record.content)
+      const question = record.kind === 'message' && record.direction === 'output' && !response ? askedQuestion(record.content) : undefined
       const navigation = record.kind === 'message' && record.direction === 'output' && readNavigation(record.content)
       const transcript = record.kind === 'message' && record.direction === 'output' && isObject(record.content) && record.content.type === 'conversation.history'
         && isReference(record.content.transcript as Json) ? record.content.transcript as Reference : undefined
@@ -699,6 +710,8 @@ export class Conversation extends ObservableState<Snapshot> {
         preview = ''
       } else if (report) {
         recordActivity(messages, {id: activityReportId(executionId, sourceExecution ?? executionId, report.id), report}, {id: record.id, at: record.at, position})
+      } else if (question) {
+        recordActivity(messages, {id: record.id, question}, {id: record.id, at: record.at, position})
       } else if (audio) {
         messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
       } else if (record.kind === 'progress' || record.kind === 'message' && record.source !== undefined && sourceExecution !== executionId && !presentation && !inline && !attachments) {

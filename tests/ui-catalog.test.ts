@@ -58,7 +58,7 @@ test('two existing agents reuse a catalog without building or installing; action
   const published=await first.publish()
   assert.equal(published.outcome.status,'completed',JSON.stringify(published.outcome))
   assert.deepEqual(first.machine.inspect(published.executionId).calls.map(call=>call.target?.id),["machine.ui.publish"])
-  assert.deepEqual((await first.machine.read(published.executionId)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[published.source]}])
+  assert.deepEqual((await first.machine.read(published.executionId)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[{...published.source,format:'json-render'}]}])
   const second=await first.publish(configuration,'second')
   assert.equal(second.outcome.status,'completed')
   assert.notEqual(second.source.surface,published.source.surface)

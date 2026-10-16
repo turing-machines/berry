@@ -42,7 +42,7 @@ test('one UI Tool call forwards through nested routines without a publication To
   const outcome=await f.machine.run(id)
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
   const output=(await f.machine.read(id)).records.filter(r=>r.direction==='output')
-  assert.deepEqual(output.map(item=>item.content),[{presentation:[outcome.content]}])
+  assert.deepEqual(output.map(item=>item.content),[{presentation:[{...outcome.content as object,format:'html'}]}])
   assert.equal(f.machine.executions.length,2,'Only parent and child ran')
   const other=await f.machine.prepare(buildComposition([source('other',"export default (input,t)=>t[\"machine.ui.publish\"](input)",tools,["machine.ui.publish"])],'other',[],tools),tools)
   const denied=await f.machine.invoke(other,'other',{...f.configuration,previous:outcome.content},limits())
@@ -60,7 +60,7 @@ test('a Tool continuation retains its call-site grants and records publication i
   const outcome=await f.machine.run(id)
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
   const output=(await f.machine.read(id)).records.filter(r=>r.direction==='output')
-  assert.deepEqual(output.map(item=>item.content),[{presentation:[outcome.content]}])
+  assert.deepEqual(output.map(item=>item.content),[{presentation:[{...outcome.content as object,format:'html'}]}])
   assert.equal(f.machine.executions.length,1,'Lowering a Tool continuation does not create a child execution')
   const accepted=await f.ui.surfaces.accept(outcome.content as any,'save','saved through continuation','save-continuation')
   assert.equal((await f.machine.run(accepted.executionId!)).status,'completed')
@@ -107,7 +107,8 @@ test('a native model caller forwards a nested code publication next to ordinary 
     for await(const page of f.machine.subscribe(f.executionId,{signal:AbortSignal.timeout(10000)})) {
       for(const record of page.records) {
         const value=record.content as any
-        if(value?.presentation) reference=value.presentation[0]
+        // A presented item names its format; the machine knows the surface by its reference.
+        if(value?.presentation) reference={surface:value.presentation[0].surface,revision:value.presentation[0].revision}
         if(typeof value?.response?.content==='string' && value.response.content.startsWith('The form is ready')) {
           assert.ok(reference)
           const before=f.requests

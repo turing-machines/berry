@@ -6,7 +6,7 @@ import type { State } from '../history/state.ts'
 import type { Clock } from '../control/clock.ts'
 import { validateDefinition, validateInput, type ToolDefinition } from '../control/tool-definition.ts'
 import { validateLimits, type Limits } from '../control/limits.ts'
-import { actionName, readSurface, type SurfaceReference } from './content.ts'
+import { actionName, formatName, readSurface, type SurfaceReference } from './content.ts'
 
 export class UIRefusal extends Error {}
 
@@ -41,7 +41,7 @@ function validatePublication(value: unknown): asserts value is Publication {
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
     || typeof value.fallback !== 'string' || value.fallback.length > 4000 || typeof value.active !== 'boolean'
     || !isObject(value.document) || !hasKeys(value.document, ['format', 'content']) || typeof value.document.format !== 'string'
-    || !/^[a-z][a-z0-9.-]{0,63}$/.test(value.document.format)
+    || !formatName.test(value.document.format)
     || !Array.isArray(value.actions) || value.actions.length > 16) throw new Error('Invalid UI definition')
   const names = new Set<string>()
   for (const item of value.actions) {

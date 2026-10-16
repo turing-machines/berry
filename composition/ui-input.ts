@@ -49,7 +49,7 @@ export class UIInputs {
           const publication=await surfaces.publish(owner,call.id,{title,fallback:'question' in question ? question.question : question.message,
             document:{format:'input',content:{version:'question' in question ? 'input-v1' : definition.name===terminal.name ? 'terminal-v1' : 'interaction-v1',request:question}},actions:[action],active:true,instanceId:owner,inputExecutionId:caller.rootId},undefined,call.signal)
           const source={surface:publication.surface,revision:publication.revision}
-          await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
+          await call.port.emit({id:call.id,kind:'message',content:{presentation:[{...source,format:'input'}]}})
           return {isError:false,content:source}
         }
         const context=root.requestId?.startsWith('ui:') ? await surfaces.context(root.requestId) : undefined
