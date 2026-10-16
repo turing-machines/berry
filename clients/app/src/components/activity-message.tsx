@@ -12,18 +12,18 @@ const statusText: Record<ReportStatus, string> = {pending: 'Pending', running: '
 
 // An activity message (AG-UI's role "activity") is the one account of the work
 // between a message and its reply, in one style while it runs and after: its
-// steps in order along a path, the latest marked while the work goes on, and how
-// long the work has taken. A long account scrolls in place, following its latest step.
+// steps in order along a path, the latest one pulsing while the work goes on, and
+// how long the work has taken. A long account scrolls in place, following its latest step.
 export function ActivityMessage({entries, working = false, since, until}: {entries: readonly ActivityEntry[]; working?: boolean
   since?: number | undefined; until?: number | undefined}) {
   const {color} = useTheme(), scroll = useRef<ScrollView>(null), now = useNow(working)
   const end = working ? now : until
   const seconds = since !== undefined && end !== undefined ? Math.max(0, Math.round((end - since) / 1000)) : undefined
-  const duration = seconds === undefined ? '' : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`
+  const duration = !seconds ? '' : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`
   const heading = working ? duration ? `Working · ${duration}` : 'Working' : duration && `Worked for ${duration}`
   return <View accessibilityLabel="Activity" style={{alignSelf: 'stretch', gap: 8, minWidth: 0}}>
     {!!heading && <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-      {working && <Pulse color={color.accent} />}
+      {working && !entries.length && <Pulse color={color.accent} />}
       <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 12, fontWeight: '500'}}>{heading}</Text>
     </View>}
     {!!entries.length && <ScrollView ref={scroll} style={{maxHeight: 280}} nestedScrollEnabled
@@ -37,8 +37,8 @@ function Step({entry, current, last}: {entry: ActivityEntry; current: boolean; l
   const {color} = useTheme(), report = 'report' in entry ? entry.report : undefined
   return <View style={{flexDirection: 'row', gap: 10, minWidth: 0}}>
     <View style={{width: 9, alignItems: 'center'}}>
-      <View style={{width: 7, height: 7, borderRadius: 4, marginTop: 8,
-        backgroundColor: report?.status === 'failed' ? color.danger : current ? color.accent : color.border}} />
+      <View style={{marginTop: 8}}>{current ? <Pulse color={color.accent} />
+        : <View style={{width: 7, height: 7, borderRadius: 4, backgroundColor: report?.status === 'failed' ? color.danger : color.border}} />}</View>
       {!last && <View style={{flex: 1, width: 1, marginTop: 4, backgroundColor: color.border}} />}
     </View>
     <View style={{flex: 1, minWidth: 0, paddingBottom: last ? 0 : 10}}>
