@@ -104,9 +104,11 @@ test('host callbacks retain workspace CAS and ordered process output through the
   await bridge.request({action:'write-text',path,content:'Accepted',version:saved.version},signal())
   assert.deepEqual(await bridge.request({action:'write-text',path,content:'Stale',version:saved.version},signal()),{refused:true})
   assert.equal(await readFile(path,'utf8'),'Accepted')
+  // Launching a process has the product's process-owner allowance (RemoteSandbox
+  // own/start/attach): a cold runner can take seconds to create the first child.
   await bridge.request({action:'own',call:'ordered',launch:{command:process.execPath,
     args:['-e',"process.stdout.write('one');setTimeout(()=>process.stderr.write('two'),50);setTimeout(()=>process.stdout.write('🍓'),100)"],
-    cwd:workspace,timeout:10000,bytes:65536,orderedOutput:true},environment:[]},signal())
+    cwd:workspace,timeout:10000,bytes:65536,orderedOutput:true},environment:[]},AbortSignal.timeout(35000),35000)
   let output='',cursor=0
   for(let i=0;i<50;i++){
     const {observation}=await bridge.request<{observation:{cursor:number;output:string;state:string;more:boolean}}>({action:'observe',call:'ordered',after:cursor,milliseconds:100},signal())
@@ -116,7 +118,7 @@ test('host callbacks retain workspace CAS and ordered process output through the
   assert.equal(output,'onetwo🍓')
   await bridge.request({action:'stop',call:'ordered'},signal())
   await bridge.close()
-  const restored=open();await restored.request(configure,AbortSignal.timeout(35000),35000);await restored.request({action:'attach',call:'ordered'},signal())
+  const restored=open();await restored.request(configure,AbortSignal.timeout(35000),35000);await restored.request({action:'attach',call:'ordered'},AbortSignal.timeout(35000),35000)
   const last=await restored.request<{observation:{output:string}}>({action:'read',call:'ordered',after:cursor},signal())
   assert.equal(last.observation.output,'','A retained terminal cursor must not repeat the last output page')
   await ProcessOwners.erase(owners)
