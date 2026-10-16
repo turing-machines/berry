@@ -4,14 +4,15 @@ import {TextField} from '../ui/text-field.tsx'
 import type {InputRequest, InputAnswer} from '../../../../machine/ui/input.ts'
 import {Choices} from '../platform/choices'
 import {Button} from '../ui/button.tsx'
+import {CompactControls} from '../ui/control-density.tsx'
 import {useTheme} from '../ui/theme.tsx'
 import {inputAnswerText} from '../message-content.ts'
 
 // Host-owned controls. Content cannot execute code or choose its recipient.
 // The same component works in a conversation and a standalone surface view.
-// In a conversation it is a step of the work's account and reads in its size,
-// with the app's own buttons. A single choice without text is its own answer:
-// choosing it sends it.
+// In a conversation it is a step of the work's account and reads in its size;
+// its answers are a small form, with the app's form controls. A single choice
+// without text is its own answer: choosing it sends it.
 export function InputRequestView({request, answer, disabled, submit}: {
   request: InputRequest; answer?: InputAnswer | undefined; disabled:boolean; submit(answer:InputAnswer):Promise<void>
 }) {
@@ -32,12 +33,12 @@ export function InputRequestView({request, answer, disabled, submit}: {
   </View>
   if(!request.multiple && !request.allowText)return <View testID="input-request" style={{gap:8}}>
     {question}
-    <View accessibilityLabel="Answers" style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+    <CompactControls><View accessibilityLabel="Answers" style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
       {request.options.map(option=><Button key={option.id} label={option.label} selected={selected.includes(option.id)} disabled={locked}
         onPress={()=>{setSelected([option.id]);void send({status:'answered',selected:[option.id],text:''})}} />)}
-    </View>
+    </View></CompactControls>
   </View>
-  return <View testID="input-request" style={{gap:8}}>
+  return <CompactControls><View testID="input-request" style={{gap:8}}>
     {question}
     <Choices label="Answer options" options={request.options} selected={selected} multiple={request.multiple} disabled={locked}
       change={id=>setSelected(prior=>request.multiple ? prior.includes(id) ? prior.filter(value=>value!==id) : [...prior,id] : [id])} />
@@ -48,7 +49,7 @@ export function InputRequestView({request, answer, disabled, submit}: {
         onPress={()=>{void send({status:'answered',selected,text})}} />
       <Button label="Decline" disabled={locked} onPress={()=>{void send({status:'declined',selected:[],text:''})}} />
     </View>
-  </View>
+  </View></CompactControls>
 }
 
 // The exact subject of a request, such as a command to approve, as written.
