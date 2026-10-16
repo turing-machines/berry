@@ -38,6 +38,26 @@ test('safe JSON observation retries transport and interrupted bodies under one a
   assert.ok(signals.every(signal => signal === signals[0]), 'Retries cannot renew the read allowance')
 })
 
+test('an event stream is closed by its reader once it answers, never cancelled in flight', async () => {
+  let answer!: () => void, request: AbortSignal | undefined, closed = false
+  const api = new Api({url: 'http://127.0.0.1:8080', token}, async () => {throw new Error('Ordinary requests carry no event stream')}, undefined,
+    async (_url, init) => {
+      request = init!.signal!
+      await new Promise<void>(resolve => {answer = resolve})
+      return new Response(new ReadableStream({cancel() {closed = true}}), {headers: {'content-type': 'text/event-stream'}})
+    })
+  const stop = new AbortController()
+  const reading = (async () => {for await (const _page of api.subscribe('execution', 0, stop.signal)) { /* none */ }})()
+  for (let attempt = 0; attempt < 100 && !request; attempt++) await delay(5)
+  stop.abort()
+  await delay(20)
+  assert.equal(request!.aborted, false, 'A reader that stops before the answer does not cancel the request')
+  answer()
+  await assert.rejects(reading)
+  assert.equal(closed, true, 'The answered stream is closed by its reader')
+  assert.equal(request!.aborted, false)
+})
+
 test('transport retries never replay writes, permanent HTTP refusals or malformed JSON', async () => {
   for (const kind of ['write', 'http', 'json', 'transport']) {
     let attempts = 0
@@ -690,15 +710,18 @@ test('observation recovers after more than three failures without clearing the c
 })
 
 test('wake-up replaces a stalled stream without cancelling a pending send or losing edits', async t => {
-  const signals: AbortSignal[] = []
+  const streams: {closed: boolean}[] = []
   let stalled = true, release!: () => void, sending = false
   const sent: string[] = []
   const request: typeof fetch = async (url, init) => {
     if (portEvents(url)) {
-      signals.push(init!.signal!)
-      if (stalled) return new Response(new ReadableStream({ start(controller) {
-        init!.signal!.addEventListener('abort', () => controller.close(), { once: true })
-      } }), { headers: { 'content-type': 'text/event-stream' } })
+      // Each stream records whether its reader closed it.
+      const stream = {closed: false}, reader = (stalled ? new ReadableStream<Uint8Array>() : (await fetch(url, init)).body!).getReader()
+      streams.push(stream)
+      return new Response(new ReadableStream({
+        async pull(controller) {const chunk = await reader.read(); if (chunk.done) controller.close(); else controller.enqueue(chunk.value)},
+        cancel(reason) {stream.closed = true; return reader.cancel(reason)},
+      }), {headers: {'content-type': 'text/event-stream'}})
     }
     if (String(url).endsWith('/messages')) {
       sending = true
@@ -717,9 +740,9 @@ test('wake-up replaces a stalled stream without cancelling a pending send or los
   stalled = false
   client.refresh()
   client.refresh()
-  await until(() => signals.length === 3)
-  assert.ok(signals.slice(0, -1).every(signal => signal.aborted))
-  assert.equal(signals.at(-1)!.aborted, false)
+  await until(() => streams.length === 3)
+  await until(() => streams.slice(0, -1).every(stream => stream.closed))
+  assert.equal(streams.at(-1)!.closed, false)
   assert.equal(client.conversation!.snapshot().sending, true)
   assert.equal(client.conversation!.snapshot().draft.text, 'Still editing')
   release()
@@ -730,8 +753,8 @@ test('wake-up replaces a stalled stream without cancelling a pending send or los
   assert.equal(client.conversation!.snapshot().draft.text, 'Still editing')
   client.close()
   client.refresh()
-  assert.ok(signals.every(signal => signal.aborted))
-  assert.equal(signals.length, 3)
+  await until(() => streams.every(stream => stream.closed))
+  assert.equal(streams.length, 3)
 })
 
 test('initial transport failure retries automatically and closing cancels a pending retry', async t => {
