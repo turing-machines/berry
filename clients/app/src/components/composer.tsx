@@ -11,34 +11,38 @@ import {attachmentAllowance, attachmentBytes, inlineAttachment, inlined} from '.
 export type Attachments = ReturnType<typeof useAttachments>
 
 // The draft gains attachments one way, whether files are picked, dropped or
-// dragged from the workspace: in order, small ones inline and the rest retained
-// first, within the message's allowance, and only while it is the same draft.
+// dragged from the workspace: one addition after another, in order, small files
+// inline and the rest retained first, within the message's allowance. Every
+// addition ends visibly: its files are in the draft, or the composer says why
+// they are not. The draft belongs to its conversation instance.
 export function useAttachments(conversation: Conversation) {
   const [adding, setAdding] = useState(false), [error, setError] = useState(''), [transfer, setTransfer] = useState('')
-  const busy = useRef(false)
-  const add = useCallback(async (source: (allowance: number) => Promise<readonly PickedFile[]>) => {
-    if (busy.current) return
-    busy.current = true; setAdding(true); setError('')
-    const {executionId, agentId} = conversation.snapshot()
-    const same = () => {const now = conversation.snapshot(); return now.status !== 'closed' && now.executionId === executionId && now.agentId === agentId}
-    try {
+  const queue = useRef<Promise<void>>(Promise.resolve()), waiting = useRef(0)
+  const add = useCallback((source: (allowance: number) => Promise<readonly PickedFile[]>) => {
+    waiting.current++; setAdding(true)
+    const run = async () => {
+      setError('')
+      const {instanceId, agentId} = conversation.snapshot()
+      const same = () => {const now = conversation.snapshot(); return now.status !== 'closed' && now.instanceId === instanceId && now.agentId === agentId}
       const picked = await source(attachmentAllowance(conversation.snapshot().draft.attachments))
       try {
         let inline = conversation.snapshot().draft.attachments.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
         for (const {file, filename} of picked) {
-          if (!same()) return
           attachmentAllowance(conversation.snapshot().draft.attachments, file.size)
           const small = inlined(file, inline)
           setTransfer(`${small ? 'Reading' : 'Uploading'} ${filename}…`)
           const part = small ? await inlineAttachment(file, filename) : await conversation.retainAttachment(file, filename)
           if (small) inline += file.size
-          if (!same()) return
+          if (!same()) throw new Error(`Another conversation is open now; ${filename} was not attached.`)
           const current = conversation.snapshot()
           await conversation.edit({...current.draft, attachments: [...current.draft.attachments, part]})
         }
       } finally {for (const file of picked) file.release?.()}
-    } catch (error) { setError(error instanceof Error ? error.message : 'Could not attach files') }
-    finally { busy.current = false; setAdding(false); setTransfer('') }
+    }
+    const next = queue.current.then(run).catch(error => setError(error instanceof Error ? error.message : 'Could not attach files'))
+      .finally(() => {if (--waiting.current === 0) {setAdding(false); setTransfer('')}})
+    queue.current = next
+    return next
   }, [conversation])
   return {add, adding, error, transfer}
 }

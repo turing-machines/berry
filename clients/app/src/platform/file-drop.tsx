@@ -62,7 +62,7 @@ export function FileDrop({onDrop, children}: FileDropProps) {
       setOver(false)
     }
   }, [enabled])
-  return <View ref={root} style={{flex: 1, minWidth: 0, minHeight: 0}}>
+  return <View ref={root} {...{dataSet: {fileDrop: ''}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     {children}
     {over && <View pointerEvents="none" testID="file-drop" style={{position: 'absolute', top: 8, right: 8, bottom: 8, left: 8, zIndex: 20, borderRadius: 16,
       borderWidth: 2, borderStyle: 'dashed', borderColor: color.accent, backgroundColor: color.surface + 'd9', alignItems: 'center', justifyContent: 'center'}}>

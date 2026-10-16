@@ -63,6 +63,8 @@ async function selectText(target: Page, scope: Locator, text: string) {
     let found: Text | undefined
     for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.textContent === text) found = node as Text
     if (!found) throw new Error('The text to select is not shown: ' + text)
+    // The text is brought into view first, as a person scrolls to what they select.
+    found.parentElement!.scrollIntoView({block: 'center'})
     const range = document.createRange()
     range.selectNodeContents(found)
     const rect = range.getBoundingClientRect()
@@ -161,7 +163,8 @@ export default async function run(session: DesktopSession) {
     // The picture is the selected area at the display's own scale, which the
     // window's page may not report while it is driven, and it holds only the block's color.
     const display = await session.app.evaluate(({BrowserWindow, screen}) => {
-      const shown = BrowserWindow.getAllWindows().find((item: {isVisible(): boolean}) => item.isVisible())!
+      // The window showing the app, whether or not someone minimized it meanwhile.
+      const shown = BrowserWindow.getAllWindows().find((item: any) => item.webContents.getURL().startsWith('http'))!
       return {scale: screen.getDisplayMatching(shown.getBounds()).scaleFactor, zoom: shown.webContents.getZoomFactor()}
     })
     const ratio = display.scale * display.zoom, pixels = await colors(window, area.parts[1]!.raw!)
@@ -233,11 +236,16 @@ export default async function run(session: DesktopSession) {
     const lower = (await code.boundingBox())!
     await window.mouse.move(lower.x + 40, lower.y + 40); await window.mouse.down()
     for (let step = 1; step <= 5; step++) await window.mouse.move(lower.x + 40 + 20 * step, lower.y + 40 + 12 * step)
-    await session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find((item: any) => item.isVisible())!.minimize())
+    // A window someone already minimized stays so; only the journey's own minimizing is undone, without focus.
+    const minimizedBefore = await session.app.evaluate(({BrowserWindow}) => {
+      const shown = BrowserWindow.getAllWindows().find((item: any) => item.webContents.getURL().startsWith('http'))!, before = shown.isMinimized()
+      shown.minimize()
+      return before
+    })
     await session.wait(() => session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().some((item: any) => item.isMinimized())), minimized => minimized)
     await window.mouse.up()
     await expect(dialog).toBeVisible()
-    await session.app.evaluate(({BrowserWindow}) => {for (const item of BrowserWindow.getAllWindows() as any[]) if (item.isMinimized()) item.showInactive()})
+    if (!minimizedBefore) await session.app.evaluate(({BrowserWindow}) => {for (const item of BrowserWindow.getAllWindows() as any[]) if (item.isMinimized()) item.showInactive()})
     await window.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(layer).toHaveCount(0)
@@ -248,8 +256,21 @@ export default async function run(session: DesktopSession) {
 
     // Files dropped on the conversation join the draft, from the workspace tree
     // and from the system; nothing is sent until the person sends the message.
-    await files.getByRole('button', {name: 'index.html', exact: true}).dragTo(main.getByTestId('conversation-message').first())
-    await expect(main.getByRole('button', {name: 'Remove index.html', exact: true})).toBeVisible()
+    // Every drag event of this drop, with its target, is evidence of where the drop went.
+    await window.evaluate(() => {
+      const seen: unknown[] = []
+      ;(window as unknown as {drops: unknown[]}).drops = seen
+      for (const type of ['pointerdown', 'dragstart', 'dragenter', 'drop', 'dragend', 'pointerup']) document.addEventListener(type, event => {
+        const target = event.target instanceof Element ? event.target : undefined
+        seen.push({type, at: Math.round(performance.now()), x: (event as MouseEvent).clientX, y: (event as MouseEvent).clientY,
+          target: target ? `${target.tagName.toLowerCase()}${target.id ? '#' + target.id : ''}${target.getAttribute('data-testid') ? '[' + target.getAttribute('data-testid') + ']' : ''}` : String(event.target),
+          drop: !!target?.closest('[data-file-drop]'), types: [...(event as DragEvent).dataTransfer?.types ?? []]})
+      }, true)
+    })
+    // Files are dropped where a person drops them: on the composer, which is always in view.
+    await files.getByRole('button', {name: 'index.html', exact: true}).dragTo(composer)
+    try {await expect(main.getByRole('button', {name: 'Remove index.html', exact: true})).toBeVisible()}
+    finally {await session.evidence.json('drop-events', await window.evaluate(() => (window as unknown as {drops: unknown[]}).drops) as any)}
     const system = await window.evaluateHandle(() => {
       const transfer = new DataTransfer()
       transfer.items.add(new File(['Notes from the system.'], 'notes.txt', {type: 'text/plain'}))
