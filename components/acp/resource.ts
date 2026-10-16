@@ -29,8 +29,8 @@ import {ACPDeadline} from './deadline.ts'
 import {ACPTransport} from './transport.ts'
 import {ACPConnection} from './connection.ts'
 import {readSessionOperation, sessionConfiguration, sessionInputBytes, sessionPrompt, sessionSettings, type SessionMetadata, type SessionOperation} from './session.ts'
-import {elicitationRequest} from './interaction.ts'
-import {readInteractionAnswer, readInteractionRequest, type InteractionRequest} from '../../machine/ui/interaction.ts'
+import {elicitationRequest, permissionRequest} from './interaction.ts'
+import {readInteractionAnswer, readInteractionRequest, type InteractionAnswer, type InteractionRequest} from '../../machine/ui/interaction.ts'
 import {terminalControl} from '../../adapters/terminal/control.ts'
 import {terminalAuthentication, authenticationObservation} from './authentication.ts'
 import {isReference, reference, type Reference} from '../../machine/memory/memory.ts'
@@ -452,7 +452,9 @@ export class ACPResource extends Resource {
     const admissionEnd = new AbortController()
     const admissionSignal = AbortSignal.any([this.#lifetime.signal, admissionEnd.signal])
     let operation = 'validate directories', failureReason = ''
-    let agentTitle = 'Native agent', interactions = 0
+    // The person knows this agent by the name they added it under, not its bridge package.
+    const agentTitle = config.runtime.candidate.title
+    let interactions = 0
     const links = new Set<string>()
     const stop = (reason: string, force = false) => {
       failed = true; failureReason ||= reason
@@ -503,37 +505,45 @@ export class ACPResource extends Resource {
       // ACP cancellation is cooperative. Finite grace is not remote completion.
       cancellationTimer ??= setTimeout(() => {admissionEnd.abort(); stop('cancellation grace expired', true)}, 500)
     }
-    const ask = async (presentation: InteractionRequest, original: Json, requestSignal: AbortSignal, link?: string, socket = true, counted = false) => {
-        if (failed || cancelling || signal.aborted || permission || !counted && interactions>=16) throw new Error('ACP interaction is no longer available')
-        permission=true
-        deadline?.enter('human')
-        if(!counted)interactions++
-        const id='interaction-'+interactions, aborted=AbortSignal.any([signal,requestSignal,...(socket ? [connection!.signal] : [])])
-        let listener:(()=>void)|undefined
-        try {
-          await emit({type:'acp.interaction',request:id,presentation,native:original})
-          for (;;) {
-            aborted.throwIfAborted()
-            const message=await Promise.race([receive(),new Promise<never>((_,reject)=>{
-              listener=()=>reject(new Error('ACP interaction cancelled'));aborted.addEventListener('abort',listener,{once:true})
-              if(aborted.aborted) listener()
-            })]).finally(()=>{if(listener) aborted.removeEventListener('abort',listener)})
-            const value=message.content
-            if (!isObject(value) || !hasKeys(value,['type','request','answer']) || value.type!=='acp.interaction' || value.request!==id) {
-              await emit({type:'acp.input_refused',request:id});continue
-            }
-            let answer
-            try {answer=readInteractionAnswer(presentation,value.answer)} catch {await emit({type:'acp.input_refused',request:id});continue}
-            aborted.throwIfAborted()
-            await emit({type:'acp.interaction_selected',request:id,answer})
-            aborted.throwIfAborted()
-            if(link !== undefined && answer.action!=='accept')links.delete(link!)
-            return answer
-          }
-        } catch {
-          if(link !== undefined)links.delete(link!)
-          cancel();return {action:'cancel'} as const
-        } finally {permission=false;waiting=undefined;deadline?.enter(phase === 'turn' ? 'work' : 'setup')}
+    // One human question at a time, answered on this call's Port by its exact
+    // request ID. An answer that does not fit is refused and the question stays
+    // open; cancellation or the end of its turn closes it unanswered.
+    const ask = async <T extends Readonly<Record<string, Json>>>(type: 'acp.permission' | 'acp.interaction', id: string, event: Readonly<Record<string, Json>>,
+      read: (content: Readonly<Record<string, unknown>>) => T, requestSignal: AbortSignal, socket = true): Promise<T | undefined> => {
+      permission = true
+      deadline?.enter('human')
+      const aborted = AbortSignal.any([signal, requestSignal, ...(socket ? [connection!.signal] : [])])
+      let listener: (() => void) | undefined
+      try {
+        await emit({type, request: id, ...event})
+        for (;;) {
+          aborted.throwIfAborted()
+          const message = await Promise.race([receive(), new Promise<never>((_, reject) => {
+            listener = () => reject(new Error('ACP question cancelled')); aborted.addEventListener('abort', listener, {once: true})
+            if (aborted.aborted) listener()
+          })]).finally(() => {if (listener) aborted.removeEventListener('abort', listener)})
+          let selected: T
+          try {
+            if (!isObject(message.content) || message.content.type !== type || message.content.request !== id) throw new Error('Answer for another question')
+            selected = read(message.content)
+          } catch {await emit({type: 'acp.input_refused', request: id}); continue}
+          aborted.throwIfAborted()
+          await emit({type: type + '_selected', request: id, ...selected})
+          aborted.throwIfAborted()
+          return selected
+        }
+      } catch {cancel(); return undefined}
+      finally {permission = false; waiting = undefined; deadline?.enter(phase === 'turn' ? 'work' : 'setup')}
+    }
+    const interact = async (presentation: InteractionRequest, original: Json, requestSignal: AbortSignal, link?: string, socket = true, counted = false): Promise<InteractionAnswer> => {
+      if (failed || cancelling || signal.aborted || permission || !counted && interactions >= 16) throw new Error('ACP interaction is no longer available')
+      if (!counted) interactions++
+      const selected = await ask('acp.interaction', 'interaction-' + interactions, {presentation, native: original}, value => {
+        if (!hasKeys(value, ['type', 'request', 'answer'])) throw new Error('Invalid interaction answer')
+        return {answer: readInteractionAnswer(presentation, value.answer)}
+      }, requestSignal, socket)
+      if (link !== undefined && selected?.answer.action !== 'accept') links.delete(link)
+      return selected?.answer ?? {action: 'cancel'}
     }
     signal.addEventListener('abort', cancel, {once: true})
     try {
@@ -692,33 +702,16 @@ export class ACPResource extends Resource {
         .onRequest('session/request_permission', async ({params, signal: requestSignal}) => {
           if (failed || cancelling || signal.aborted || permission || phase !== 'turn' || params.sessionId !== native || ++permissionNumber > 16) {stop('permission outside its session, turn or allowance'); return cancelled}
           const options = params.options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once')
-          if (!options.length || options.length > 16 || new Set(options.map(option => option.optionId)).size !== options.length) {stop('unsupported permission choices'); return cancelled}
-          permission = true
-          deadline?.enter('human')
-          const request = 'permission-' + permissionNumber
-          const aborted = AbortSignal.any([signal, requestSignal, connection!.signal])
-          let listener: (() => void) | undefined
+          let presentation
           try {
-            await emit({type: 'acp.permission', request, native: immutable(params) as Json, options: immutable(options) as Json})
-            for (;;) {
-              aborted.throwIfAborted()
-              const message = await Promise.race([receive(), new Promise<never>((_, reject) => {
-                listener = () => reject(new Error('ACP permission cancelled'))
-                aborted.addEventListener('abort', listener, {once: true})
-                if (aborted.aborted) listener()
-              })]).finally(() => {if (listener) aborted.removeEventListener('abort', listener)})
-              const value = message.content
-              if (!isObject(value) || !hasKeys(value, ['type', 'request', 'option']) || value.type !== 'acp.permission'
-                || value.request !== request || !options.some(option => option.optionId === value.option)) {
-                await emit({type: 'acp.input_refused', request}); continue
-              }
-              aborted.throwIfAborted()
-              await emit({type: 'acp.permission_selected', request, option: value.option as string})
-              aborted.throwIfAborted()
-              return {outcome: {outcome: 'selected', optionId: value.option as string}}
-            }
-          } catch {cancel(); return cancelled}
-          finally {permission = false;waiting=undefined;deadline?.enter('work')}
+            if (!options.length || new Set(options.map(option => option.optionId)).size !== options.length) throw new Error('Unsupported permission choices')
+            presentation = permissionRequest(params, options, agentTitle)
+          } catch {stop('unsupported permission choices'); return cancelled}
+          const selected = await ask('acp.permission', 'permission-' + permissionNumber, {native: immutable(params) as Json, options: immutable(options) as Json, presentation}, value => {
+            if (!hasKeys(value, ['type', 'request', 'option']) || !options.some(option => option.optionId === value.option)) throw new Error('Unknown permission option')
+            return {option: value.option as string}
+          }, requestSignal)
+          return selected ? {outcome: {outcome: 'selected', optionId: selected.option}} : cancelled
         })
       if (interactive) app.onRequest('elicitation/create', async ({params,signal: requestSignal}) => {
         const scoped = 'sessionId' in params ? phase==='turn' && params.sessionId===native
@@ -731,7 +724,7 @@ export class ACPResource extends Resource {
           if (typeof params.elicitationId!=='string' || !params.elicitationId || params.elicitationId.length>512 || links.has(params.elicitationId)) throw RequestError.invalidParams('Invalid or duplicate elicitation ID')
           links.add(params.elicitationId)
         }
-        const answer=await ask(presentation,immutable(params) as Json,requestSignal,params.mode==='url' && typeof params.elicitationId==='string' ? params.elicitationId : undefined,true,true)
+        const answer=await interact(presentation,immutable(params) as Json,requestSignal,params.mode==='url' && typeof params.elicitationId==='string' ? params.elicitationId : undefined,true,true)
         return {action:answer.action,...(answer.action==='accept' && answer.values ? {content:immutable(answer.values) as Record<string,string|number|boolean|string[]>} : {})}
       }).onNotification('elicitation/complete',async({params})=>{
         if (links.delete(params.elicitationId)) await emit({type:'acp.interaction_completed',native:immutable(params) as Json})
@@ -783,7 +776,6 @@ export class ACPResource extends Resource {
         clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: request ? {session: {configOptions: {boolean: {}}},...(interactive ? {elicitation:{form:{},url:{}}} : {}),
           ...(authenticate && this.#clock ? {auth:{terminal:true}} : {}),...(textAccess ? {fs:{readTextFile:true,writeTextFile:true}} : {}),...(terminalAccess ? {terminal:true} : {})} : {}})
       let initialized = app.initialized ?? await initialize()
-      if (interactive && initialized.agentInfo?.name) agentTitle=initialized.agentInfo.name.slice(0,256)
       await emit(app.initialized ? {type:'acp.reused',session} : {type:'acp.initialized',native:immutable(connected ? authenticationObservation(initialized) : initialized) as Json})
       if (initialized.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP requires protocol v1')
       association = {...association, restorable: !!(initialized.agentCapabilities?.loadSession || initialized.agentCapabilities?.sessionCapabilities?.resume)}
@@ -866,7 +858,7 @@ export class ACPResource extends Resource {
           const presentation=readInteractionRequest({kind:'form',title:'Sign in to '+agentTitle,
             message:'Choose how to sign in to this agent. Your Berry account is separate.',fields:[{id:'method',type:'string',label:'Sign-in method',required:true,
               choices:methods.map(method=>({value:method.id,label:method.name,...(method.description ? {description:method.description} : {})}))}]})
-          const choice=await ask(presentation,{type:'authentication',methods:methods.map(method=>({id:method.id,name:method.name}))},signal)
+          const choice=await interact(presentation,{type:'authentication',methods:methods.map(method=>({id:method.id,name:method.name}))},signal)
           const refuseAuthentication=async(message:string):Promise<ToolResult>=>{
             await this.#terminals.get(call.id)?.close();this.#terminals.delete(call.id)
             if(login){await login.stop();await login.done;if(login.cleanupFailure)throw new Error('Native login cleanup is unconfirmed')}
@@ -892,7 +884,7 @@ export class ACPResource extends Resource {
             this.#terminals.set(call.id,control)
             // The former ACP connection is closed. This direct human terminal
             // interaction belongs to the call lifetime, not that socket signal.
-            const answer=await ask(readInteractionRequest({kind:'terminal',title:'Sign in to '+agentTitle,
+            const answer=await interact(readInteractionRequest({kind:'terminal',title:'Sign in to '+agentTitle,
               message:'Complete sign-in in the native terminal, then continue. Closing this request never signs out your existing account.',
               channel:this.terminalChannel.name,use:call.id},true),{type:'terminal_authentication',method:method.id},signal,undefined,false)
             await control.close();this.#terminals.delete(call.id)

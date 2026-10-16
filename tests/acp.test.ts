@@ -1011,9 +1011,12 @@ test('ACP text uses exact native continuity, inert loaded history and selective 
 test('native permission accepts only a current once option; stale and permanent replies cannot authorize it', linux, async t => {
   const f = await fixture(t), controller = new AbortController()
   const channel = port(controller.signal, value => {
-    const event = value as {type: string; request: string; options: {optionId: string}[]}
+    const event = value as {type: string; request: string; options: {optionId: string}[]; presentation: unknown}
     if (event.type === 'acp.permission') {
       assert.deepEqual(event.options.map(option => option.optionId), ['yes', 'no'])
+      // The person reads a plain question naming the agent they added, never the operation's JSON.
+      assert.deepEqual(event.presentation, {question: 'Allow Independent ACP peer to do this?', details: 'Write a controlled fixture file',
+        options: [{id: 'choice_0', label: 'Write file'}, {id: 'choice_1', label: 'Do not write'}], multiple: false, allowText: false})
       channel.send({type: event.type, request: 'older', option: 'yes'})
       channel.send({type: event.type, request: event.request, option: 'forever'})
       channel.send({type: event.type, request: event.request, option: 'no'})

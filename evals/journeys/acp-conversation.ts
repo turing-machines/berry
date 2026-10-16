@@ -29,9 +29,7 @@ export default async function run(session: DesktopSession) {
     await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   }
   await open()
-  await expect(page.getByText('Sign in to Independent peer',{exact:true}).first()).toBeVisible({timeout:30000})
-  const question=page.getByRole('button',{name:'Answer question',exact:true})
-  if(await question.count())await question.last().click()
+  await expect(page.getByText('Sign in to Independent ACP peer',{exact:true}).first()).toBeVisible({timeout:30000})
   await page.getByRole('radio',{name:'Native subscription',exact:true}).click()
   await page.getByRole('button',{name:'Send answers',exact:true}).click()
   await page.getByRole('button',{name:'Take terminal control',exact:true}).click()
@@ -183,11 +181,13 @@ export default async function run(session: DesktopSession) {
   const instance = (await session.api.instances(session.signal)).find(item => item.name === 'conversation')!
   assert.ok(instance)
   await send('permission')
-  await expect(page.getByRole('radio', {name: 'Reject once: Do not write', exact: true})).toBeVisible()
+  // A permission is a plain question answered by choosing; only once-options are offered.
+  const permission = page.getByTestId('input-request').filter({hasText: 'Allow Independent ACP peer to do this?'}).last()
+  await expect(permission.getByRole('button', {name: 'Do not write', exact: true})).toBeEnabled()
+  await expect(permission).toContainText('Write a controlled fixture file')
   await expect(page.getByText('Always allow', {exact: true})).toHaveCount(0)
   await session.evidence.save('permission.png', await page.screenshot(), 'image/png')
-  await page.getByRole('radio', {name: 'Reject once: Do not write', exact: true}).click()
-  await page.getByRole('button', {name: 'Send answer', exact: true}).click()
+  await permission.getByRole('button', {name: 'Do not write', exact: true}).click()
   await expect(page.getByText('Permission: no', {exact: true})).toBeVisible({timeout: 30000})
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained ACP draft')
   await reload()
@@ -240,21 +240,12 @@ export default async function run(session: DesktopSession) {
   await a2ui.getByRole('button',{name:'Send native note',exact:true}).click()
   await expect(page.getByText('Reply 13: Submitted by A2UI',{exact:true})).toBeVisible({timeout:30000})
   await send('permission-large')
-  const permission=page.getByTestId('interaction-request').filter({has:page.getByRole('radio',{name:'Reject once: Do not write',exact:true,disabled:false})})
-  await permission.getByRole('button',{name:'Details',exact:true}).click()
-  await expect(permission).toContainText('Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')
+  // A large operation is the same plain question; its complete request stays in Activity.
+  const large=page.getByTestId('input-request').filter({has:page.getByRole('button',{name:'Do not write',exact:true,disabled:false})})
+  await expect(large).toContainText('Allow Independent ACP peer to do this?')
+  await expect(page.getByTestId('interaction-request').filter({hasText:'Exact proposed content'})).toHaveCount(0)
   await session.evidence.save('large-permission.png',await page.screenshot(),'image/png')
-  await permission.getByRole('radio',{name:'Reject once: Do not write',exact:true}).click()
-  // Editing an unsent message rerenders the surrounding conversation. It must
-  // not reload the publication's draft over this just-selected decision.
-  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Unsent draft while reviewing')
-  await expect(permission.getByRole('radio',{name:'Reject once: Do not write',exact:true})).toBeChecked()
-  await page.getByRole('textbox',{name:'Message',exact:true}).fill('')
-  await expect(permission.getByRole('radio',{name:'Reject once: Do not write',exact:true})).toBeChecked()
-  await expect(permission.getByText('Draft saved',{exact:true})).toBeVisible()
-  await permission.getByRole('button',{name:'Send answers',exact:true}).click()
-  // Opening operation details explicitly enters reading mode. Follow the new
-  // reply with the ordinary Latest action rather than discarding that intent.
+  await large.getByRole('button',{name:'Do not write',exact:true}).click()
   const permissionLatest = page.getByRole('button', {name: 'Latest messages', exact: true})
   if (await permissionLatest.isVisible()) await permissionLatest.click()
   // The feed mounts a window of messages. The native-continuity grader checks

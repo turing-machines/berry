@@ -7,6 +7,7 @@ import {readActivityReport, type ActivityReport} from '../../../machine/ports/re
 import {readConversationActivity, type ConversationActivity} from '../../../machine/ports/activity.ts'
 import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
 import {readConversationConfigure, readConversationRestart, readConversationSettings, type ConversationConfigure, type ConversationRestart, type ConversationSettings} from '../../../machine/ports/settings.ts'
+import {questionResponse} from './message-content.ts'
 import {readClientState} from './client-storage.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
@@ -659,7 +660,7 @@ export class Conversation extends ObservableState<Snapshot> {
         const notification = record.source && record.correlation?.startsWith('observe:')
           && record.content && typeof record.content === 'object' && 'type' in record.content
           && ['execution.output', 'execution.completed'].includes(String(record.content.type))
-        if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content)) {
+        if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content) && !questionResponse(record.content)) {
           const message:MessageView={id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message

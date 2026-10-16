@@ -23,15 +23,12 @@ export default async function run(session: DesktopSession) {
   await allAgents(page)
   await page.getByRole('button', {name: `Add OpenCode from ${found.location}`, exact: true}).click()
   await page.getByRole('button', {name: 'Add and open OpenCode', exact: true}).click()
-  await expect(page.getByText('Sign in to Independent peer', {exact: true}).first()).toBeVisible({timeout: 45000})
+  await expect(page.getByText('Sign in to OpenCode', {exact: true}).first()).toBeVisible({timeout: 45000})
   // Human authentication must not own the entire agent selector.
   await allAgents(page)
   const installed = (await scan()).candidates.find(item => item.id === found.id)!.installed!
   await expect(page.getByTestId('agent-' + installed).getByRole('button', {name: 'Open OpenCode', exact: true})).toBeEnabled()
   await page.getByTestId('agent-' + installed).getByRole('button', {name: 'Open OpenCode', exact: true}).click()
-  const question = page.getByRole('button', {name: 'Answer question', exact: true})
-  await expect(question.last()).toBeVisible()
-  await question.last().click()
   await expect(page.getByRole('radio', {name: 'Native subscription', exact: true})).toBeEnabled()
   await page.getByRole('radio', {name: 'Native subscription', exact: true}).click()
   await page.getByRole('button', {name: 'Send answers', exact: true}).click()

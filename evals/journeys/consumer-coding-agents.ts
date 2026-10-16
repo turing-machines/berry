@@ -66,8 +66,8 @@ export default async function run(session: DesktopSession) {
   await page.setViewportSize({width: 1280, height: 860})
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   const visible = (locator: Locator) => locator.filter({visible: true})
-  const allowOnce = visible(page.getByRole('radio', {name: /^Allow once: /, disabled: false}))
-  const unanswered = visible(page.getByRole('button', {name: 'Answer question', exact: true}))
+  // A permission request is a plain question; the person allows it by choosing its yes.
+  const allowOnce = visible(page.getByTestId('input-request').filter({hasText: /^Allow .+ to .+\?/}).getByRole('button', {name: /^(?:Yes|Allow)\b/, disabled: false}))
   const signIn = visible(page.getByTestId('interaction-request').filter({hasText: /Sign in to /}))
   const refusal = visible(page.getByTestId('discovered-agents').getByRole('alert'))
   // Every section starts on Agents after a reload, whatever the section before it did.
@@ -176,7 +176,8 @@ export default async function run(session: DesktopSession) {
     const tests = project?.tests
     return !!tests && tests.code === 0 && tests.fail === 0 && tests.tests !== null && tests.tests >= 3 && tests.pass === tests.tests
   }
-  const reported = (turn: Turn) => /\b(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?)\b|✔|✓/i.test(turn.reply)
+  // Any wording of the outcome counts: passed, succeeded, successfully, 0 failures, ✓.
+  const reported = (turn: Turn) => /\b(?:pass\w*|succe(?:ed|ss)\w*|0 (?:tests? )?fail\w*)|✔|✓/i.test(turn.reply)
   const meets = (agent: CodingAgent, turn: Turn) => {
     const missing = Object.entries(turn.checks).filter(([, met]) => !met).map(([check]) => check)
     assert.equal(missing.length, 0, `${agent.title}, ${turn.name}: ${missing.join('; ')}`)
@@ -285,7 +286,7 @@ export default async function run(session: DesktopSession) {
       await signedIn(agent)
       const current = await item(instance)
       if (current.outcome) throw new Error(`${agent.title}'s conversation ended: ${current.outcome.status}`)
-      if (await allowOnce.count() || await unanswered.count()) return 'permission' as const
+      if (await allowOnce.count()) return 'permission' as const
       if (current.status !== 'idle') return undefined
       const {reply, notices} = shown(await port(current.executionId, mark))
       if (notices.length) throw new Error(`${agent.title}: ${notices.at(-1)}`)
@@ -303,14 +304,13 @@ export default async function run(session: DesktopSession) {
       }
     }
     const allow = () => step(agent, `allow permission request ${turn.permissions.length + 1} of the ${name}`, async () => {
-      if (await unanswered.count()) await unanswered.last().click()
       const choice = allowOnce.last()
       await choice.waitFor({timeout: 15000}).catch(() => {throw new Error(`${agent.title} asked something that is not a permission request`)})
-      const card = choice.locator('xpath=ancestor::*[contains(., "Native harness permission") or contains(., "Review native operation")][1]')
+      const card = visible(page.getByTestId('input-request')).filter({has: choice})
       turn.permissions.push({index: turn.permissions.length + 1, atMs: Date.now() - sent, request: clip(await card.innerText({timeout: 5000}).catch(() => ''), 8000),
-        options: await card.getByRole('radio').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? ''))})
+        options: await card.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? ''))})
+      // Choosing the answer sends it; nothing else is asked.
       await choice.click()
-      await visible(page.getByRole('button', {name: /^Send answers?$/, disabled: false})).last().click()
       await expect(allowOnce).toHaveCount(0, {timeout: 30000})
     })
     const watches = [{at: sent + 30000, action: `watch the ${name} for 30 seconds`}, {at: sent + 120000, action: `watch the ${name} for 2 minutes`}]
@@ -355,7 +355,7 @@ export default async function run(session: DesktopSession) {
       const args = isObject(details.args) ? details.args : {}
       if (name === 'machine.user.terminal') result.signIn++
       else if (name === 'machine.user.request') {
-        if (typeof args.question === 'string' && args.question.startsWith('Native harness permission') || args.title === 'Review native operation') result.presented++
+        if (typeof args.question === 'string' && /^Allow .+ to .+\?$/.test(args.question)) result.presented++
         else if (typeof args.title === 'string' && args.title.startsWith('Sign in to ')) result.signIn++
         else result.questions++
       } else if (name === 'machine.call.send') {

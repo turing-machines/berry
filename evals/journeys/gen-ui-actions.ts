@@ -31,8 +31,6 @@ export default async function run(session:DesktopSession) {
     await expect(page.locator('iframe[title="Attached form"]')).toHaveCount(0)
     const first=page.getByRole('radio',{name:tracedQuestion.options[0]!.label,exact:true})
     await expect(first).toBeVisible()
-    const opener=page.getByRole('button',{name:'Answer question',exact:true})
-    if(await opener.count())await opener.click()
     for(const width of [1180,390])for(const theme of ['light','dark'] as const) {
       await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:theme})
       await expect(first).toBeEnabled()
@@ -71,7 +69,8 @@ export default async function run(session:DesktopSession) {
     await f.idle(count+2);assert.equal(f.effects.length,1)
     const retry=page.getByRole('button',{name:'Retry answer delivery',exact:true})
     if(await retry.count())await retry.click()
-    await expect(page.getByText('Answer delivered to agent',{exact:true})).toBeVisible()
+    // The delivered answer replaces the question's controls.
+    await expect(first).toHaveCount(0)
     const inputs=(await f.machine.read(f.machine.queries.latest(id))).records.filter(r=>r.direction==='input' && r.correlation?.startsWith('ui:'))
     assert.equal(inputs.length,1);assert.match(JSON.stringify(inputs[0]!.content),/нуарного/)
     assert.match(JSON.stringify(f.requests[count]),/background-video/)
@@ -82,7 +81,7 @@ export default async function run(session:DesktopSession) {
     await page.unroute('**/resources/ui')
     await page.reload();await startupView(page)
     await expect(page.getByText('Work continued after your answer',{exact:true})).toBeVisible()
-    await expect(page.getByText('Answer delivered to agent',{exact:true})).toBeVisible()
+    await expect(first).toHaveCount(0)
     assert.equal(f.effects.length,1);assert.deepEqual(errors,[])
     await session.evidence.json('layouts',layouts)
     await session.evidence.save('input-history.bundle',await f.machine.export(),'application/json')
