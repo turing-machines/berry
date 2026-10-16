@@ -63,3 +63,11 @@ test('one bounded foreign schema cache remains correct after its working set exc
   assert.notEqual(restored, first, 'The old entry was evicted instead of escaping the shared capacity')
   assert.equal(restored(1), null); assert.notEqual(restored(0), null)
 })
+
+test('an accepted definition is remembered by its exact canonical content only', () => {
+  const valid: ToolDefinition = {name: 'remembered', description: 'Accepted once', input: {type: 'object', properties: {value: {type: 'integer'}}}}
+  validateDefinition(valid)
+  validateDefinition({...valid})
+  assert.throws(() => validateDefinition({...valid, input: {type: 'object', properties: {value: {type: 'integer', unknown: true}}}} as unknown as ToolDefinition))
+  assert.throws(() => validateDefinition({...valid, extra: 'field'} as unknown as ToolDefinition), /Unsupported tool definition field/)
+})

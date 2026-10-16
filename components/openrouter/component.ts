@@ -47,6 +47,14 @@ function cloudProfile(models: AccountModels | undefined, descriptor: ModelDescri
   return undefined
 }
 
+// A packaged description's operation settings, independent of any instance.
+function normalize(value: unknown): unknown {
+  if (isObject(value) && (value.operation === 'image-generation' || value.operation === 'video-generation') && isObject(value.settings))
+    return {...value, input: mediaInput(value.operation, value.settings)}
+  return isObject(value) && value.operation === 'generation' && (value.interaction === 'request' || value.interaction === 'stream') && isObject(value.settings)
+    ? {...value, settings: generationSettings(value.settings, value.interaction)} : value
+}
+
 export class OpenRouterComponent extends ModelProviderComponent {
   static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly #credential: ModelCredential
@@ -61,7 +69,7 @@ export class OpenRouterComponent extends ModelProviderComponent {
     this.#credential = new ModelCredential(this.id, host, installation)
     this.#access = host?.access
     this.#account = host?.accountModels
-    this.#models = readProviderDescriptions(this.id, descriptions, value => this.#normalize(value))
+    this.#models = readProviderDescriptions(this.id, descriptions, normalize)
   }
   override async start() {
     await this.#credential.open()
@@ -82,12 +90,6 @@ export class OpenRouterComponent extends ModelProviderComponent {
     return {providers: [this]}
   }
   describe() {return this.#models}
-  #normalize(value: unknown): unknown {
-    if (isObject(value) && (value.operation === 'image-generation' || value.operation === 'video-generation') && isObject(value.settings))
-      return {...value, input: mediaInput(value.operation, value.settings)}
-    return isObject(value) && value.operation === 'generation' && (value.interaction === 'request' || value.interaction === 'stream') && isObject(value.settings)
-      ? {...value, settings: generationSettings(value.settings, value.interaction)} : value
-  }
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelOperationResource | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
     if (descriptor.interaction === 'session' || descriptor.operation !== 'generation' && descriptor.operation !== 'classification'
