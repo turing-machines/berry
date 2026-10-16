@@ -35,8 +35,11 @@ export class SqliteShard {
           PRAGMA application_id=${applicationId}; PRAGMA user_version=2`)
       } else if (id !== applicationId || version !== 2) throw new Error('Not a supported shared Berry journal')
       db.exec('COMMIT')
-      const check = db.prepare('PRAGMA quick_check').all()
-      if (check.length !== 1 || check[0]!.quick_check !== 'ok') throw new Error('Corrupt shared Berry journal')
+      // Opening never scans the whole file: a pool's journal holds thousands of
+      // machines, and a cold quick_check of 4 GiB took 281 s on staging, beyond
+      // every storage deadline at each pool start. Every value read is verified
+      // against its content address, and a damaged page fails only the reads
+      // that reach it, not every machine sharing this journal.
       if (db.prepare('PRAGMA journal_mode=WAL').get()!.journal_mode !== 'wal') throw new Error('Shared journal mode unavailable')
       this.#records = new SqliteRecords(db, true)
     } catch (error) {db.close(); throw error}
