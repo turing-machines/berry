@@ -8,6 +8,12 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 $session = [Guid]::NewGuid().ToString('N')
 $implementation=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $widgetHeartbeat = Join-Path (Split-Path $Directory -Parent) 'temperature-widget\heartbeat.json'
+# The bytes reach the disk before a replace publishes the name: a host crash
+# otherwise keeps the file's size and loses its contents.
+function Write-Durable($path, $text) {
+    $stream=[IO.File]::Open($path, 'Create', 'Write', 'None')
+    try {$bytes=$utf8.GetBytes($text); $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true)} finally {$stream.Dispose()}
+}
 function FreshWidget($now) {
     try {
         $lease = Get-Content -Raw -LiteralPath $widgetHeartbeat | ConvertFrom-Json
@@ -88,11 +94,11 @@ function Record($value) {
             $culture=[Globalization.CultureInfo]::InvariantCulture
             $cpu=if($value.cpuTemperatureValid){([double]$value.cpuC).ToString($culture)}else{'0'}
             $gpu=if($null -ne $value.gpuLenovoC){([double]$value.gpuLenovoC).ToString($culture)}else{'0'}
-            [IO.File]::WriteAllText($guard+'.tmp',([string]$value.unixMs+' '+$cpu+' '+$gpu+' '+$value.hostSession),$utf8)
+            Write-Durable ($guard+'.tmp') ([string]$value.unixMs+' '+$cpu+' '+$gpu+' '+$value.hostSession)
             if([IO.File]::Exists($guard)){[IO.File]::Replace($guard+'.tmp',$guard,$guard+'.bak')}else{[IO.File]::Move($guard+'.tmp',$guard)}
         }
         $latest=Join-Path $Directory 'latest.json'
-        [IO.File]::WriteAllText($latest+'.tmp',($value|ConvertTo-Json -Depth 12 -Compress),$utf8)
+        Write-Durable ($latest+'.tmp') ($value|ConvertTo-Json -Depth 12 -Compress)
         if([IO.File]::Exists($latest)){[IO.File]::Replace($latest+'.tmp',$latest,$latest+'.bak')}else{[IO.File]::Move($latest+'.tmp',$latest)}
     }
     # Bounded, non-blocking handoff. Diagnostic loss is explicit; no copied old

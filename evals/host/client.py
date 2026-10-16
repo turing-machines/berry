@@ -36,6 +36,10 @@ def wait_for_policy(config):
             host = json.loads(receipt.read_text())
         except FileNotFoundError:
             return
+        except ValueError:
+            # Only a crash leaves an unreadable receipt, and no host outlives
+            # it; the next host publishes a complete one when it starts.
+            return
         if host.get('stopped') or host.get('implementation') == expected:
             return
         # A delivery may explicitly qualify the existing owner's request
