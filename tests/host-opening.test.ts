@@ -50,3 +50,29 @@ test('a closed host refuses listen before invoking any channel opening', async t
   await assert.rejects(f.listen(), /closing|listen/i)
   assert.deepEqual(f.events, ['closed'])
 })
+
+test('a server is demanded by opening an agent or waiting for initialization, never by reads or resource actions', async t => {
+  const token = 'a'.repeat(32), headers = {authorization: 'Bearer ' + token}, initialized = Promise.withResolvers<void>()
+  const open = (initialization?: Promise<void>) => compose(new MemoryStore(), [], 1).then(machine => new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}},
+    new SystemClock(), [{name: 'open', read: async () => null, send: async () => null, subscribe: async function* () {}}], undefined, undefined, undefined, undefined, initialization))
+  const acting = await open(), waiting = await open(initialized.promise), closing = await open()
+  t.after(async () => {initialized.resolve(); await Promise.all([acting.close(), waiting.close(), closing.close()])})
+  let demanded = false
+  void acting.server.demanded.then(() => {demanded = true})
+  const url = await acting.listen()
+  assert.equal((await fetch(url + '/machine', {headers})).status, 200)
+  assert.equal((await fetch(url + '/resources/open', {headers})).status, 200)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(demanded, false, 'Reading what is open does not demand background activation')
+  assert.equal((await fetch(url + '/resources/open', {method: 'POST', headers: {...headers, 'content-type': 'application/json'}, body: '{}'})).status, 200)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(demanded, false, 'An account or resource action is served from what is open')
+  await fetch(url + '/agents/missing/open', {method: 'POST', headers: {...headers, 'content-type': 'application/json'}, body: '{}'})
+  await acting.server.demanded
+  const later = fetch(await waiting.listen() + '/resources/later', {headers})
+  await waiting.server.demanded
+  initialized.resolve()
+  assert.equal((await later).status, 404)
+  await closing.listen(); await closing.close()
+  await closing.server.demanded
+})

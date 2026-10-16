@@ -45,6 +45,7 @@ export class Server {
   #listener: Listener | undefined
   readonly #responses = new Map<ServerResponse, boolean>()
   readonly #settle: (error?: unknown) => void
+  readonly #demand = Promise.withResolvers<void>()
   readonly #resourceSource: () => readonly HostChannel[]
   #resources: ReadonlyMap<string, HostChannel> = new Map()
   readonly #reset: (() => void) | undefined
@@ -102,6 +103,7 @@ export class Server {
     if (this.#closing) return this.#closing
     this.#stopping = true
     this.#closing = (async () => {
+      this.#demand.resolve()
       for (const response of this.#responses.keys()) response.destroy()
       await this.#listener?.close()
       this.#settle(this.#fault)
@@ -163,7 +165,12 @@ export class Server {
     } finally {active = false; unwatch(); signal.removeEventListener('abort', abort)}
   }
 
+  /** Settles when a request first waits for initialization or opens or
+   * continues an agent, or when this server closes. */
+  get demanded(): Promise<void> {return this.#demand.promise}
+
   async #prepare(signal: AbortSignal): Promise<void> {
+    this.#demand.resolve()
     if (!this.#initialization) return
     signal.throwIfAborted()
     const cancelled = Promise.withResolvers<never>()
@@ -280,6 +287,9 @@ export class Server {
       const opening = resource === 'executions' && path.length === 1
         || resource === 'agents' && ['open', 'start'].includes(action ?? '')
         || resource === 'executions' && id !== undefined && ['messages', 'resume'].includes(action ?? '')
+      // Opening or continuing an agent joins its preparation. Reads and
+      // account actions are served from what is already open.
+      if (opening && path.length > 1) this.#demand.resolve()
       if (request.method === 'POST' && !opening && !['resources', 'reset', 'files'].includes(resource!)
         && !(resource === 'bundles' && path.length === 1)
         && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))

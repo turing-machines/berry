@@ -129,7 +129,7 @@ export default async function run(session: DesktopSession) {
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await connectedAccount()
-  const reopened = await session.api.info(signal)
+  const reopened = await session.ready()
   assert.ok(reopened.agents.every(agent => agent.available))
   assert.deepEqual(reopened.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation})), selectedAgents)
   assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
