@@ -22,8 +22,10 @@ export default scenario({id: 'consumer-coding-agents', version: '2', boundary: '
   async run(context) {
     const nativeHome = await windowsHome()
     await context.evidence.json('native-home', {nativeHome})
-    // No provider credential enters the app: the agents work with their own sign-in.
-    const desktop = await DesktopDriver.open(context, {credentials: [], nativeHome})
+    // The coding agents work with their own sign-in; no provider key reaches
+    // their processes. Berry's own Assistant has a model, as a person's account
+    // gives one, so Home opens it as it does on a new machine.
+    const desktop = await DesktopDriver.open(context, {credentials: ['OPENROUTER_API_KEY'], nativeHome})
     await desktop.run('evals/journeys/consumer-coding-agents.ts')
   },
   graders: [{id: 'consumer-coding-agents', version: '1', required: true, async assess(evidence) {

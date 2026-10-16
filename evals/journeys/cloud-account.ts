@@ -356,7 +356,6 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByTestId('shell-rail')).toBeVisible({timeout: 30000})
   await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
-  await expect(page.getByRole('button', {name: 'Finish setup', exact: true})).toHaveCount(0)
   const setupAfterReset = await session.api.resource('components', session.signal) as ComponentSnapshot
   assert.deepEqual(setupAfterReset.selections.map(({id, selection}) => ({id, selection})),
     setupBeforeReset.selections.map(({id, selection}) => ({id, selection})))

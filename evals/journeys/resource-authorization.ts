@@ -71,7 +71,7 @@ export default async function run(session: DesktopSession, options: {observe?: (
     // Backend generation precedes the client's reset navigation. Wait for its
     // fresh Home before opening the resource view, rather than observing the
     // old mounted document while the client is still replacing the machine.
-    await session.expect(session.page.getByRole('button', {name: 'Finish setup', exact: true})).toBeVisible()
+    await session.expect(session.page.getByTestId('home')).toBeVisible()
     await session.attachLocal(); await open()
     await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible()
     await observe('reset')

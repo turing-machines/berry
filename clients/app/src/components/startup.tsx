@@ -8,14 +8,14 @@ import {CollectionPage, Details} from '../ui/collection.tsx'
 /** A machine's readiness occupies its work area, never the application shell. */
 export function ConnectionProgress({place, error, phase, retry, remote}: {place: string; error?: string | undefined; phase?: string | undefined; retry(): void; remote(): void}) {
   const {color} = useTheme()
-  const title = place === 'agents' ? 'Agents' : place === 'resources' ? 'History' : 'Home'
-  return <CollectionPage title={title} description={title === 'Home' ? 'Your ongoing conversation, always here.' : 'Your workspace'}>
-    <View testID="machine-connection" style={{paddingVertical: 24, gap: 14, alignItems: 'flex-start'}}>
-      {!error ? <MachineProgress phase={phase} /> : <Text style={{color: color.secondary}}>Your workspace is temporarily unavailable. Your account and settings are still here.</Text>}
-      {!!error && <><Button label="Reconnect workspace" onPress={retry} />
-        <Details><Text selectable style={{color: color.secondary}}>{error}</Text><Button label="Connection settings" onPress={remote} /></Details></>}
-    </View>
-  </CollectionPage>
+  const progress = <View testID="machine-connection" style={{paddingVertical: 24, gap: 14, alignItems: place === 'agents' || place === 'resources' ? 'flex-start' : 'center'}}>
+    {!error ? <MachineProgress phase={phase} /> : <Text style={{color: color.secondary}}>Your workspace is temporarily unavailable. Your account and settings are still here.</Text>}
+    {!!error && <><Button label="Reconnect workspace" onPress={retry} />
+      <Details><Text selectable style={{color: color.secondary}}>{error}</Text><Button label="Connection settings" onPress={remote} /></Details></>}
+  </View>
+  // Home is its agent, never a page of its own: it waits where the agent will open.
+  return place === 'agents' || place === 'resources' ? <CollectionPage title={place === 'agents' ? 'Agents' : 'History'} description="Your workspace">{progress}</CollectionPage>
+    : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>{progress}</View>
 }
 
 export function MachineProgress({phase}: {phase?: string | undefined}) {

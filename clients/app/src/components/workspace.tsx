@@ -256,7 +256,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId) ? waiting?.(place, state.error) : null}
     {api && client && !!state.machineId && <>
       {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents}
-      configure={configure} retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
+      retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
       : place === 'resources' && api && client ? <Resources api={api} state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
