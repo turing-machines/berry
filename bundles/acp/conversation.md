@@ -162,7 +162,9 @@ export default async function(input, tools, context) {
           if (event.type !== 'acp.permission' && event.type !== 'acp.interaction') continue;
           flush();
           // The native protocol owner presents each question in the person's words.
+          // While it is open the conversation waits for the person, not the agent.
           const interaction = event.type === 'acp.interaction';
+          context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
           const source = await tools[event.presentation.kind==='terminal' ? 'machine.user.terminal' : 'machine.user.request'](event.presentation);
           try {for (;;) {
             const next = await Promise.race([receive().then(value => ({message: value})),
@@ -187,7 +189,10 @@ export default async function(input, tools, context) {
             await tools["machine.call.send"]({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});
             break;
-          }} finally {await tools["machine.ui.unpublish"](source);}
+          }} finally {
+            await tools["machine.ui.unpublish"](source);
+            context.emit({type: 'conversation.activity', state: 'responding'}, 'progress');
+          }
         }
         if (page.outcome && !page.more) break;
       }

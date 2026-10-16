@@ -21,6 +21,7 @@ import {ReferenceChip} from '../ui/reference-chip.tsx'
 import {CollectionIcon} from '../ui/collection.tsx'
 import {AgentChip} from './agent-icon.tsx'
 import type {Icon} from '../../../../machine/icon.ts'
+import {isObject} from '../../../../utils/object.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
@@ -189,8 +190,11 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={inactive || !outbox || pending.length>0}
       submit={async answer=>{
-        try {await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}
-        catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed')}
+        let receipt
+        try {receipt=await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}
+        catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed');throw error}
+        // A refused answer leaves the question open; its outbox entry says why.
+        if(isObject(receipt) && 'refused' in receipt)throw new Error('The answer was refused')
       }} /></View>}
     {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
       <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={dispatch}

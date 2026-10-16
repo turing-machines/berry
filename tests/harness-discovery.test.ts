@@ -507,10 +507,16 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   assert.equal(question.details,'Write a controlled fixture file')
   assert.deepEqual(question.options,[{id:'choice_0',label:'Write file'},{id:'choice_1',label:'Do not write'}])
   assert.equal((await f.trace()).filter(item=>item.type==='permission').length,0,'Displaying the question cannot approve the request')
+  const activity=async()=>{
+    const records=[]
+    for(let after=0;;){const page=await f.owner.machine.read(id,after,128);records.push(...page.records);if(!page.more)break;after=page.cursor}
+    return (records.map(record=>record.content as {type?:string;state?:string}).filter(content=>content.type==='conversation.activity').at(-1))?.state
+  }
+  assert.equal(await activity(),'waiting','An open question waits for the person; the agent is not working')
   const permissionAction=await ui.send!({operation:'act',machineId:f.owner.machine.id,generation:f.owner.machine.generation,
     source:approval.outcome!.content as SurfaceReference,action:'answer',input:{status:'answered',selected:['choice_1'],text:''},requestId:'decline-large-operation'},signal()) as {executionId:string}
   assert.equal((await f.owner.machine.run(permissionAction.executionId)).status,'completed')
-  await wait(async()=>f.owner.machine.inspect(id).waitingInput)
+  await wait(async()=>f.owner.machine.inspect(id).waitingInput && await activity()==='waiting')
   assert.deepEqual((await f.trace()).filter(item=>item.type==='permission').map(item=>item.outcome),[{outcome:'selected',optionId:'no'}])
   await f.owner.machine.cancel(id);await running
 })
