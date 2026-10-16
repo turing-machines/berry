@@ -451,7 +451,7 @@ for (const version of ['1','9']) test(`reviewed version-${version} presentation 
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '11')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '12')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
@@ -469,7 +469,8 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   const wait = async (predicate: () => Promise<boolean>) => {
     for(let i=0;i<1000;i++){
       if(await predicate())return
-      assert.equal(f.owner.machine.inspect(id).outcome,null)
+      const ended=f.owner.machine.inspect(id).outcome
+      assert.equal(ended,null,ended ? JSON.stringify(await f.owner.machine.outcome(ended)) : '')
       await delay(10)
     }
     assert.fail('The native UI journey did not complete: '+JSON.stringify(f.owner.machine.inspect(id)))
@@ -516,7 +517,8 @@ for(const format of ['json-render','a2ui']) test(`discovered native agent publis
   const permissionAction=await ui.send!({operation:'act',machineId:f.owner.machine.id,generation:f.owner.machine.generation,
     source:approval.outcome!.content as SurfaceReference,action:'answer',input:{status:'answered',selected:['choice_1'],text:''},requestId:'decline-large-operation'},signal()) as {executionId:string}
   assert.equal((await f.owner.machine.run(permissionAction.executionId)).status,'completed')
-  await wait(async()=>f.owner.machine.inspect(id).waitingInput && await activity()==='waiting')
+  // An open question also waits for input; the agent's received answer is the witness.
+  await wait(async()=>(await f.trace()).some(item=>item.type==='permission'))
   assert.deepEqual((await f.trace()).filter(item=>item.type==='permission').map(item=>item.outcome),[{outcome:'selected',optionId:'no'}])
   await f.owner.machine.cancel(id);await running
 })

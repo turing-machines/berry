@@ -4,7 +4,7 @@ version: "1"
 title: Harness conversation
 description: Talk to your configured harness with its declared settings,
   supported attachments and questions. Native permissions require your answer.
-  An interrupted turn is never repeated.
+  An interrupted turn continues in the same session and is never repeated.
 entry: conversation
 exports:
   - a2ui_input

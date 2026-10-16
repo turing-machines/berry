@@ -15,6 +15,10 @@ export function computerResource(context: ComponentContext, supplier: Component<
   return resources[0]!
 }
 
+// attach() rejects with this when no process was ever started under the id:
+// the owner records its identity before launching, so none can be running.
+export class ProcessAbsent extends Error {}
+
 // The local command session owner uses this richer contract. Third-party process
 // resources are not required to implement authenticated local owner journals.
 export interface CommandComputer {

@@ -37,9 +37,11 @@ facades are removed. Original Targets, grants, preparations and History remain
 exact; an unavailable predecessor is not silently mapped to `.session`.
 
 Choose either `seconds` (5–300 seconds for a use) or
-`timeouts: {setup, work, human}`. Setup allows 5–300 seconds, work 5–3600, and
-human interaction 5–1800. These are cumulative phase allowances; repeated
-questions do not renew them. The overall use remains bounded.
+`timeouts: {setup, work, human}`. Setup (5–300 seconds) is cumulative. Work
+(5–3600) bounds inactivity: every native update renews it, so a turn that keeps
+progressing is never cut by a wall budget. Human (5–1800) is the allowance of
+each question; expiry declines only that question and the turn continues. A
+phased use is bounded by its process lifetime (six hours) and its caller.
 
 ACP borrows the selected Computer's durable process owner. The official ACP
 SDK owns JSON-RPC and v1 schemas; the transport owns finite framing, pipe access
@@ -61,16 +63,20 @@ refuse before prompting. Explicit empty configuration options take precedence
 over the protocol's older mode advertisement.
 
 Continue only with the returned Berry session identity. State owns its exclusive
-claim and original pending operation. Unknown prompt, setting, observation or
-cleanup effects block continuation; recovery never repeats uncertain work.
-Reopening loads confirmed native history and does not resend prompts.
+claim and original pending operation. An interrupted use (lost process, failed
+admission, host restart, deadline) keeps its unknown Control result, but once
+every owned native process is confirmed stopped nothing of it can still run:
+the claim is released and records `interrupted`. The next use restores the
+agent's own record (`session/load` or `session/resume`) and sends only its new
+prompt; recovery never repeats uncertain work. Unconfirmed cleanup keeps the
+claim. Reopening loads native history and does not resend prompts.
 
 Baseline ACP does not require optional list/load/resume support. A live session
 can accept successive admitted uses on its original connection. If that peer
 cannot restore sessions, closing the connection makes continuation unavailable;
 Berry never substitutes a new native session. Known ownership and read-only
 preflight refusals are failed Tool results. A failure after native dispatch keeps
-the original uncertainty and claim.
+the original uncertainty of its result, not of the session.
 
 A canonical session may reuse its initialized process after confirmed work.
 At most four idle connections are retained; they occupy no Tool slot, accept no
@@ -96,7 +102,12 @@ acceptance means consent, not authentication or external completion.
 
 Native permission replies match a currently pending request on the original call
 Port. Only `allow_once` and `reject_once` options are offered. Foreign, stale and
-permanent choices do not authorize anything. Each `acp.permission` event carries
+permanent choices do not authorize anything. Questions are asked one at a time
+in arrival order; a later request waits instead of failing the turn. A request
+that expires unanswered, exceeds 64 per use or cannot be presented is declined
+alone with the agent's `reject_once` option (or `cancelled` without one) and
+recorded as `acp.permission_refused`/`acp.permission_closed`; a question the
+agent withdraws closes alone. Each `acp.permission` event carries
 its `presentation`: one plain question naming the agent and what the ACP tool kind
 does, the operation title as `details`, and the agent's option names as answers.
 Requests must fit the complete UI contract; a truncated operation cannot become
@@ -123,15 +134,22 @@ prompt dispatch; scoped retained files use verified bytes and digests, up to
 ## Bounds and evidence
 
 One resource admits at most four active uses and one use per native association.
-Each use admits one pending human question, at most 16 permissions/elicitations,
-512 events and 32 queued emissions. Native notification admission applies
-backpressure; it does not drop or rewrite observations. Requests can proceed
-independently so their own responses cannot deadlock behind notification writes.
-Cancellation allows a bounded cooperative grace, then joins Computer cleanup.
+Each use admits one open human question at a time, at most 64 permissions and
+16 elicitations, and 32 queued emissions. Consecutive text chunks of one native
+message are one observation (`chunks` counts them): chunk boundaries are
+transport framing. Protocol events may use the whole call Port; native
+observations stop being recorded before that reserve with one
+`acp.observations_omitted` record, and the turn continues with its complete reply
+in the result. Presentation derivation is bounded too: past its limit an
+operation keeps only its original observation. Notification admission applies
+backpressure. Requests can proceed independently so their own responses cannot
+deadlock behind notification writes. Cancellation allows five seconds of
+cooperative grace, then joins Computer cleanup.
 
 The text profile accepts up to 64 KiB input. The session profile accepts up to 32
-parts, 64 KiB text and 3 MiB direct binary input, 6 MiB frames, 16 MiB observed
-process output, 8 MiB retained/event content and a 12 MiB call Port. Structured
+parts, 64 KiB text and 3 MiB direct binary input, 6 MiB frames, 96 MiB and
+100,256 frames of observed process output per use, 9 MiB of observations and a
+12 MiB call Port. Structured
 native reports too large for inline presentation use retained Content evidence.
 Lost evidence blocks completion rather than silently certifying a partial report.
 

@@ -27,13 +27,21 @@ export const acpConfiguration: Schema = {type: 'object', properties: {
   seconds: {type: 'integer', minimum: 5, maximum: 300, description: 'Maximum duration of one turn, including startup and permission waits. Idle conversations hold no process.'},
   timeouts: {type: 'object', properties: {
     setup: {type: 'integer', minimum: 5, maximum: 300, description: 'Cumulative setup and session-restore allowance in seconds, excluding explicit human questions.'},
-    work: {type: 'integer', minimum: 5, maximum: 3600, description: 'Cumulative native prompt execution allowance in seconds, excluding explicit human questions.'},
-    human: {type: 'integer', minimum: 5, maximum: 1800, description: 'Total time for all human questions and native login interactions in one use. Repeated questions do not renew it.'},
+    work: {type: 'integer', minimum: 5, maximum: 3600, description: 'Seconds a native prompt may pass without any native progress. Every native update renews it and human questions pause it; the process lifetime bounds the whole turn.'},
+    human: {type: 'integer', minimum: 5, maximum: 1800, description: 'Seconds each human question or native login interaction stays open. Expiry declines only that question; the turn continues.'},
   }, required: ['setup', 'work', 'human'], additionalProperties: false},
 }, required: ['runtime', 'cwd', 'home', 'session'], additionalProperties: false,
   oneOf: [{type: 'object', required: ['seconds']}, {type: 'object', required: ['timeouts']}]}
 
+// A phased use lives as long as it progresses, bounded by its process lifetime.
+export const acpProcessLifetime = 21600000
+
 export function acpTimeout(configuration: ACPConfiguration): number {
+  return configuration.timeouts ? acpProcessLifetime : configuration.seconds * 1000
+}
+
+// A warm process is reused only while it can still hold one ordinary use.
+export function acpReuseAllowance(configuration: ACPConfiguration): number {
   return configuration.timeouts ? (configuration.timeouts.setup + configuration.timeouts.work + configuration.timeouts.human) * 1000
     : configuration.seconds * 1000
 }

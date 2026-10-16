@@ -6,11 +6,13 @@ import type {Environment} from '../../machine/secrets.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {HostProcess} from './host-process.ts'
 import {OwnerUnavailable} from './owner.ts'
+import {ProcessAbsent} from './contract.ts'
 import {SandboxUncertain} from '../sandbox/contract.ts'
 
 function rebuilt(error: unknown): unknown {
   if (!(error instanceof HostError)) return error
   return error.kind === 'refusal' ? new Refusal(error.message) : error.kind === 'owner-unavailable' ? new OwnerUnavailable(error.message)
+    : error.kind === 'process-absent' ? new ProcessAbsent(error.message)
     : error.kind === 'sandbox-uncertain' ? new SandboxUncertain(error.message) : error
 }
 

@@ -68,6 +68,8 @@ export default async function run(session: DesktopSession) {
   await expect(model).toHaveValue('careful'); await expect(model).toBeEnabled()
   const focus = settings.getByRole('switch', {name: 'Focus', exact: true})
   await focus.click(); await expect(focus).toBeChecked(); await expect(focus).toBeEnabled()
+  // Sample a fixed settled window too: a fast apply must not shorten the audit.
+  await page.waitForTimeout(500)
   const settingsFrames = await page.evaluate(() => {
     const audit = (window as unknown as {settingsAudit: {active: boolean; frames: unknown[]; initial: unknown}}).settingsAudit
     audit.active = false; return {frames: audit.frames, initial: audit.initial}
@@ -251,24 +253,25 @@ export default async function run(session: DesktopSession) {
   // The feed mounts a window of messages. The native-continuity grader checks
   // both retained decisions; here wait for the latest visible response.
   await expect(page.getByText('Permission: no',{exact:true}).last()).toBeVisible({timeout:30000})
-  await send('loss', 'The connection was interrupted. Continue here with a fresh agent session. Your messages stay saved; the interrupted request will not be sent again.')
-  await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Keep the interrupted-session draft')
-  await expect(page.getByRole('button', {name: 'Send', exact: true})).toBeDisabled()
-  await expect(page.getByRole('button', {name: 'Continue here', exact: true})).toBeVisible()
+  // The native process is lost mid-turn. The same native session continues by
+  // itself from the agent's own record; nothing is sent twice.
+  await send('loss')
+  await expect(page.getByText(/^Reply 16: Your previous turn was interrupted before it finished/)).toBeVisible({timeout: 30000})
+  await expect(page.getByRole('button', {name: 'Continue here', exact: true})).toHaveCount(0)
+  await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Keep this draft across a reload')
   const instances = (await session.api.instances(session.signal)).filter(item => item.name === 'conversation')
   assert.equal(instances.length, 1); assert.equal(instances[0]!.id, instance.id)
-  await session.evidence.json('result', {sameInstance: instances[0]!.id === instance.id, restoredDraft: true, blocked: true, form:true, catalogUI:true, a2ui:true, largePermission:true, activity: true, liveMedia: true})
+  await session.evidence.json('result', {sameInstance: instances[0]!.id === instance.id, restoredDraft: true, continued: true, form:true, catalogUI:true, a2ui:true, largePermission:true, activity: true, liveMedia: true})
   await session.evidence.json('conversation', await session.api.history(instance.id, session.signal))
   await session.evidence.save('after.png', await page.screenshot(), 'image/png')
   await reload()
   await open()
   const latest=page.getByRole('button',{name:'Latest messages',exact:true})
   if(await latest.count())await latest.click()
-  await page.getByRole('button', {name: 'Continue here', exact: true}).click()
-  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Keep the interrupted-session draft')
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Keep this draft across a reload')
   await expect(page.getByRole('button', {name: 'Send', exact: true})).toBeEnabled()
-  await send('Fresh task', 'Reply 1: Fresh task')
-  const fresh = (await session.api.instances(session.signal)).filter(item => item.name === 'conversation')
-  assert.deepEqual(fresh.map(item => item.id), [instance.id])
-  await session.evidence.json('recovery', {retained: instance.id, instances: fresh.map(item => item.id), explicitFreshSession: true, restoredDraft: true})
+  await send('Next task', 'Reply 17: Next task')
+  const later = (await session.api.instances(session.signal)).filter(item => item.name === 'conversation')
+  assert.deepEqual(later.map(item => item.id), [instance.id])
+  await session.evidence.json('recovery', {retained: instance.id, instances: later.map(item => item.id), sameNativeSession: true, restoredDraft: true})
 }

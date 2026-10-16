@@ -41,6 +41,8 @@ export interface Environment {
   media(part: RetainedPart, api: Api, signal: AbortSignal): Promise<MediaSource>
   download(part: Exclude<Part, {text: string}>, api: Api): Promise<void>
   notify?(notice: {title: string; text: string}): Promise<boolean>
+  // The OS login item, where the system supports one; it is the only record.
+  startAtLogin?(enabled?: boolean): Promise<boolean>
   local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
     onStartup(listener: (state: Startup) => void): () => void}>
 }

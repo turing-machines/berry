@@ -16,8 +16,8 @@ async function resident() {
   const history = await History.open(new MemoryStore(), () => 'resident')
   const events: string[] = [], lifetimes: ReturnType<typeof Promise.withResolvers<void>>[] = []
   const waits: {ms: number; release(): void; signal: AbortSignal}[] = []
-  let selected = true, cleanupFailure = false
-  const clock = {now: () => 1000, wait: (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  let selected = true, cleanupFailure = false, now = 1000
+  const clock = {now: () => now, wait: (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
     signal!.throwIfAborted(); const abort = () => reject(signal!.reason)
     signal!.addEventListener('abort', abort, {once: true})
     waits.push({ms, signal: signal!, release() {signal!.removeEventListener('abort', abort); resolve()}})
@@ -29,7 +29,8 @@ async function resident() {
   }}
   const services = new Services(new State(history), [driver], () => selected, Logger.silent(), clock)
   const record = await services.start('Resident', 'process', {}, true, 'resident', undefined, undefined, {id: 'component', version: 1}, undefined, undefined, {limit: 2, delay_ms: 100})
-  return {history, services, record, events, lifetimes, waits, revoke() {selected = false}, failCleanup() {cleanupFailure = true}}
+  return {history, services, record, events, lifetimes, waits, revoke() {selected = false}, failCleanup() {cleanupFailure = true},
+    advance(ms: number) {now += ms}}
 }
 
 test('resident services join each incarnation, bound backoff and retain the final exhausted failure', async () => {
@@ -49,6 +50,26 @@ test('resident services join each incarnation, bound backoff and retain the fina
     assert.equal(final.restarts, 2); assert.equal(final.incarnation, 2); assert.equal(final.status, 'failed')
     assert.deepEqual(f.events.slice(0, 5), ['start:' + f.record.id, 'close:' + f.record.id,
       'start:' + f.record.id + '/incarnation/1', 'close:' + f.record.id + '/incarnation/1', 'start:' + f.record.id + '/incarnation/2'])
+  } finally {await f.services.close(); await f.history.close()}
+})
+
+test('ten minutes of healthy running renews the restart allowance of a long-lived service', async () => {
+  const f = await resident()
+  try {
+    for (let index = 0; index < 2; index++) {
+      f.lifetimes[index]!.reject(new Error('Early failure ' + index))
+      await until(() => f.waits.length === index + 1)
+      f.waits[index]!.release()
+      await until(async () => (await f.services.record(f.record.id))?.status === 'running')
+    }
+    assert.equal((await f.services.record(f.record.id))!.restarts, 2)
+    f.advance(600000)
+    f.lifetimes[2]!.reject(new Error('Failure after a long healthy run'))
+    await until(() => f.waits.length === 3)
+    assert.equal(f.waits[2]!.ms, 100, 'The renewed allowance starts from the first delay')
+    f.waits[2]!.release()
+    await until(async () => (await f.services.record(f.record.id))?.status === 'running')
+    assert.equal((await f.services.record(f.record.id))!.restarts, 1)
   } finally {await f.services.close(); await f.history.close()}
 })
 

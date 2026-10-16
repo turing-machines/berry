@@ -43,6 +43,14 @@ import {acpMessageContent} from '../components/acp/presentation.ts'
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
 
+// An interrupted turn leaves the native session usable: the next use restores
+// the agent's own record and sends only its new prompt.
+async function continued(operation: Promise<ToolResult>) {
+  const result = await operation
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  return result
+}
+
 async function refused(operation: Promise<ToolResult>) {
   const result = await operation
   assert.equal(result.isError, true)
@@ -125,15 +133,19 @@ test('file-capable ACP retains a multi-megabyte native report in Content and com
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
 })
 
-test('lost native observation retention blocks completion and continuation without replay',linux,async t=>{
+test('lost native observation retention interrupts the turn and the session continues from its native record without replay',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}),resource=f.open(undefined,undefined,async()=>{throw new Error('Controlled Content failure')}),binding=resource.sessionBinding
   assert.ok('tool' in binding)
   const signal=AbortSignal.timeout(20000),channel=port(signal)
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'lost-tool-report',tools:[]},{id:'lost-report',signal,port:channel.io}),
     error=>JSON.stringify(errorDiagnostic(error)).includes('native observation retention failed'))
-  await refused(binding.tool.execute({operation:'prompt',session:'lost-report',content:'Do not replay',tools:[]},
+  const next=f.resource.sessionBinding;assert.ok('tool' in next)
+  await continued(next.tool.execute({operation:'prompt',session:'lost-report',content:'Continue after loss',tools:[]},
     {id:'after-lost-report',signal,port:port(signal).io}))
-  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+  const trace=await f.trace()
+  assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['lost-tool-report','Continue after loss'])
+  assert.equal(trace.filter(event=>event.type==='load').length,1)
+  assert.equal(((await f.state.get('sessions','lost-report')).value as {interrupted:string}).interrupted,'lost-report')
 })
 
 function port(signal: AbortSignal, onEmit?: (value: Json) => void) {
@@ -152,8 +164,9 @@ function port(signal: AbortSignal, onEmit?: (value: Json) => void) {
 test('the captured text Tool keeps its complete definition, version law and Port', linux, async t => {
   const f = await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}), binding = f.resource.binding
   assert.ok('tool' in binding)
-  // Extracted independently from a3372390 before the additive session change.
-  assert.equal(address(binding.tool.definition), 'sha256:8119b2a07db1cf2e39f1dc01bcd37d4abd7ffd724fd1c941de0f058b7f213b80')
+  // The definition is the captured contract and states the continuation law;
+  // changing it requires a reviewed update of the agents that captured it.
+  assert.equal(address(binding.tool.definition), 'sha256:df1dde29abc9e45d3b8601cf5dde9f45c02147e7998351b56547593311e18d3e')
   assert.equal(binding.version, address({implementation: 'acp-text-v1-sdk-1.7.0', resource: f.resource.identity, computer: f.computer.version}))
   assert.deepEqual(binding.port, {input: true, output: true, limits: {messages: 1024, bytes: 3 * 1048576, pending: 32}})
   assert.notEqual(binding.version, f.resource.sessionBinding.version)
@@ -166,7 +179,7 @@ test('the captured text Tool keeps its complete definition, version law and Port
   assert.notEqual(session.version,changed.version,'Changing the explicit profile changes the exact binding')
 })
 
-test('one native output burst admits every original chunk before its terminal response without queue overflow',linux,async t=>{
+test('one native output burst admits its text as merged observations before its terminal response without queue overflow',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,channel=port(signal)
   assert.ok('tool' in binding)
   const emit=channel.io.emit
@@ -180,29 +193,85 @@ test('one native output burst admits every original chunk before its terminal re
   assert.equal(result.isError,false);assert.equal((result.content as {text:string}).text,expected.join(''))
   const updates=channel.events.map(event=>event.content as {type:string;phase:string;native?:{update?:{sessionUpdate:string;content?:{text:string}}}})
     .filter(event=>event.native?.update?.sessionUpdate==='agent_message_chunk')
-  assert.deepEqual(updates.map(event=>event.native!.update!.content!.text),expected)
+  assert.equal(updates.map(event=>event.native!.update!.content!.text).join(''),expected.join(''))
+  assert.ok(updates.length<expected.length,'Transport chunks of one message are one observation, not a record per chunk')
+  assert.equal(updates.reduce((total,event)=>total+((event as {chunks?:number}).chunks ?? 1),0),expected.length)
   assert.ok(updates.every(event=>event.phase==='turn'),'A received completion cannot overtake preceding notifications')
   assert.equal(maximum,1)
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
 })
 
-test('a stalled notification admission stops the original burst and keeps later continuation blocked',linux,async t=>{
+test('a long native stream continues past the former event cap as merged observations',linux,async t=>{
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,channel=port(signal)
+  assert.ok('tool' in binding)
+  const result=await binding.tool.execute({operation:'prompt',content:'stream-many'},{id:'long-stream',signal,port:channel.io})
+  assert.equal(result.isError,false)
+  const expected=Array.from({length:3000},(_,index)=>'t'+index+' ').join('')
+  assert.equal((result.content as {text:string}).text,expected)
+  const text=channel.events.flatMap(event=>{
+    const value=event.content as {type?:string;native?:{update?:{sessionUpdate:string;content?:{text?:string}}}}
+    return value.type==='acp.update' && value.native?.update?.sessionUpdate==='agent_message_chunk' ? [value.native.update.content!.text!] : []
+  })
+  assert.equal(text.join(''),expected)
+  assert.ok(channel.events.length<64,'Transport chunks become a few durable observations: '+channel.events.length)
+})
+
+test('concurrent native permission requests wait in order instead of failing the turn',linux,async t=>{
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
+  const channel:ReturnType<typeof port>=port(signal,content=>{
+    const event=content as {type?:string;request?:string}
+    if(event.type==='acp.permission')channel.send({type:'acp.permission',request:event.request!,option:event.request==='permission-1' ? 'yes' : 'no'})
+  })
+  assert.ok('tool' in binding)
+  const result=await binding.tool.execute({operation:'prompt',content:'permission-pair'},{id:'pair',signal,port:channel.io})
+  assert.equal(result.isError,false)
+  assert.equal((result.content as {text:string}).text,'Pair: first:yes,second:no')
+  assert.deepEqual(channel.events.flatMap(event=>(event.content as {type?:string}).type==='acp.permission' ? [(event.content as {request:string}).request] : []),['permission-1','permission-2'])
+})
+
+test('an unanswered question expires alone: it is declined and the turn continues',linux,async t=>{
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),signal=new AbortController().signal,channel=port(signal)
+  const {seconds: _seconds, ...base}=f.configuration
+  const binding=f.open(f.state,readACPConfiguration({...base,timeouts:{setup:5,work:5,human:5}})).sessionBinding
+  assert.ok('tool' in binding)
+  const result=await binding.tool.execute({operation:'prompt',content:'permission'},{id:'unanswered',signal,port:channel.io})
+  assert.equal(result.isError,false)
+  assert.equal((result.content as {text:string}).text,'Permission: no')
+  assert.ok(channel.events.some(event=>{const value=event.content as {type?:string;reason?:string};return value.type==='acp.permission_closed' && value.reason==='expired'}))
+  assert.equal((await f.trace()).some(event=>event.type==='cancel'),false)
+})
+
+test('recovery after a host restart stops the original process and releases the session for its next use',linux,async t=>{
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}),signal=new AbortController().signal
+  const first=f.resource.sessionBinding;assert.ok('tool' in first)
+  const running=first.tool.execute({operation:'prompt',content:'hanging'},{id:'crashed',signal,port:port(signal).io})
+  void running.catch(()=>{})
+  for(let i=0;i<1000 && !(await f.trace()).some(event=>event.type==='prompt');i++)await delay(10)
+  const binding=f.open().sessionBinding;assert.ok('tool' in binding)
+  assert.equal(await binding.tool.recover!({operation:'prompt',content:'hanging'},{id:'crashed',signal,port:port(signal).io}),undefined)
+  await running.catch(()=>{})
+  assert.equal(((await f.state.get('sessions','crashed')).value as {pending:string|null}).pending,null)
+  await continued(binding.tool.execute({operation:'prompt',session:'crashed',content:'After restart'},{id:'after-restart',signal,port:port(signal).io}))
+  const trace=await f.trace()
+  assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['hanging','After restart'])
+  assert.equal(trace.filter(event=>event.type==='load').length,1)
+})
+
+test('a stalled notification admission interrupts the original burst; the session continues without replay',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,controller=new AbortController(),channel=port(controller.signal)
   assert.ok('tool' in binding)
   const emit=channel.io.emit,gate=Promise.withResolvers<void>()
   channel.io.emit=async value=>{
-    const update=(value.content as {native?:{update?:{content?:{text?:string}}}}).native?.update
-    if(update?.content?.text==='chunk-3;') {setTimeout(()=>controller.abort(),50);await gate.promise}
+    const update=(value.content as {native?:{update?:{sessionUpdate?:string}}}).native?.update
+    if(update?.sessionUpdate==='agent_message_chunk') {setTimeout(()=>controller.abort(),50);await gate.promise}
     return emit(value)
   }
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'notification-burst',tools:[]},
-    {id:'stalled-burst',signal:controller.signal,port:channel.io}),/continuity/)
-  const original=channel.events.filter(event=>(event.content as {native?:{update?:{sessionUpdate:string}}}).native?.update?.sessionUpdate==='agent_message_chunk')
-  assert.equal(original.length,3)
+    {id:'stalled-burst',signal:controller.signal,port:channel.io}),/interrupted/)
   gate.resolve()
-  await refused(binding.tool.execute({operation:'prompt',session:'stalled-burst',content:'Never repeat',tools:[]},
-    {id:'blocked-burst',signal,port:port(signal).io}))
-  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+  await continued(binding.tool.execute({operation:'prompt',session:'stalled-burst',content:'Continue after stall',tools:[]},
+    {id:'after-burst',signal,port:port(signal).io}))
+  assert.deepEqual((await f.trace()).filter(event=>event.type==='prompt').map(event=>event.text),['notification-burst','Continue after stall'])
 })
 
 test('slow durable admission backpressures a healthy native response without truncating it',linux,async t=>{
@@ -317,7 +386,7 @@ test('lost release acknowledgment and old Port closure cannot end the next admit
   const session=(opened.content as {session:string}).session
   armed=true
   await assert.rejects(binding.tool.execute({operation:'prompt',session,tools:[],content:'Original turn'},
-    {id:'release-original',signal:first.signal,port:port(first.signal).io}),/continuity/)
+    {id:'release-original',signal:first.signal,port:port(first.signal).io}),/interrupted/)
   assert.ok(next);assert.equal((await next as {isError:boolean}).isError,false)
   assert.equal((await binding.tool.execute({operation:'prompt',session,tools:[],content:'Last turn'},
     {id:'release-last',signal,port:port(signal).io})).isError,false)
@@ -505,8 +574,10 @@ export default async function(input,tools,context){
     const original=machine.inspect(id).calls.find(call=>call.target?.id==='acp.session')!,binding=f.resource.sessionBinding
     assert.ok('tool' in binding)
     const signal=new AbortController().signal
-    await refused(binding.tool.execute({operation:'prompt',session:original.id,content:'Never repeat',tools:[]},{id:'blocked-after-mcp-loss',signal,port:port(signal).io}))
-    assert.equal((await f.trace()).filter(item=>item.type==='prompt').length,1)
+    await continued(binding.tool.execute({operation:'prompt',session:original.id,content:'Continue after unknown',tools:[]},{id:'after-mcp-loss',signal,port:port(signal).io}))
+    assert.deepEqual((await f.trace()).filter(item=>item.type==='prompt').map(item=>item.text),['berry-tool','Continue after unknown'])
+    assert.equal(machine.inspect(id).calls.find(call=>call.target?.id==='echo')!.outcome?.status,'unknown','Continuing the session never settles the uncertain Berry call')
+    assert.equal(invocations.length,1)
   } else {
     assert.deepEqual(JSON.parse(response.result.content[0].text),await machine.outcome(call.outcome!))
     assert.equal(response.result.isError,behavior==='failed')
@@ -572,20 +643,83 @@ test('the shipped conversation delegates only its captured tools across simultan
   await machine.cancel(interrupted)
   const continued=await agents.resume(interrupted)
   runs.push(machine.run(continued).catch(()=>{}))
-  await machine.send(continued,{id:'continue-after-stop',content:'Do not repeat'})
-  for(let i=0;i<1000;i++){
-    if((await machine.read(continued,0,100)).records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'))break
-    await delay(10)
+  await machine.send(continued,{id:'continue-after-stop',content:'Continue after stop'})
+  for(let i=0;i<1000 && !(await f.trace()).some(event=>event.type==='prompt'&&event.text==='Continue after stop');i++)await delay(10)
+  const prompts=(await f.trace()).filter(event=>event.type==='prompt')
+  assert.equal(prompts.filter(event=>event.text==='Continue after stop').length,1,'A stopped turn leaves the same native session usable')
+  assert.equal(new Set(prompts.filter(event=>['hanging','Continue after stop'].includes(event.text)).map(event=>event.native)).size,1)
+  assert.equal(prompts.filter(event=>event.text==='hanging').length,1)
+  assert.equal((await machine.read(continued,0,100)).records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'),false)
+})
+
+async function shippedConversation(t: TestContext, prepare?: (home: string) => Promise<void>) {
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),runs:Promise<unknown>[]=[]
+  await prepare?.(f.home)
+  const controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.instance.read"]
+  const presentation=["machine.ui.publish","machine.instance.send","machine.instance.state.read","machine.instance.state.write","machine.catalog.read"]
+  const permissions=['acp.session',...controls,...presentation]
+  let ui!:UIHost, resource!: ACPResource
+  const machine=await compose(new MemoryStore(),machine=>{
+    ui=new UIHost(machine,clock)
+    resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
+      set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
+      keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)}, undefined, machine.retain.bind(machine))
+    return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
+      components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
+      resource.sessionBinding,...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
+  },4,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
+  t.after(async()=>{await resource.close();await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
+  const source=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
+  const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}],'conversation',[],permissions),
+    {name:'test/acp-continuation',version:'1'},{conversation:{entry:'conversation',title:'Harness',description:'Shipped conversation'}}),permissions,{'acp.session':'acp.session'})
+  await machine.selectInstallation('harness',0,root)
+  const agents=new Agents(machine,{limits:{calls:256,steps:2048,concurrency:4,timeout:60000}},clock)
+  const id=await agents.open(agents.list()[0]!.id)
+  runs.push(machine.run(id).catch(()=>{}))
+  const records=async()=>{
+    const all:Awaited<ReturnType<typeof machine.read>>['records'][number][]=[]
+    for(let after=0;;){const page=await machine.read(id,after,100);all.push(...page.records);if(page.records.length<100)return all;after=page.records.at(-1)!.sequence}
   }
-  assert.ok((await machine.read(continued,0,100)).records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'))
-  const refused=(await machine.details(continued)).calls.filter(call=>call.outcome?.status==='failed')
-  // A completed read can precede the terminal native result in recorded replay.
-  // Its next read remains fenced by the original invocation; no new mutation
-  // or cancellation may be dispatched against that old child.
-  assert.ok(refused.every(call=>call.target?.id==="machine.call.read"
-    && String((call.outcome!.content as {error:string}).error).includes('owned by this invocation')))
-  assert.ok(refused.length<=1)
-  assert.equal((await f.trace()).filter(event=>event.type==='prompt'&&event.text==='hanging').length,1)
+  const replies=async()=>(await records()).filter(record=>record.direction==='output'
+    && (record.content as {type?:string}).type==='response.completed').map(record=>(record.content as {response:{content:Json}}).response.content)
+  return {f,machine,id,replies,records}
+}
+
+test('the shipped conversation continues an interrupted turn in the same native session and answers the person',linux,async t=>{
+  const {f,machine,id,replies,records:all}=await shippedConversation(t)
+  await machine.send(id,{id:'lost',content:'loss'})
+  for(let i=0;i<2000 && !(await replies()).some(content=>String(content).includes('Your previous turn was interrupted'));i++)await delay(10)
+  const prompts=(await f.trace()).filter(event=>event.type==='prompt')
+  assert.deepEqual(prompts.map(event=>event.text.slice(0,30)),['loss','Your previous turn was interru'])
+  assert.equal(new Set(prompts.map(event=>event.native)).size,1,'The continuation uses the same native session')
+  assert.ok((await replies()).some(content=>String(content).startsWith('Reply 2: Your previous turn was interrupted')))
+  const records=await all()
+  assert.ok(records.some(record=>(record.content as {title?:string}).title==='Interrupted'))
+  assert.equal(records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'),false)
+  // The plain form answers a question too: an option's name sent as text.
+  await machine.send(id,{id:'approval',content:'permission'})
+  for(let i=0;i<1000 && !(await machine.details(id)).calls.some(call=>call.target?.id==='machine.user.request' && call.outcome?.status==='completed');i++)await delay(10)
+  await machine.send(id,{id:'plain-answer',content:'Do not write'})
+  for(let i=0;i<1000 && !(await replies()).some(content=>String(content).includes('Permission: no'));i++)await delay(10)
+  assert.ok((await replies()).some(content=>String(content).includes('Permission: no')))
+  assert.deepEqual((await f.trace()).filter(event=>event.type==='permission').map(event=>event.outcome),[{outcome:'selected',optionId:'no'}])
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt' && event.text==='Do not write').length,0,'An answer is not sent as a prompt')
+})
+
+test('without native restoration the shipped conversation answers that it cannot continue and starts fresh only on request',linux,async t=>{
+  const {f,machine,id,replies,records}=await shippedConversation(t,async home=>{await writeFile(join(home,'no-resume'),'');await writeFile(join(home,'no-resume-mcp'),'')})
+  await machine.send(id,{id:'lost',content:'loss'})
+  const restart=async()=>(await records()).some(record=>(record.content as {recovery?:string}).recovery==='restart-session')
+  for(let i=0;i<2000 && !(await restart());i++)await delay(10)
+  assert.ok(await restart())
+  assert.ok((await replies()).some(content=>String(content).startsWith('This agent session cannot continue')),'The person is told the turn cannot continue')
+  assert.deepEqual((await f.trace()).filter(event=>event.type==='prompt').map(event=>event.text),['loss'],'A refused continuation reaches no agent')
+  await machine.send(id,{id:'restart',content:{type:'conversation.restart'}})
+  await machine.send(id,{id:'fresh',content:'Fresh task'})
+  for(let i=0;i<2000 && !(await replies()).some(content=>String(content).includes('Reply 1: Fresh task'));i++)await delay(10)
+  const prompts=(await f.trace()).filter(event=>event.type==='prompt')
+  assert.deepEqual(prompts.map(event=>event.text),['loss','Fresh task'])
+  assert.notEqual(prompts[0].native,prompts[1].native)
 })
 
 test('ACP file callbacks use the reviewed workspace, exact line windows and observed-version replacement',linux,async t=>{
@@ -612,17 +746,17 @@ test('ACP file callbacks use the reviewed workspace, exact line windows and obse
     [{content:'Second 🍓\r\n'},{content:'Second 🍓\r\n'},{content:'Second 🍓\r\n'}])
 })
 
-test('ACP terminal loss stops its original child and keeps uncertain native continuity blocked',linux,async t=>{
+test('ACP terminal loss stops its original child; the session continues without running the lost command',linux,async t=>{
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)
-  await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-loss'},{id:'lost-command',signal,port:port(signal).io}),/continuity/)
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-loss'},{id:'lost-command',signal,port:port(signal).io}),/interrupted/)
   const original=await f.computer.attach('lost-command:terminal:1');await original.done
   assert.equal(original.finished,true);assert.equal(original.cleanupFailure,undefined)
-  await refused(binding.tool.execute({operation:'prompt',session:'lost-command',content:'Never replay'},
+  await continued(binding.tool.execute({operation:'prompt',session:'lost-command',content:'Continue after loss'},
     {id:'after-loss',signal,port:port(signal).io}))
   await delay(1600)
   assert.equal(await readFile(join(f.directory,'terminal-late.txt'),'utf8').catch(()=>null),null)
-  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+  assert.deepEqual((await f.trace()).filter(event=>event.type==='prompt').map(event=>event.text),['terminal-loss','Continue after loss'])
 })
 
 test('ACP terminal completion before its creation reply retains the original output and confirmed exit',linux,async t=>{
@@ -656,7 +790,7 @@ test('ACP refuses a lost stdin-close receipt while the original terminal is stil
     return process
   }
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-kill'},
-    {id:'terminal-uncertain',signal,port:port(signal).io}),/continuity/)
+    {id:'terminal-uncertain',signal,port:port(signal).io}),/interrupted/)
   const original=await f.computer.attach('terminal-uncertain:terminal:1');await original.done
   assert.equal(original.finished,true);assert.equal(original.cleanupFailure,undefined)
   assert.equal(inputAttempts,1,'An uncertain close never repeats input')
@@ -715,13 +849,21 @@ for (const content of ['form','link']) test(`interactive ${content} decline and 
   assert.equal((await f.trace()).some(item=>item.type==='elicitation' && item.result?.action==='accept'),false)
 })
 
-test('native request cancellation fences subsequent questions during cooperative turn cleanup',linux,async t=>{
-  const f=await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal,channel=port(signal)
+test('a question the agent withdraws closes alone; the turn continues and can ask again',linux,async t=>{
+  const f=await fixture(t, {interaction: true, authentication: false, workspace: false, tools: false, attachments: false}),binding=f.resource.sessionBinding,signal=new AbortController().signal
+  const channel:ReturnType<typeof port>=port(signal,content=>{
+    const event=content as {type?:string;request?:string}
+    if(event.type==='acp.interaction' && event.request==='interaction-2')
+      channel.send({type:'acp.interaction',request:'interaction-2',answer:{action:'decline'}})
+  })
   assert.ok('tool' in binding)
   const result=await binding.tool.execute({operation:'prompt',content:'form-native-cancel'},{id:'cancel-question',signal,port:channel.io})
   assert.equal((result.content as {result:{stopReason:string}}).result.stopReason,'cancelled')
-  assert.equal(channel.events.filter(item=>(item.content as {type:string}).type==='acp.interaction').length,1)
-  assert.equal((await f.trace()).find(item=>item.type==='late-question')?.error?.code,-32602)
+  const events=channel.events.map(item=>item.content as {type:string;request?:string;reason?:string})
+  assert.deepEqual(events.filter(item=>item.type==='acp.interaction').map(item=>item.request),['interaction-1','interaction-2'])
+  assert.deepEqual(events.filter(item=>item.type==='acp.interaction_closed').map(item=>[item.request,item.reason]),[['interaction-1','withdrawn']])
+  assert.deepEqual((await f.trace()).find(item=>item.type==='late-question')?.result,{action:'decline'})
+  assert.equal((await f.trace()).some(item=>item.type==='cancel'),false,'Withdrawing one question never cancels the turn')
 })
 
 test('session inspect and select/boolean changes use native declarations without inference and reject stale choices', linux, async t => {
@@ -830,7 +972,7 @@ for (const operation of ['prompt','inspect']) for (const foreign of [false,true]
   const work=binding.tool.execute(operation==='inspect' ? {operation} : {operation:'prompt',content:foreign ? 'late-session-foreign' : 'late-session'},
     {id:'post-response',signal,port:channel.io})
   if(foreign){
-    await assert.rejects(work,/continuity/)
+    await assert.rejects(work,/interrupted/)
     assert.ok(channel.events.some(event=>(event.content as {type?:string}).type==='acp.update_refused'))
   } else {
     const result=(await work).content as {text:string;settings:ConversationSettings;configuration:SessionConfiguration}
@@ -862,7 +1004,7 @@ test('a foreign session fences following callbacks before waiting for diagnostic
     return receipt
   }
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'foreign-callback'},
-    {id:'foreign-fence',signal,port:channel.io}),/continuity/)
+    {id:'foreign-fence',signal,port:channel.io}),/interrupted/)
   assert.ok(channel.events.some(event=>(event.content as {type?:string}).type==='acp.update_refused'))
   assert.equal(channel.events.some(event=>(event.content as {type?:string}).type==='acp.file_requested'),false)
   await assert.rejects(readFile(join(f.directory,'foreign-following.txt')),/ENOENT/)
@@ -975,19 +1117,21 @@ test('the complete setter response replaces an interim native configuration noti
   assert.equal(changed.settings.options[1]!.value, true)
 })
 
-test('loss after applying a native setting keeps the original claim and never retries that mutation', linux, async t => {
+test('loss after applying a native setting releases the session and never retries that mutation', linux, async t => {
   const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
   const first = (await binding.tool.execute({operation: 'inspect'}, {id: 'initial', signal, port: port(signal).io})).content as {settings: ConversationSettings}
   await writeFile(join(f.home, 'lose-config'), '')
   await assert.rejects(binding.tool.execute({operation: 'configure', session: 'initial', revision: first.settings.revision, id: 'focus', value: true},
-    {id: 'uncertain-change', signal, port: port(signal).io}), /continuity/)
+    {id: 'uncertain-change', signal, port: port(signal).io}), /interrupted/)
+  await rm(join(f.home, 'lose-config'))
   const restored = f.open(new State(f.history)).sessionBinding
   assert.ok('tool' in restored)
-  await refused(restored.tool.execute({operation: 'inspect', session: 'initial'}, {id: 'cannot-reopen', signal, port: port(signal).io}))
+  const reopened = (await continued(restored.tool.execute({operation: 'inspect', session: 'initial'}, {id: 'reopen', signal, port: port(signal).io}))).content as {settings: ConversationSettings}
+  assert.equal(reopened.settings.options.find(option => option.id === 'focus')?.value, true, 'The native record, not a repeated mutation, shows the applied setting')
   assert.equal((await f.trace()).filter(item => item.type === 'configure').length, 1)
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 0)
-  assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
+  assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string | null}).pending, null)
 })
 
 test('ACP text uses exact native continuity, inert loaded history and selective environment across process reopen', linux, async t => {
@@ -1028,16 +1172,16 @@ test('native permission accepts only a current once option; stale and permanent 
   assert.deepEqual((await f.trace()).filter(event => event.type === 'permission').map(event => event.outcome), [{outcome: 'selected', optionId: 'no'}])
 })
 
-test('lost prompt, wrong-session update and oversized protocol frame keep continuity blocked without replay', linux, async t => {
+test('lost prompt, wrong-session update and oversized protocol frame release the session after cleanup without replay', linux, async t => {
   for (const text of ['loss', 'foreign', 'overflow']) {
     const f = await fixture(t), signal = new AbortController().signal, channel = port(signal)
-    await assert.rejects(f.tool(f.resource).execute({text}, {id: 'original', signal, port: channel.io}), /continuity/)
+    await assert.rejects(f.tool(f.resource).execute({text}, {id: 'original', signal, port: channel.io}), /interrupted/)
     if (text === 'loss') assert.match(JSON.stringify(channel.events), /Partial before loss/)
     const resource = f.open(new State(f.history))
-    await refused(f.tool(resource).execute({text: 'Never dispatch', session: 'original'}, {id: 'later', signal, port: channel.io}))
     assert.equal(await f.tool(resource).recover!({text}, {id: 'original', signal, port: channel.io}), undefined)
-    assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
-    assert.equal(((await f.state.get('sessions', 'original')).value as {pending: string}).pending, 'original')
+    await continued(f.tool(resource).execute({text: 'Continue', session: 'original'}, {id: 'later', signal, port: port(signal).io}))
+    assert.deepEqual((await f.trace()).filter(event => event.type === 'prompt').map(event => event.text), [text, 'Continue'])
+    assert.equal(((await f.state.get('sessions', 'original')).value as {pending: string | null}).pending, null)
   }
 })
 
@@ -1070,7 +1214,7 @@ test('State refusal before native ID retention never sends the prompt; candidate
     if (++writes === 2) throw new Error('Controlled State admission failure')
     return f.state.set(...args)
   }})
-  await assert.rejects(f.tool(resource).execute({text: 'Never dispatch'}, {id: 'refused', signal, port: channel.io}), /continuity/)
+  await assert.rejects(f.tool(resource).execute({text: 'Never dispatch'}, {id: 'refused', signal, port: channel.io}), /interrupted/)
   assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 0)
   assert.equal((await f.trace()).filter(event => event.type === 'new').length, 1)
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// changed\n')
@@ -1080,11 +1224,11 @@ test('State refusal before native ID retention never sends the prompt; candidate
   assert.equal((await f.trace()).filter(event => event.type === 'process').length, 1)
 })
 
-test('separate ACP budgets let an actual permission wait exceed the work allowance without renewing it', linux, async t => {
+test('a permission wait pauses the inactivity allowance and keeps its own question allowance', linux, async t => {
   const f = await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}), signal = new AbortController().signal
   const {seconds: _seconds, ...base} = f.configuration
   const config = readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})
-  assert.equal(acpTimeout(config), 25000)
+  assert.equal(acpTimeout(config), 21600000, 'A phased use lives as long as it progresses, within its process lifetime')
   assert.throws(() => readACPConfiguration({...config, seconds: 10}))
   assert.throws(() => readACPConfiguration({...base, timeouts: {setup: 5, work: 3601, human: 15}}))
   const binding = f.open(f.state, config).sessionBinding
@@ -1106,7 +1250,7 @@ test('separate ACP budgets let an actual permission wait exceed the work allowan
   assert.equal((await f.state.get('sessions', 'patient')).value && ((await f.state.get('sessions', 'patient')).value as {pending: string | null}).pending, null)
 })
 
-test('the ACP work budget cancels the original native turn before its larger process wall allowance', {...linux, timeout: 15000}, async t => {
+test('native inactivity cancels the original turn before its process wall allowance', {...linux, timeout: 15000}, async t => {
   const f = await fixture(t, {interaction: true, authentication: true, workspace: false, tools: false, attachments: false}), signal = new AbortController().signal
   const {seconds: _seconds, ...base} = f.configuration
   const binding = f.open(f.state, readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})).sessionBinding
@@ -1155,8 +1299,8 @@ test('native authentication refusal retains its boundary and protocol code witho
     assert.doesNotMatch(JSON.stringify(diagnostic), /fixture-private|Native secret/)
     return true
   })
-  await refused(f.tool(f.resource).execute({text: 'Never repeat', session: 'native-auth'}, {id: 'blocked', signal, port: port(signal).io}))
-  assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
+  await continued(f.tool(f.resource).execute({text: 'After sign-in', session: 'native-auth'}, {id: 'after-auth', signal, port: port(signal).io}))
+  assert.deepEqual((await f.trace()).filter(event => event.type === 'prompt').map(event => event.text), ['auth-required', 'After sign-in'])
 })
 
 test('competing continuation cannot overlap the original native claim; cancellation does not replay', linux, async t => {

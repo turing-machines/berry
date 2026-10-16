@@ -19,12 +19,12 @@ import type {ProcessResource, Launch, ProcessHandle} from '../../machine/compute
 import type {Clock} from '../../machine/control/clock.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Environment} from '../../machine/secrets.ts'
-import {computerTextAccess, computerWorkspaceAccess, hostComputerAccess, type CommandComputer} from '../computer/contract.ts'
+import {computerTextAccess, computerWorkspaceAccess, hostComputerAccess, ProcessAbsent, type CommandComputer} from '../computer/contract.ts'
 import {ACPToolBridge,delegatedTools} from './mcp.ts'
 import {ACPFiles} from './files.ts'
 import {ACPTerminals} from './terminals.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
-import {verifyACPRuntime, acpTimeout, type ACPConfiguration} from './configuration.ts'
+import {verifyACPRuntime, acpTimeout, acpReuseAllowance, acpProcessLifetime, type ACPConfiguration} from './configuration.ts'
 import {ACPDeadline} from './deadline.ts'
 import {ACPTransport} from './transport.ts'
 import {ACPConnection} from './connection.ts'
@@ -43,7 +43,8 @@ import {retainFile} from '../../machine/files.ts'
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
 type Association = {implementation: string; native: string | null; pending: string | null; processes?: string[]; owner?: string;
-  scope?: string; cwd?: string; instance?: string; imported?: Reference; transcript?: Reference; workspace?: string; restorable?: boolean}
+  scope?: string; cwd?: string; instance?: string; imported?: Reference; transcript?: Reference; workspace?: string; restorable?: boolean
+  interrupted?: string}
 type ACPComputer = ProcessResource & CommandComputer & {directory(path: string): Promise<string>; readonly sandboxed: false}
 
 // A concrete runtime profile pins its bridge and resolves paths in its original
@@ -112,10 +113,10 @@ export class ACPResource extends Resource {
     const name = this.component + '.prompt'
     return {id: name, version: this.version,
       port: {input: true, output: true, limits: {messages: 1024, bytes: 3 * 1048576, pending: 32}},
-      tool: {definition: {name, description: 'Send one text turn to the explicitly configured native ACP harness. Omit session only for a new native session. Continue using the Berry session returned by this Tool, never an arbitrary native ID. Read original events and answer acp.permission through this call Port. Loss leaves effects unknown and blocks that session; no prompt is retried. The harness uses its own profile and host-account access, not an OS sandbox.',
+      tool: {definition: {name, description: 'Send one text turn to the explicitly configured native ACP harness. Omit session only for a new native session. Continue using the Berry session returned by this Tool, never an arbitrary native ID. Read original events and answer acp.permission through this call Port. Loss leaves the effects of that turn unknown and no prompt is retried; once its process is stopped, the same session continues on its next use. The harness uses its own profile and host-account access, not an OS sandbox.',
         input: {type: 'object', properties: {text: {type: 'string'}, session: {type: 'string'}}, required: ['text'], additionalProperties: false}},
       execute: (args, call) => this.#execute(args, call),
-      recover: (_args, call) => this.#recover(call.id)}}
+      recover: (args, call) => this.#recover(call.id, isObject(args) && typeof args.session === 'string' ? args.session : call.id)}}
   }
   get sessionBinding(): Binding {
     return this.#sessionBinding()
@@ -371,7 +372,7 @@ export class ACPResource extends Resource {
       ...(delegated ? {worker:address(readFileSync(new URL('../../adapters/mcp/delegation-worker.ts',import.meta.url),'utf8'))} : {})}),
       port: {input: true, output: true, limits: {messages: 1024, bytes: 12 * 1048576, pending: 32}},
       tool: {...(attachments && (!this.#files || !this.#retain) ? {unavailable: 'File delivery requires a supplied workspace and Content writer'} : {}), definition: {name,
-        description: 'Inspect, configure or prompt the explicitly selected ACP session. Inspect opens or loads native metadata without inference. Configure requires the exact returned revision and a declared choice. Pass the returned configuration into subsequent operations to request the same settings even when the native process does not persist them; changed declarations refuse before inference. Prompt accepts Berry text or content parts; unsupported attachments refuse the whole prompt. Continue only with the returned Berry session. Read original events and answer acp.permission through this Port. Unknown effects block continuation and are never retried. The native harness uses its own host profile, not an OS sandbox.' + (interactive ? ' Also answer bounded acp.interaction events with their exact request ID and validated user answer. Form and external HTTPS consent are negotiated on this connection; consent does not establish external completion.' : '') + (connected ? ' Native sign-in is offered only after an explicit authentication-required response before session creation; no prompt is repeated. Request-scoped questions must match an actual pending protocol request.' : '') + (operating ? ' Negotiated file and terminal callbacks use only this Computer workspace. Terminal handles last for this original use and are released at its end; output retains a bounded UTF-8 tail. Replacing an existing file requires its version observed by a read during this use; changed files refuse. File operations and native reports remain distinct from separately admitted Berry Tools.' : '') + (delegated ? ' Supply only this parent composition’s captured Tool definitions. Read acp.tool_request and invoke the named captured Tool through Control; return its original admitted call ID and outcome with acp.tool_result. Handle acp.tool_cancel by cancelling only that original child call. A scoped MCP endpoint grants no machine administration or arbitrary Tool dispatch. Unknown effects block the original native session.' : '') + (attachments ? ' Attached files, including explicit scoped Content references, are delivered to the native host as verified workspace files up to 100 MiB total. Native supported text, images and audio keep direct delivery. File links require native tools to interpret; publication never proves document or media understanding.' : ''),
+        description: 'Inspect, configure or prompt the explicitly selected ACP session. Inspect opens or loads native metadata without inference. Configure requires the exact returned revision and a declared choice. Pass the returned configuration into subsequent operations to request the same settings even when the native process does not persist them; changed declarations refuse before inference. Prompt accepts Berry text or content parts; unsupported attachments refuse the whole prompt. Continue only with the returned Berry session. Read original events and answer acp.permission through this Port. The effects of an interrupted turn stay unknown and are never retried; once its processes are confirmed stopped, the same session continues on its next use. The native harness uses its own host profile, not an OS sandbox.' + (interactive ? ' Also answer bounded acp.interaction events with their exact request ID and validated user answer. Form and external HTTPS consent are negotiated on this connection; consent does not establish external completion.' : '') + (connected ? ' Native sign-in is offered only after an explicit authentication-required response before session creation; no prompt is repeated. Request-scoped questions must match an actual pending protocol request.' : '') + (operating ? ' Negotiated file and terminal callbacks use only this Computer workspace. Terminal handles last for this original use and are released at its end; output retains a bounded UTF-8 tail. Replacing an existing file requires its version observed by a read during this use; changed files refuse. File operations and native reports remain distinct from separately admitted Berry Tools.' : '') + (delegated ? ' Supply only this parent composition’s captured Tool definitions. Read acp.tool_request and invoke the named captured Tool through Control; return its original admitted call ID and outcome with acp.tool_result. Handle acp.tool_cancel by cancelling only that original child call. A scoped MCP endpoint grants no machine administration or arbitrary Tool dispatch. An unknown Tool outcome is never retried for the native session.' : '') + (attachments ? ' Attached files, including explicit scoped Content references, are delivered to the native host as verified workspace files up to 100 MiB total. Native supported text, images and audio keep direct delivery. File links require native tools to interpret; publication never proves document or media understanding.' : ''),
         input: {oneOf: ([
           ...(this.#sessions ? [{type: 'object' as const, properties: {operation: {const: 'open'}, native: nativeReferenceSchema}, required: ['operation', 'native'], additionalProperties: false}] : []),
           {type: 'object', properties: {operation: {const: 'inspect'}, session: {type: 'string'}}, required: ['operation'], additionalProperties: false},
@@ -385,17 +386,38 @@ export class ACPResource extends Resource {
   }
   async #recover(id: string, session?: string): Promise<undefined> {
     // A surviving owner may be stopped, never asked to repeat its operation.
-    const association=session ? (await this.#state.get('sessions',session)).value : undefined
+    const observed=session ? await this.#state.get('sessions',session) : undefined, association=observed?.value
     const owner = isObject(association) && typeof association.owner === 'string' ? association.owner : id
     const ids=isObject(association) && association.pending===id && Array.isArray(association.processes)
       && association.processes.length<=13 && association.processes.every(value=>typeof value==='string' && ([owner,owner+':authenticated',owner+':mcp:1',owner+':mcp:2',id,id+':login',id+':authenticated',id+':mcp:1',id+':mcp:2'].includes(value) || Array.from({length:8},(_,index)=>id+':terminal:'+(index+1)).includes(value))) ? association.processes as string[] : [id]
     const outcomes=await Promise.allSettled(ids.map(async owner=>{
-      const process=await this.#computer.attach(owner)
+      let process
+      // A claimed owner that never launched holds no native operation.
+      try {process=await this.#computer.attach(owner)} catch (error) {if (error instanceof ProcessAbsent) return; throw error}
       await process.stop(); await process.done
       if(process.cleanupFailure)throw new Error('ACP recovery cleanup is unconfirmed')
     }))
     if(outcomes.some(result=>result.status==='rejected'))throw new Error('ACP recovery cleanup is unconfirmed')
+    if(session && observed) await this.#interrupted(session, id, observed)
     return undefined
+  }
+  // Every owned native process is confirmed stopped, so nothing of this use can
+  // still run. Its result stays unknown in Control, but the native session is
+  // quiescent: the agent's own record restores its context on the next use,
+  // which sees what was done. Nothing is repeated by this release.
+  async #interrupted(session: string, id: string, observed?: Awaited<ReturnType<ComponentState['get']>>): Promise<void> {
+    for (let current = observed ?? await this.#state.get('sessions', session), attempt = 0; ; attempt++) {
+      if (!isObject(current.value) || current.value.pending !== id) return
+      try {
+        await this.#state.set('sessions', session, current.version, {...current.value, pending: null, interrupted: id,
+          ...(Array.isArray(current.value.processes) ? {processes: []} : {})})
+        return
+      } catch (error) {
+        // The original use and its recovery may both confirm the same stop.
+        if (attempt) throw error
+        current = await this.#state.get('sessions', session)
+      }
+    }
   }
   async close(): Promise<void> {
     this.#lifetime.abort()
@@ -447,11 +469,11 @@ export class ACPResource extends Resource {
     let transcript: TranscriptWriter | undefined, transcriptReference: Reference | undefined
     let phase: 'setup' | 'history' | 'turn' | 'finished' = 'setup'
     let opening = false, openingSession: string | undefined
-    let tail = Promise.resolve(), queued = 0, count = 0, bytes = 0, answer = '', permission = false, permissionNumber = 0
+    let tail = Promise.resolve(), queued = 0, count = 0, bytes = 0, omitted = 0, answer = '', questions = 0, permissionNumber = 0
     let failed = false, cancelling = false, cancellationTimer: ReturnType<typeof setTimeout> | undefined
     const admissionEnd = new AbortController()
     const admissionSignal = AbortSignal.any([this.#lifetime.signal, admissionEnd.signal])
-    let operation = 'validate directories', failureReason = ''
+    let operation = 'validate directories', failureReason = '', interrupted = false
     // The person knows this agent by the name they added it under, not its bridge package.
     const agentTitle = config.runtime.candidate.title
     let interactions = 0
@@ -462,9 +484,14 @@ export class ACPResource extends Resource {
       // alive for its finite cooperative grace, including the cancel write.
       if (!cancelling || force) connection?.close(new Error('ACP connection refused or incomplete'))
     }
-    const emit = (content: Json): Promise<void> => {
+    // The call Port is finite. Protocol events (questions, callbacks, results)
+    // may use all of it. Native observations stop being recorded before that
+    // reserve and the turn continues; the reply text stays in the result.
+    const allowance = {records: 1000, bytes: (request ? 11 : 2.5) * 1048576}
+    const observing = {records: 900, bytes: (request ? 9 : 2) * 1048576}
+    const admit = (content: Json): Promise<void> => {
       bytes += Buffer.byteLength(encode(content))
-      if (++count > 512 || ++queued > 32 || bytes > (request ? 8 : 2) * 1048576) {stop('event allowance exceeded'); return Promise.reject(new Error('ACP event allowance exceeded'))}
+      if (++count > allowance.records || ++queued > 32 || bytes > allowance.bytes) {stop('event allowance exceeded'); return Promise.reject(new Error('ACP event allowance exceeded'))}
       const id = 'acp-' + count
       const pending = tail.then(async () => {
         let abort: () => void = () => {}
@@ -480,11 +507,40 @@ export class ACPResource extends Resource {
       void pending.catch(() => stop('event admission failed'))
       return pending
     }
+    const observe = (content: Json): Promise<void> => {
+      if (count < observing.records && bytes + Buffer.byteLength(encode(content)) <= observing.bytes) return admit(content)
+      return omitted++ ? tail : admit({type: 'acp.observations_omitted', phase})
+    }
+    // Consecutive text chunks of one native message are one observation. Chunk
+    // boundaries are transport framing; a record per token would exhaust the
+    // Port and History of a long turn. Every other update keeps its own record.
+    let streaming: {native: Json; key: string; phase: string; text: string; chunks: number} | undefined
+    let holding: ReturnType<typeof setTimeout> | undefined
+    const release = (): Promise<void> => {
+      clearTimeout(holding); holding = undefined
+      if (!streaming) return tail
+      const {native, phase, text, chunks} = streaming, original = native as {update: {content: Json}}
+      streaming = undefined
+      return observe({type: 'acp.update', phase, native: {...native as object, update: {...original.update,
+        content: {...original.update.content as object, text}}} as Json, ...(chunks > 1 ? {chunks} : {})})
+    }
+    const emit = (content: Json): Promise<void> => {void release().catch(() => {}); return admit(content)}
+    // Native questions are answered one at a time, in arrival order; a later
+    // question waits for the earlier one instead of failing the turn.
+    let asking = Promise.resolve()
+    const serially = <T>(work: () => Promise<T>): Promise<T> => {
+      const next = asking.then(work, work)
+      asking = next.then(() => {}, () => {})
+      return next
+    }
     // One reader owns the original Port when protocol tool callbacks and a human
     // question can overlap. Answers cannot consume each other's messages.
     const incomingEnd=new AbortController(),human:Message[]=[]
     let waiting:((message:Message)=>void)|undefined,incoming:Promise<void>|undefined
-    const receive=()=>!request?.tools?.length ? port.receive() : human.length ? Promise.resolve(human.shift()!)
+    // One outstanding human receive outlives a closed question, so the next
+    // question's answer is never consumed by an abandoned wait.
+    let pendingAnswer:Promise<Message>|undefined
+    const receive=()=>pendingAnswer ??= !request?.tools?.length ? port.receive() : human.length ? Promise.resolve(human.shift()!)
       : new Promise<Message>(resolve=>{if(waiting)throw new Error('A human input receiver is already pending');waiting=resolve})
     if(request?.tools?.length){
       const ended=new Promise<undefined>(resolve=>incomingEnd.signal.addEventListener('abort',()=>resolve(undefined),{once:true}))
@@ -503,18 +559,19 @@ export class ACPResource extends Resource {
       cancelling = true
       if (native && phase === 'turn') void connection?.agent.notify('session/cancel', {sessionId: native}).catch(() => stop('cancellation notification failed'))
       // ACP cancellation is cooperative. Finite grace is not remote completion.
-      cancellationTimer ??= setTimeout(() => {admissionEnd.abort(); stop('cancellation grace expired', true)}, 500)
+      cancellationTimer ??= setTimeout(() => {admissionEnd.abort(); stop('cancellation grace expired', true)}, 5000)
     }
     // One human question at a time, answered on this call's Port by its exact
     // request ID. An answer that does not fit is refused and the question stays
-    // open; cancellation or the end of its turn closes it unanswered.
+    // open. Its own allowance or the agent withdrawing it closes only that
+    // question; cancellation or the end of the turn closes it unanswered.
     const ask = async <T extends Readonly<Record<string, Json>>>(type: 'acp.permission' | 'acp.interaction', id: string, event: Readonly<Record<string, Json>>,
       read: (content: Readonly<Record<string, unknown>>) => T, requestSignal: AbortSignal, socket = true): Promise<T | undefined> => {
-      permission = true
-      deadline?.enter('human')
-      const aborted = AbortSignal.any([signal, requestSignal, ...(socket ? [connection!.signal] : [])])
+      const expiry = deadline?.question()
+      const aborted = AbortSignal.any([signal, requestSignal, ...(expiry ? [expiry] : []), ...(socket ? [connection!.signal] : [])])
       let listener: (() => void) | undefined
       try {
+        aborted.throwIfAborted()
         await emit({type, request: id, ...event})
         for (;;) {
           aborted.throwIfAborted()
@@ -522,6 +579,7 @@ export class ACPResource extends Resource {
             listener = () => reject(new Error('ACP question cancelled')); aborted.addEventListener('abort', listener, {once: true})
             if (aborted.aborted) listener()
           })]).finally(() => {if (listener) aborted.removeEventListener('abort', listener)})
+          pendingAnswer = undefined
           let selected: T
           try {
             if (!isObject(message.content) || message.content.type !== type || message.content.request !== id) throw new Error('Answer for another question')
@@ -532,16 +590,24 @@ export class ACPResource extends Resource {
           aborted.throwIfAborted()
           return selected
         }
-      } catch {cancel(); return undefined}
-      finally {permission = false; waiting = undefined; deadline?.enter(phase === 'turn' ? 'work' : 'setup')}
+      } catch {
+        if (failed || signal.aborted || socket && connection!.signal.aborted) {cancel(); return undefined}
+        await emit({type: type + '_closed', request: id, reason: expiry?.aborted ? 'expired' : 'withdrawn'})
+        return undefined
+      } finally {deadline?.enter(phase === 'turn' ? 'work' : 'setup')}
+    }
+    const question = <T>(work: () => Promise<T | undefined>): Promise<T | undefined> => {
+      questions++
+      return serially(() => failed || cancelling || signal.aborted ? Promise.resolve(undefined) : work()).finally(() => {questions--})
     }
     const interact = async (presentation: InteractionRequest, original: Json, requestSignal: AbortSignal, link?: string, socket = true, counted = false): Promise<InteractionAnswer> => {
-      if (failed || cancelling || signal.aborted || permission || !counted && interactions >= 16) throw new Error('ACP interaction is no longer available')
+      if (failed || cancelling || signal.aborted || !counted && interactions >= 16) throw new Error('ACP interaction is no longer available')
       if (!counted) interactions++
-      const selected = await ask('acp.interaction', 'interaction-' + interactions, {presentation, native: original}, value => {
+      const number = interactions
+      const selected = await question(() => ask('acp.interaction', 'interaction-' + number, {presentation, native: original}, value => {
         if (!hasKeys(value, ['type', 'request', 'answer'])) throw new Error('Invalid interaction answer')
         return {answer: readInteractionAnswer(presentation, value.answer)}
-      }, requestSignal, socket)
+      }, requestSignal, socket))
       if (link !== undefined && selected?.answer.action !== 'accept') links.delete(link)
       return selected?.answer ?? {action: 'cancel'}
     }
@@ -555,7 +621,15 @@ export class ACPResource extends Resource {
         if (existing.session) throw new Error('Native session already has a Berry instance; resolve and open that original instance')
       }
       operation = 'claim native session'
-      const observed = await this.#state.get('sessions', session)
+      let observed = await this.#state.get('sessions', session)
+      // A cancelled use of this resource may still be confirming its cleanup.
+      // Wait for that owner rather than refusing a continuation it will release.
+      const finishing = isObject(observed.value) && typeof observed.value.pending === 'string' ? this.#uses.get(observed.value.pending) : undefined
+      if (finishing && observed.value && (observed.value as Association).pending !== call.id) {
+        await Promise.race([finishing.catch(() => {}), new Promise<void>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), {once: true})})])
+        observed = await this.#state.get('sessions', session)
+      }
       let association: Association
       let candidate: ACPConnection | undefined, oldProcesses: string[] = []
       if (previous) {
@@ -563,14 +637,14 @@ export class ACPResource extends Resource {
         const originalInstance = isObject(value) && typeof value.instance === 'string' ? value.instance : (await this.#origin?.(previous))?.instance
         const sameInstance = origin !== undefined && origin.instance === originalInstance
         if (origin && !sameInstance) throw new Error('Native continuity belongs to its original Berry instance')
-        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending'],[...(connected ? ['processes', 'owner'] : []), 'scope', 'cwd', 'instance', 'imported', 'transcript', 'workspace', 'restorable'])
+        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending'],[...(connected ? ['processes', 'owner'] : []), 'scope', 'cwd', 'instance', 'imported', 'transcript', 'workspace', 'restorable', 'interrupted'])
           || value.implementation !== implementation && !(sameInstance && value.scope === this.#scope)
           || !(typeof value.native === 'string' && value.native || request && value.native === null) || value.pending !== null)
           throw new Error('ACP continuation is unavailable or its prior native operation is unconfirmed')
         if (value.scope !== undefined && value.scope !== this.#scope) throw new Error('Native profile scope changed')
         association = {...value as Association, implementation, pending: call.id, scope: this.#scope, ...(origin ? {instance: origin.instance} : {})}
         candidate = this.#connections.get(session)
-        if (candidate && !candidate.reusable(acpTimeout(config))) candidate = undefined
+        if (candidate && !candidate.reusable(acpReuseAllowance(config))) candidate = undefined
         if (association.native && association.restorable === false && !candidate)
           throw new Error('This native session cannot be restored after its connection closed')
         if (candidate && candidate.tools !== address(request?.tools ?? null)) throw new Error('The captured native tool catalog changed')
@@ -602,9 +676,10 @@ export class ACPResource extends Resource {
       }
       const inputBytes = request ? sessionInputBytes : 1048576
       const processBytes = (association.native || attachments ? 16 : request ? 8 : 1) * 1048576
+      // A first turn can be as long as any later one: its native framing gets
+      // the same allowance as a restored session's replay and turn.
       const transportLimits = request ? {frameBytes: attachments ? 16 * 1048576 : sessionInputBytes,
-        outputBytes: sessionInputBytes, totalBytes: (association.native ? 96 : attachments ? 32 : 16) * 1048576,
-        ...(association.native ? {frames: 100256} : {})} : undefined
+        outputBytes: sessionInputBytes, totalBytes: 96 * 1048576, frames: 100256} : undefined
       const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
         args: config.runtime.candidate.args, cwd, timeout: acpTimeout(config), bytes: processBytes, inputBytes,
         inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
@@ -643,7 +718,7 @@ export class ACPResource extends Resource {
           await available[1].close(); this.#connections.delete(available[0])
         }
         const process = await this.#computer.own(call.id, {...selected.launch,
-          ...(connected ? {timeout: Math.max(acpTimeout(config), 21600000)} : {})}, selected.environment, this.#lifetime.signal)
+          ...(connected ? {timeout: acpProcessLifetime} : {})}, selected.environment, this.#lifetime.signal)
         transport = new ACPTransport(process, this.#lifetime.signal, transportLimits, connected)
       }
       const app = retained ?? new ACPConnection(transport, call.id, address(request?.tools ?? null))
@@ -663,6 +738,7 @@ export class ACPResource extends Resource {
               await emit({type: 'acp.update_refused', phase, native: immutable(params) as Json})
               return
             }
+            deadline?.progress()
             // ACP session updates can outlive the prompt response. Retain those
             // observations in their actual phase; they neither reopen the turn
             // nor authorize callbacks or append to its completed answer.
@@ -675,6 +751,20 @@ export class ACPResource extends Resource {
             let observation: {native: Json; original?: Json} = {native: immutable(params) as Json}
             if (updatePhase === 'history' && transcript) {
               await appendTranscript(transcript, params.update)
+              return
+            }
+            const update = params.update
+            if (updatePhase === 'turn' && update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text'
+              && Buffer.byteLength(answer) < 1048576) answer += update.content.text
+            if ((update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk'
+              || update.sessionUpdate === 'user_message_chunk') && update.content.type === 'text') {
+              const {text, ...content} = update.content
+              const key = encode({...observation.native as object, update: {...update, content}} as Json)
+              if (streaming && (streaming.key !== key || streaming.phase !== updatePhase)) void release()
+              if (streaming) {streaming.text += text; streaming.chunks++}
+              else streaming = {native: observation.native, key, phase: updatePhase, text, chunks: 1}
+              if (streaming.text.length >= 16384) await release()
+              else holding ??= setTimeout(() => {void release().catch(() => {})}, 1000)
               return
             }
             if (attachments) {
@@ -690,33 +780,36 @@ export class ACPResource extends Resource {
               const {file} = await retainFile(this.#retain, (async function* () {yield bytes})(), {mediaType: part.mediaType, filename}, signal)
               content = {parts: [{mediaType: part.mediaType, filename, bytes: bytes.length, file}]}
             }
-            await emit({type: 'acp.update', phase: updatePhase, ...observation, ...(presentation ? {presentation} : {}),
+            void release()
+            await observe({type: 'acp.update', phase: updatePhase, ...observation, ...(presentation ? {presentation} : {}),
               ...(content !== undefined ? {content} : {})})
             if (params.update.sessionUpdate === 'available_commands_update') app.commands = immutable(params) as Json
-            if (updatePhase === 'turn' && params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
-              answer += params.update.content.text
-              if (Buffer.byteLength(answer) > 1048576) stop('reply allowance exceeded')
-            }
           } finally {observed?.notificationHandled()}
         })
         .onRequest('session/request_permission', async ({params, signal: requestSignal}) => {
-          if (failed || cancelling || signal.aborted || permission || phase !== 'turn' || params.sessionId !== native || ++permissionNumber > 16) {stop('permission outside its session, turn or allowance'); return cancelled}
+          if (failed || cancelling || signal.aborted || phase !== 'turn' || params.sessionId !== native) {stop('permission outside its session or turn'); return cancelled}
+          deadline?.progress()
           const options = params.options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once')
+          const decline = options.find(option => option.kind === 'reject_once')
+          // An unanswered, excess or unpresentable request is declined alone;
+          // the agent continues its turn without that operation.
+          const declined: RequestPermissionResponse = decline ? {outcome: {outcome: 'selected', optionId: decline.optionId}} : cancelled
           let presentation
           try {
-            if (!options.length || new Set(options.map(option => option.optionId)).size !== options.length) throw new Error('Unsupported permission choices')
+            if (++permissionNumber > 64 || !options.length || new Set(options.map(option => option.optionId)).size !== options.length) throw new Error('Unsupported permission choices')
             presentation = permissionRequest(params, options, agentTitle)
-          } catch {stop('unsupported permission choices'); return cancelled}
-          const selected = await ask('acp.permission', 'permission-' + permissionNumber, {native: immutable(params) as Json, options: immutable(options) as Json, presentation}, value => {
+          } catch {await emit({type: 'acp.permission_refused', native: immutable(params) as Json}); return declined}
+          const id = 'permission-' + permissionNumber
+          const selected = await question(() => ask('acp.permission', id, {native: immutable(params) as Json, options: immutable(options) as Json, presentation}, value => {
             if (!hasKeys(value, ['type', 'request', 'option']) || !options.some(option => option.optionId === value.option)) throw new Error('Unknown permission option')
             return {option: value.option as string}
-          }, requestSignal)
-          return selected ? {outcome: {outcome: 'selected', optionId: selected.option}} : cancelled
+          }, requestSignal))
+          return selected ? {outcome: {outcome: 'selected', optionId: selected.option}} : cancelling || signal.aborted || requestSignal.aborted ? cancelled : declined
         })
       if (interactive) app.onRequest('elicitation/create', async ({params,signal: requestSignal}) => {
         const scoped = 'sessionId' in params ? phase==='turn' && params.sessionId===native
           : authenticate && phase==='setup' && ['authenticate','session/new'].includes(transport!.pendingRequest(params.requestId) ?? '')
-        if (failed || cancelling || signal.aborted || permission || !scoped || ++interactions>16)
+        if (failed || cancelling || signal.aborted || !scoped || ++interactions>16)
           throw RequestError.invalidParams('Elicitation requires the active native session and an available interaction slot')
         let presentation
         try {presentation=elicitationRequest(params,agentTitle)} catch {throw RequestError.invalidParams('This elicitation cannot be represented by the supported form or HTTPS controls')}
@@ -797,7 +890,7 @@ export class ACPResource extends Resource {
         held=await this.#state.set('sessions',session,held.version,association,signal)
         operation='launch scoped MCP process'
         const process=await this.#computer.own(owner,{...selected.launch,command:this.#computer.runtime,args:[worker],inputBytes:262144,bytes:1048576,
-          timeout:Math.max(acpTimeout(config),21600000)},selected.environment,this.#lifetime.signal)
+          timeout:acpProcessLifetime},selected.environment,this.#lifetime.signal)
         mcp=new ACPToolBridge(process,request.tools,()=>!failed && !cancelling && !signal.aborted && phase==='turn',emit,()=>stop('scoped MCP transport unconfirmed'))
         operation='await scoped MCP readiness'
         const ready=await mcp.ready
@@ -862,7 +955,7 @@ export class ACPResource extends Resource {
           const refuseAuthentication=async(message:string):Promise<ToolResult>=>{
             await this.#terminals.get(call.id)?.close();this.#terminals.delete(call.id)
             if(login){await login.stop();await login.done;if(login.cleanupFailure)throw new Error('Native login cleanup is unconfirmed')}
-            await tail
+            await release()
             phase='finished';connection!.close();await mcp?.close();await transport!.close()
             if(failed || signal.aborted)throw new Error('ACP sign-in did not finish cleanly')
             await this.#state.set('sessions',session,held.version,{...association,pending:null,processes:[]})
@@ -908,7 +1001,7 @@ export class ACPResource extends Resource {
           } else await connection.agent.request('authenticate',{methodId:method.id})
           await emit({type:'acp.authenticated'})
           signal.throwIfAborted()
-          if (failed || permission) throw new Error('ACP authentication callbacks did not complete')
+          if (failed || questions) throw new Error('ACP authentication callbacks did not complete')
           await openMCP()
           opening=true; operation='create authenticated native session'
           opened=await connection.agent.request('session/new',{cwd,mcpServers})
@@ -923,11 +1016,11 @@ export class ACPResource extends Resource {
         association = {...association, native}
         held = await this.#state.set('sessions', session, held.version, association, signal)
       }
-      await tail
+      await release()
       if (!request || request.operation === 'prompt' || association.imported || app.prompted) await this.#claimNative(native!, session, signal)
       await emit({type: 'acp.session', session})
       signal.throwIfAborted()
-      if (failed || permission || cancelling) throw new Error('ACP setup failed or has unresolved callbacks')
+      if (failed || questions || cancelling) throw new Error('ACP setup failed or has unresolved callbacks')
       let refusal: string | undefined
       let result: Json = null
       const capabilities = initialized.agentCapabilities ?? {}
@@ -1005,8 +1098,8 @@ export class ACPResource extends Resource {
           refusal = 'This setting or value is no longer offered. The requested change was not applied.'
         else await configure(request.id, request.value)
       }
-      await tail
-      if (failed || permission || files?.pending || terminals?.pending || mcp?.pending) throw new Error('ACP final response arrived before the original callbacks completed')
+      await release()
+      if (failed || questions || files?.pending || terminals?.pending || mcp?.pending) throw new Error('ACP final response arrived before the original callbacks completed')
       phase = 'finished'
       if (cancelling) {
         // The peer acknowledged its terminal response within the cooperative
@@ -1022,7 +1115,7 @@ export class ACPResource extends Resource {
       if (connected) association = {...association, processes: association.processes!.filter(id => !id.includes(':terminal:'))}
       keep = connected && !signal.aborted && !connection.signal.aborted && !mcp?.used
       if (!keep) {await mcp?.close();await transport.drain();connection.close()}
-      await tail
+      await release()
       if (failed) throw new Error('ACP final observations were not accepted')
       const settings = request ? sessionSettings(session, metadata, capabilities, embeddedBlob, attachments) : undefined
       if (settings) await emit({type: 'acp.settings', settings})
@@ -1053,6 +1146,8 @@ export class ACPResource extends Resource {
       return {isError: false, content: {session, text: answer, result,
         ...(request ? {status: refusal ? 'refused' : 'completed', ...(refusal ? {message: refusal} : {}), settings: settings!, configuration: sessionConfiguration(metadata)} : {})}}
     } catch (error) {
+      // Text received before the failure is part of the original record.
+      await release().catch(() => {})
       if (transcript) {
         try {
           transcriptReference = await transcript.finish('partial', 'Native history replay did not complete.')
@@ -1072,7 +1167,7 @@ export class ACPResource extends Resource {
           // Initialization and local setup are not native session operations.
           // Release only our own claim, after its original processes terminate.
           await Promise.all([retained?.close() ?? transport?.close(), mcp?.close()])
-          await tail
+          await release()
           const original = await this.#state.get('sessions', session)
           if (isObject(original.value) && original.value.pending === call.id) await this.#state.set('sessions', session,
             original.version, {...original.value, pending: null, ...(connected ? {processes: []} : {})})
@@ -1086,7 +1181,8 @@ export class ACPResource extends Resource {
       const reason = code === RequestError.authRequired().code ? 'native sign-in required'
         : failureReason || (deadline?.signal.aborted ? String(deadline.signal.reason.message) : signal.aborted ? 'use cancelled or expired' : 'operation failed')
       const cause = Object.assign(new Error(`ACP ${operation}: ${reason}; external message withheld`), code === undefined ? {} : {code})
-      throw new Error('ACP turn did not complete with confirmed continuity. Original events remain in this call; effects may be unknown. No prompt was retried.', {cause})
+      interrupted = claimAttempted
+      throw new Error('ACP turn was interrupted before a confirmed result. Original events remain in this call. Once its processes stop, the native session continues on its next use; no prompt was retried.', {cause})
     } finally {
       incomingEnd.abort();await incoming
       if (!keep) {
@@ -1100,9 +1196,11 @@ export class ACPResource extends Resource {
           if(login){await login.stop();await login.done;if(login.cleanupFailure)throw new Error('Native authentication cleanup is unconfirmed')}
         })()])
         if(cleanup.some(result=>result.status==='rejected'))throw new Error('ACP owner cleanup is unconfirmed')
+        if (interrupted && !keep) await this.#interrupted(session, call.id).catch(() => {})
       }
       catch {this.#cleanupFailed = true; throw new Error('ACP process cleanup is unconfirmed; native continuity remains pending')}
       finally {
+        clearTimeout(holding)
         await tail.catch(() => {})
         admissionEnd.abort();deadline?.close()
         signal.removeEventListener('abort', cancel);clearTimeout(cancellationTimer)

@@ -213,8 +213,9 @@ async function execute(input: Json): Promise<unknown> {
 async function kind(error: unknown): Promise<{kind?: string}> {
   if (error instanceof Refusal) return {kind: 'refusal'}
   if (!computer) return {}
-  const [{OwnerUnavailable}, {SandboxUncertain}] = await Promise.all([import('./owner.ts'), import('../sandbox/contract.ts')])
-  return error instanceof OwnerUnavailable ? {kind: 'owner-unavailable'} : error instanceof SandboxUncertain ? {kind: 'sandbox-uncertain'} : {}
+  const [{OwnerUnavailable}, {SandboxUncertain}, {ProcessAbsent}] = await Promise.all([import('./owner.ts'), import('../sandbox/contract.ts'), import('./contract.ts')])
+  return error instanceof ProcessAbsent ? {kind: 'process-absent'} : error instanceof OwnerUnavailable ? {kind: 'owner-unavailable'}
+    : error instanceof SandboxUncertain ? {kind: 'sandbox-uncertain'} : {}
 }
 const decoder = new StringDecoder('utf8')
 let buffer = '', output = Promise.resolve(), queued = 0, exiting = false

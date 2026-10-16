@@ -1,7 +1,8 @@
 import {Notice} from '../ui/notice.tsx'
-import type {ReactNode} from 'react'
+import {useEffect, useState, type ReactNode} from 'react'
 import {Text, View} from 'react-native'
 import type {AccountController} from '../account.ts'
+import type {Environment} from '../platform/contracts.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {AccountMenu} from './account-menu.tsx'
 import {SettingRow, SettingsSection, SettingsChoices} from '../ui/settings.tsx'
@@ -28,6 +29,24 @@ export function ApplicationShell({account, position, place, items, dedicated = f
       </>} />
     </View>}
   </View>
+}
+
+/** Starting at sign-in keeps background and scheduled agents working without
+ * opening a window. The operating system's login item is the setting. */
+export function StartupSettings({startAtLogin}: {startAtLogin: NonNullable<Environment['startAtLogin']>}) {
+  const {color} = useTheme()
+  const [enabled, setEnabled] = useState<boolean>(), [error, setError] = useState<string>()
+  const failed = (cause: unknown) => setError(cause instanceof Error ? cause.message : 'The startup setting could not be changed')
+  useEffect(() => {void startAtLogin().then(setEnabled, failed)}, [startAtLogin])
+  return <SettingsSection title="Startup" description="Choose whether Berry runs when you sign in to this computer.">
+    <SettingRow label="Start when you sign in" description="Berry opens in the background, so your agents keep working without a window.">
+      <SettingsChoices value={enabled ? 'on' : 'off'} disabled={enabled === undefined} change={value => {
+        setError(undefined)
+        void startAtLogin(value === 'on').then(setEnabled, failed)
+      }} options={([{value: 'off', label: 'Off'}, {value: 'on', label: 'On'}] as const)} />
+      {!!error && <Text style={{color: color.danger}}>{error}</Text>}
+    </SettingRow>
+  </SettingsSection>
 }
 
 export function AppearanceSettings({taskbar}: {taskbar: ReturnType<typeof useTaskbarPosition>}) {

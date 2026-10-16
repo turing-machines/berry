@@ -303,7 +303,7 @@ test('long replay is chunked independently of live event limits and loss retains
   await f.resource.close()
   await writeFile(join(f.home, 'load-only'), ''); await writeFile(join(f.home, 'lose-load'), '')
   const failed = f.open(), partial = channel(end)
-  await assert.rejects(tool(failed.sessionBinding).execute({operation: 'prompt', session: 'large', content: 'Never sent', tools: []}, {id: 'loss', signal: end, port: partial.port}), error => {assert.match(JSON.stringify(errorDiagnostic(error)), /continuity/); return true})
+  await assert.rejects(tool(failed.sessionBinding).execute({operation: 'prompt', session: 'large', content: 'Never sent', tools: []}, {id: 'loss', signal: end, port: partial.port}), error => {assert.match(JSON.stringify(errorDiagnostic(error)), /interrupted/); return true})
   const evidence = partial.events.find(event => (event.content as {type: string}).type === 'acp.history')!.content as {transcript: Reference}
   assert.equal(readTranscript(await f.memory.get(evidence.transcript.$ref)).coverage, 'partial')
   assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
@@ -420,7 +420,7 @@ test('reviewed fresh source continuation resumes its original native session wit
   assert.equal((await f.machine.value(continued[0]!.args!) as any).operation, 'inspect')
 })
 
-test('resume-only sessions expose unavailable history and an unknown prompt never becomes a new session or a repeated prompt', async t => {
+test('resume-only sessions expose unavailable history; after an unknown prompt the same native session resumes without a new session or a repeated prompt', async t => {
   const f = await fixture(t), native = ((await f.list()).content as Page).items[0]!.session, end = signal()
   await writeFile(join(f.home, 'resume-only'), '')
   const port = channel(end)
@@ -431,15 +431,14 @@ test('resume-only sessions expose unavailable history and an unknown prompt neve
     {id: 'unknown-prompt', signal: end, port: channel(end).port}))
   await f.resource.close()
   const next = f.open()
-  const refused = await tool(next.sessionBinding).execute({operation: 'prompt', session: 'resume-open', content: 'lose outcome', tools: []},
-    {id: 'must-not-repeat', signal: end, port: channel(end).port})
-  assert.equal(refused.isError, true)
-  assert.equal((refused.content as any).error.type, 'acp_continuation_refused')
+  const resumed = await tool(next.sessionBinding).execute({operation: 'prompt', session: 'resume-open', content: 'After the unknown turn', tools: []},
+    {id: 'after-unknown', signal: end, port: channel(end).port})
+  assert.equal(resumed.isError, false, JSON.stringify(resumed.content))
   const trace = await f.trace()
-  assert.equal(trace.filter(item => item.method === 'session/prompt').length, 1)
+  assert.equal(trace.filter(item => item.method === 'session/prompt').length, 2, 'Only the new explicit prompt follows the lost one')
   assert.equal(trace.some(item => item.method === 'session/new'), false)
   const resolved = await tool(next.sessionsBinding).execute({operation: 'resolve', native}, {id: 'read-unknown', signal: end, memory: f.memory})
-  assert.equal((resolved.content as any).pending, true); assert.equal((resolved.content as any).session, 'resume-open')
+  assert.equal((resolved.content as any).pending, false); assert.equal((resolved.content as any).session, 'resume-open')
 })
 
 test('load-only replay retains one unchanged snapshot and pre-discovery associations resolve through original call provenance', async t => {
