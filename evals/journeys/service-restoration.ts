@@ -31,7 +31,7 @@ export default (input, tools) => tools['machine.service.start'](input)`
   const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'website.md', content: source}], 'website', [], permissions), signal), permissions, signal)).root
   const url = `http://127.0.0.1:${port}/`
   const execution = await session.api.invoke(root, 'website', 'website-restore', signal, {name: 'Restored website', command: process.execPath,
-    args: ['-e', `require('node:http').createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<!doctype html><h1>Still my private website</h1>')}).listen(${port},'127.0.0.1')`], url, restore: true})
+    args: ['-e', `require('node:http').createServer((q,r)=>{r.setHeader('content-type','text/html');r.end('<!doctype html><h1>Still my private website</h1>')}).listen(${port},'127.0.0.1')`], url})
   const completed = await session.wait(() => session.api.inspect(execution, signal), value => !!value.outcome)
   assert.equal(completed.outcome!.status, 'completed', JSON.stringify(completed.outcome))
   const service = completed.outcome!.content as unknown as Service

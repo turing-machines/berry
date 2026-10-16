@@ -19,9 +19,9 @@ import {Hosting} from '../composition/hosting.ts'
 
 // A desktop update stops Berry with its own Quit and starts the new release on
 // the same History and process owners. The person's site, started the way the
-// Assistant starts one (no restore flag), must serve again afterwards; on the
-// way every incarnation has a definite receipt, and none is launched twice.
-test('a site started without a restore flag serves again after an orderly host restart, with a definite receipt for each incarnation', async t => {
+// Assistant starts one, must serve again afterwards; on the way every
+// incarnation has a definite receipt, and none is launched twice.
+test('a site serves again after an orderly host restart, with a definite receipt for each incarnation', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-site-restart-')), ownerRoot = join(root, 'owners')
   // As composition/desktop-host.ts: `node` names the host's own executable.
   const environment = {...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
@@ -77,7 +77,7 @@ createServer((request, response) => response.end('Amber Sector')).listen(Number(
   assert.equal(restored.incarnation, 1)
   assert.equal(await serves(), 'Amber Sector')
   assert.equal(await readFile(join(root, 'site', 'starts'), 'utf8'), 'once\nonce\n', 'One fresh incarnation, never a replay of the stopped one')
-  assert.equal(restored.restore, true, 'Only an explicit restore:false marks a temporary check')
+  assert.equal(restored.temporary, undefined, 'A started service is permanent')
   const predecessor = JSON.parse(await readFile(join(ownerRoot, address(id).slice(7), 'journal.json'), 'utf8'))
   assert.deepEqual({finished: predecessor.finished, state: predecessor.observation.state}, {finished: true, state: 'exited'})
   await second.close()
@@ -91,7 +91,7 @@ test('a website resumes accepted restore intent after local boot termination wit
   const store = new MemoryStore(), history = await History.open(store, () => 'website')
   const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, ownerRoot)
   const content = {export: async () => {throw new Error('This workspace website has no captured program')}}
-  const first = new Services(new State(history), [new ProcessServiceDriver(content, clock, workspace, computer)])
+  const first = new Services(new State(history), [new ProcessServiceDriver(content, clock, workspace, computer)], clock)
   let next: Services | undefined, restoredHistory: History | undefined, replacement: LocalComputerResource | undefined
   t.after(async () => {
     await next?.close(); await replacement?.close(); await restoredHistory?.close()
@@ -103,8 +103,8 @@ test('a website resumes accepted restore intent after local boot termination wit
     fs.appendFileSync('starts', 'once\\n')
     const server = http.createServer((req, res) => res.end('site and API remain private'))
     server.listen(0, '127.0.0.1', () => fs.writeFileSync('endpoint', String(server.address().port)))
-  `], restore: true}
-  const original = await first.start(configuration.name, 'process', configuration, true, 'original-website-call')
+  `], restore: true} // the retired input earlier configurations retain
+  const original = await first.start(configuration.name, 'process', configuration, 'original-website-call')
   const responds = async () => {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -129,7 +129,7 @@ test('a website resumes accepted restore intent after local boot termination wit
   await writeFile(join(directory, 'journal.json'), journal)
   restoredHistory = await History.open(new MemoryStore(crashed), () => 'unused')
   replacement = new LocalComputerResource('computer', environment, clock, undefined, undefined, ownerRoot)
-  next = new Services(new State(restoredHistory), [new ProcessServiceDriver(content, clock, workspace, replacement)])
+  next = new Services(new State(restoredHistory), [new ProcessServiceDriver(content, clock, workspace, replacement)], clock)
   await next.open(); await responds()
   assert.equal((await next.record(original.id))?.incarnation, 1)
   assert.equal((await next.record(original.id))?.status, 'running')

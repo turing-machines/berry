@@ -9,15 +9,16 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {compose} from '../composition/compose.ts'
 import {Host} from '../composition/host.ts'
 import {Hosting} from '../composition/hosting.ts'
+const clock = new SystemClock()
 
 test('one pending restoration does not block retained inspection or another service', {timeout: 10000}, async t => {
   const history = await History.open(new MemoryStore(), () => 'independent-services')
   const state = new State(history)
   const driver: ServiceDriver = {name: 'process', version: 'original', validate: async () => {},
     start: async () => ({read: () => ({ready: true}), close: async () => {}})}
-  const first = new Services(state, [driver])
-  const slow = await first.start('Slow', 'process', {slow: true}, true, 'slow')
-  const fast = await first.start('Fast', 'process', {}, true, 'fast')
+  const first = new Services(state, [driver], clock)
+  const slow = await first.start('Slow', 'process', {slow: true}, 'slow')
+  const fast = await first.start('Fast', 'process', {}, 'fast')
   await first.close()
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   const second = new Services(state, [{...driver, start: async (_id, configuration, signal) => {
@@ -27,7 +28,7 @@ test('one pending restoration does not block retained inspection or another serv
       signal.throwIfAborted()
     }
     return {read: () => ({ready: true}), close: async () => {}}
-  }}])
+  }}], clock)
   const opening = second.open()
   const operations: Promise<unknown>[] = []
   t.after(async () => {
@@ -36,7 +37,7 @@ test('one pending restoration does not block retained inspection or another serv
   })
   await entered.promise
   const inspected = second.record(fast.id), listed = second.list()
-  const started = second.start('Independent', 'process', {}, false, 'independent')
+  const started = second.start('Independent', 'process', {}, 'independent')
   operations.push(inspected, listed, started)
   const result = await Promise.race([Promise.all([inspected, listed, started]), delay(1000, 'blocked' as const, {ref: false})])
   assert.notEqual(result, 'blocked', 'A held driver is not a dependency of another service or the retained list')
@@ -52,9 +53,9 @@ test('concurrent independent admission still reserves at most eight running serv
   let starts = 0
   const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {await new Promise<void>(resolve => setImmediate(resolve))},
-    start: async () => {starts++; return {read: () => null, close: async () => {}}}}])
+    start: async () => {starts++; return {read: () => null, close: async () => {}}}}], clock)
   t.after(async () => {await services.close(); await history.close()})
-  const result = await Promise.allSettled(Array.from({length: 9}, (_, index) => services.start('Worker ' + index, 'process', {}, false, 'request-' + index)))
+  const result = await Promise.allSettled(Array.from({length: 9}, (_, index) => services.start('Worker ' + index, 'process', {}, 'request-' + index)))
   assert.equal(result.filter(item => item.status === 'fulfilled').length, 8)
   assert.equal(starts, 8, 'Capacity must be reserved before any ninth external start')
   assert.equal(result.filter(item => item.status === 'rejected').length, 1)
@@ -69,9 +70,9 @@ for (const accepted of [false, true]) test(`a ${accepted ? 'lost' : 'refused'} w
     if (accepted) await state.set(...args)
     throw new Error('Controlled write acknowledgement failure')
   }}, [{name: 'process', version: 'original', validate: async () => {},
-    start: async () => {starts++; return {read: () => null, close: async () => {}}}}])
+    start: async () => {starts++; return {read: () => null, close: async () => {}}}}], clock)
   t.after(async () => {await services.close(); await history.close()})
-  const result = await Promise.allSettled(['one', 'two'].map(id => services.start(id, 'process', {}, true, id)))
+  const result = await Promise.allSettled(['one', 'two'].map(id => services.start(id, 'process', {}, id)))
   assert.equal(result.filter(item => item.status === 'rejected').length, 2)
   assert.equal(writes, 1, 'An unconfirmed journal head cannot authorize another write')
   assert.equal(starts, 0, 'No resource is created before its intent is acknowledged')
@@ -81,14 +82,14 @@ test('cancelling an endpoint or IO waiter does not cancel the original restorati
   const history = await History.open(new MemoryStore(), () => 'service-waiters')
   const state = new State(history), driver: ServiceDriver = {name: 'process', version: 'original', validate: async () => {},
     start: async () => ({read: () => null, close: async () => {}})}
-  const first = new Services(state, [driver]), original = await first.start('Slow', 'process', {}, true, 'original')
+  const first = new Services(state, [driver], clock), original = await first.start('Slow', 'process', {}, 'original')
   await first.close()
   const entered = Promise.withResolvers<AbortSignal>(), finish = Promise.withResolvers<void>()
   let closes = 0
   const second = new Services(state, [{...driver, start: async (_id, _configuration, signal) => {
     entered.resolve(signal); await finish.promise
     return {read: () => null, endpoint: {protocol: 'http', url: 'http://127.0.0.1:12345/'}, close: async () => {closes++}}
-  }}])
+  }}], clock)
   t.after(async () => {finish.resolve(); await second.close(); await history.close()})
   await second.open()
   const source = await entered.promise, endpoint = new AbortController(), io = new AbortController()
@@ -116,8 +117,8 @@ test('shutdown withdraws and joins every independent admitted opening exactly on
       signals.push(signal); if (signals.length === 2) entered.resolve()
       await finish.promise
       return {read: () => null, close: async () => {released.push(id)}}
-    }}])
-  const pending = ['one', 'two'].map(id => services.start(id, 'process', {}, true, id))
+    }}], clock)
+  const pending = ['one', 'two'].map(id => services.start(id, 'process', {}, id))
   t.after(async () => {finish.resolve(); await Promise.allSettled(pending); await services.close(); await history.close()})
   await entered.promise
   const closing = services.close()
@@ -134,8 +135,8 @@ test('the real services HTTP channel stays readable during retained driver resto
   const machine = await compose(new MemoryStore(), [], 1), clock = new SystemClock()
   const driver: ServiceDriver = {name: 'process', version: 'original', validate: async () => {},
     start: async () => ({read: () => ({ready: true}), close: async () => {}})}
-  const original = new Services(machine.state!, [driver])
-  const receipt = await original.start('Retained slow service', 'process', {}, true, 'original')
+  const original = new Services(machine.state!, [driver], clock)
+  const receipt = await original.start('Retained slow service', 'process', {}, 'original')
   await original.close()
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   const hosting = new Hosting(machine, clock, [{...driver, start: async () => {
@@ -159,13 +160,13 @@ test('listing pending restoration does not begin another driver inspection', {ti
   const history = await History.open(new MemoryStore(), () => 'pending-observation'), state = new State(history)
   const driver: ServiceDriver = {name: 'process', version: 'original', validate: async () => {},
     start: async () => ({read: () => null, close: async () => {}})}
-  const first = new Services(state, [driver])
-  await first.start('Service', 'process', {}, true, 'one'); await first.close()
+  const first = new Services(state, [driver], clock)
+  await first.start('Service', 'process', {}, 'one'); await first.close()
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   let inspections = 0
   const second = new Services({get: state.get.bind(state), set: async (...args) => {
     entered.resolve(); await finish.promise; return state.set(...args)
-  }}, [{...driver, inspect: async () => {inspections++; await finish.promise; return null}}])
+  }}, [{...driver, inspect: async () => {inspections++; await finish.promise; return null}}], clock)
   t.after(async () => {finish.resolve(); await second.close(); await history.close()})
   await second.open(); await entered.promise
   const result = await Promise.race([second.list(), delay(1000, 'blocked' as const, {ref: false})])
@@ -179,8 +180,8 @@ test('a component withdrawn after intent admission cannot dispatch its pending s
   let selected = true, starts = 0, services: Services
   services = new Services(new State(history), [{name: 'process', version: 'original', validate: async () => {
     if (services.observe('original')) {entered.resolve(); await finish.promise}
-  }, start: async () => {starts++; return {read: () => null, close: async () => {}}}}], () => selected)
-  const pending = services.start('Component service', 'process', {}, true, 'original', undefined, undefined, {id: 'component', version: 1})
+  }, start: async () => {starts++; return {read: () => null, close: async () => {}}}}], clock, () => selected)
+  const pending = services.start('Component service', 'process', {}, 'original', undefined, undefined, {id: 'component', version: 1})
   t.after(async () => {finish.resolve(); await pending; await services.close(); await history.close()})
   await entered.promise
   selected = false; finish.resolve()

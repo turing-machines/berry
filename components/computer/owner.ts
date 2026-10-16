@@ -13,6 +13,7 @@ import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/comp
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {processBoot, readProcessBoot, type ProcessBoot} from './boot.ts'
+import {readSubjectIdentity, terminateSubject, type SubjectIdentity} from './process-identity.ts'
 import {ProcessAbsent} from './contract.ts'
 
 export type OwnerConfiguration = {version: string; component: string; directory: string; workspace?: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
@@ -20,7 +21,7 @@ export type OwnerConfiguration = {version: string; component: string; directory:
 export type OwnerStart = {configuration: OwnerConfiguration; launch: Launch; added: Environment; redactions: readonly string[]; cleanup?: string}
 export type OwnerIdentity = {token: string; version: string; port?: number; context: {cwd: string; deadline: number | null}; boot?: ProcessBoot}
 export type OwnerJournal = {token: string; version: string; observation: ProcessObservation; offset: number;
-  pages: {after: number; value: ProcessObservation}[]; finished: boolean; failure?: string; cleanupFailure?: string}
+  pages: {after: number; value: ProcessObservation}[]; finished: boolean; subject?: SubjectIdentity; failure?: string; cleanupFailure?: string}
 export class OwnerUnavailable extends Error {}
 
 export async function ownerRead<T>(path: string): Promise<T> {
@@ -84,17 +85,35 @@ function ownerObservation(value: unknown): value is ProcessObservation {
 function ownerJournal(value: unknown, identity: OwnerIdentity): OwnerJournal {
   if (!isObject(value) || value.token !== identity.token || value.version !== identity.version)
     throw new OwnerUnavailable('Retained journal identity mismatch')
-  if (!hasKeys(value, ['token', 'version', 'observation', 'offset', 'pages', 'finished'], ['port', 'context', 'boot', 'failure', 'cleanupFailure'])
+  if (!hasKeys(value, ['token', 'version', 'observation', 'offset', 'pages', 'finished'], ['port', 'context', 'boot', 'subject', 'failure', 'cleanupFailure'])
     || typeof value.finished !== 'boolean' || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0
     || !ownerObservation(value.observation) || !Array.isArray(value.pages) || value.pages.length > 257
     || !value.pages.every(page => isObject(page) && hasKeys(page, ['after', 'value'])
       && Number.isSafeInteger(page.after) && Number(page.after) >= 0 && ownerObservation(page.value))
     || value.failure !== undefined && typeof value.failure !== 'string' || value.cleanupFailure !== undefined && typeof value.cleanupFailure !== 'string')
     throw new OwnerUnavailable('Invalid retained process journal')
+  if (value.subject !== undefined) readSubjectIdentity(value.subject)
   return value as OwnerJournal
 }
 function ownerFinished(journal: OwnerJournal): boolean {
   return journal.finished && journal.cleanupFailure === undefined && journal.observation.state === 'exited'
+}
+// A live owner keeps its acknowledged listener until its subject has ended and
+// its final journal is written. A connection refused there, again and again,
+// therefore means the owner process is gone. A timeout or any other answer
+// proves nothing.
+async function ownerGone(identity: OwnerIdentity, clock: Clock): Promise<boolean> {
+  if (identity.port === undefined) return false
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await clock.wait(250)
+    try {
+      const response = await fetch(`http://127.0.0.1:${identity.port}/`, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${identity.token}`},
+        body: JSON.stringify({action: 'status'}), redirect: 'error', signal: AbortSignal.timeout(3000)})
+      await response.body?.cancel()
+      return false
+    } catch (error) {if ((error as {cause?: {code?: unknown}}).cause?.code !== 'ECONNREFUSED') return false}
+  }
+  return true
 }
 async function ownerDirectory(directory: string): Promise<void> {
   const info = await lstat(directory)
@@ -149,13 +168,33 @@ export class ProcessOwners {
       host: current.host, previousBoot: identity.boot.boot, currentBoot: current.boot}
   }
 
+  // Positive evidence that the original process has ended, or undefined when
+  // it may live. A missing journal must not prevent authenticating a surviving
+  // owner: the launch identity, written before fork, carries the boot. No exit
+  // status, cleanup result or success of earlier effects is inferred.
   async termination(id: string) {
-    // A missing journal must not prevent authenticating a surviving owner.
-    // The launch identity was written before fork and is sufficient for boot
-    // evidence; no old exit status or cleanup result is inferred from it.
-    const identity = ownerIdentity(await ownerRead(join(await this.#path(id), 'owner.json')))
+    const directory = await this.#path(id)
+    const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
     if (identity.version !== this.#configuration.version) throw new OwnerUnavailable('Retained process owner binding changed')
-    return this.#termination(identity)
+    const rebooted = await this.#termination(identity)
+    if (rebooted || !await ownerGone(identity, this.#clock)) return rebooted
+    // The owner is gone on this boot, but its subject may outlive it.
+    let journal: OwnerJournal
+    try {journal = ownerJournal(await ownerRead(join(directory, 'journal.json')), identity)} catch {return}
+    // A finished journal is attached as usual and reports its own outcome.
+    if (ownerFinished(journal)) return
+    const subject = journal.subject
+    if (process.platform === 'win32') {
+      // A running journal from before subjects were recorded came from a plain
+      // local process (a boot, no screen), which libuv bound to the same job.
+      if (!subject?.job && (subject || !identity.boot || journal.observation.screen || journal.observation.state === 'starting')) return
+      return {reason: 'The original process owner exited on this boot; its process ended with the owner\'s job. Prior process effects remain unconfirmed', ...(subject ? {pid: subject.pid} : {})}
+    }
+    if (!subject?.start) return
+    const ended = await terminateSubject(subject, this.#clock)
+    return {reason: ended === 'terminated'
+      ? 'The original process owner exited on this boot; its orphaned process group was terminated. Prior process effects remain unconfirmed'
+      : 'The original process owner exited on this boot; its process group had already ended. Prior process effects remain unconfirmed', pid: subject.pid}
   }
   // Reset can stop original owners that survived a previous backend. It has no
   // launch authority. Validate the entire inventory before contacting any owner,

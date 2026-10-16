@@ -61,7 +61,7 @@ async function fixture(t: TestContext) {
 test('MCP borrows its declared process service without requiring supplier inheritance', async t => {
   const f = await fixture(t), history = await History.open(new MemoryStore(), () => 'resident')
   let services: Services | undefined
-  const supply = () => services ??= new Services(new State(history), f.scope.get(f.supplier).drivers!, () => true, Logger.silent(), clock)
+  const supply = () => services ??= new Services(new State(history), f.scope.get(f.supplier).drivers!, clock, () => true, Logger.silent())
   t.after(async () => {await services?.close(); await history.close()})
   const component = new MCPComponent({...f.host, access: f.binding, services: supply}, {id: 'mcp', version: 1, selection: {package: MCPComponent.package,
     enabled: true, dependencies: {computer: f.supplier.id}, configuration: {servers: [{id: 'fixture', transport: 'stdio',
@@ -73,7 +73,7 @@ test('MCP borrows its declared process service without requiring supplier inheri
   for (const channel of contribution.channels ?? []) await channel.open?.()
   assert.equal(contribution.resources?.length, 1, 'Host activation warms the configured server before agent use')
   assert.equal(binding.tool.catalog!.list().length, 1)
-  assert.equal((await services!.list() as any[])[0]!.restore, true)
+  assert.equal((await services!.list() as any[])[0]!.temporary, undefined)
   await f.scope.close()
   assert.deepEqual(f.events, ['supplier.start', 'supplier.close'])
 })

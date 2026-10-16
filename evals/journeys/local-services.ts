@@ -80,7 +80,7 @@ export default async function run(session: DesktopSession) {
     await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
     const port = (reservation.address() as {port: number}).port
     await new Promise<void>(resolve => reservation.close(() => resolve()))
-    const processConfig = {name: 'Resident witness', command: process.execPath, args: ['-e', `require('node:http').createServer((q,r)=>r.end('original')).listen(${port},'127.0.0.1')`], url: `http://127.0.0.1:${port}/`, restore: false}
+    const processConfig = {name: 'Resident witness', command: process.execPath, args: ['-e', `require('node:http').createServer((q,r)=>r.end('original')).listen(${port},'127.0.0.1')`], url: `http://127.0.0.1:${port}/`}
     const resident = await call("machine.service.start", processConfig)
     assert.equal(await (await fetch(processConfig.url)).text(), 'original')
     const successor = await call("machine.service.replace", {id: resident.id, configuration: {...processConfig, args: ['-e', processConfig.args[1]!.replace("'original'", "'replacement'")]}})

@@ -9,6 +9,8 @@ import {compose} from '../composition/compose.ts'
 import {Hosting} from '../composition/hosting.ts'
 import type {HostedServiceDriver} from '../machine/service-driver.ts'
 import {TestClock} from './helpers.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+const clock = new SystemClock()
 
 test('service admission captures caller configuration before opening or queueing', async t => {
   const history = await History.open(new MemoryStore(), () => 'service-input')
@@ -17,10 +19,10 @@ test('service admission captures caller configuration before opening or queueing
     validate: async () => {}, start: async (_id, configuration) => {
       observed.push(configuration)
       return {read: () => null, close: async () => {}}
-    }}], owner => owner.id === 'original')
+    }}], clock, owner => owner.id === 'original')
   t.after(async () => {await services.close(); await history.close()})
   const configuration = {command: 'original'}, component = {id: 'original', version: 1}
-  const pending = services.start('Worker', 'process', configuration, false, 'one', undefined, undefined, component)
+  const pending = services.start('Worker', 'process', configuration, 'one', undefined, undefined, component)
   configuration.command = 'replacement'
   component.id = 'replacement'
   const accepted = await pending
@@ -35,12 +37,12 @@ test('service implementations pin their executable surface for current and retai
   const driver = (version: string) => ({name: 'process', version, validate: async () => {},
     start: async () => {events.push(version); return {read: () => null, close: async () => {}}}} satisfies ServiceDriver)
   const current = driver('current'), prior = driver('prior')
-  const services = new Services(new State(history), [current])
+  const services = new Services(new State(history), [current], clock)
   services.retain(prior)
   t.after(async () => {await services.close(); await history.close()})
   current.start = prior.start = async () => {events.push('replacement'); return {read: () => null, close: async () => {}}}
-  await services.start('Current', 'process', {}, false, 'one')
-  await services.start('Prior', 'process', {}, false, 'two', undefined, undefined, undefined, undefined, 'prior')
+  await services.start('Current', 'process', {}, 'one')
+  await services.start('Prior', 'process', {}, 'two', undefined, undefined, undefined, undefined, 'prior')
   assert.deepEqual(events, ['current', 'prior'])
 })
 
@@ -59,9 +61,9 @@ test('hosted self-delegation pins its owner without activating a parallel predec
   assert.deepEqual(connected, ['current'])
   current.prepare = async () => assert.fail('An admitted authoring method cannot be replaced')
   Object.assign(current.definition!, {description: 'Changed schema'})
-  const initial = hosting.delegated([]).bindings.find(binding => binding.id === 'start_fixture')!
+  const initial = (await hosting.delegated([])).bindings.find(binding => binding.id === 'start_fixture')!
   for (const captured of [undefined, {implementation: 'hosting-v1', driver: 'prior', definition: {name: 'start_fixture'}}]) {
-    const selected = hosting.delegated([], captured)
+    const selected = await hosting.delegated([], captured)
     selected.activate!()
     const binding = selected.bindings.find(binding => binding.id === 'start_fixture')!
     assert.ok('tool' in binding)

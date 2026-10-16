@@ -85,10 +85,10 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
     }
   })
   let calls = 0
-  const start = async (source: string, restore = false) => {
+  const start = async (source: string) => {
     const binding = hosting.bindings.find(item => item.id === "machine.service.start")!
     assert.ok('tool' in binding)
-    const result = await binding.tool.execute({name: 'Test source', command: process.execPath, args: ['-e', source], restore},
+    const result = await binding.tool.execute({name: 'Test source', command: process.execPath, args: ['-e', source]},
       {id: `launch-${++calls}`, signal: new AbortController().signal})
     assert.equal(result.isError, false, JSON.stringify(result))
     return (result.content as {id: string}).id
@@ -139,7 +139,7 @@ export default function(input) { return input.toUpperCase() }
     })
     server.listen(0, '127.0.0.1', () => fs.writeFileSync('endpoint', String(server.address().port)))
   `
-  const launching = await f.machine.start('launcher', {name:'Application',command:process.execPath,args:['-e',source],restore:true,
+  const launching = await f.machine.start('launcher', {name:'Application',command:process.execPath,args:['-e',source],
     recipient:{root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}}}, grants, limits())
   const outcome = await f.machine.run(launching)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
@@ -171,14 +171,14 @@ export default function(input) { return input.toUpperCase() }
 test('service-owned recipient authority is checked before process effects and cannot restore an execution port as fresh work', async t => {
   const f = await fixture(t)
   const root = await f.prepare()
-  const denied = await f.machine.start('launcher', {name:'Denied',command:process.execPath,args:['-e','process.exit(99)'],restore:true,
+  const denied = await f.machine.start('launcher', {name:'Denied',command:process.execPath,args:['-e','process.exit(99)'],
     recipient:{root,entry:'receiver',limits:{calls:4,steps:8,concurrency:1,timeout:5000}}}, ["machine.service.start"], limits())
   const outcome = await f.machine.run(denied)
   assert.equal(outcome.status, 'failed')
   assert.match(JSON.stringify(outcome), /Recipient exceeds caller resource grants/)
   assert.deepEqual(await f.hosting.services.list(), [])
   const resident = await f.machine.invoke(root, 'receiver', {service:'absent',count:1}, limits())
-  const invalid = await f.machine.start('launcher', {name:'Not a service-owned finite recipient',command:process.execPath,restore:true,
+  const invalid = await f.machine.start('launcher', {name:'Not a service-owned finite recipient',command:process.execPath,
     recipient:{execution:resident}}, grants, limits())
   assert.equal((await f.machine.run(invalid)).status, 'failed')
   assert.deepEqual(await f.hosting.services.list(), [])
@@ -270,7 +270,7 @@ export default async function(input, tools) { return tools['machine.service.writ
 
 test('host reopening records disconnection and never replays a process launch or stdin write', async t => {
   const f = await fixture(t)
-  const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`, true)
+  const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`)
   const root = await f.prepare()
   const execution = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
   await until(f.connections, items => items.length === 1)

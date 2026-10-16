@@ -227,7 +227,7 @@ test('resident stdio activation uses Services, validates foreign schemas and res
   assert.equal(await readFile(join(f.root, 'launches'), 'utf8'), 'once\n')
   const records = await f.services.list() as any[]
   assert.equal(records.length, 1); assert.equal(records[0]!.desired, 'running')
-  assert.equal(records[0]!.restore, true); assert.ok(records[0]!.restart)
+  assert.equal(records[0]!.temporary, undefined, 'A configured connection is a permanent service')
   const result = await original.tool.execute({value: 12}, {id: 'first', signal: t.signal})
   assert.equal(result.isError, false, JSON.stringify(result))
   assert.deepEqual(payload(result), {value: 12})
@@ -276,6 +276,6 @@ test('MCP releases exact uses after Services shutdown without issuing a second m
   await f.services.close()
   await f.mcp.close()
   const records = await f.services.list()
-  assert.equal(records.filter(service => isObject(service) && service.restore === true).length, 1)
+  assert.equal(records.filter(service => isObject(service) && service.temporary !== true).length, 1, 'Only the configured connection is a service; the one opened by a call is temporary')
   assert.ok(records.every(service => isObject(service) && service.status === 'stopped'))
 })

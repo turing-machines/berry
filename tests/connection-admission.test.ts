@@ -14,7 +14,7 @@ test('service connection keeps its submitted recipient through asynchronous auth
   const machine = await compose(new MemoryStore(), machine => {
     services = new Services(machine.state!, [{name: 'fixture', version: '1', validate: async () => {},
       start: async () => ({read: () => null, close: async () => {}, io: {bytes: 1024,
-        read: async () => ({cursor: 0, content: '', closed: true}), acknowledge: () => {}, write: async () => {}}})}])
+        read: async () => ({cursor: 0, content: '', closed: true}), acknowledge: () => {}, write: async () => {}}})}], clock)
     connections = new ServiceConnections(machine, services, 'connect', clock)
     return [
       {id: 'worker', version: '1', definition: {name: 'worker', description: 'Wait for input'},
@@ -33,7 +33,7 @@ test('service connection keeps its submitted recipient through asynchronous auth
   }, 1, {clock, load: (_read, _root, _permissions, resources) => ({bindings: resources.filter(binding => binding.id === 'worker'),
     exports: [{name: 'worker', target: 'worker', permissions: []}]})})
   t.after(async () => {await connections.close(); await services.close(); await machine.close()})
-  service = (await services.start('Source', 'fixture', {}, false, 'source')).id
+  service = (await services.start('Source', 'fixture', {}, 'source')).id
   const memory = new Memory()
   await machine.prepare(exportBundle(memory, memory.put({fixture: true})), [])
   original = await machine.start('worker', null, [], limits)

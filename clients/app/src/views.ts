@@ -12,13 +12,13 @@ export function serviceHasView(service: Pick<Service, 'status'>): boolean {
   return ['starting', 'running', 'unknown'].includes(service.status)
 }
 
-// A site joins the taskbar by itself only when it is meant to stay: not an
-// agent's temporary test copy (restore: false), and, when it answers for an
-// agent, only once that agent is installed. Until then it is work in progress:
-// a failed build left its half-made site in the taskbar beside "Nothing was installed".
+// A site joins the taskbar by itself only when it is meant to stay: a service,
+// not a temporary use of one session, and, when it answers for an agent, only
+// once that agent is installed. Until then it is work in progress: a failed
+// build left its half-made site in the taskbar beside "Nothing was installed".
 export function serviceJoins(service: ServiceView, installed: ReadonlySet<string>): boolean {
   const agent = serviceRecipient(service)
-  return !service.instanceId && service.restore !== false && serviceHasView(service) && (agent === undefined || installed.has(agent))
+  return !service.instanceId && !service.temporary && serviceHasView(service) && (agent === undefined || installed.has(agent))
 }
 
 // A conversation joins the taskbar by itself unless another conversation's work

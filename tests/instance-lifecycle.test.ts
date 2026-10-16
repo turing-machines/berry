@@ -8,6 +8,8 @@ import type {Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 import {flush, program, setup, tool} from './helpers.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+const clock = new SystemClock()
 
 const port = {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
 const allowance = {calls: 16, steps: 64, concurrency: 2, timeout: 60000}
@@ -105,13 +107,13 @@ test('a detached service retains its own lifecycle after its initiating instance
       ? {state: 'started', consume: [], calls: [{target: 'echo'}]}
       : {state, consume: results.map(item => item.id), calls: [], result: {status: 'completed', content: []}}),
     tool(async () => {
-      const receipt = await services.start('Resident', 'process', {}, false, 'resident')
+      const receipt = await services.start('Resident', 'process', {}, 'resident')
       serviceId = receipt.id
       return {isError: false, content: receipt}
     }),
   ])
   services = new Services(new State(fixture.history), [{name: 'process', version: 'test',
-    validate: async () => {}, start: async () => ({read: () => ({listening: true}), close: async () => {}})}])
+    validate: async () => {}, start: async () => ({read: () => ({listening: true}), close: async () => {}})}], clock)
   const entry = {target: 'main', permissions: ['echo']}
   const machine = await hostAgentMachine(fixture, entry)
   const agents = new Agents(machine, {entry, limits: allowance}, fixture.clock)

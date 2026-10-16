@@ -22,6 +22,7 @@ import {UIHost} from '../composition/ui-host.ts'
 import {RetainedIndexResource} from '../components/retained-index/resource.ts'
 import type {BindingContext} from '../components/contracts.ts'
 import {retainFile, fileBytes, fileLimits} from '../machine/files.ts'
+const clock = new SystemClock()
 
 // Read-only archive analysis and disposable owner-level growth witnesses.
 // Reports contain sizes/addresses, never original values, text or credentials.
@@ -236,21 +237,21 @@ async function serviceCollections() {
   let started = 0, closed = 0
   const driver: ServiceDriver = {name: 'controlled', version: '1', validate: async () => {},
     start: async () => {started++; return {read: () => null, close: async () => {closed++}}}}
-  const services = new Services(state, [driver]), configuration = {source: 'exact source\n'.repeat(2048)}
+  const services = new Services(state, [driver], clock), configuration = {source: 'exact source\n'.repeat(2048)}
   try {
     for (let n = 1; n <= 32; n++) {
-      const item = await services.start('Service ' + n, 'controlled', configuration, false, 'request-' + n)
+      const item = await services.start('Service ' + n, 'controlled', configuration, 'request-' + n)
       await services.stop(item.id)
       if ([8, 16, 32].includes(n)) samples.push(store.observation(n))
     }
     const before = store.bytes
-    await services.start('Service 32', 'controlled', configuration, false, 'request-32')
+    await services.start('Service 32', 'controlled', configuration, 'request-32')
     assert.equal(store.bytes, before)
     await services.close()
     assert.equal(started, 32); assert.equal(closed, 32)
     const records = await Array.fromAsync(store.read())
     const restored = await History.open(new MemoryStore(records), () => 'must-not-replace')
-    const recovered = new Services(new State(restored), [driver])
+    const recovered = new Services(new State(restored), [driver], clock)
     try {
       await recovered.open()
       assert.equal((await recovered.list() as Json[]).length, 32)

@@ -243,9 +243,9 @@ test('a program root that is no retained directory is refused with the root it n
   assert.equal((await f.hosting.services.list()).length, 0)
 })
 
-test('a naturally completed service is not relaunched by a later orderly restart', async t => {
+test('a service whose process exits by itself is started again after a delay', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  const result = await f.call("machine.service.start", {name: 'Finite resident', command: process.execPath, args: ['-e', 'process.stdout.write("DONE")'], restore: true})
+  const result = await f.call("machine.service.start", {name: 'Finite resident', command: process.execPath, args: ['-e', 'process.stdout.write("DONE")']})
   assert.equal(result.isError, false)
   let record: any
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -254,15 +254,15 @@ test('a naturally completed service is not relaunched by a later orderly restart
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.equal(record.status, 'completed'); assert.equal(record.observation.stdout, 'DONE')
-  await f.host.close()
-  const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())), true)
-  const restored = (await reopened.hosting.services.list() as any[])[0]
-  assert.equal(restored.status, 'completed'); assert.equal(restored.observation, undefined)
+  assert.equal(record.reason, 'The service exited on its own. Services restarts it in 1 s')
+  for (let attempt = 0; attempt < 400 && !((await f.hosting.services.record(record.id))!.incarnation! >= 1); attempt++) await new Promise(resolve => setTimeout(resolve, 10))
+  const restarted = (await f.hosting.services.record(record.id))!
+  assert.deepEqual([restarted.desired, restarted.incarnation, restarted.restarts], ['running', 1, 1])
 })
 
-test('nonzero native exit is a service failure, not successful completion or automatic retry', async t => {
+test('nonzero native exit is a service failure that is restarted after a delay, not successful completion', async t => {
   const f = await fixture(t, new MemoryStore(), true)
-  await f.call("machine.service.start", {name: 'Broken service', command: process.execPath, args: ['-e', 'process.exitCode = 7'], restore: true})
+  await f.call("machine.service.start", {name: 'Broken service', command: process.execPath, args: ['-e', 'process.exitCode = 7']})
   let record: any
   for (let attempt = 0; attempt < 100; attempt++) {
     record = (await f.hosting.services.list())[0]
@@ -270,9 +270,8 @@ test('nonzero native exit is a service failure, not successful completion or aut
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   assert.equal(record.status, 'failed'); assert.equal(record.observation.exitCode, 7)
-  await f.host.close()
-  const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())), true)
-  assert.equal((await reopened.hosting.services.list() as any[])[0].observation, undefined)
+  assert.equal(record.reason, 'Service exited with 7. Services restarts it in 1 s')
+  assert.equal(record.desired, 'running')
 })
 
 test('concurrent HTTP requests cannot race past the site execution limit', async t => {

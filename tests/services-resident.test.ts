@@ -27,27 +27,27 @@ async function resident() {
     return {read: () => null, done: done.promise, close: async () => {events.push('close:' + id); if (cleanupFailure) throw new Error('Unconfirmed termination')},
       io: {bytes: 1024, read: async () => ({cursor: 0, closed: false, content: {stdout: ''}}), acknowledge() {}, write: async () => {}}}
   }}
-  const services = new Services(new State(history), [driver], () => selected, Logger.silent(), clock)
-  const record = await services.start('Resident', 'process', {}, true, 'resident', undefined, undefined, {id: 'component', version: 1}, undefined, undefined, {limit: 2, delay_ms: 100})
+  const services = new Services(new State(history), [driver], clock, () => selected, Logger.silent())
+  const record = await services.start('Resident', 'process', {}, 'resident', undefined, undefined, {id: 'component', version: 1})
   return {history, services, record, events, lifetimes, waits, revoke() {selected = false}, failCleanup() {cleanupFailure = true},
     advance(ms: number) {now += ms}}
 }
 
-test('resident services join each incarnation, bound backoff and retain the final exhausted failure', async () => {
+test('a failing service restarts as each next incarnation after doubling delays capped at five minutes, without giving up', async () => {
   const f = await resident()
   try {
-    for (let index = 0; index < 3; index++) {
+    const delays = [1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000, 256000, 300000, 300000]
+    for (const [index, delay] of delays.entries()) {
       f.lifetimes[index]!.reject(new Error('Process failed ' + index))
       await until(async () => (await f.services.record(f.record.id))?.status === 'failed')
-      if (index === 2) break
       await until(() => f.waits.length === index + 1)
-      assert.equal(f.waits[index]!.ms, 100 * 2 ** index)
+      assert.equal(f.waits[index]!.ms, delay)
+      assert.equal((await f.services.record(f.record.id))!.reason, `Process failed ${index}. Services restarts it in ${delay / 1000} s`)
       f.waits[index]!.release()
       await until(async () => (await f.services.record(f.record.id))?.status === 'running')
     }
-    assert.equal(f.waits.length, 2)
-    const final = (await f.services.record(f.record.id))!
-    assert.equal(final.restarts, 2); assert.equal(final.incarnation, 2); assert.equal(final.status, 'failed')
+    const current = (await f.services.record(f.record.id))!
+    assert.equal(current.restarts, delays.length); assert.equal(current.incarnation, delays.length)
     assert.deepEqual(f.events.slice(0, 5), ['start:' + f.record.id, 'close:' + f.record.id,
       'start:' + f.record.id + '/incarnation/1', 'close:' + f.record.id + '/incarnation/1', 'start:' + f.record.id + '/incarnation/2'])
   } finally {await f.services.close(); await f.history.close()}
@@ -66,7 +66,7 @@ test('ten minutes of healthy running renews the restart allowance of a long-live
     f.advance(600000)
     f.lifetimes[2]!.reject(new Error('Failure after a long healthy run'))
     await until(() => f.waits.length === 3)
-    assert.equal(f.waits[2]!.ms, 100, 'The renewed allowance starts from the first delay')
+    assert.equal(f.waits[2]!.ms, 1000, 'The renewed allowance starts from the first delay')
     f.waits[2]!.release()
     await until(async () => (await f.services.record(f.record.id))?.status === 'running')
     assert.equal((await f.services.record(f.record.id))!.restarts, 1)

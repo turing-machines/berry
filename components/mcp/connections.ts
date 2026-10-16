@@ -223,9 +223,10 @@ export class MCPConnections {
     const services = managed?.services ?? this.#services!(), {id, transport: _, tools: __, ...configuration} = connection.configuration
     const name = this.#owner.component + ':' + (this.#owner.id ? this.#owner.id + ':' : '') + id
     const component = this.#owner.componentVersion === undefined ? undefined : {id: this.#owner.component, version: this.#owner.componentVersion}
-    const record = managed ? (await services.record(managed.id))! : await services.start(name, 'process', {name, ...configuration}, !connection.dynamic,
+    // A connection opened by one call is a temporary use; a configured one is a service.
+    const record = managed ? (await services.record(managed.id))! : await services.start(name, 'process', {name, ...configuration},
       'component:' + address({owner: this.#owner.component, scope: this.#owner.id ?? null, version: component?.version ?? null, server: connection.configuration, ...(connection.request ? {request: connection.request} : {})}),
-      signal, undefined, component, undefined, undefined, connection.dynamic ? undefined : {limit: 5, delay_ms: 500})
+      signal, undefined, component, undefined, undefined, connection.dynamic)
     if (!record) throw new Error('Original component service is unavailable')
     connection.service = record.id
     if (!connection.dynamic && !connection.unwatch) {
@@ -303,7 +304,7 @@ export class MCPConnections {
       ...[...this.#connections.values()].flatMap(connection => [connection.opening?.catch(() => {}), connection.initial, connection.maintenance].filter((value): value is Promise<void | MCPConnectionResource> => !!value))])
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
     // Transport release joins its exact process use. Services owns shutdown
-    // and restore intent; dynamic services were already admitted as nonresident.
+    // and restart; dynamic connections were admitted as temporary uses.
     // A second management stop here can address an already closed Services owner.
     if (errors.length) throw new AggregateError(errors, 'MCP connection cleanup is unconfirmed')
   }

@@ -15,11 +15,11 @@ import {Refusal} from '../adapters/workspace/workspace.ts'
 import {resolveInstance, type InstanceScope} from './instance.ts'
 import {InvocationRefusal} from '../machine/invocation-authority.ts'
 import {processIOBytes, processProtocol} from '../components/computer/service.ts'
-import type {HostedServiceDriver} from '../machine/service-driver.ts'
+import {retiredInput, type HostedServiceDriver} from '../machine/service-driver.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
 
 function captureDriver(driver: HostedServiceDriver): HostedServiceDriver {
-  const {definition, delegation, connect, prepare, observe, delegated} = driver
+  const {definition, delegation, connect, prepare, observe, delegated, retained} = driver
   const captured: HostedServiceDriver = Object.freeze({...captureServiceDriver(driver),
     ...(definition ? {definition: immutable(definition)} : {}),
     ...(delegation ? {delegation: immutable(delegation)} : {}),
@@ -29,9 +29,14 @@ function captureDriver(driver: HostedServiceDriver): HostedServiceDriver {
     ...(delegated ? {delegated: (grants: readonly string[]) => {
       const variant = delegated.call(driver, grants)
       return {driver: variant.driver === driver ? captured : captureDriver(variant.driver), configuration: immutable(variant.configuration)}
+    }} : {}),
+    ...(retained ? {retained: (value: Json | undefined, ceiling: readonly string[] | undefined, offered?: ToolDefinition) => {
+      const variant = retained.call(driver, value, ceiling, offered)
+      return variant === driver ? captured : variant && captureDriver(variant)
     }} : {})})
   return captured
 }
+const toolDefinition = (value: unknown, name: string): value is ToolDefinition => isObject(value) && value.name === name && typeof value.description === 'string' && isObject(value.input)
 
 // Assembly connects retained service intent to the two concrete host facilities.
 // The web API invokes Machine admission, never a Tool implementation directly.
@@ -61,27 +66,39 @@ export class Hosting {
   readonly bindings: readonly Binding[]
   readonly resource: HostChannel
   readonly scheduleResource: HostChannel
-  readonly delegated: (grants: readonly string[], captured?: Json) => DelegatedBindings
+  readonly delegated: (grants: readonly string[], captured?: Json) => Promise<DelegatedBindings>
 
   constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
     selected?: (owner: NonNullable<Service['component']>) => boolean, log = Logger.silent()) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
     drivers = drivers.map(captureDriver)
-    this.services = new Services(machine.state, drivers, selected, log.with({machineId: machine.id}), clock, async (name, version) => {
-      // Component services have no invocation Target. Reuse the driver's exact
-      // retained constructor input, just as delegated Tool bindings do. Current
-      // grants are a ceiling, never a replacement for the admitted selection.
-      const captured = await machine.value(version).catch(error => {
-        if (error instanceof Error && error.message.startsWith('Unknown value')) return undefined
-        throw error
-      })
-      if (!isObject(captured) || !Array.isArray(captured.grants) || !grants
-        || !captured.grants.every(id => typeof id === 'string' && grants.includes(id))
-        || new Set(captured.grants).size !== captured.grants.length) return undefined
-      const variant = drivers.find(driver => driver.name === name)?.delegated?.(captured.grants as string[])
-      if (!variant || variant.driver.version !== version || address(variant.configuration) !== version) return undefined
-      variant.driver.connect?.(this.connections)
-      return variant.driver
+    // An accepted service or Target names an exact driver identity. Rebuild it
+    // from its retained constructor input, as delegated Tool bindings are;
+    // current grants are a ceiling, never a replacement for the admitted one.
+    const value = (address: string) => machine.value(address).catch(error => {
+      if (error instanceof Error && error.message.startsWith('Unknown value')) return undefined
+      throw error
+    })
+    // A driver whose identity preimage was never retained is named by the
+    // start Targets that installed agents pinned; their preimages hold the Tool
+    // definition it was offered with.
+    const offeredWith = async (tool: string, version: string) => {
+      for (const target of machine.installations.flatMap(item => item.installation.bindings)) {
+        if (target.id !== tool) continue
+        const preimage = await value(target.version)
+        if (isObject(preimage) && preimage.implementation === 'hosting-v1' && preimage.driver === version && toolDefinition(preimage.definition, tool)) return preimage.definition
+      }
+    }
+    const retained = async (name: string, version: string, offered?: ToolDefinition) => {
+      const captured = await value(version), driver = drivers.find(driver => driver.name === name)
+      offered ??= captured === undefined && driver?.definition ? await offeredWith(driver.definition.name, version) : undefined
+      const variant = driver?.retained?.(captured, grants, offered)
+      return variant?.version === version ? variant : undefined
+    }
+    this.services = new Services(machine.state, drivers, clock, selected, log.with({machineId: machine.id}), async (name, version) => {
+      const variant = await retained(name, version)
+      variant?.connect?.(this.connections)
+      return variant
     })
     const connectName = 'machine.service.connect'
     this.connections = new ServiceConnections(machine, this.services, connectName, clock)
@@ -90,9 +107,9 @@ export class Hosting {
     const launch = async (definition: ToolDefinition, driver: HostedServiceDriver, input: unknown, call: {id: string; signal: AbortSignal}, previous?: Service) => {
       validateInput(definition, input)
       call.signal.throwIfAborted()
-      const configuration = input as {name: string; restore?: boolean; scope?: 'instance'}
+      const configuration = input as {name: string; scope?: 'instance'}
       let instanceId: string | undefined = previous?.instanceId
-      let retained: Json
+      let prepared: Json
       // Reuse driver validation before admission. This phase has no launch or
       // journal effect; failures during service admission still propagate.
       try {
@@ -101,16 +118,13 @@ export class Hosting {
           if ('error' in context) throw new Error(context.error)
           instanceId = context.instanceId
         }
-        retained = driver.prepare ? await driver.prepare(input as Json, call) : input as Json
-        await driver.validate(retained)
+        prepared = driver.prepare ? await driver.prepare(input as Json, call) : input as Json
+        await driver.validate(prepared)
       } catch (error) {
         call.signal.throwIfAborted()
         return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
       }
-      // A started service is the person's until it is stopped: it comes back
-      // after an orderly restart unless the caller declares it a temporary
-      // check with restore:false. Defaulting to false lost delivered sites.
-      const record = await this.services.start(configuration.name, driver.name, retained, configuration.restore ?? true, call.id, call.signal, instanceId, undefined, previous?.id, driver.version)
+      const record = await this.services.start(configuration.name, driver.name, prepared, call.id, call.signal, instanceId, undefined, previous?.id, driver.version)
       // The readiness of a declared HTTP interface is part of the receipt.
       const live = record.status === 'running' ? await this.services.read(record.id).catch(() => undefined) : undefined
       const ready = isObject(live) && typeof live.ready === 'boolean' ? {ready: live.ready} : {}
@@ -161,35 +175,47 @@ export class Hosting {
           const previous = (await this.services.list()).find(value => (value as Service).id === args.id) as Service | undefined
           const driver = drivers.find(driver => driver.name === previous?.driver)
           if (!previous || previous.component || !driver?.definition) return {isError: true, content: {error: 'Replacement requires an existing application service with an available driver. No service was changed.'}}
-          try {return await launch(driver.definition, driver, args.configuration, call, previous)}
+          // A configuration copied from an earlier service may hold its retired restore input.
+          try {return await launch(driver.definition, driver, isObject(args.configuration) ? retiredInput(args.configuration) : args.configuration, call, previous)}
           catch (error) {
             if (!(error instanceof ServiceRefusal)) throw error
             return {isError: true, content: {error: error.message}}
           }
         }}})
-    this.delegated = (ceiling, captured) => {
+    this.delegated = async (ceiling, captured) => {
       ceiling = Object.freeze([...ceiling])
       const binding = connect(ceiling), variants = drivers.map(driver => driver.delegated?.(ceiling) ?? {driver})
       const available = variants.map(item => item.driver)
-      let selected = variants.map(item => item.driver)
+      // A retained Target names its exact driver identity: supplied now, or
+      // rebuilt from retained constructor input. It keeps the Tool text it was
+      // accepted with; a reworded Tool does not strand an installed agent.
+      const exact = async (name: string, version: string, offered?: ToolDefinition) =>
+        available.find(driver => driver.name === name && driver.version === version) ?? await retained(name, version, offered)
+      let selected = available
+      const accepted = new Map<HostedServiceDriver, ToolDefinition>()
       if (isObject(captured) && captured.implementation === 'hosting-v1' && typeof captured.driver === 'string') {
-        const original = available.find(driver => driver.version === captured.driver && isObject(captured.definition) && driver.definition?.name === captured.definition.name)
-        if (original) selected = selected.map(driver => driver.name === original.name ? original : driver)
+        const owner = drivers.find(driver => driver.definition && toolDefinition(captured.definition, driver.definition.name))
+        const original = owner && await exact(owner.name, captured.driver, captured.definition as ToolDefinition)
+        if (original) {
+          selected = selected.map(driver => driver.name === original.name ? original : driver)
+          accepted.set(original, captured.definition as ToolDefinition)
+        }
       }
       // Replacement captures a driver set as well as delegation. An unrelated
       // supplier appearing later cannot change that accepted set or grant it to
-      // an old caller. Only currently supplied exact versions can reconstruct it.
+      // an old caller. Only exact versions can reconstruct it.
       let replacements = selected
       if (isObject(captured) && captured.implementation === 'service-replacement-v1' && Array.isArray(captured.drivers)) {
-        const exact = captured.drivers.map(item => isObject(item)
-          ? available.find(driver => driver.name === item.name && driver.version === item.version) : undefined)
-        if (exact.every((driver): driver is HostedServiceDriver => driver !== undefined)
-          && new Set(exact.map(driver => driver.name)).size === exact.length) replacements = exact
+        const found = await Promise.all(captured.drivers.map(item => isObject(item) && typeof item.name === 'string' && typeof item.version === 'string'
+          ? exact(item.name, item.version) : undefined))
+        if (found.every((driver): driver is HostedServiceDriver => driver !== undefined)
+          && new Set(found.map(driver => driver.name)).size === found.length) replacements = found
       }
+      const offered = (driver: HostedServiceDriver) => accepted.get(driver) ?? driver.definition!
       return {configurations: [{implementation: 'hosting-v1', definition: binding.tool.definition, grants: ceiling},
         replacementConfiguration(replacements), ...variants.flatMap(item => 'configuration' in item ? [item.configuration] : []),
-        ...selected.flatMap(driver => driver.definition ? [startConfiguration(driver.definition, driver)] : [])],
-        bindings: [binding, replace(replacements), ...selected.flatMap(driver => driver.definition ? [start(driver.definition, driver)] : [])],
+        ...selected.flatMap(driver => driver.definition ? [startConfiguration(offered(driver), driver)] : [])],
+        bindings: [binding, replace(replacements), ...selected.flatMap(driver => driver.definition ? [start(offered(driver), driver)] : [])],
         activate: () => {for (const driver of new Set([...selected, ...replacements])) if (!drivers.includes(driver)) {
           driver.connect?.(this.connections); this.services.retain(driver)
         }}}

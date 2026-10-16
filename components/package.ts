@@ -159,8 +159,8 @@ export class PackageComponent extends Component<PackageCapabilities> {
           await services!.open()
           const observed = services!.observe(request)
           const retained = isObject(observed) && typeof observed.id === 'string' ? await services!.record(observed.id) : undefined
-          const receipt = await services!.start(record.id + ':' + name, definition.services[name]!.driver, owner.configuration, true,
-            request, undefined, undefined, {id: record.id, version: record.version}, undefined, retained?.binding, {limit: 5, delay_ms: 500})
+          const receipt = await services!.start(record.id + ':' + name, definition.services[name]!.driver, owner.configuration,
+            request, undefined, undefined, {id: record.id, version: record.version}, undefined, retained?.binding)
           owner.service = receipt.id
           if (receipt.status !== 'running') throw new Error(receipt.reason ?? 'Component service is ' + receipt.status)
         } catch (error) {owner.error = error instanceof Error ? error.message : 'Component service activation failed'; throw error}

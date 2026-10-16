@@ -23,19 +23,19 @@ import {dirname} from 'node:path'
 import {readInvocationAuthority, type InvocationAuthority} from '../../machine/invocation-authority.ts'
 import type {ToolDelegation} from '../../machine/control/tool.ts'
 
-import {instancePresentation, type HostedServiceDriver} from '../../machine/service-driver.ts'
+import {instancePresentation, retiredInput, type HostedServiceDriver} from '../../machine/service-driver.ts'
 export const processIOBytes = 1048576
 export const processProtocol = 'stdout sends JSONL with exactly {id,content}; id is a non-empty string of at most 256 characters and content matches the recipient input schema. stdin returns {id,accepted} then {id,executionId,outcome}; rejected requests return {id,error:{code,message}} without starting work. Keep the same string id when correlating replies. Diagnostics belong on stderr.'
 
-export const native: ToolDefinition = { name: "machine.service.start", description: "Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or orderly host shutdown. Configured persistent hosts keep a separate authenticated owner and bounded journal across backend crashes; recovery attaches to that original process without relaunch or replay. An unavailable owner leaves explicit uncertainty. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash. Preserve the returned service ID and machine.service.inspect observations; do not launch another process to poll status. terminal allocates a shared interactive PTY/ConPTY. A running process is not proof of HTTP readiness, successful rendering or completion of its task.",
-  input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. The start waits up to 30 seconds for this URL to answer and reports ready: true or false in the receipt and in inspections; a spawned process is not a listening server.'},
+export const native: ToolDefinition = { name: "machine.service.start", description: "Start a long-running native process in the workspace and keep it running until machine.service.stop. It outlives this call. Whenever it exits, even with code 0, and after Berry or the computer restarts, Berry starts it again under the same service ID as a new incarnation, never while the previous process may still run; a surviving process is attached again instead. A process that keeps exiting is restarted after growing delays of up to five minutes, and machine.service.inspect shows its reason. This is trusted host code, not a sandbox. Use computer.exec for a finite command or a temporary check. Preserve the returned service ID and machine.service.inspect observations; do not launch another process to poll status. terminal allocates a shared interactive PTY/ConPTY. A running process is not proof of HTTP readiness, successful rendering or completion of its task.",
+  input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. The start waits up to 30 seconds for this URL to answer and reports ready: true or false in the receipt and in inspections; a spawned process is not a listening server.'},
     scope: instancePresentation,
     terminal: {type: 'object', description: "Allocate a shared PTY/ConPTY and one authoritative VT screen. Supply cols (20..240) and rows (5..80), an explicit shell/program and args. The service view and agent use the same terminal. machine.service.inspect exposes the current screen and cursor; machine.service.connect without recipient observes screen revisions, and machine.service.write sends exact UTF-8 keys (for example \\r for Enter). No pipe EOF or separate stderr exists. Cannot combine with url or a JSONL recipient.", properties: {cols: {type: 'integer', minimum: 20, maximum: 240}, rows: {type: 'integer', minimum: 5, maximum: 80}}, required: ['cols', 'rows'], additionalProperties: false},
     program: {type: 'object', description: 'Optional exact retained directory bundle. Materializes private program files for this service; cwd remains the separate mutable workspace. With command, invokes that interpreter with the captured entry as its first argument. Without command, directly executes an executable entry. No dependency download or installation scripts.', properties: {
       root: {type: 'string', description: 'Exact retained directory root, including a content import captured by this composition.'},
       entry: {type: 'string', description: 'Relative slash-separated file path inside that directory, for example server/main.mjs.'},
     }, required: ['root', 'entry'], additionalProperties: false},
-    recipient: {...recipientSchema, description: `Optional service-owned JSONL endpoint: {root,entry,limits:{calls,steps,concurrency,timeout}}. Only finite prepared exports. ${processProtocol} Reattached to a fresh process on confirmed orderly restoration. Each message starts separately bounded work; no owner credentials are exposed. Do not also call machine.service.connect.`}},
+    recipient: {...recipientSchema, description: `Optional service-owned JSONL endpoint: {root,entry,limits:{calls,steps,concurrency,timeout}}. Only finite prepared exports. ${processProtocol} Attached again to every incarnation. Each message starts separately bounded work; no owner credentials are exposed. Do not also call machine.service.connect.`}},
     required: ['name'], additionalProperties: false}, output: {type: 'object'} }
 
 
@@ -53,12 +53,15 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   readonly #grants: readonly string[] | undefined
   readonly #descriptor: Json
   #connections: ServiceConnectionAccess | undefined
-  constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[]) {
+  constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[], accepted?: Json) {
     this.#content = content; this.#clock = clock; this.#workspace = workspace; this.#computer = computer
     this.#grants = grants && immutable(grants)
     if (grants !== undefined) this.delegation = immutable({permissions: grants, defaults: []})
     this.definition = {...native, description: native.description.replace('This is trusted host code, not a sandbox.', computer.description)}
-    this.#descriptor = immutable({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, authority: 'admitted-recipient', bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
+    // The identity names what governs execution, not the Tool's text, so a
+    // reworded Tool never strands the services it started.
+    this.#descriptor = immutable(accepted ?? {implementation: 'process-service-v3', workspace: workspace.version, computer: computer.version, durable: computer.durable,
+      grants: grants ?? null, authority: 'admitted-recipient', bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true})
     this.version = address(this.#descriptor)
     if (computer.durable) {
       this.recover = async (id, configuration, signal, desired, serviceId) => {
@@ -83,13 +86,28 @@ export class ProcessServiceDriver implements HostedServiceDriver {
       : new ProcessServiceDriver(this.#content, this.#clock, this.#workspace, this.#computer, grants)
     return {driver, configuration: driver.#descriptor}
   }
+  // The exact identity a retained service or Tool Target was accepted under,
+  // reproduced from its retained constructor input within the current ceiling.
+  // The predecessor identity also hashed that day's Tool text; it is reproduced
+  // only when every execution field is unchanged, so this implementation runs it.
+  retained(captured: Json | undefined, ceiling: readonly string[] | undefined): ProcessServiceDriver | undefined {
+    if (!isObject(captured)) return
+    const {grants} = captured
+    if (grants === null ? this.#grants !== undefined : !Array.isArray(grants) || !ceiling || new Set(grants).size !== grants.length
+      || !grants.every(id => typeof id === 'string' && ceiling.includes(id))) return
+    const variant = grants === null ? this : this.delegated(grants as string[]).driver
+    if (address(variant.#descriptor) === address(captured)) return variant
+    const {definition: _, implementation, ...execution} = captured
+    if (implementation !== 'process-service-v2' || address({...execution, implementation: 'process-service-v3'}) !== variant.version) return
+    return new ProcessServiceDriver(this.#content, this.#clock, this.#workspace, this.#computer, variant.#grants, captured)
+  }
   #connection(): ServiceConnectionAccess {
     if (!this.#connections) throw new Error('Process service driver is not attached')
     return this.#connections
   }
   #configuration(configuration: Json) {
     if (!isObject(configuration)) throw new Error('Invalid process configuration')
-    const {authority, ...input} = configuration
+    const {authority, ...input} = retiredInput(configuration)
     const recipient = input.recipient
     const program = configuration.program
     const decoded = {...input, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
@@ -155,7 +173,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   }
   async prepare(input: Json, call: {id: string; signal: AbortSignal}): Promise<Json> {
     input = immutable(input)
-    validateInput(native, input)
+    validateInput(native, isObject(input) ? retiredInput(input) : input)
     let retained = input
     if (isObject(input) && input.recipient !== undefined) {
       const recipient = input.recipient as Recipient

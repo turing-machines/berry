@@ -9,8 +9,9 @@ them in the page. Declare an interface offer; scope:instance explicitly binds
 instance authority. A source export alone does not attach an interface.
 
 Ordinary HTTP servers run as process services. Use machine.service.start for continuing
-processes, exec for finite commands. Continuing services use restore:true and
-their own recipient:{root,entry,limits}. A separate machine.service.connect is scoped to
+processes, exec for finite commands and temporary checks. A service is kept
+running through failures and restarts until machine.service.stop and uses its
+own recipient:{root,entry,limits}. A separate machine.service.connect is scoped to
 its execution, not durable ownership. Copy the exact prepared root.
 For portable process code, capture the complete program directory with the
 computer.retain_directory operation when granted. Import its root without an export field, reference
@@ -140,9 +141,8 @@ exact service ID and URL. Starting a routine does not start its process or attac
 an HTTP interface. A JSON manifest packaged as a resource is inert data unless
 some declared executable path actually consumes it.
 Service desired state controls recovery: machine.service.stop records desired: stopped,
-so restore:true does not restart that stopped service. Retained stopped records
-are history, not competing running applications. Do not recreate or revoke an
-old record solely because its historical restoration policy remains visible.
+and nothing restarts a stopped service. Retained stopped records are history,
+not competing running applications.
 
 Before starting a continuing resource, decide its purpose and end condition:
 delivery, temporary verification, a separate user-requested copy, or replacement
@@ -161,9 +161,10 @@ Use ordinary serve/machine.service.start for an independent copy; never replace 
 task's service because it runs the same code. If machine.service.replace is unavailable,
 perform that explicit stop/start sequence with the available Tools.
 
-Temporary verification services use restore:false and are stopped with
-machine.service.stop as soon as that check finishes, including failed checks. Confirm
-status:stopped before deleting their disposable data. A finite exec session is
+Run a temporary verification server as an exec session with its own port, data
+location and timeout, not as a service, which would be kept running. Terminate
+it as soon as that check finishes, including failed checks, and confirm it
+exited before deleting its disposable data. A finite exec session is
 continued through computer.write_stdin; terminate:true stops it when no further step needs
 it. A yielded Tool call, closed view, or completed builder round does not stop
 an independent resource. At every report/checkpoint inspect your own receipts:

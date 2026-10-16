@@ -112,7 +112,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
         ...(funded ? {managedRelay: {serviceRevision: ''}} : external ? {client: {iceServers: [{url: external, secret: 'turn-issuer'}], relay: true, ttlSeconds: 1890}} : {}),
         relay: funded ? false : relay, maxSeconds: conversation ? 1860 : loss ? 50 : 30, ...(conversation ? {taskMaxSeconds: 1860} : {}), maxConnections: 1}}})
     const contribution = await transport.start(); context.defer('native audio', () => transport.close())
-    const services = new Services(state, [transport.resource], undefined, context.log); context.defer('services', () => services.close())
+    const services = new Services(state, [transport.resource], clock, undefined, context.log); context.defer('services', () => services.close())
     const channel = new RealtimeAudioChannel(services, [transport.resource], clock)
     const executablePath = typeof context.input.chromium === 'string' ? context.input.chromium : chromium.executablePath()
     const browser = await chromium.launch({executablePath,

@@ -130,6 +130,7 @@ export class Process {
   get finished(): boolean { return this.#finished }
   get cleanupFailure(): Error | undefined { return this.#cleanupFailure }
   get cursor(): number { return this.#offset }
+  get pid(): number | undefined { return this.#child.pid }
 
   // This pipe owner can split retained pages at previously published cursors.
   // Screen snapshots and remote handles do not share that internal operation.

@@ -4,6 +4,8 @@ import {Services} from '../machine/services.ts'
 import {State} from '../machine/history/state.ts'
 import {History} from '../machine/history/history.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+const clock = new SystemClock()
 
 for (const fails of [false, true]) test(`service shutdown joins every caller and retains ${fails ? 'unknown cleanup' : 'confirmed cleanup'}`, async t => {
   const history = await History.open(new MemoryStore(), () => 'shutdown')
@@ -12,9 +14,9 @@ for (const fails of [false, true]) test(`service shutdown joins every caller and
   const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {}, start: async () => ({read: () => null, close: async () => {
       closes++; entered.resolve(); await finish.promise; if (fails) throw new Error('Original cleanup is uncertain')
-    }})}])
+    }})}], clock)
   t.after(async () => {finish.resolve(); await services.close().catch(() => {}); await history.close()})
-  await services.start('Worker', 'process', {}, true, 'one')
+  await services.start('Worker', 'process', {}, 'one')
   const first = services.close(); first.catch(() => {})
   await entered.promise
   let settled = false

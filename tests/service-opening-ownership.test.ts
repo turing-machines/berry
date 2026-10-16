@@ -4,6 +4,8 @@ import {Services} from '../machine/services.ts'
 import {State} from '../machine/history/state.ts'
 import {History} from '../machine/history/history.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+const clock = new SystemClock()
 
 test('closing while reading retained intent does not restore a resource afterward', async t => {
   const history = await History.open(new MemoryStore(), () => 'retained-opening')
@@ -11,15 +13,15 @@ test('closing while reading retained intent does not restore a resource afterwar
   let starts = 0
   const driver = {name: 'process', version: 'original', recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async () => {},
     start: async () => {starts++; return {read: () => null, close: async () => {}}}}
-  const first = new Services(state, [driver])
-  await first.start('Worker', 'process', {}, true, 'one')
+  const first = new Services(state, [driver], clock)
+  await first.start('Worker', 'process', {}, 'one')
   await first.close()
   const revision = history.revision
   const services = new Services({get: async (...args) => {
     const result = await state.get(...args)
     entered.resolve(); await finish.promise
     return result
-  }, set: state.set.bind(state)}, [driver])
+  }, set: state.set.bind(state)}, [driver], clock)
   const opening = services.open()
   void opening.catch(() => {})
   t.after(async () => {finish.resolve(); await opening.catch(() => {}); await services.close().catch(() => {}); await history.close()})
@@ -36,8 +38,8 @@ test('closing while reading retained intent does not restore a resource afterwar
 for (const fails of [false, true]) test(`shutdown also owns a retained stop recovery with ${fails ? 'uncertain' : 'confirmed'} cleanup`, async t => {
   const store = new MemoryStore(), original = await History.open(store, () => 'revoked')
   const first = new Services(new State(original), [{name: 'process', version: 'original',
-    validate: async () => {}, start: async () => ({read: () => null, close: async () => {throw new Error('Lost stop acknowledgement')}})}])
-  const record = await first.start('Worker', 'process', {}, true, 'one')
+    validate: async () => {}, start: async () => ({read: () => null, close: async () => {throw new Error('Lost stop acknowledgement')}})}], clock)
+  const record = await first.start('Worker', 'process', {}, 'one')
   await assert.rejects(first.stop(record.id), /Lost stop acknowledgement/)
   await assert.rejects(first.close(), /cleanup is unconfirmed/)
   const saved = await Array.fromAsync(store.read())
@@ -51,7 +53,7 @@ for (const fails of [false, true]) test(`shutdown also owns a retained stop reco
       assert.equal(id, record.id); assert.equal(desired, 'stopped')
       entered.resolve(signal); await finish.promise
       return {read: () => null, close: async () => {closes++; if (fails) throw new Error('Recovery cleanup unconfirmed')}}
-    }}])
+    }}], clock)
   const opening = services.open()
   void opening.catch(() => {})
   t.after(async () => {finish.resolve(); await opening.catch(() => {}); await services.close().catch(() => {}); await history.close()})
@@ -72,9 +74,9 @@ test('admitted service use retains its original callable surface and one uncerta
   let original = 0, replacement = 0
   const handle = {read: () => 'original', close: async (): Promise<void> => {original++; throw new Error('Original release unconfirmed')}}
   const services = new Services(new State(history), [{name: 'process', version: 'original',
-    validate: async () => {}, start: async () => handle}])
+    validate: async () => {}, start: async () => handle}], clock)
   t.after(async () => {await services.close().catch(() => {}); await history.close()})
-  const accepted = await services.start('Worker', 'process', {}, true, 'one')
+  const accepted = await services.start('Worker', 'process', {}, 'one')
   handle.read = () => 'replacement'
   handle.close = async () => {replacement++}
   assert.equal(await services.read(accepted.id), 'original')
@@ -94,8 +96,8 @@ test('a late resource with failed cleanup remains owned and is never released tw
     validate: async () => {}, start: async () => {
       entered.resolve(); await finish.promise
       return {read: () => null, close: async () => {closes++; throw new Error('Late cleanup unconfirmed')}}
-    }}])
-  const opening = services.start('Worker', 'process', {}, true, 'one')
+    }}], clock)
+  const opening = services.start('Worker', 'process', {}, 'one')
   void opening.catch(() => {})
   t.after(async () => {finish.resolve(); await opening.catch(() => {}); await services.close().catch(() => {}); await history.close()})
   await entered.promise
@@ -122,8 +124,8 @@ test('shutdown withdraws a service opening before joining it and never publishes
     start: async (_id, _configuration, signal) => {
       entered.resolve(signal); await finish.promise
       return {read: () => null, close: async () => {closes++}}
-    }}])
-  const opening = services.start('Worker', 'process', {}, true, 'one')
+    }}], clock)
+  const opening = services.start('Worker', 'process', {}, 'one')
   void opening.catch(() => {})
   t.after(async () => {finish.resolve(); await opening.catch(() => {}); await services.close().catch(() => {}); await history.close()})
   const signal = await entered.promise
@@ -146,8 +148,8 @@ test('shutdown during service validation prevents a later new dispatch', async t
   let starts = 0
   const services = new Services(new State(history), [{name: 'process', version: 'original',
     validate: async () => {entered.resolve(); await finish.promise},
-    start: async () => {starts++; return {read: () => null, close: async () => {}}}}])
-  const opening = services.start('Worker', 'process', {}, true, 'one')
+    start: async () => {starts++; return {read: () => null, close: async () => {}}}}], clock)
+  const opening = services.start('Worker', 'process', {}, 'one')
   void opening.catch(() => {})
   t.after(async () => {finish.resolve(); await opening.catch(() => {}); await services.close().catch(() => {}); await history.close()})
   await entered.promise

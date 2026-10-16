@@ -11,6 +11,8 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
 import {setup, limits, flush} from './helpers.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+const clock = new SystemClock()
 
 const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'fixture', id: 'fixture', operation: 'generation',
   interaction: 'request', input_modalities: ['text'], output_modalities: ['text'], tools: true, structured_output: true,
@@ -34,7 +36,7 @@ test('model observes its service owner, preserves receipts across restart and fi
   const start: Binding = {id: 'start_resource', version: '1', tool: {
     definition: {name: 'start_resource', description: 'Start a resource', output: {}},
     observe: id => services.observe(id),
-    execute: async (_, call) => ({isError: false, content: await services.start('Mine', 'process', {secret: 'do-not-inject'}, false, call.id)}),
+    execute: async (_, call) => ({isError: false, content: await services.start('Mine', 'process', {secret: 'do-not-inject'}, call.id)}),
   }}
   const stop: Binding = {id: 'stop_resource', version: '1', tool: {
     definition: {name: 'stop_resource', description: 'Stop a resource', output: {}},
@@ -65,9 +67,9 @@ test('model observes its service owner, preserves receipts across restart and fi
   const first = await setup(bindings)
   const driver = {name: 'process', version: '1',
     validate: async () => {}, start: async () => {starts++; return {read: () => {reads++; return {private: 'stdout'}}, close: async () => {}}}}
-  services = new Services(new State(first.history), [driver])
+  services = new Services(new State(first.history), [driver], clock)
   t.after(async () => {await services.close(); await first.control.close()})
-  await services.start('Stranger', 'process', {}, false, 'unrelated')
+  await services.start('Stranger', 'process', {}, 'unrelated')
   const id = await first.control.start('main', 'Task', routine.permissions, limits)
   await idle(first.control, id)
   assert.equal(inputs.length, 3)
@@ -83,7 +85,7 @@ test('model observes its service owner, preserves receipts across restart and fi
   await first.control.close()
   const second = await setup(bindings, store)
   t.after(() => second.control.close())
-  services = new Services(new State(second.history), [driver]); await services.open()
+  services = new Services(new State(second.history), [driver], clock); await services.open()
   second.clock.time = 2000
   const next = await second.control.resume(id, limits)
   await second.control.send(next, {id: 'continue', content: 'Continue'})
@@ -96,7 +98,7 @@ test('model observes its service owner, preserves receipts across restart and fi
   await second.control.send(narrowed, {id: 'narrowed', content: 'Report'})
   await idle(second.control, narrowed)
   assert.equal(inputs.length, 5)
-  assert.equal(starts, 2, 'observing and resuming never relaunch resources')
+  assert.equal(starts, 3, 'Only Services restarts the unrelated running service once; observing and resuming launch nothing')
   assert.equal(reads, 0)
 })
 

@@ -64,6 +64,8 @@ export function realtimeAudioBinding(resource: RealtimeAudioResource): Binding {
 // A transport access scope, supplied by an installation. The same actual owner
 // is the Services driver; there is no independent call/session registry.
 export abstract class RealtimeAudioResource extends Resource implements ServiceDriver {
+  // A negotiated call ends with its peer and host; it is never restarted.
+  readonly temporary = true
   get interfaces() {return [realtimeAudioInterface]}
   get taskMaxSeconds(): number {return 300}
   abstract readonly name: string

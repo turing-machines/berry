@@ -98,7 +98,7 @@ export class RealtimeAudioChannel implements HostChannel {
         || typeof value.requestId !== 'string' || typeof value.name !== 'string') throw new ServiceRefusal('Open requires the exact supplied resource, requestId, name and seconds')
       const resource = this.#resources.find(resource => resource.component === value.component && resource.id === value.resource && resource.identity === value.identity)
       if (!resource) throw new ServiceRefusal('Transport scope is unavailable or changed; inspect resources before opening')
-      return await this.#services.start(value.name, resource.name, {seconds: value.seconds!}, false, value.requestId, signal)
+      return await this.#services.start(value.name, resource.name, {seconds: value.seconds!}, value.requestId, signal)
     }
     if (!['offer', 'answer', 'cut', 'stop'].includes(String(value.action)) || typeof value.service !== 'string'
       || !hasKeys(value, ['action', 'service', ...(value.action === 'answer' ? ['sdp'] : [])])) throw new ServiceRefusal('Use offer, answer, cut or stop with the exact service ID')

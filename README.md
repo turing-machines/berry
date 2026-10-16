@@ -707,8 +707,10 @@ owner journals are retained, evicting only confirmed completed resources. They
 are host resources, excluded from portable History/checkpoints; accepted Tool and
 port observations remain in History. Finite non-yielded commands and MCP sessions
 retain their existing disposable lifetime. Orderly host shutdown still stops
-owned work; `restore` on a service permits a fresh start only after confirmed
-orderly termination.
+owned work. A service runs until `machine.service.stop`: Services restarts it
+after a failure and after every host or computer restart as a new incarnation,
+only once the previous process is attached again or proven ended, with backoff
+up to five minutes; a successful exit completes it.
 
 `machine.service.start` with `terminal: {cols: 100, rows: 30}` allocates a real PTY on
 POSIX or ConPTY on Windows. Choose the executable and arguments explicitly. Its

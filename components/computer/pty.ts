@@ -81,6 +81,7 @@ export class Pty implements ProcessHandle {
   get finished() {return this.#finished}
   get cleanupFailure() {return this.#cleanupFailure}
   get cursor() {return this.#revision}
+  get pid(): number {return this.#pty.pid}
   async read(after = 0): Promise<ProcessObservation> {
     if (!Number.isSafeInteger(after) || after < 0 || after > this.#revision) throw new Refusal('Invalid terminal screen revision')
     await this.#tail

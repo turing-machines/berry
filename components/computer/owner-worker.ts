@@ -9,7 +9,19 @@ import {SandboxUncertain} from '../sandbox/contract.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {ownerIdentity, ownerRead, ownerWrite, type OwnerJournal, type OwnerStart} from './owner.ts'
-import type {ProcessObservation} from '../../machine/computer.ts'
+import {Pty} from './pty.ts'
+import {processStart, type SubjectIdentity} from './process-identity.ts'
+import type {ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
+
+// What a successor needs to prove this subject ended if this owner dies first.
+// A sandboxed subject runs in a container this host cannot end by PID.
+async function subjectIdentity(subject: ProcessHandle, sandboxed: boolean): Promise<SubjectIdentity | undefined> {
+  const pid = subject instanceof Process || subject instanceof Pty ? subject.pid : undefined
+  if (sandboxed || pid === undefined) return
+  if (process.platform === 'win32') return subject instanceof Process ? {pid, job: true} : undefined
+  const start = await processStart(pid)
+  return typeof start === 'string' ? {pid, start} : undefined
+}
 
 // This executable owns one OS resource. Losing the machine backend's IPC does
 // not stop that resource. Only authenticated commands or its own limits do.
@@ -19,6 +31,7 @@ process.once('message', async (message: OwnerStart) => {
   clearTimeout(timer)
   const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
   let subject: Awaited<ReturnType<LocalComputerResource['start']>> | undefined, failure: string | undefined, cleanupFailure: string | undefined
+  let identified: SubjectIdentity | undefined
   let finished = false, active = 0, recording: Promise<void> = Promise.resolve(), previous = ''
   // A cursor given to a reader stays readable after the process ends: the
   // journal keeps a page boundary at each one. A command read up to cursor 7
@@ -45,7 +58,7 @@ process.once('message', async (message: OwnerStart) => {
     }
     return {...identity, offset: subject?.cursor ?? 0, pages,
       observation: pages[0]?.value ?? {stdout: '', stderr: '', cursor: 0, more: false, state: cleanupFailure ? 'unknown' : finished ? 'exited' : 'starting', exitCode: null, signal: null, timedOut: false, truncated: false},
-      finished, ...(failure ? {failure} : {}), ...(cleanupFailure ? {cleanupFailure} : {})}
+      finished, ...(identified ? {subject: identified} : {}), ...(failure ? {failure} : {}), ...(cleanupFailure ? {cleanupFailure} : {})}
   }
   let latest: OwnerJournal = await snapshot()
   // One failed write must not refuse every later one: the next persist writes
@@ -113,6 +126,7 @@ process.once('message', async (message: OwnerStart) => {
     if (LocalComputerResource.bindingVersion(c.component, c.environment, c.secretNamespace, sandbox?.version, c.directory, c.workspace) !== identity.version) throw new Error('Process owner implementation differs from its admitted binding')
     subject = await computer.start({...message.launch, timeout: identity.context.deadline === null ? null : Math.max(0, identity.context.deadline - Date.now())}, message.added, undefined, undefined, message.redactions)
     await subject.ready
+    identified = await subjectIdentity(subject, sandbox !== undefined)
     await persist()
     if (await readFile(join(directory, 'starting/token'), 'utf8').catch(() => undefined) === identity.token)
       await rm(join(directory, 'starting'), {recursive: true, force: true})

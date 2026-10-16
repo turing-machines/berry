@@ -10,22 +10,33 @@ import {Site} from '../server/site.ts'
 import {htmlFiles} from '../server/files.ts'
 import {readContentResources} from '../machine/content-resources.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
-import {instancePresentation, type HostedServiceDriver} from '../machine/service-driver.ts'
+import {instancePresentation, retiredInput, type HostedServiceDriver} from '../machine/service-driver.ts'
 import {InvocationAccess, readInvocationAuthority} from '../machine/invocation-authority.ts'
 import type {Tool} from '../machine/control/tool.ts'
 
-export const web: ToolDefinition = { name: "machine.service.serve", description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Closing its view does not stop serving. Inspect the returned service and open its actual URL to verify readiness and behavior. A listening HTTP service alone does not prove that the interface renders or that its application actions work.',
+export const web: ToolDefinition = { name: "machine.service.serve", description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Serving continues after Berry or the computer restarts until machine.service.stop; closing its view does not stop it. Inspect the returned service and open its actual URL to verify readiness and behavior. A listening HTTP service alone does not prove that the interface renders or that its application actions work.',
   input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: "Accepted sha256: installation root containing the site resources, not a workspace path. Use machine.service.start for a workspace server."},
-    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: instancePresentation, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
+    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: instancePresentation}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
+const exportAuthority = 'admitted-exports'
 
 export class HttpServiceDriver implements HostedServiceDriver {
   readonly name = 'http'
   readonly definition = web
-  readonly version = address({implementation: 'http-service-v1', definition: web, authority: 'admitted-exports'})
+  readonly version: string
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #access: InvocationAccess
-  constructor(machine: Machine, clock: Clock) {this.#machine = machine; this.#clock = clock; this.#access = new InvocationAccess(machine)}
+  // The identity names what governs serving, not the Tool's text.
+  constructor(machine: Machine, clock: Clock, accepted: Json = {implementation: 'http-service-v2', authority: exportAuthority}) {
+    this.#machine = machine; this.#clock = clock; this.#access = new InvocationAccess(machine); this.version = address(accepted)
+  }
+  // The predecessor identity hashed the Tool text it was offered with; History
+  // keeps that text in the retained serve Target, not a driver preimage.
+  retained(captured: Json | undefined, _ceiling: readonly string[] | undefined, offered?: ToolDefinition): HttpServiceDriver | undefined {
+    if (address(captured ?? null) === this.version) return this
+    if (offered?.name !== web.name) return
+    return new HttpServiceDriver(this.#machine, this.#clock, {implementation: 'http-service-v1', definition: offered, authority: exportAuthority})
+  }
   #installed(root: string) {
     const found = this.#machine.installations.find(item => item.root === root)
     if (!found?.available) throw new Error(found?.reason ?? 'Unknown site installation')
@@ -33,7 +44,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
   }
   #configuration(configuration: Json) {
     if (!isObject(configuration) || !isReference(configuration.root!)) throw new Error('Site requires an installation reference')
-    const {authority, ...source} = configuration
+    const {authority, ...source} = retiredInput(configuration)
     const decoded = {...source, root: configuration.root.$ref}
     validateInput(web, decoded)
     if (!Array.isArray(authority) || authority.length > 4096) throw new Error('Site requires captured export authority')
@@ -56,7 +67,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
   }
   async prepare(input: Json, call: Parameters<Tool['execute']>[1]): Promise<Json> {
     input = immutable(input)
-    validateInput(web, input)
+    validateInput(web, isObject(input) ? retiredInput(input) : input)
     const root = reference((input as {root: string}).root), source = this.#installed(root.$ref)
     const authority = []
     for (const entry of source.exports) authority.push({entry: entry.name,

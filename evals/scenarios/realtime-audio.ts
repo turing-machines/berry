@@ -38,7 +38,7 @@ export default scenario({id: 'realtime-audio', version: '2', boundary: 'contract
           iceServers: [], relay: false, maxSeconds: 60, maxConnections: 2,
         }}})
       owner.start()
-      services = new Services(state, [owner.resource], undefined, context.log); await services.open()
+      services = new Services(state, [owner.resource], clock, undefined, context.log); await services.open()
       const token = randomBytes(32).toString('hex')
       host = new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}, clock,
         [new RealtimeAudioChannel(services, [owner.resource], clock)], undefined, undefined, context.log)

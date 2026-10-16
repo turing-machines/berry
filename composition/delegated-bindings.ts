@@ -10,9 +10,9 @@ export type DelegatedBindings = Readonly<{configurations: readonly Json[]; bindi
 // Reconstruct immutable constructor inputs over an owner's existing lifecycle.
 // Installations still verifies the whole preparation before publishing Targets.
 export async function retainDelegatedBindings(machine: Machine, grants: readonly string[],
-  create: (grants: readonly string[], captured?: Json) => DelegatedBindings,
+  create: (grants: readonly string[], captured?: Json) => DelegatedBindings | Promise<DelegatedBindings>,
   readGrants: (value: Json) => Promise<unknown> = async value => isObject(value) ? value.grants : undefined) {
-  const current = create(grants), names = new Set(current.bindings.map(binding => binding.id))
+  const current = await create(grants), names = new Set(current.bindings.map(binding => binding.id))
   const expected = new Map(machine.installations.flatMap(item => item.installation.bindings)
     .filter(target => names.has(target.id)).map(target => [address(target), target]))
   const retained = new Map<string, Binding>(), memory = new Memory(), captures = new Set<string>()
@@ -40,9 +40,9 @@ export async function retainDelegatedBindings(machine: Machine, grants: readonly
     // Some captured constructors have no delegated ceiling (for example a
     // static HTTP driver set). The current ceiling is still a bounded candidate;
     // only a complete original Target match can admit its reconstruction.
-    if (captured !== undefined) accept(create(grants, captured))
+    if (captured !== undefined) accept(await create(grants, captured))
     const held = captured === undefined ? undefined : await readGrants(captured)
-    if (allowed(held)) accept(create(held, captured))
+    if (allowed(held)) accept(await create(held, captured))
   }
   await machine.admit(exportBundle(memory, memory.put([...captures].map(reference))))
   return retained

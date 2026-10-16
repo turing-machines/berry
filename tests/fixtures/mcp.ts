@@ -99,14 +99,14 @@ export async function stdioMCP(t: TestContext, modern = false) {
   const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock, vault, undefined, undefined, workspace)
   const machine = await compose(join(directory, 'history.sqlite'), [], 1)
   const access = new ComponentAccess(machine, clock, 'resident'), driver = new ProcessServiceDriver(access.content, clock, workspace, computer)
-  let services = new Services(machine.state!, [driver], () => true, Logger.silent(), clock), mcp: MCPConnections
+  let services = new Services(machine.state!, [driver], clock, () => true, Logger.silent()), mcp: MCPConnections
   const open = () => new MCPConnections({component: 'resident', componentVersion: 1}, {servers: [{id: 'local', transport: 'stdio', command: process.execPath,
     args: [fileURLToPath(new URL(modern ? './mcp-modern.mjs' : './mcp-server.mjs', import.meta.url))], tools: ['echo', 'change', 'bad_output', 'uncertain']}],
     connect: {transports: ['stdio'], tools: ['echo']}}, () => services, vault, fetch, access)
   mcp = open()
   t.after(async () => {await mcp.close(); await services.close(); await machine.close(); await computer.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
   return {root, machine, get mcp() {return mcp}, get services() {return services},
-    async reopen() {await mcp.close(); await services.close(); services = new Services(machine.state!, [driver], () => true, Logger.silent(), clock); mcp = open(); await mcp.open()},
+    async reopen() {await mcp.close(); await services.close(); services = new Services(machine.state!, [driver], clock, () => true, Logger.silent()); mcp = open(); await mcp.open()},
     async start() {await mcp.open(); return mcp.scope('resource', ['local'])},
   }
 }

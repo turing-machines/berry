@@ -1,3 +1,22 @@
+Service supervision (2026-10-16, user decision): services must recover after any
+restart (orderly quit, desktop update, host crash, forced kill, operating system
+reboot), otherwise they are not services. A service is desired state kept running
+until `machine.service.stop` (Kubernetes `Always`, Erlang permanent): every exit
+restarts it as a new incarnation; the attempt at host start is immediate, later
+ones wait 1 s doubling to 5 min, reset after 10 min of running, with the next
+attempt in the reason. Never two live incarnations: another boot, or a refused
+owner listener plus the subject identity the owner recorded (POSIX process group
+killed and confirmed; Windows libuv kill-on-close job). Unprovable cases stay
+unknown and are checked again. Temporary uses (an MCP connection opened by a call,
+realtime media) are never restarted; finite checks use `computer.exec`. `restore`
+and the per-service `restart` policy are retired: read and dropped, and a
+component's own `restore:false` record stays temporary. Driver identities no
+longer hash Tool text (`process-service-v3`, `http-service-v2`); predecessor
+identities and pinned Targets are reproduced from retained constructor input, so
+installed agents and existing services keep working. Doctrine and primary-source
+research: docs/WEB_RUNTIME.md, Supervision doctrine. Witnesses:
+tests/service-supervision.test.ts.
+
 Computed agent grants (2026-10-16): an installed agent's grant is computed at each
 admission, never captured at preparation: the permissions its preparation pins that
 are still bound, plus its optional permissions among the Tools the machine supplies

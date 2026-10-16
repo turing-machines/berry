@@ -42,10 +42,10 @@ test('container recovery retains exact ownership after a missing start acknowled
   const docker = new ControlledDocker(), vault = new SecretVault(join(directory, 'custody')), clock = new SystemClock()
   const storage = new MemoryStore(), machine = await compose(storage, [], 1)
   const driver = new ContainerServiceDriver('container', docker, new ComponentAccess(machine, clock, 'container').state, vault, machine.id)
-  const services = new Services(machine.state!, [driver])
+  const services = new Services(machine.state!, [driver], clock)
   const config = {image: 'example.com/stack@sha256:' + 'a'.repeat(64)}
   await assert.rejects(driver.validate({image: 'image:latest'}), /immutable/)
-  const receipt = await services.start('stack', 'container', config, true, 'exact-start')
+  const receipt = await services.start('stack', 'container', config, 'exact-start')
   assert.equal(receipt.status, 'unknown')
   assert.equal(docker.created, 1)
   assert.equal(docker.started, 1)
@@ -55,7 +55,7 @@ test('container recovery retains exact ownership after a missing start acknowled
   const reopened = await compose(new MemoryStore(records), [], 1)
   t.after(() => reopened.close())
   const recoveredDriver = new ContainerServiceDriver('container', docker, new ComponentAccess(reopened, clock, 'container').state, vault, reopened.id)
-  const restored = new Services(reopened.state!, [recoveredDriver])
+  const restored = new Services(reopened.state!, [recoveredDriver], clock)
   t.after(() => restored.close())
   await restored.open()
   assert.equal((await restored.read(receipt.id) as {running: boolean}).running, true)
@@ -87,11 +87,11 @@ test('container resources pin their supplying component and refuse changed or hi
   assert.ok(Object.isFrozen(resource.interfaces) && Object.isFrozen(resource.interfaces[0]))
   assert.equal(repeated.identity, resource.identity)
   assert.notEqual(changed.identity, resource.identity)
-  const services = new Services(machine.state!, [resource])
+  const services = new Services(machine.state!, [resource], clock)
   const configuration = {image: 'example.com/stack@sha256:' + 'a'.repeat(64)}
-  const receipt = await services.start('scoped', 'container', configuration, true, 'scoped-start')
+  const receipt = await services.start('scoped', 'container', configuration, 'scoped-start')
   assert.equal(receipt.status, 'unknown')
-  const replacement = new Services(machine.state!, [changed])
+  const replacement = new Services(machine.state!, [changed], clock)
   await replacement.open()
   await replacement.record(receipt.id)
   const replaced = (await replacement.list())[0] as {status: string; reason: string; binding: string}
@@ -102,9 +102,9 @@ test('container resources pin their supplying component and refuse changed or hi
   const unscopedVersion = address({implementation: 'docker-container-v1', custody: vault.version, docker: docker.version, owner: machine.id})
   assert.notEqual(resource.version, unscopedVersion)
   const legacy = new Services(machine.state!, [{name: 'container', version: unscopedVersion,
-    validate: async () => {}, start: async () => {throw new ServiceUncertain('Controlled missing acknowledgement')}}])
-  const prior = await legacy.start('historical', 'container', configuration, true, 'historical-start')
-  const restored = new Services(machine.state!, [repeated])
+    validate: async () => {}, start: async () => {throw new ServiceUncertain('Controlled missing acknowledgement')}}], clock)
+  const prior = await legacy.start('historical', 'container', configuration, 'historical-start')
+  const restored = new Services(machine.state!, [repeated], clock)
   await restored.open()
   await restored.record(prior.id)
   assert.equal(await restored.read(prior.id), undefined)
@@ -144,9 +144,9 @@ test('container recovery separates changed runtime access from an absent object 
   const vault = new SecretVault(join(directory, 'custody')), docker = new ControlledDocker({DOCKER_CONTEXT: 'selected'})
   const state = new ComponentAccess(machine, clock, 'container').state
   const original = new ContainerServiceDriver('container', docker, state, vault, machine.id)
-  const services = new Services(machine.state!, [original])
+  const services = new Services(machine.state!, [original], clock)
   const configuration = {image: 'example.com/stack@sha256:' + 'a'.repeat(64)}
-  const receipt = await services.start('runtime-scope', 'container', configuration, true, 'runtime-scope')
+  const receipt = await services.start('runtime-scope', 'container', configuration, 'runtime-scope')
   assert.equal(receipt.status, 'unknown')
   await services.close()
   const ownership = await state.get('containers', receipt.id)
@@ -154,7 +154,7 @@ test('container recovery separates changed runtime access from an absent object 
   const changedDocker = new ControlledDocker({DOCKER_CONTEXT: 'another'})
   const changed = new ContainerServiceDriver('container', changedDocker, state, vault, machine.id)
   assert.notEqual(changed.identity, original.identity)
-  const redirected = new Services(machine.state!, [changed])
+  const redirected = new Services(machine.state!, [changed], clock)
   await redirected.open()
   await redirected.record(receipt.id)
   assert.match(((await redirected.list())[0] as {reason: string}).reason, /unavailable or changed/)
@@ -167,7 +167,7 @@ test('container recovery separates changed runtime access from an absent object 
   reusedDocker.objectAbsent = true
   const reused = new ContainerServiceDriver('container', reusedDocker, state, vault, machine.id)
   assert.equal(reused.identity, original.identity)
-  const reopened = new Services(machine.state!, [reused])
+  const reopened = new Services(machine.state!, [reused], clock)
   await reopened.open()
   await reopened.record(receipt.id)
   const observed = (await reopened.list())[0] as {status: string; reason: string; binding: string}
@@ -218,11 +218,11 @@ test('a real container uses Services, exact image identity, scoped credentials a
     .flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
   const docker = new DockerClient(environment)
   const driver = new ContainerServiceDriver('container', docker, new ComponentAccess(machine, clock, 'container').state, vault, machine.id)
-  const services = new Services(machine.state!, [driver])
+  const services = new Services(machine.state!, [driver], clock)
   t.after(() => services.close())
   const configuration: Json = {image: process.env.BERRY_TEST_CONTAINER_IMAGE!, command: ['node', '-e', 'if(!process.env.TOKEN)process.exit(3);setInterval(()=>{},1000)'],
     environment: [{name: 'TOKEN', secret: 'TOKEN'}], memoryMB: 128, cpus: 1}
-  const receipt = await services.start('controlled-container', 'container', configuration, false, 'controlled-live')
+  const receipt = await services.start('controlled-container', 'container', configuration, 'controlled-live')
   assert.equal(receipt.status, 'running', JSON.stringify(receipt))
   const observed = await services.read(receipt.id) as {id: string; image: string; running: boolean}
   assert.equal(observed.running, true)

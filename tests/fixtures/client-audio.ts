@@ -90,7 +90,7 @@ export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typ
   const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
   const limits = {calls: 80, steps: 256, concurrency: 4, timeout: ((audio?.seconds ?? 60) + 120) * 1000}
   const agents = new Agents(machine, {entry, limits}, clock), executionId = await agents.open(agents.entry!)
-  const services = new Services(machine.state!, [transport.resource])
+  const services = new Services(machine.state!, [transport.resource], clock)
   const channel = new RealtimeAudioChannel(services, [transport.resource], clock, machine)
   const token = randomUUID() + randomUUID()
   const host = new Host(machine, {token, entry, executionId, limits, ...(clientOrigin ? {clientOrigin} : {})}, clock, [channel, ...await extra(machine)])

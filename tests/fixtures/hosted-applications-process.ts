@@ -80,8 +80,8 @@ async function publishAuthored(authored: {html: string; server: string}) {
   await writeFile(join(workspacePath, 'authored/server.mjs'), authored.server)
   const root = await machine.prepare(buildComposition([], null, [], [], [], [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(authored.html).toString('base64')}]), [])
   for (const [tool, input] of [
-    ['machine.service.serve', {name: 'Model counter', root, index: 'file:///index.html', restore: true}],
-    ['machine.service.start', {name: 'Model API', command: process.execPath, args: ['server.mjs', String(port)], cwd: 'authored', url: 'http://127.0.0.1:' + port + '/', restore: true}],
+    ['machine.service.serve', {name: 'Model counter', root, index: 'file:///index.html'}],
+    ['machine.service.start', {name: 'Model API', command: process.execPath, args: ['server.mjs', String(port)], cwd: 'authored', url: 'http://127.0.0.1:' + port + '/'}],
   ] as const) {
     const entry = {path: 'launch.md', content: `---\nname: launch\ndescription: Admit one authored application.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [${tool}]\n---\nexport default (input, tools) => tools[${JSON.stringify(tool)}](input)`}
     const accepted = await machine.prepare(buildComposition([entry], 'launch', [], [tool]), [tool])
@@ -94,7 +94,7 @@ await open()
 const root = await machine.prepare(buildComposition([], null, [], [], [], resources), [])
 for (const [name, input] of [
   ['machine.service.serve', {name: 'Cloud static', root, index: 'file:///index.html'}],
-  ['machine.service.start', {name: 'Cloud API', command: process.execPath, args: ['server.mjs'], url: 'http://127.0.0.1:' + port + '/', restore: true}],
+  ['machine.service.start', {name: 'Cloud API', command: process.execPath, args: ['server.mjs'], url: 'http://127.0.0.1:' + port + '/'}],
 ] as const) {
   const binding = hosting.bindings.find(item => item.id === name)!
   assert.ok('tool' in binding)

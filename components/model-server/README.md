@@ -173,8 +173,7 @@ Settings → Add a component package, then select a local instance name such as
 `speech_home`. Configure `services.server` using the existing process settings:
 `command` is the provisioned Python executable; `environment` supplies
 `INFERENCE_CONFIG`, `INFERENCE_PORT` and an `INFERENCE_KEY` custody reference.
-Do not set `program`, `name`, `scope`, `recipient` or `restore`: the component
-owns these. Configure `connections.server` as `{url, secret}`, with the exact
+Do not set `program`, `name`, `scope` or `recipient`: the component owns these. Configure `connections.server` as `{url, secret}`, with the exact
 loopback origin and a custody name authorized for that origin. The same secret
 needs explicit `process` permission for injection into the server.
 

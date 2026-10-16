@@ -17,6 +17,7 @@ import {buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {HostComponents} from '../composition/components.ts'
 import {realtimeAudioBinding} from '../machine/realtime-audio.ts'
 import type {Port} from '../machine/ports/port.ts'
+const clock = new SystemClock()
 
 const host = {clock: new SystemClock(), environment: {}}
 const configuration = {iceServers: [], relay: false, maxSeconds: 20, maxConnections: 1}
@@ -41,15 +42,15 @@ test('service terminal evidence survives stop, retry and reopening without repla
   let starts = 0, closed = false
   const driver: ServiceDriver = {name: 'media', version: '1', validate: async () => {},
     start: async () => {starts++; return {read: () => ({closed}), close: async () => {closed = true}, result: () => ({release: closed ? 'confirmed' : 'unknown', finalReport: null})}}}
-  const services = new Services(new State(history), [driver])
+  const services = new Services(new State(history), [driver], clock)
   try {
-    const opened = await services.start('Audio', 'media', {}, false, 'one')
+    const opened = await services.start('Audio', 'media', {}, 'one')
     const stopped = await services.stop(opened.id)
     assert.deepEqual(stopped.result, {release: 'confirmed', finalReport: null})
-    assert.deepEqual(await services.start('Audio', 'media', {}, false, 'one'), stopped)
+    assert.deepEqual(await services.start('Audio', 'media', {}, 'one'), stopped)
     await services.close()
     const reopenedHistory = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
-    const reopened = new Services(new State(reopenedHistory), [driver])
+    const reopened = new Services(new State(reopenedHistory), [driver], clock)
     try {
       assert.deepEqual(await reopened.record(stopped.id), stopped, 'Inspection does not rewrite retained terminal evidence')
       assert.deepEqual((await reopened.list())[0], {...stopped, incarnation: 0})
@@ -63,9 +64,9 @@ test('a missing terminal report remains uncertain; invalid diagnostics do not er
   const history = await History.open(new MemoryStore(), () => 'rtc-failure'), completion = Promise.withResolvers<void>()
   const driver: ServiceDriver = {name: 'media', version: '1', validate: async () => {},
     start: async () => ({read: () => null, close: async () => {}, done: completion.promise, result: () => {throw new Error('Private native text')}})}
-  const services = new Services(new State(history), [driver])
+  const services = new Services(new State(history), [driver], clock)
   try {
-    const opened = await services.start('Media', 'media', {}, false, 'fault')
+    const opened = await services.start('Media', 'media', {}, 'fault')
     completion.reject(new ServiceUncertain('No final report'))
     for (let i = 0; i < 100 && (services.observe('fault') as {status: string}).status === 'running'; i++) await delay(1)
     const result = (await services.list())[0] as Service
@@ -79,7 +80,7 @@ test('native use has bounded output, cut fencing, joined stop, ephemeral signali
   const owner = component(), resource = owner.resource
   owner.start()
   const history = await History.open(new MemoryStore(), () => 'rtc-lifecycle')
-  const services = new Services(new State(history), [resource]), channel = new RealtimeAudioChannel(services, [resource], host.clock)
+  const services = new Services(new State(history), [resource], clock), channel = new RealtimeAudioChannel(services, [resource], host.clock)
   const signal = AbortSignal.timeout(12000)
   const request = {action: 'open', component: 'rtc', resource: resource.id, identity: resource.identity, requestId: 'native-one', name: 'Audio', seconds: 10}
   try {
@@ -123,9 +124,9 @@ test('native use has bounded output, cut fencing, joined stop, ephemeral signali
 
 test('duration expiry completes the original service and never restores it', {skip: !available, timeout: 8000}, async () => {
   const owner = component(), history = await History.open(new MemoryStore(), () => 'rtc-expiry')
-  const services = new Services(new State(history), [owner.resource])
+  const services = new Services(new State(history), [owner.resource], clock)
   try {
-    const opened = await services.start('Short use', owner.resource.name, {seconds: 1}, false, 'short')
+    const opened = await services.start('Short use', owner.resource.name, {seconds: 1}, 'short')
     const connection = owner.resource.connection(opened.id)!
     await connection.done
     for (let i = 0; i < 100 && (services.observe('short') as {status: string}).status === 'running'; i++) await delay(1)

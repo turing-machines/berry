@@ -110,8 +110,10 @@ Dynamic connections retain session identity and are not automatically restored.
 Accepted Targets and effect receipts are never aliased to replacement contracts.
 
 Stdio uses Services' existing process driver and exact exclusive IO lease. Enabled
-configured services retain running intent, restore on host restart and have bounded
-backoff after confirmed process exit. Unknown termination never starts a duplicate.
+configured servers are services: they retain running intent, restart after a
+failure and after a host restart, with Services' bounded backoff. A connection
+opened by one call is a temporary use that is never restarted. Unknown
+termination never starts a duplicate.
 The protocol closes stdin first, allows a finite exit grace period, then joins the
 same process owner using its ordinary terminate/kill cleanup. A new process gets
 a new incarnation, initializes and reloads schemas without replaying provider work.

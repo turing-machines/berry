@@ -154,12 +154,12 @@ test('work another conversation handed over joins the taskbar only when the pers
 })
 
 test('a site joins the taskbar by itself only once it is meant to stay and its agent is installed', () => {
-  const site = (configuration: object, restore = true) => ({id: 'service:a', name: 'calorie-tracker', driver: 'process', desired: 'running' as const,
-    status: 'running' as const, restore, configuration: configuration as never})
+  const site = (configuration: object, temporary = false) => ({id: 'service:a', name: 'calorie-tracker', driver: 'process', desired: 'running' as const,
+    status: 'running' as const, ...temporary ? {temporary: true as const} : {}, configuration: configuration as never})
   const candidate = site({recipient: {entry: 'estimate', root: {$ref: 'sha256:candidate'}}})
   assert.equal(serviceJoins(candidate, new Set()), false)
   assert.equal(serviceJoins(candidate, new Set(['sha256:candidate'])), true)
-  assert.equal(serviceJoins(site({recipient: {entry: 'estimate', root: 'sha256:candidate'}}, false), new Set(['sha256:candidate'])), false)
+  assert.equal(serviceJoins(site({recipient: {entry: 'estimate', root: 'sha256:candidate'}}, true), new Set(['sha256:candidate'])), false)
   assert.equal(serviceJoins(site({name: 'Local website'}), new Set()), true)
   assert.equal(serviceJoins({...site({}), status: 'stopped'}, new Set()), false)
 })

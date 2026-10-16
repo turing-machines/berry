@@ -195,15 +195,15 @@ checking script is wrong, fix it without weakening the assertion.
 ## Leave it as the user will find it
 
 Journeys run on the delivered service and leave its data as they found it: a
-script removes what it creates. Use a disposable copy - the same program as a
-second service with its own port and data location (restore:false), stopped
+script removes what it creates. Use a disposable copy - the same program run
+by computer.exec with its own port, data location and timeout, terminated
 afterwards - only for a check that cannot undo its effect. Before a journey that
 changes shared State, read every key it uses and write the original values back
 afterwards; machine.state.write is offered only for that restoration. Observe the
 real candidate, never a copy with substituted model steps. Load
 application_authoring before starting or replacing a service.
 
-Before reporting, confirm your disposable services stopped and the delivery
+Before reporting, confirm your disposable copies exited and the delivery
 services still run, delete your probe locations, then list the workspace root
 and open the delivery once as a first-time user. Records nobody asked for and
 leftovers (probe directories, loose scripts, a second copy of the program) are
