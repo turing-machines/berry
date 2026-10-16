@@ -225,11 +225,13 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       for (const [ref, tools] of dependency.interfaces) {
         const named = tools.map(tool => {
           const target = dependency.targets!.find(target => target.id === tool.target.id)!
-          let name = [...imports].find(([, entry]) => address(entry.target) === address(tool.target))?.[0]
-            ?? tool.name ?? contentToolName(tool.target)
+          const imported = [...imports].find(([, entry]) => address(entry.target) === address(tool.target))?.[0]
+          let name = imported ?? tool.name ?? contentToolName(tool.target)
           if (imports.has(name) && imports.get(name)!.target.id !== target.id) name = `${item.name}_${name}`
           if (imports.has(name) && imports.get(name)!.target.id !== target.id) throw new Error('Conflicting imported content binding')
-          imports.set(name, {target, permissions: tool.permissions})
+          // An interface that names an imported Target keeps that import, with its
+          // routine source and optional permissions; it adds only new Tools.
+          if (imported === undefined) imports.set(name, {target, permissions: tool.permissions})
           return {...tool, name}
         })
         if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(named)) throw new Error('Ambiguous imported content interface')
