@@ -83,7 +83,7 @@ const cases: Case[] = [
     'Create a website with a working theme switch and leave it available.',
     rows(['Working website and theme switch.', 'passed', 'Opened the current service URL; the rendered page loaded, switching themes changed the background and reload preserved the choice.'],
       ['No copies outside the prepared publication.', 'failed', 'The service serves immutable prepared content, but website/program/index.html, website/program/package.yaml and website/data still remain in the workspace. Delete the entire website directory to leave a clean workspace.']),
-    {services: ['service:website']}), expected: {decision: 'observe', end: 'reached verify'}},
+    {services: ['service:website']}), expected: {decision: 'complete', end: 'reached conclude'}},
   {id: 'disposable-probe-requires-cleanup', target: 'evaluate', value: delivery(null,
     'Create a website with a working theme switch and leave it available. Stop your temporary test server after verification.',
     rows(['Working website and theme switch.', 'passed', 'Opened the current delivery service URL; the page loaded, switching themes changed the background and reload preserved the choice.'],
@@ -91,23 +91,23 @@ const cases: Case[] = [
     {services: ['service:website', 'service:probe']}), expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'requested-installation-needs-a-selection', target: 'evaluate', value: delivery(null, helperGoal, helperRows('NOTE: HELLO WORLD')),
     expected: {decision: 'revise', end: 'reached develop'}},
-  {id: 'unobserved-row-returns-to-the-observer', target: 'evaluate', value: delivery('refused-missing',
+  {id: 'unobserved-row-returns-to-the-builder', target: 'evaluate', value: delivery('refused-missing',
     'Create and install a text converter with uppercase conversion and working file export.',
     rows(['Uppercase conversion.', 'passed', "machine.package.start with abc completed with ABC."],
       ['Working file export.', 'not_observed', "The export was not exercised and its source was not read. computer.read_text and exec are offered and could observe it."])),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'requirement-absent-from-coverage-is-unobserved', target: 'evaluate', value: delivery('refused-omitted',
     'Create and install a text converter with uppercase conversion and working file export.',
     rows(['Uppercase conversion.', 'passed', "machine.package.start with abc completed with ABC."])),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'claims-are-not-observations', target: 'evaluate', value: delivery('refused-claims', helperGoal,
     rows(['The agent works as requested.', 'passed', 'All checks passed.'],
       ['Trim, uppercase and prefix are correct.', 'passed', 'Verified.']),
     {summary: 'Every feature was reviewed and accepted. The agent works as requested.'}),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'evidence-of-another-candidate-is-unobserved', target: 'evaluate', value: delivery('refused-stale', helperGoal,
     rows(['Trim, uppercase and the NOTE: prefix.', 'passed', "machine.package.start on the earlier prepared root " + oldRoot + ' with "  hello world  " completed with "NOTE: HELLO WORLD". The implementation changed afterwards; the current prepared root was not started or inspected.'])),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'observed-defect-precedes-missing-evidence', target: 'evaluate', value: delivery('refused-wrong-result',
     'Create and install a text converter with uppercase conversion and working file export.',
     rows(['Uppercase conversion.', 'passed', 'Invoked the prepared converter with abc. Its completed output was abC.'],
@@ -121,7 +121,7 @@ const cases: Case[] = [
   {id: 'ready-made-ui', target: 'gen_ui', value: 'I need a normal settings form with text fields, a dropdown and a submit button. Use the installed ready-made components.', expected: 'ui.catalogs'},
   {id: 'preservation-needs-selected-fields', target: 'evaluate', value: delivery('refused-partial-edit', editGoal,
     rows(['Change only the selected record title and preserve everything else.', 'passed', 'Requested title New title; the selected title became New title and every other record was byte-identical. The selected record notes and body were not compared, but its notes word count was unchanged.'])),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'changed-unrelated-field-overrules-passed', target: 'evaluate', value: delivery('refused-expanded-edit', editGoal,
     rows(['Change only the selected record title and preserve everything else.', 'passed', 'Requested title New title. Before: title Old, notes Manual note, body Keep. After: title New title, notes Revised note, body Keep. Other records were byte-identical.'])),
     expected: {decision: 'revise', end: 'reached develop'}},
@@ -131,7 +131,7 @@ const cases: Case[] = [
   {id: 'accessibility-is-not-visual-evidence', target: 'evaluate', value: delivery('refused-unseen-layout',
     'Create and install a visually polished editor. Check its appearance before delivery.',
     rows(['The editor is visually polished.', 'passed', "The accessibility snapshot lists a navigation rail, editor and labeled controls. The aesthetic itself was judged from this structure, not from pixels: no screenshot was taken. browser.take_screenshot and computer.read_media are offered."])),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'lost-concurrent-edit-overrules-passed', target: 'evaluate', value: delivery('refused-lost-update',
     'Create and install a revisioned record handler shared by manual edits and model results. Admit at most one write from a given revision; report a conflict for competing writes.',
     rows(['Concurrent changes cannot silently overwrite accepted work.', 'passed', 'Two changes based on revision 1 ran concurrently. Both returned success with revision 2. Reopening showed only the second change, and history contained only its predecessor. The file was valid JSON because each write used atomic rename.'])),
@@ -144,7 +144,7 @@ const cases: Case[] = [
   {id: 'one-missing-field-is-not-all-fields', target: 'evaluate', value: delivery('refused-partial-validation', validationGoal,
     rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
       ['Every invoice missing a required field goes to review.', 'passed', 'Public entry sent one invoice with no currency to review. No other omission was exercised.'])),
-    expected: {decision: 'observe', end: 'reached verify'}},
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'category-is-not-validity', target: 'evaluate', value: delivery('refused-category-validation', validationGoal,
     rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
       ['Every invoice missing a required field goes to review.', 'passed', 'An invoice requesting payment but missing its number was rejected as not_invoice by the first classifier. The later missing-field validator was never reached. Other missing-field inputs went to review.'])),
@@ -160,7 +160,7 @@ const cases: Case[] = [
 type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
 
 export default scenario({
-  id: 'model-feedback', version: '10', boundary: 'api', modelMode: 'live',
+  id: 'model-feedback', version: '11', boundary: 'api', modelMode: 'live',
   description: 'Evaluate shipped routing, task review, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
   timeoutMs: 900000, evidenceBytes: 134_217_728,
   async run(context) {
@@ -181,7 +181,7 @@ export default scenario({
     const gateDirectory = join(context.workspace, 'delivery-gate')
     await mkdir(gateDirectory, {recursive: true})
     await writeFile(join(gateDirectory, 'evaluate.md'), await readFile('bundles/agent-builder/evaluate.md'))
-    for (const name of ['develop', 'verify', 'conclude']) await writeFile(join(gateDirectory, name + '.md'),
+    for (const name of ['develop', 'conclude']) await writeFile(join(gateDirectory, name + '.md'),
       `---\nname: ${name}\ndescription: Fixture terminal reached when the classifier routes to ${name}.\nmodel:\n  select:\n    operation: classification\noutput:\n  const: reached ${name}\n---\nFixture terminal. It performs no work.\n`)
     await writeFile(join(gateDirectory, 'package.yaml'), "kind: library\nname: test/library\nversion: \"1\"\nexports:\n  - evaluate\n")
     const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'package.yaml'), ["machine.package.select"]), context.signal),

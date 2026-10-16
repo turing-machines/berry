@@ -157,5 +157,5 @@ const root = 'sha256:' + 'c'.repeat(64)
 export const candidate = (selection: Json = {id: 'sample', version: 0, root}): Json => ({summary: 'Candidate retained.',
   artifacts: [{root: selection && typeof selection === 'object' && 'root' in selection ? selection.root : root, kind: 'prepared'}],
   services: [], schedules: [], selection, plan: [{item: 'The requested routine answers.', status: 'done', note: 'checked'}], limitations: []})
-export const observation = (status: 'passed' | 'failed' | 'not_observed', evidence: string): Json => ({summary: evidence,
-  coverage: [{requirement: 'Returns the supplied text.', status, evidence}], limitations: []})
+export const observation = (status: 'passed' | 'failed' | 'not_observed', evidence: string, report: 'completed' | 'incomplete' = 'completed'): Json => ({summary: evidence,
+  coverage: [{requirement: 'Returns the supplied text.', status, evidence}], limitations: [], status: report})

@@ -49,20 +49,20 @@ test('a revise decision returns the candidate and its observation to the builder
   assert.equal(run.installs().length, 1)
 })
 
-test('an observe decision returns the same candidate to the observer with its earlier observation', async t => {
+test('an incomplete observation continues the observer with its own report before any decision', async t => {
   let root = ''
   const run = await builderMachine(t, {
     develop: round => { assert.equal(round, 1, 'Missing evidence does not rebuild the candidate'); return {answer: candidate({id: 'sample', version: 0, root})} },
     verify: (round, text) => {
       if (round === 2) assert.ok(text.includes('PARTIAL-3') && text.includes(root), 'The observer continues from its earlier report on the same candidate')
-      return {answer: round === 1 ? observation('not_observed', 'The candidate was not started yet. PARTIAL-3') : observation('passed', 'Input abc returned abc.')}
+      return {answer: round === 1 ? observation('not_observed', 'The candidate was not started yet. PARTIAL-3', 'incomplete') : observation('passed', 'Input abc returned abc.')}
     },
-    evaluate: ['observe', 'accepted'],
+    evaluate: ['accepted'],
   })
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.deepEqual((outcome.content as {agents: string[]}).agents, ['delivered-sample'])
-  assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'), ['develop', 'verify', 'evaluate', 'verify', 'evaluate'])
+  assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'), ['develop', 'verify', 'verify', 'evaluate'])
 })
 
 test('blocked and complete decisions end with a report and install nothing', async t => {

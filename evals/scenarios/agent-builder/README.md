@@ -15,11 +15,12 @@ agent_builder (conversation, generator)
               |  next: {goal, candidate}
           verify    generator: observes the candidate against the goal
               |  next: {goal, candidate, observation}
+              +-- incomplete --> verify  continues its own report
+              |
           evaluate  classifier (Jev): decides the next position
               |
               +-- accepted --> machine.package.select(candidate.selection)   returns the receipt
               +-- revise   --> develop   with the candidate and the observation
-              +-- observe  --> verify    with its earlier observation
               +-- complete --> conclude  goal met, no installation requested
               +-- blocked  --> conclude  a requirement cannot be met or observed here
 ```
@@ -66,8 +67,14 @@ lists the goal's explicit requirements and returns one coverage row for each:
 `passed`, `failed` or `not_observed`, with the action, the expected and the actual
 result. It reads exports through their declared structure, reads source for
 requirements no journey can establish, and leaves the delivery in the state a
-new user will first meet. Its granted `computer.exec` still permits host effects; role
-separation is not a security sandbox.
+new user will first meet. Its report's `status` is `incomplete` only when its
+allowance ended before rows an offered Tool can still observe; it then continues
+that report itself. Only a `completed` report reaches the classifier, whose one
+way back is `revise`: a sent-back report must reach a position that can act on
+it, and a bare classifier label cannot tell an observer what is missing. A live
+run looped 15 times through an `observe` decision on unchanged all-passed rows.
+Its granted `computer.exec` still permits host effects; role separation is not a
+security sandbox.
 
 Both working positions include `boundaries.md`: their authority is the offered
 Tools on the candidate and the workspace; credential files, the machine's own
@@ -151,9 +158,9 @@ Evaluated behavior, not guaranteed:
 
 - That the builder's candidate is good, that the observer covered what matters,
   and that the classifier judged correctly. A wrong `passed` row can be accepted.
-- That the loop converges. A classifier that alternates between revise and
-  observe runs until the shared deadline, and the conversation then receives a
-  failed outcome with the work retained.
+- That the loop converges. A classifier that keeps choosing revise runs until the
+  shared deadline, and the conversation then receives a failed outcome with the
+  work retained.
 
 The conversation receives an installation receipt (delivered), a report with
 `done`, or a failed outcome. It names running services from `machine.service.inspect`

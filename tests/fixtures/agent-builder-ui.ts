@@ -82,7 +82,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
           assert.equal(observed.output.response.content, expected)
           return answer(JSON.stringify({summary: 'Observed the expected notebook response.',
             coverage: [{requirement: 'The notebook returns the prefixed uppercase input.', status: 'passed',
-              evidence: `Started the prepared notebook with trial; it answered ${expected}.`}], limitations: []}))
+              evidence: `Started the prepared notebook with trial; it answered ${expected}.`}], limitations: [], status: 'completed'}))
         }
         return call("machine.execution.observe", {execution: observed.executionId})
       }

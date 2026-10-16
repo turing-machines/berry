@@ -20,7 +20,7 @@ input:
       description: The builder's report of the exact candidate - roots with kinds, running services, active schedules, proposed installation and stated limitations. A claim to check, not evidence.
     observation:
       type: object
-      description: Your previous observation of this same candidate, present only when the delivery decision asked for more evidence. Complete its missing rows instead of repeating finished ones.
+      description: Your incomplete observation of this same candidate, present when you continue it. Complete its not_observed rows instead of repeating finished ones.
   required:
     - goal
     - candidate
@@ -68,10 +68,17 @@ output:
       description: Scope limits of this observation, such as a check the goal assigns to the caller after delivery.
       items:
         type: string
+    status:
+      type: string
+      enum:
+        - completed
+        - incomplete
+      description: completed when every row is observed as far as the offered Tools allow; the delivery decision follows. incomplete when your allowance ended before a row that an offered Tool can still observe; you continue this observation.
   required:
     - summary
     - coverage
     - limitations
+    - status
   additionalProperties: false
 tools:
   - serper.search
@@ -112,7 +119,10 @@ tools:
   - browser.network_requests
   - browser.network_request
 next:
-  to: evaluate
+  select: $.output.status
+  cases:
+    completed: evaluate
+    incomplete: verify
   input:
     goal: $.input.goal
     candidate: $.input.candidate
@@ -197,7 +207,8 @@ the same configuration and compare the data; leave it running.
 Your allowance of calls and time is shown before each turn; the last call is
 your report, with no tools. When told to start nothing new, restore State, stop
 your services, delete your probes and report the rows you have, not_observed for
-the rest.
+the rest, with status incomplete when an offered Tool can still observe them;
+you then continue from that report.
 
 ## Report
 

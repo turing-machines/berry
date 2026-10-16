@@ -2497,9 +2497,9 @@ Unknown termination stays visible. See docs/WEB_RUNTIME.md and the isolated
 evals/scenarios/local-services.ts witness; model cleanup quality is distinct from
 the controlled mechanism/UI checks. Preserve editable project sources and data
 after publication; immutable Content is not a reason to delete the project.
-The delivery classifier sends invented source-deletion requirements back to the
-observer; model-feedback version 10 contrasts that case with a real leftover
-temporary service. An available hosting owner publishes its current Tool catalog
+The delivery classifier treats an invented source-deletion requirement as an
+invalid row that establishes no defect; model-feedback version 11 contrasts that
+case with a real leftover temporary service. An available hosting owner publishes its current Tool catalog
 independently of the initial capability list; saved permissions and accepted
 preparations remain the authority for use.
 
@@ -3226,8 +3226,13 @@ classifier with no JavaScript routine and no coordinating model:
 `develop` (builds or repairs the candidate) -> `verify` (independent observation
 with one coverage row per explicit requirement) -> `evaluate` (Jev). The
 classifier's decision selects the next position through `next`: accepted ->
-`install_agent(candidate.selection)`, revise -> `develop`, observe -> `verify`,
-complete or blocked -> `conclude`. The conversation calls `develop({goal})` with
+`install_agent(candidate.selection)`, revise -> `develop`, complete or blocked ->
+`conclude`. Correction (2026-10-16): the former observe -> `verify` edge returned
+a report to the observer that wrote it without saying what was missing; a live
+run looped 15 times on unchanged all-passed rows until the deadline. Only the
+observer continues an observation (its report `status: incomplete` routes to
+`verify` itself); missing evidence in a completed report returns to the builder
+as revise. The conversation calls `develop({goal})` with
 the user's request word for word; the machine then passes goal, candidate and
 observation between positions through `next.input`, so no model paraphrases
 them. `install_agent` is offered to no model. Do not reintroduce JavaScript
