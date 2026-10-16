@@ -32,7 +32,9 @@ function windows(command: string, args: readonly string[], options: Readonly<{in
     let output = '', errors = ''
     child.stdout!.on('data', chunk => {output += chunk})
     child.stderr!.on('data', chunk => {errors = (errors + chunk).slice(-4000)})
-    if (options.input) options.input.pipe(child.stdin!)
+    // A child that exits early closes its input; its exit status and stderr,
+    // not the writer's EPIPE, report why.
+    if (options.input) {child.stdin!.on('error', () => {}); options.input.pipe(child.stdin!)}
     const timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs)
     child.on('error', error => {clearTimeout(timer); fail(error)})
     child.on('close', (code, signal) => {
