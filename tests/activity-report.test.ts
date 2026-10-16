@@ -84,6 +84,7 @@ test('agent reports and permission questions read paths from the working folder,
   const cwd = 'C:\\Users\\Person\\AppData\\Local\\Berry\\workspace', place = workingFolder(cwd)
   assert.equal(place('mkdir -p "C:/Users/Person/AppData/Local/Berry/workspace/word-count"'), 'mkdir -p "word-count"')
   assert.equal(place('ls "c:\\users\\person\\appdata\\local\\berry\\workspace"'), 'ls "."')
+  assert.equal(place('mkdir -p "C:/Users/Person/AppData/Local/Berry/workspace/a" && ls "C:/Users/Person/AppData/Local/Berry/workspace/"'), 'mkdir -p "a" && ls "."')
   assert.equal(place('C:/Users/Person/AppData/Local/Berry/workspace-old/a.js'), 'C:/Users/Person/AppData/Local/Berry/workspace-old/a.js')
   assert.equal(workingFolder('/mnt/c/work')('cat /mnt/c/work/a.js /mnt/c/workshop/b.js'), 'cat a.js /mnt/c/workshop/b.js')
   const report = new ACPReports('native', 4, cwd).update({sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Write C:\\Users\\Person\\AppData\\Local\\Berry\\workspace\\a.js',

@@ -671,6 +671,9 @@ export class Conversation extends ObservableState<Snapshot> {
             ...(sender ? {sender} : {})}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message
+          // A delivered message starts the conversation's next turn: the previous
+          // turn's waiting no longer describes it until the conversation reports again.
+          activity = undefined
         }
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }

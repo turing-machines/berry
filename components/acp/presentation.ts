@@ -29,8 +29,10 @@ export function workingFolder(cwd: string): (text: string) => string {
   const parts = cwd.split(/[\\/]+/u).filter(Boolean)
   if (!parts.length) return text => text
   const root = (cwd.startsWith('/') ? '/' : '') + parts.map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[\\\\/]+')
-  const pattern = new RegExp(root + '(?:[\\\\/]+|(?=["\'\\s]|$))', /^[a-z]:$/iu.test(parts[0]!) ? 'giu' : 'gu')
-  return text => text.replace(pattern, (match: string) => /[\\/]$/u.test(match) ? '' : '.')
+  // The folder itself, with or without a trailing separator, reads as "."; a
+  // path inside it loses the folder and its separator.
+  const pattern = new RegExp(root + '(?:([\\\\/]+)(?!["\'\\s]|$)|[\\\\/]*(?=["\'\\s]|$))', /^[a-z]:$/iu.test(parts[0]!) ? 'giu' : 'gu')
+  return text => text.replace(pattern, (_: string, inside?: string) => inside ? '' : '.')
 }
 
 const statuses: Readonly<Record<string, ReportStatus>> = {pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed'}

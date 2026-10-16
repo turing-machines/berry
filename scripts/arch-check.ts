@@ -38,7 +38,7 @@ function allowed(from: string, to: string): boolean {
   // The authenticated application transport borrows Services' public endpoint
   // use and typed refusal. Composition alone supplies the lifecycle owner.
   if (['server/channel.ts', 'server/service-proxy.ts'].includes(from) && to === 'machine/services.ts') return true
-  if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
+  if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts', 'server/harnesses.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/ports/content.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts', 'machine/schedules.ts',
       'machine/components.ts', 'machine/agents.ts', 'machine/agent-welcome.ts', 'machine/icon.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
@@ -207,7 +207,7 @@ try {
         if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
-        if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(file)
+        if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts', 'server/harnesses.ts'].includes(file)
           && target.startsWith('machine/') && !['machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/interaction.ts', 'machine/agent-welcome.ts', 'machine/icon.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword))
           throw new Error(`${file}: public wire contracts cannot load machine owners`)

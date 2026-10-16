@@ -562,6 +562,27 @@ test('same-execution idle observations clear working without another output mess
   assert.equal(conversationWorking(restored.conversation!.snapshot()),false)
 })
 
+// Run 20261016-073244: after sending, the feed showed nothing until the agent
+// reported its turn, because the previous turn's "waiting" still described it.
+test('a delivered message is work until the conversation reports again, even after its last turn said it waits', async t => {
+  const gate=Promise.withResolvers<void>()
+  const worker:Binding={id:'worker',version:'1',tool:{definition:{name:'worker',description:'Controlled turn'},execute:async()=>{await gate.promise;return {isError:false,content:null}}}}
+  const waiting={kind:'progress' as const,content:{type:'conversation.activity',state:'waiting'}}
+  const program:Binding={...chat,step:({state,messages,results})=>{
+    if(!state)return {state:'waiting',consume:[],calls:[],wait:true,updates:[waiting]}
+    if(messages.length)return {state:'working',consume:[],calls:[{target:'worker'}],wait:true,consumeMessages:messages.map(message=>message.id)}
+    return {state:'waiting',consume:results.map(result=>result.id),calls:[],wait:true,updates:results.length?[waiting]:[]}
+  }}
+  const f=await fixture(t,fetch,program,[worker]),client=f.create();await client.connect()
+  await until(()=>client.conversation!.snapshot().activity==='waiting')
+  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  await client.conversation!.edit({text:'Work',attachments:[]});await client.conversation!.send()
+  await until(()=>client.conversation!.snapshot().messages.some(message=>message.role==='user'))
+  assert.equal(conversationWorking(client.conversation!.snapshot()),true,'The person sees their message being worked on before the agent reports')
+  gate.resolve()
+  await until(()=>client.conversation!.snapshot().activity==='waiting' && !conversationWorking(client.conversation!.snapshot()),4000)
+})
+
 for (const accepted of [false,true]) test(`explicit native restart survives ${accepted?'acknowledgement':'delivery'} loss, keeps the same instance and preserves the draft`, async t => {
   const settings={type:'conversation.settings',revision:null,options:[],attachments:[],recovery:'restart-session'}
   const program:Binding={...chat,step:({state,messages})=>({state:true,consume:[],calls:[],wait:true,

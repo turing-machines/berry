@@ -108,7 +108,7 @@ export class HarnessDiscovery implements HostChannel {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
         const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
         const packaged = machinePackage(this.#machine, selected?.preparation)
-        return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
+        return {id, title: item.profile.title, icons: item.profile.icons, location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
               || packaged?.name === 'berry/harness-' + item.profile.id && previousConversationVersions.includes(packaged.version))} : {})}
