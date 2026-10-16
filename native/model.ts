@@ -6,7 +6,7 @@ import type {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {readToolChoice, allowsTool, type ToolChoice} from '../machine/models/tool-choice.ts'
 import type {TextModelBinding} from '../machine/models/catalog.ts'
 import type {ModelState} from '../machine/models/state.ts'
-import { readGeneration, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
+import { readGeneration, type Generation, type GenerationInput, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
 import { readClassification, type Questions, type Answer } from '../machine/models/classification.ts'
 import {ClassificationOutput} from '../machine/models/classification-output.ts'
 import { Context, type ContextState, type ContextTurn } from '../machine/context/context.ts'
@@ -37,6 +37,9 @@ type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'to
   instructions?: string; rendered?: true;
   compaction?: Readonly<{part: number; offset: number; length?: number; summary: string; calls?: readonly string[]; feedback?: number}> }>
 
+
+// A connection admits the input it can carry before preparation; see Generation.admit.
+const admit = (generation: Generation, input: GenerationInput) => generation.admit?.(input) ?? Promise.resolve(input)
 
 const repairExhausted = (attempts: number) => new ModelConstraintError({error: {type: 'context_repair_exhausted', attempts,
   message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; no smaller admissible continuation was established. Preserve the candidate and call receipts. A caller must resolve the capacity limitation before further dependent work; do not repeat effects or silently replace the original input with a shorter goal.'}})
@@ -226,11 +229,11 @@ export class ModelRoutine {
       context = new Context({ ...context.state, references: [], reads: [] }).portable()
       // Runtime dependencies are read by the resumed execution, under its
       // accepted grants. This preflight cannot render them or perform IO.
-      if (!this.#template) this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
+      if (!this.#template) this.#model.generation.prepare(await admit(this.#model.generation, context.compile({ instructions: this.#source.instructions,
         ...(input === undefined ? {} : { input }), messages: interrupted,
         callModes: Object.fromEntries([...this.#offered(context, permissions)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
         tools: [...this.#offered(context, permissions)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
-      }), this.#model.settings, true)
+      })), this.#model.settings, true)
     }
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
@@ -308,7 +311,7 @@ export class ModelRoutine {
       ...(state.instructions !== undefined && state.instructions !== instructions ? {contextChanged: true} : {})}
   }
 
-  #compact(state: State, consume: readonly string[], input: Json | undefined, context: Context, end: number): Step {
+  async #compact(state: State, consume: readonly string[], input: Json | undefined, context: Context, end: number): Promise<Step> {
     const {model} = this.#selection(state)
     const repairs = (state.repairs ?? 0) + (state.compaction ? 0 : 1)
     if (repairs > this.#management.compaction.max_attempts || end <= context.selection.start) throw repairExhausted(state.repairs ?? 0)
@@ -322,19 +325,19 @@ export class ModelRoutine {
     // Fragments are planned so that their bytes, an upper bound on their
     // tokens, fit the context; the provider remains the authority.
     const length = typeof fragment === 'string' ? fragment.length - cursor.offset : 1
-    const args = model.generation.prepare({instructions: this.#management.compaction.instructions,
+    const args = model.generation.prepare(await admit(model.generation, {instructions: this.#management.compaction.instructions,
       input: typeof fragment === 'string' ? fragment.slice(cursor.offset) : fragment, messages: [{id: 'compaction', content: {
         fragment: cursor.part + 1, fragments: fragments.length, offset: cursor.offset, previous_summary: cursor.summary,
         notice: 'Combine this evidence fragment with the previous summary. The fragment is part of a retained sequence, not necessarily a complete record or exchange. Fragments may split a serialized record; later fragments continue it. Preserve the relationship between identifiers, proposed calls, observed outcomes and unresolved work. Do not treat a partial record as a failure or infer missing fields. Retain unresolved media references until their media arrives.',
         ...(cursor.feedback ? {correction: 'The previous attempt did not produce a complete usable summary. Keep reasoning brief and return concise plain text. No actions were requested or executed.'} : {}),
-      }}], tools: [], turns: []}, {...model.settings,
+      }}], tools: [], turns: []}), {...model.settings,
       max_output_tokens: Math.min(model.settings.max_output_tokens as number, this.#management.compaction.max_output_tokens)})
     return {state: {...state, phase: 'compaction', summaryUntil: end, repairs,
       compaction: {...cursor, length}}, consume,
       calls: [{target: model.descriptor.connection, permissions: [], args}]}
   }
 
-  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Step {
+  async #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Promise<Step> {
     const permissions = runtime.permissions ?? this.permissions
     const selected = this.#selection(state, permissions), model = selected.model
     const offered = this.#offered(context, permissions, state.catalogs)
@@ -421,15 +424,15 @@ export class ModelRoutine {
       if (end > context.selection.start) {
         const saved = {...state, messages: retained, context: context.state}
         const next = this.#summary || !this.#source.compaction
-          ? this.#compact(saved, consume, input, context, end)
-          : this.#generate({...saved, summaryUntil: end}, consume, input, context.select({start: end}), [], runtime)
+          ? await this.#compact(saved, consume, input, context, end)
+          : await this.#generate({...saved, summaryUntil: end}, consume, input, context.select({start: end}), [], runtime)
         return {...next, ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {})}
       }
     }
     prepared = present(prepared)
     const final = prepared.messages ?? retained
     let args: Json
-    try { args = model.generation.prepare({ ...prepared, ...(source.definition.input ? {inputSchema: source.definition.input} : {}) }, model.settings, changed) }
+    try { args = model.generation.prepare(await admit(model.generation, { ...prepared, ...(source.definition.input ? {inputSchema: source.definition.input} : {}) }), model.settings, changed) }
     catch (error) {
       if (error instanceof ModelConstraintError) return {state, consume, calls: [], result: {status: 'failed', content: error.content}}
       return { state, consume, calls: [], result: { status: 'failed',

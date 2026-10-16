@@ -1,57 +1,75 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import sharp from 'sharp'
 import {randomBytes} from 'node:crypto'
+import sharp from 'sharp'
+import {GatewayClient} from '@berry/cloud-client/gateway'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
+import {CloudGeneration} from '../components/openrouter/cloud-generation.ts'
+import {plainDialect} from '../adapters/models/dialect.ts'
 import {models} from '../composition/models.ts'
-import {fitWireImages, wireImage} from '../adapters/models/images.ts'
-import type {Json} from '../machine/memory/value.ts'
+import {composeRoutines} from '../composition/native.ts'
+import {parseRoutine} from '../native/parse.ts'
+import {fitImages, modelImage} from '../adapters/models/images.ts'
+import {descriptor, enrollmentId, profile} from './fixtures/cloud-model.ts'
+import {limits, setup} from './helpers.ts'
+import type {GenerationInput} from '../machine/models/generation.ts'
 
-// Noise does not compress: a 1600x1200 PNG of it is several MiB.
+// Random pixels do not compress: such a PNG is several MiB.
 const noise = (width: number, height: number) => sharp(randomBytes(width * height * 3), {raw: {width, height, channels: 3}}).png().toBuffer()
-const size = async (base64: string) => {const {width, height, format} = await sharp(Buffer.from(base64, 'base64')).metadata(); return {width, height, format}}
+const size = async (raw: string) => {const {width, height, format} = await sharp(Buffer.from(raw, 'base64')).metadata(); return {width: width!, height: height!, format}}
 
-test('an image beyond the wire bound is sent as a JPEG within it; one within it is sent exactly', async () => {
+test('every image beyond the model bound is given as a JPEG within it, wherever it is nested; others stay exact', async () => {
   const large = (await noise(3000, 1500)).toString('base64'), small = (await noise(64, 64)).toString('base64')
-  assert.ok(Buffer.from(large, 'base64').length > wireImage.bytes)
-  const chat = {messages: [{role: 'user', content: [{type: 'text', text: 'Look'}, {type: 'image_url', image_url: {url: `data:image/png;base64,${large}`, detail: 'high'}},
-    {type: 'image_url', image_url: {url: `data:image/png;base64,${small}`}}, {type: 'image_url', image_url: {url: 'https://example.invalid/picture.png'}}]}]}
-  const sent = await fitWireImages(chat as Json) as typeof chat
-  const [, fitted, kept, remote] = sent.messages[0]!.content as any[]
-  const [, mediaType, data] = /^data:([^;]+);base64,(.*)$/s.exec(fitted.image_url.url)!
-  assert.equal(mediaType, 'image/jpeg')
-  assert.ok(Buffer.from(data!, 'base64').length <= wireImage.bytes)
-  const shown = await size(data!)
-  assert.ok(shown.format === 'jpeg' && shown.width! <= wireImage.edge && shown.width === shown.height! * 2, JSON.stringify(shown))
-  assert.equal(fitted.image_url.detail, 'high')
-  assert.equal(kept, chat.messages[0]!.content[2], 'An image within the bound keeps its exact bytes')
-  assert.equal(remote, chat.messages[0]!.content[3], 'A URL is the provider\'s to fetch, never fetched here')
-  assert.deepEqual(await fitWireImages(chat as Json), sent, 'The same image always yields the same bytes')
-  const unchanged = {messages: [{role: 'user', content: [{type: 'image_url', image_url: {url: `data:image/png;base64,${small}`}}]}]}
-  assert.equal(await fitWireImages(unchanged as Json), unchanged, 'A body with nothing to fit is sent as it is')
-  const messages = {messages: [{role: 'user', content: [{type: 'image', source: {type: 'base64', media_type: 'image/png', data: large}},
-    {type: 'image', source: {type: 'base64', media_type: 'image/png', data: 'not-an-image'}}]}]}
-  const anthropic = await fitWireImages(messages as Json) as typeof messages
-  const [image, opaque] = anthropic.messages[0]!.content as any[]
-  assert.equal(image.source.media_type, 'image/jpeg')
-  assert.equal(image.source.data, data, 'Both protocols send the same fitted bytes')
-  assert.equal(opaque, messages.messages[0]!.content[1], 'Bytes this owner cannot decode are the provider\'s to judge')
+  assert.ok(Buffer.from(large, 'base64').length > modelImage.bytes)
+  const input: GenerationInput = {instructions: 'Look.', input: {parts: [{text: 'This photo'}, {mediaType: 'image/png', raw: large, filename: 'photo.png'}]}, tools: [],
+    turns: [{response: {status: 'tool_calls', text: '', calls: [{id: 'read', name: 'read', args: {}}], continuation: null, usage: {}, metadata: null},
+      results: [{id: 'read', outcome: {status: 'completed', content: {messages: [{content: {parts: [{mediaType: 'image/png', raw: large}, {mediaType: 'image/png', raw: small},
+        {mediaType: 'application/pdf', raw: large}, {mediaType: 'image/png', raw: 'bm90IGFuIGltYWdl'}]}}]}}}], replay: 'portable'}]}
+  const fitted = await fitImages(input)
+  const photo = (fitted.input as any).parts[1], nested = (fitted.turns[0]!.results[0]!.outcome.content as any).messages[0].content.parts
+  assert.equal(photo.mediaType, 'image/jpeg')
+  assert.equal(photo.filename, 'photo.png', 'The part keeps its name')
+  assert.ok(Buffer.from(photo.raw, 'base64').length <= modelImage.bytes)
+  const shown = await size(photo.raw)
+  assert.ok(shown.format === 'jpeg' && shown.width <= modelImage.edge && shown.width === shown.height * 2, JSON.stringify(shown))
+  assert.equal(nested[0].raw, photo.raw, 'A nested image is fitted to the same bytes')
+  const original = (input.turns[0]!.results[0]!.outcome.content as any).messages[0].content.parts
+  assert.equal(nested[1], original[1], 'An image within the bound is given exactly')
+  assert.equal(nested[2], original[2], 'Other media is the connection\'s to judge')
+  assert.equal(nested[3], original[3], 'Bytes that are not an image stay as they are')
+  assert.deepEqual(await fitImages(input), fitted, 'The same image always yields the same bytes')
+  assert.equal((input.input as any).parts[1].raw, large, 'The input is not changed in place')
+  const unchanged: GenerationInput = {instructions: 'Look.', input: {parts: [{mediaType: 'image/png', raw: small}]}, tools: [], turns: []}
+  assert.equal(await fitImages(unchanged), unchanged, 'An input with nothing to fit is the same value')
 })
 
-test('OpenRouter sends the fitted image while the prepared request keeps the original', async () => {
-  const large = (await noise(2400, 1800)).toString('base64')
-  let sent: any
-  const selected = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture-key'}, async (_url, init) => {
-    sent = JSON.parse(init!.body as string)
-    return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'Seen.'}}]})
-  }, ['openrouter-haiku']).resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: false, structured_output: false})
-  const prepared = selected.generation.prepare({instructions: 'Describe.', input: {parts: [{text: 'This photo'}, {mediaType: 'image/png', raw: large}]}, tools: [], turns: []}, selected.settings)
-  const result = await selected.generation.execute(prepared, {id: 'fit', signal: new AbortController().signal})
-  assert.equal(result.isError, false)
-  assert.ok(JSON.stringify(prepared).includes(large), 'History keeps the original image')
-  const url = sent.messages.flatMap((message: any) => Array.isArray(message.content) ? message.content : []).find((part: any) => part.type === 'image_url').image_url.url
-  assert.match(url, /^data:image\/jpeg;base64,/)
-  assert.ok(!JSON.stringify(sent).includes(large))
-  assert.ok((await size(url.split(',')[1])).width! <= wireImage.edge)
+test('a routine sends the fitted image while History keeps the original', async () => {
+  const large = (await noise(2400, 1800)).toString('base64'), input = {parts: [{text: 'Describe this photo.'}, {mediaType: 'image/png', raw: large}]}
+  const requests: any[] = []
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
+    requests.push(JSON.parse(String(init!.body)))
+    return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'A photo.'}}]})
+  }, ['openrouter-gemini'])
+  const routine = composeRoutines([parseRoutine('---\nname: main\ndescription: Describe a photo\ninput: {type: object}\nmodel:\n  select: {operation: generation, input_modalities: [image]}\n---\nDescribe the supplied photo.\n')],
+    catalog, [], ['openrouter-gemini']).routines[0]!
+  const {control} = await setup([...catalog.bindings, routine.binding])
+  try {
+    const id = await control.start('main', input, routine.permissions, limits)
+    assert.deepEqual(await control.run(id), {status: 'completed', content: 'A photo.'})
+    const url = requests[0].messages.flatMap((message: any) => Array.isArray(message.content) ? message.content : []).find((part: any) => part.type === 'image_url').image_url.url
+    assert.match(url, /^data:image\/jpeg;base64,/)
+    assert.ok((await size(url.split(',')[1])).width <= modelImage.edge)
+    assert.ok(!JSON.stringify(requests[0]).includes(large))
+    assert.deepEqual(await control.value(control.view(id).input!), input, 'History keeps the original image')
+  } finally {await control.close()}
+})
+
+test('Cloud admits a photo its complete-input bound refused before', async () => {
+  const model = new CloudGeneration({...descriptor, input_modalities: ['text', 'image']}, profile,
+    new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), async () => {throw new Error('No IO while preparing')}), {identity: 'images'}, plainDialect)
+  const input: GenerationInput = {instructions: 'Describe.', input: {parts: [{text: 'This photo'}, {mediaType: 'image/png', raw: (await noise(1600, 1200)).toString('base64')}]}, tools: [], turns: []}
+  assert.throws(() => model.prepare(input, {max_output_tokens: 100}), /768 KiB of complete input/)
+  const prepared = model.prepare(await model.admit(input), {max_output_tokens: 100}) as {input: string}
+  assert.match(prepared.input, /data:image\/jpeg;base64,/)
 })

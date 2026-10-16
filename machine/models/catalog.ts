@@ -86,6 +86,7 @@ export class ModelCatalog {
       const configured = Object.freeze({ definition: immutable(operation.definition),
         ...(operation.unavailable === undefined ? {} : {unavailable: operation.unavailable}),
         ...(operation.admission === undefined ? {} : {admission: immutable(operation.admission)}),
+        ...(resource instanceof GenerationResource && resource.admit ? {admit: resource.admit.bind(resource)} : {}),
         prepare: operation.prepare.bind(operation), execute: async (...args: Parameters<Tool['execute']>) => {
           const call = args[1]
           call.signal.throwIfAborted()

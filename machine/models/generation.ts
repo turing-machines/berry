@@ -68,6 +68,9 @@ export type GenerationInput = Readonly<{
 // Continuation data belongs to the selected adapter, never to Control.
 export interface Generation extends Tool {
   readonly admission?: Json | undefined
+  // The input this connection can carry, before preparation: an image beyond
+  // its media bound is given as a smaller copy. Originals stay in History.
+  admit?(input: GenerationInput): Promise<GenerationInput>
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged?: boolean): Json
 }
 

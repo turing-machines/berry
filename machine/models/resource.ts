@@ -65,6 +65,7 @@ export abstract class GenerationResource extends ModelResource<GenerationDescrip
   get interfaces(): readonly ResourceInterface[] {return generationInterfaces}
   abstract readonly definition: ToolDefinition
   get admission(): Json | undefined {return undefined}
+  admit?(input: GenerationInput): Promise<GenerationInput>
   abstract prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged?: boolean): Json
   abstract execute(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult>
   recover?(args: unknown, call: Parameters<NonNullable<Tool['recover']>>[1]): Promise<ToolResult | undefined>

@@ -1,4 +1,5 @@
 import {GatewayClient, GatewayFailure, type GenerationProfile, type ChatSubmission, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
+import {fitImages} from '../../adapters/models/images.ts'
 import {ChatStream, readChatInput, readChatReasoning} from '@berry/cloud-client/chat'
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
@@ -79,6 +80,9 @@ export class CloudGeneration extends GenerationResource {
       inputTokens: this.#profile.contextTokens, outputTokens: this.#profile.outputTokens,
       recovery: 'Read the original Cloud operation; missing output never permits resubmission.'}
   }
+  // Cloud bounds a complete request to 768 KiB, images included; each image
+  // keeps room for the text beside it.
+  admit(input: GenerationInput): Promise<GenerationInput> { return fitImages(input, {bytes: 393_216, edge: 1568}) }
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     validateValue(settings, this.descriptor.settings)
     const max = settings.max_output_tokens

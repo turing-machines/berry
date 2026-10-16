@@ -1,6 +1,6 @@
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
+import {fitImages} from '../../adapters/models/images.ts'
 import {presentInput} from '../../adapters/models/input.ts'
-import {fitWireImages} from '../../adapters/models/images.ts'
 import {anthropicPublicTurn} from '../../adapters/models/replay.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import { transportError } from '../../adapters/models/transport.ts'
@@ -46,6 +46,7 @@ export class AnthropicGeneration extends GenerationResource {
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
 
+  admit(input: GenerationInput): Promise<GenerationInput> { return fitImages(input) }
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     validateValue(settings, this.descriptor.settings)
     if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported Anthropic setting')
@@ -128,7 +129,7 @@ export class AnthropicGeneration extends GenerationResource {
     await waitForRetry(request.retry, this.#clock, call.signal)
     let body: Record<string, Json>
     try {
-      body = await this.#client.messages.create(await fitWireImages(request.body as Json) as unknown as Anthropic.MessageCreateParamsNonStreaming,
+      body = await this.#client.messages.create(request.body as unknown as Anthropic.MessageCreateParamsNonStreaming,
         { signal: call.signal }) as unknown as Record<string, Json>
     } catch (error) {
       call.signal.throwIfAborted()
