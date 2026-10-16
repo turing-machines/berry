@@ -70,13 +70,19 @@ export async function stageDesktop(distribution: string): Promise<string> {
       if (!await stat(join(hostPath(destination), '.berry-desktop-files.json')).then(() => true, () => false)) throw error
     })
   } finally {
-    await removeDesktop(partial).catch(() => {})
+    await removeTree(partial).catch(() => {})
   }
   return destination
 }
 // The newest three builds are kept with those a run's lease holds; a partial
-// one an hour old was abandoned.
+// one an hour old was abandoned. A trial lasts at most an hour, so a trial
+// profile a day old is gone with its trial; removing it does not delay a run.
 async function retainNewest(staged: string, leases: string) {
+  const trials = join(hostPath(leases), 'trials')
+  void readdir(trials).then(async names => {
+    for (const name of names) if (Date.now() - ((await stat(join(trials, name)).catch(() => undefined))?.mtimeMs ?? Date.now()) > 86400000)
+      await removeTree(win32.join(leases, 'trials', name)).catch(() => {})
+  }, () => {})
   const store = win32.dirname(staged)
   const held = (await readdir(hostPath(leases)).catch(() => [] as string[])).filter(name => /^berry-eval-lease-.*\.json$/.test(name))
   const pinned = new Set<string>([win32.basename(staged)])
@@ -85,10 +91,10 @@ async function retainNewest(staged: string, leases: string) {
   const builds = entries.filter(entry => /^[a-f0-9]{16}$/.test(entry.name)).sort((a, b) => b.at - a.at)
   for (const entry of [...builds.slice(3).filter(entry => !pinned.has(entry.name)),
     ...entries.filter(entry => entry.name.endsWith('.partial') && Date.now() - entry.at > 3600000)])
-    await removeDesktop(win32.join(store, entry.name)).catch(() => {})
+    await removeTree(win32.join(store, entry.name)).catch(() => {})
 }
 // Windows removes its own tree natively; through WSL each file would be a round trip.
-async function removeDesktop(path: string) {
+async function removeTree(path: string) {
   if (!await stat(hostPath(path)).then(() => true, () => false)) return
   await windows(process.platform === 'win32' ? 'cmd.exe' : '/mnt/c/Windows/System32/cmd.exe', ['/d', '/c', 'rmdir', '/s', '/q', path], {timeoutMs: 300000})
 }

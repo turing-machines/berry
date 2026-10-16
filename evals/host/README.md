@@ -358,8 +358,8 @@ at most 8 MiB total and 1 MiB per report. Preview performs no cache deletion.
 - Windows desktop builds are staged by `evals/windows/platform.ts` under
   `%LOCALAPPDATA%\BerryEvaluations\d`, one directory per build published by a
   rename, and keep themselves: each preparation keeps the newest three builds
-  and every build a run's lease (`retainDesktop`) or an installation holds. This
-  maintenance does not touch them.
+  and every build a run's lease (`retainDesktop`) or an installation holds, and
+  removes trial profiles a day old. This maintenance does not touch them.
 - Docker prunes unused build cache older than 24 hours toward a 4 GiB budget.
   Old immutable Berry image tags expire after seven days while the newest two
   per repository remain. Every container reference, including stopped containers,
