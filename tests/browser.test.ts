@@ -66,7 +66,11 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   const screenshot = readContent(await call("browser.take_screenshot", { scale: 'css' }))!
   const image = screenshot.parts.find(part => 'raw' in part)
   assert.ok(image && 'raw' in image)
-  assert.equal(Buffer.from(image.raw, 'base64').subarray(1, 4).toString(), 'PNG')
+  assert.equal(image.mediaType, 'image/jpeg', 'A screenshot a model reads is a JPEG unless it names a format')
+  assert.equal(Buffer.from(image.raw, 'base64').subarray(0, 3).toString('hex'), 'ffd8ff')
+  const png = readContent(await call("browser.take_screenshot", { scale: 'css', type: 'png' }))!.parts.find(part => 'raw' in part)
+  assert.ok(png && 'raw' in png)
+  assert.equal(Buffer.from(png.raw, 'base64').subarray(1, 4).toString(), 'PNG')
   const saved = await call("browser.take_screenshot", {scale: 'css', filename: 'saved-observation.png'})
   assert.ok(!readContent(saved)!.parts.some(part => 'raw' in part))
   assert.match(text(saved), /file-only output: no pixels/)

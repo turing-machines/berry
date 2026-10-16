@@ -182,9 +182,15 @@ export class PlaywrightBrowserResource extends BrowserResource {
       }
     }
     if (!model && this.#pending) return { isError: true, content: 'Browser is busy; this call did not act.' }
+    // A screenshot a model reads is a JPEG unless it names a format or a file:
+    // as PNG, one viewport of a photographic site took 1.16 MB of the result and
+    // the full page exceeded it, so the observer captured the page again.
+    const screenshot = model && definition.name === 'browser_take_screenshot'
+      && (args as {type?: unknown}).type === undefined && (args as {filename?: unknown}).filename === undefined
+    const sent = (screenshot ? {...args as object, type: 'jpeg'} : args) as Record<string, unknown>
     return this.#operate(call.signal, async signal => {
       this.view.prepare(definition.name, args as Json)
-      const response = await this.#client!.callTool({ name: definition.name, arguments: args as Record<string, unknown> },
+      const response = await this.#client!.callTool({ name: definition.name, arguments: sent },
         undefined, { signal, timeout: 45000 })
       // MCP disposes its tracking; the resource releases its own context/use.
       if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
