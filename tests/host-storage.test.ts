@@ -7,9 +7,37 @@ import {FileStorePool, type StoreConnection} from '../adapters/stores/pool.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
-import {createServer, request as httpRequest} from 'node:http'
+import {Agent, createServer, request as httpRequest} from 'node:http'
+import {setTimeout as delay} from 'node:timers/promises'
 import {readStoreJSON, type StoreEndpoint} from '../adapters/stores/transport.ts'
 import {HostStorage, HostStorageClient, type StorageRequest} from '../composition/host-storage.ts'
+
+test('an idle journal connection stays its client\'s to reuse past the server default keep-alive window', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-host-idle-')), pool = new FileStorePool(1, root, 256, true), path = join(root, 'a.sqlite')
+  const server = new HostStorage(pool, candidate => candidate === path), endpoints: StoreEndpoint[] = []
+  const client = new HostStorageClient(message => {
+    void server.receive(message).then(reply => {if (reply.endpoint) endpoints.push(reply.endpoint); client.receive(reply)})
+  })
+  const agent = new Agent({keepAlive: true, maxSockets: 1})
+  const history = await History.open(new FileStore(path, {}, client), () => 'idle')
+  t.after(async () => {
+    agent.destroy(); await history.close(); await client.close(); await server.close(); await pool.close()
+    await rm(root, {recursive: true, force: true})
+  })
+  const endpoint = endpoints[0]!, store = Number(endpoint.url.split('/').at(-1))
+  const read = () => new Promise<boolean>((resolve, reject) => {
+    const sent = httpRequest(endpoint.url, {method: 'POST', agent, headers: {'content-type': 'application/json', authorization: 'Bearer ' + endpoint.token}}, response => {
+      assert.equal(response.statusCode, 200); response.resume(); response.once('end', () => resolve(sent.reusedSocket))
+    })
+    sent.once('error', reject)
+    sent.end(JSON.stringify({operation: 'read', after: -1, store}))
+  })
+  assert.equal(await read(), false)
+  // A five-second server keep-alive closes the idle socket within a further
+  // second (Node 24 adds a one-second buffer); wait past both.
+  await delay(7000)
+  assert.equal(await read(), true, 'The journal owner never closes an idle client connection under it')
+})
 
 test('compute groups share a physical journal owner while retaining exact namespace authority', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-journals-')), pool = new FileStorePool(1, root, 256, true)

@@ -125,8 +125,11 @@ export async function qualify(options: {root: string; suite: string; directory?:
       const git = (args: string[]) => execFileSync('git', args, {cwd: source.directory, stdio: 'pipe'})
       git(['init', '-q', '-b', 'main'])
       git(['add', '--all', '.'])
+      // The capture is a throwaway discovery index: a detached auto-gc after
+      // this large commit would keep writing into it after the run released it.
       git(['-c', 'user.name=Berry qualification', '-c', 'user.email=qualification@localhost', '-c', 'commit.gpgsign=false',
-        '-c', 'core.hooksPath=' + join(source.directory, '.git/hooks'), 'commit', '-q', '-m', 'Captured qualification source ' + source.hash])
+        '-c', 'core.hooksPath=' + join(source.directory, '.git/hooks'), '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
+        'commit', '-q', '-m', 'Captured qualification source ' + source.hash])
       if (selection.desktop) {
         // The repository's directory-only ignore rule does not match a cache
         // symlink. Nested test snapshots must never adopt build dependencies.
