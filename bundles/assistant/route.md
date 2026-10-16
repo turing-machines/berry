@@ -1,6 +1,6 @@
 ---
 name: route_request
-description: Delegate a self-contained message to an available agent or continue its existing work. Compose message from the conversation's goal, constraints, decisions and current request; resolve short confirmations before calling. Original current attachments are included unchanged. The classifier selects the recipient; the result is the recipient's answer. Call once per user input, never to poll. Only supply execution when the user explicitly requests literal delivery to that exact execution ID.
+description: Delegate a self-contained message to an available agent or continue its existing work. It knows every installed agent and its purpose, so call it directly for a request that may belong to one, without searching for the answer first; it answers clarify when none fits. Compose message from the conversation's goal, constraints, decisions and current request; resolve short confirmations before calling. Original current attachments are included unchanged. The classifier selects the recipient; the result is the recipient's answer. Call once per user input, never to poll. Only supply execution when the user explicitly requests literal delivery to that exact execution ID.
 language: javascript
 input:
   type: object
@@ -18,13 +18,15 @@ tools:
   - machine.catalog.read
   - machine.execution.list
   - route_choice
-  - machine.execution.start:
+  - machine.execution.start
+  # Every handoff to a conversation shows the same quiet reference to it.
+  - machine.execution.send:
       presentation:
         when: completed
         value:
           format: {$literal: json-render}
           title: $.output.title
-          fallback: {$literal: Open the agent workspace to follow this request.}
+          fallback: {$literal: Open this conversation.}
           document:
             catalogId: $.catalogs[0].id
             catalogVersion: $.catalogs[0].version
@@ -36,11 +38,10 @@ tools:
                   type: {$literal: ReferenceChip}
                   props:
                     title: $.output.title
-                    detail: $.output.request.preview
+                    detail: {$literal: ''}
                     reference:
                       kind: {$literal: instance}
-                      id: $.output.executionId
-  - machine.execution.send
+                      id: $.input.execution
   - machine.execution.subscribe
   - machine.execution.inspect
   - machine.ui.publish
@@ -188,13 +189,15 @@ export default async function (input, tools, port) {
       ...(notice.content.type === 'execution.output' ? {sequence: notice.content.sequence} : {})})
     return {status: observed.status, answer: observed.output ?? null, ...(observed.outcome ? {outcome: observed.outcome} : {})}
   }
-  if (destination) {
-    const receipt = await tools["machine.execution.start"]({target: destination.destination, input: content})
-    return {decision: 'start', agent: destination.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt,
-      ...await answer(receipt.executionId, 0, destination.conversation)}
-  }
-  if (!selected) throw new Error('No retained destination was selected; no message was sent.')
-  const receipt = await tools["machine.execution.send"]({execution: selected.instance, instance: true, content})
-  return {decision: 'continue', reference: {kind: 'instance', id: selected.instance}, ...receipt,
-    ...await answer(receipt.executionId, receipt.sequence, selected.conversation)}
+  if (!destination && !selected) throw new Error('No retained destination was selected; no message was sent.')
+  // A conversation takes every message through its port, its first one included,
+  // so each side shows who asked what. Other work takes the request as input.
+  const invoked = destination && !destination.conversation
+  const instance = destination ? (await tools["machine.execution.start"]({target: destination.destination,
+    ...(invoked ? {input: content} : {})})).executionId : selected.instance
+  const receipt = invoked ? {executionId: instance, sequence: 0}
+    : await tools["machine.execution.send"]({execution: instance, instance: true, content})
+  return {decision: destination ? 'start' : 'continue', ...(destination ? {agent: destination.id} : {}),
+    reference: {kind: 'instance', id: instance}, ...receipt,
+    ...await answer(receipt.executionId, receipt.sequence, destination ? destination.conversation : selected.conversation)}
 }

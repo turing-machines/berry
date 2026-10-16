@@ -122,14 +122,15 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
   const [panelFocused, setPanelFocused] = useState(false)
-  const lastPanel = useRef<Panel | undefined>(undefined)
-  useEffect(() => {if (panel && (panel.type !== 'attachment' || panel.dock)) lastPanel.current = panel}, [panel])
   useEffect(() => {if (!active || panel?.type !== 'agent') setPanelFocused(false)}, [active, panel?.type])
   useEffect(() => {
     if (!viewState.ready || restored) return
     savedView.current = instanceId ? viewState.interfaces?.[instanceId] : undefined
     setChoice(savedView.current?.choice)
-    if (!openAgent && savedView.current?.companion) setPanel({type: 'agent', id: savedView.current.companion,kind:savedView.current.companionKind??'instance'})
+    if (!openAgent && savedView.current?.companion) {
+      api.log.scope('client').emit('info', 'client.panel', {panel: 'agent', reason: 'restore'})
+      setPanel({type: 'agent', id: savedView.current.companion,kind:savedView.current.companionKind??'instance'})
+    }
     else if (conversation && savedView.current?.open) setPanel({type: 'interface'})
     setRestored(true)
   }, [viewState.ready, restored, instanceId, conversation])
@@ -236,7 +237,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     const site = serviceAt(services, href)
     return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}}
   }
-  const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
+  const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {
+    api.log.scope('client').emit('info', 'client.panel', {panel: 'agent', reason: 'open'})
+    if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} />
@@ -251,9 +254,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           {!!reason && <Text style={{color:color.secondary}}>{reason}</Text>}</View>})}
         {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>setChoice({kind:'service',id:service.id})} />)}
       </ScrollView>
-  // A closed panel without its own header entry, such as Activity, is reopened here.
-  const reopenable = lastPanel.current && lastPanel.current.type !== 'interface'
-    && !(lastPanel.current.type === 'component' && browser && lastPanel.current.view.owner === browser.owner && lastPanel.current.view.id === browser.id) ? lastPanel.current : undefined
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} api={api} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
@@ -311,8 +311,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu} />
     </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
-    <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}
-      floating={!openAgent && reopenable && <Button label="Show side panel" icon="reader-outline" compact onPress={() => setPanel(reopenable)} />}>
+    <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
     {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>
@@ -329,7 +328,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       : feed ? active ? <ConversationFeed conversation={feed} api={api} environment={environment}
         readOnly={!!state.work && !state.work.acceptsInput}
         onOpen={openAttachment} onPresent={(source, title) => setPanel({type: 'surface', source, title})}
-        onInstance={showAgent} newConversation={newConversation} manage={manage} /> : null
+        onInstance={showAgent} newConversation={newConversation} manage={manage}
+        sender={id => {const item = state.instances?.find(item => item.id === id); return item && displayName(item)}} /> : null
         : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}
@@ -355,7 +355,8 @@ function AgentPane({api, environment, destination, services, componentViews, clo
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const {color} = useTheme()
-  return <View style={{flex: 1, minHeight: 0}}><PanelHeader title="Agent workspace" close={close} />
+  const agent = selectedAgent(state)
+  return <View style={{flex: 1, minHeight: 0}}><PanelHeader title={agent ? displayName(agent) : ''} close={close} />
   {!state.instanceId ? <WorkArea title="" header={false}>
     {state.error ? <View style={{padding: 16, gap: 12}}><Notice>{state.error}</Notice>
       <Button label="Reconnect agent workspace" onPress={() => {void client.connect()}} /></View>

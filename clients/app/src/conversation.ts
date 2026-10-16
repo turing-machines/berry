@@ -29,7 +29,8 @@ type Saved = Readonly<{ generation?: number; executionId?: string | undefined; d
 export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: ActivityReport})>
 // An activity message (AG-UI's role "activity") is the one account of that work:
 // every step in the order it happened, never the assistant's answer.
-export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
+// A message another conversation sent here names its sender: it is not the person's.
+export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource; sender?: string}>
   | Readonly<{role: 'activity'; content: readonly ActivityEntry[]}>
   | Readonly<{role: 'history'; content: Reference; notice?: string}>
   | Readonly<{role: 'navigation'; content: Navigation}>
@@ -80,10 +81,12 @@ export type Snapshot = Readonly<{
 export type ConversationContext = Readonly<{machineId: string; generation: number; agent: Agent;
   instance?: Instance; opened: boolean; startup: boolean}>
 
-// Opening a conversation may read its settings before any user turn exists.
-// That preparation must not look like an assistant answering an empty message.
+// A conversation works exactly while it owes the person something: a message
+// being sent, or a running execution that has not said it waits or only
+// prepares, including work another agent does for it. Opening a conversation
+// may read its settings before any user turn exists; that is not work.
 export function conversationWorking(state: Snapshot): boolean {
-  return state.execution?.status === 'running' && (state.activity ? state.activity === 'responding' : !state.execution.waitingInput)
+  return state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting'
 }
 
 const empty: Draft = immutable({ text: '', attachments: [] })
@@ -532,7 +535,9 @@ export class Conversation extends ObservableState<Snapshot> {
   }
 
   cancel(): Promise<void> {return this.#stop('cancel')}
-  interrupt(): Promise<void> {return this.#stop('interrupt')}
+  // Stop ends what the conversation works on for the person: a response being
+  // written first; once only work it awaits remains, such as another agent's, that.
+  stop(): Promise<void> {return this.#stop(this.state.execution?.waitingInput ? 'cancel' : 'interrupt')}
 
   async #stop(operation: 'cancel' | 'interrupt'): Promise<void> {
     const id = this.state.executionId
@@ -661,7 +666,9 @@ export class Conversation extends ObservableState<Snapshot> {
           && record.content && typeof record.content === 'object' && 'type' in record.content
           && ['execution.output', 'execution.completed'].includes(String(record.content.type))
         if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content) && !questionResponse(record.content)) {
-          const message:MessageView={id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content}
+          const sender = record.source && 'instance' in record.source && record.source.instance !== this.state.instanceId ? record.source.instance : undefined
+          const message:MessageView={id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content,
+            ...(sender ? {sender} : {})}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message
         }

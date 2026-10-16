@@ -4,6 +4,7 @@ import {readClientState} from './client-storage.ts'
 import type {Service} from '../../../machine/services.ts'
 import type {OfferReference} from './presentation.ts'
 import {serviceRecipient, type ServiceView} from '../../../server/presentation.ts'
+import type {Instance} from '../../../server/protocol.ts'
 
 // Services owns liveness; saved open preferences cannot revive a terminated
 // service. An unconfirmed termination still needs a visible observation.
@@ -18,6 +19,13 @@ export function serviceHasView(service: Pick<Service, 'status'>): boolean {
 export function serviceJoins(service: ServiceView, installed: ReadonlySet<string>): boolean {
   const agent = serviceRecipient(service)
   return !service.instanceId && service.restore !== false && serviceHasView(service) && (agent === undefined || installed.has(agent))
+}
+
+// A conversation joins the taskbar by itself unless another conversation's work
+// opened it: that work stays with the conversation that handed it over, whose
+// reference opens it, and the person opening it is what puts it in the taskbar.
+export function instanceJoins(instance: Pick<Instance, 'opening'>): boolean {
+  return instance.opening !== 'message'
 }
 
 export type InterfaceChoice = {kind: 'offer'; reference: OfferReference} | {kind: 'service'; id: string} | null

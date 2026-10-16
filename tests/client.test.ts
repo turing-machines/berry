@@ -352,14 +352,15 @@ test('Stop response preserves background work, partial text and the draft throug
   await until(()=>signals.size===2&&client.conversation!.snapshot().preview==='Already visible skyline.')
   const original=f.machine.inspect(f.id).calls.find(call=>call.async)!
   await client.conversation!.edit({text:'Use a blue skyline',attachments:[]})
-  await client.conversation!.interrupt()
+  await client.conversation!.stop()
   await until(()=>client.conversation!.snapshot().messages.some(message=>message.content==='Already visible skyline.'))
   assert.equal(client.conversation!.snapshot().preview,'')
   assert.equal(client.conversation!.snapshot().draft.text,'Use a blue skyline')
   assert.equal(signals.get('foreground')!.aborted,true)
   assert.equal(signals.get('background')!.aborted,false)
   assert.equal(f.machine.inspect(f.id).calls.find(call=>call.id===original.id)!.outcome,null)
-  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  await until(()=>client.conversation!.snapshot().execution?.waitingInput===true)
+  assert.equal(conversationWorking(client.conversation!.snapshot()),true,'Work the conversation still awaits keeps it working, and Stop stays offered for it')
   foreground.resolve()
   client.close()
   const reopened=f.create();await reopened.connect()
@@ -916,6 +917,19 @@ test('scheduled input retains its recorded provenance and is never rendered as a
   await again.connect()
   await until(() => again.conversation!.snapshot().messages.length === messages.length)
   assert.deepEqual(again.conversation!.snapshot().messages, messages)
+})
+
+test('a message another conversation sent is shown as its sender\'s, never as the person\'s own', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  await f.machine.send(f.id, {id: 'handed-over', content: 'How many rolls are on shelf C2?',
+    source: {execution: 'home/call/1/execution', instance: 'home', call: 'home/call/1'}})
+  await f.machine.send(f.id, {id: 'person', content: 'And shelf C3?'})
+  await until(() => client.conversation!.snapshot().messages.filter(item => item.role === 'assistant').length === 2)
+  const messages = client.conversation!.snapshot().messages
+  const handed = messages.find(item => item.id === 'handed-over'), person = messages.find(item => item.id === 'person')
+  assert.ok(handed?.role === 'user' && handed.sender === 'home', 'The sending conversation is named')
+  assert.ok(person?.role === 'user' && person.sender === undefined)
 })
 
 test('advisory activity snapshots replace only their own source and replay without executing work', async t => {

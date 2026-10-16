@@ -1,7 +1,7 @@
 import {metrics} from '../ui/tokens.ts'
 import {useRef, useState, useSyncExternalStore} from 'react'
 import {ActivityIndicator, KeyboardAvoidingView, Platform, Text, View} from 'react-native'
-import type {Conversation} from '../conversation.ts'
+import {conversationWorking, type Conversation} from '../conversation.ts'
 import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
@@ -24,9 +24,11 @@ import {WorkNavigation} from './work-navigation.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
 
-export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onInstance, newConversation, manage, readOnly=false}: {
+export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onInstance, newConversation, manage, readOnly=false, sender}: {
   conversation: Conversation; api: Api; environment: Environment
   readOnly?: boolean
+  // The name of a conversation that sent a message here.
+  sender?: ((instance: string) => string | undefined) | undefined
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   onOpen(parts: readonly MediaPart[], index: number): void
   onPresent?: ((source: SurfaceReference, title: string) => void) | undefined
@@ -55,12 +57,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       role:'user' as const,content:pending.content,provisional:true}] : [],
   ].sort((a,b)=>a.position-b.position)
   const feedState = {...state, messages}
-  // The conversation shows work exactly while it owes the person something: a
-  // message being sent, or a running execution that has not said it waits or
-  // only prepares. Running already covers an accepted message not yet taken up
-  // and background work reporting here, such as a build that outlives its reply.
-  const working = (state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting')
-    && !conversation.hasNewer
+  const working = conversationWorking(state) && !conversation.hasNewer
   const since = messages.at(-1)?.at
   // An account of work runs from what started it, the person's message or else
   // its own first step, to whatever follows it: never across an earlier answer.
@@ -92,13 +89,16 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       renderItem={message => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
-        <FeedEntry mine={message.role === 'user'} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
+        <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'activity' ? <ActivityMessage entries={message.content} working={working && message.id === last && !state.preview} {...spans.get(message.id)} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
           : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
             <Message value={message.content} mine onOpen={onOpen} api={api} /></View>
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
+          : message.role === 'user' && message.sender ? <View style={{gap: 4}}>
+            <Text style={{color: color.secondary, fontSize: 12}}>{sender?.(message.sender) ?? 'Another conversation'}</Text>
+            <Message value={message.content} mine={false} onOpen={onOpen} /></View>
           : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} inert={!!message.inert} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index, onReady) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
               api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen} onReady={onReady}

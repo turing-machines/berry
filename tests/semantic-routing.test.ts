@@ -48,7 +48,7 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
   const translatorId = installed ? 'controlled-preparation/translator' : 'translator'
   const communication = new Communication(machine, clock, [...communicationNames, peerId, translatorId],
     installed ? undefined : {version: 'test', entries: () => [
-      {name: 'project_designer', target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
+      {name: 'project_designer', target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: [], conversation: true},
     ]})
   const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {request: Json; original: Json; kind: string; options: any[]}[] = []
   let explicitRecipient = '', retryRefusal = false
@@ -130,10 +130,11 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
         updates: [{kind: 'message', content: {type: 'project.received', count: next.length}}]}
     },
   }
+  // A conversation recipient: every message, the first included, arrives through its port.
   const translator: Binding = {...peer, id: translatorId, definition: {name: 'translator', description: 'Translate text into other languages'},
-    step: ({state, input, messages}) => ({state: state === null ? [input ?? null] : [...state as Json[], ...messages.map(message => message.content)],
+    step: ({state, messages}) => ({state: [...state as Json[] ?? [], ...messages.map(message => message.content)],
       consume: [], calls: [], consumeMessages: messages.map(message => message.id),
-      updates: [{kind: 'message', content: {type: 'translation.result', text: 'public translation'}}], wait: true})}
+      updates: messages.map(message => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: message.id + ':answer', content: 'public translation'}}})), wait: true})}
   const main = `---
 name: main
 description: Test conversation
@@ -169,7 +170,7 @@ export default async function (input) { return {notes: [], query: input.query} }
   bindings.prepare([...supplied, ...native.bindings.filter(item => !supplied.some(binding => binding.id === item.id))])()
   if (installed) {
     await installations.bind(() => ({bindings: [peer, translator], exports: [
-      {name: peerName, target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
+      {name: peerName, target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: [], conversation: true},
     ]}))
     const memory = new Memory(), content = exportBundle(memory, memory.put({worker: true}))
     const prepared = await machine.prepare(packageBundle(content, {name: 'test/builder', version: '1'}, {
@@ -238,13 +239,17 @@ export default async function (input) { return {notes: [], query: input.query} }
     const translated = machine.queries.list({target: translatorId}).items
     assert.equal(translated.length, 1, 'Different user agent selected by purpose, with no built-in name')
     assert.deepEqual(await machine.value(translated[0]!.state!), ['Translate this sentence', 'Improve the public translation'])
+    const opening = (await machine.read(translated[0]!.id)).records.find(record => record.direction === 'input')
+    assert.equal(opening?.content, 'Translate this sentence')
+    assert.equal(opening?.source && 'instance' in opening.source ? opening.source.instance : undefined, id,
+      'A conversation receives the handoff as a message from the conversation that sent it, so both show who asked what')
     explicitRecipient = translated[0]!.id
     await send(`Send exactly "Keep the original tone" to execution ${explicitRecipient}.`, 16)
     assert.deepEqual(await machine.value(machine.inspect(explicitRecipient).state!),
       ['Translate this sentence', 'Improve the public translation', 'Keep the original tone'])
     const routes = await Promise.all(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'route_request' && call.outcome)
       .map(call => machine.outcome(call.outcome!)))
-    assert.match(JSON.stringify(routes.at(-1)), /public translation/, 'The handoff returns the recipient public output without a native response envelope')
+    assert.match(JSON.stringify(routes.at(-1)), /public translation/, 'The handoff returns the recipient answer')
     if (installed) assert.equal((machine.executionOrigin(translated[0]!.id) as {agent: string}).agent, 'translator')
     const data = Buffer.from('Original attachment bytes: do not summarize or replace them')
     const retained = await retainFile(value => machine.retain(value), (async function* () {yield data})(),

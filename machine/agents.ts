@@ -14,6 +14,8 @@ import {validateInput} from './control/tool-definition.ts'
 import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
 
+export type InstanceOpening = 'startup' | 'conversation' | 'instance' | 'message' | 'schedule'
+
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 export const conversationRequest = (agent: string, input?: Json) => `conversation:${address(input === undefined ? agent : [agent, input]).slice(7)}`
 
@@ -344,6 +346,9 @@ export class Agents {
       ...(preparing ? {preparing: true as const} : {}),
       ...(reason === undefined ? {} : {reason}),
       startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
+      // How the conversation was opened: the host's startup, the person's client,
+      // a message from another conversation's work, or a schedule.
+      opening: (/^(startup|conversation|instance|message|schedule):/.exec(initial.requestId ?? '')?.[1] ?? 'startup') as InstanceOpening,
       acceptsInput: available && (execution.outcome ? continuable : execution.target.port?.input === true),
       available, status, outcome: execution.outcome, waitingInput: execution.waitingInput })
   }
