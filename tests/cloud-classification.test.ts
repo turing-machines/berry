@@ -61,3 +61,15 @@ test('classification respects total and per-question capacities and preserves sh
   assert.throws(() => readModelProfile({...classificationProfile, inputTokens: 1}))
   assert.throws(() => model.prepare({...classificationInput, questions: {score: {type: 'score', instructions: 'Rate.', criteria: Array(11).fill('Level')}}}, {}))
 })
+
+test('a classification Cloud refused and never admitted ends as that refusal', async () => {
+  const message = 'Not enough credits for this use; buy credits or wait for the plan to renew. Nothing was reserved', methods: string[] = []
+  const client = new GatewayClient('https://cloud.example', enrollmentId, async () => 'x'.repeat(43), async (_url, init) => {
+    methods.push(init!.method!)
+    return init!.method === 'POST' ? Response.json({error: {code: 'capacity', message}}, {status: 429}) : new Response(null, {status: 404})
+  })
+  const model = new CloudClassification(classificationDescriptor, classificationProfile, client, new SystemClock(), {identity: 'original-account'})
+  const result = await model.execute(model.prepare(classificationInput, {}), {id: 'classification/machine/call/2', signal: AbortSignal.timeout(10000)})
+  assert.deepEqual(result, {isError: true, content: {error: {type: 'cloud_refusal', code: 'capacity', message}}})
+  assert.deepEqual(methods, ['POST', 'GET'])
+})

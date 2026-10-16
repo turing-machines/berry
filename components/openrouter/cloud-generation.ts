@@ -1,4 +1,4 @@
-import {GatewayClient, GatewayFailure, type GenerationProfile, type ChatSubmission, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
+import {GatewayClient, GatewayFailure, type GenerationProfile, type ChatSubmission, type CloudRefusal, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
 import {ChatStream, readChatInput, readChatReasoning} from '@berry/cloud-client/chat'
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
@@ -11,7 +11,7 @@ import {hasKeys, isObject} from '../../utils/object.ts'
 import {chatMessages, replayContinuation} from '../../adapters/models/chat.ts'
 import {inputText, modelContent, outputInstructions, outputSchema, toolSchema} from '../../adapters/models/format.ts'
 import {MediaType} from '../../utils/media-type.ts'
-import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
+import {cloudSubmission, refusedSubmission} from '../../adapters/models/cloud-operation.ts'
 import type {Dialect} from '../../adapters/models/dialect.ts'
 import {completion} from './completion.ts'
 
@@ -128,16 +128,16 @@ export class CloudGeneration extends GenerationResource {
     const {prepared, submission} = this.#request(args, call.id)
     const stream = this.#observe(call)
     // A lost POST acknowledgement permits only observation of this identity.
-    let submissionStatus: number | undefined
+    let submissionStatus: number | undefined, refusal: CloudRefusal | undefined
     try {await this.#client.submit(submission, call.signal)} catch (error) {
       call.signal.throwIfAborted()
-      if (error instanceof GatewayFailure) submissionStatus = error.status
+      if (error instanceof GatewayFailure) {submissionStatus = error.status; refusal = error.refusal}
     }
     const submissionObservation = submissionStatus === undefined ? '' : ` Cloud submission returned HTTP ${submissionStatus}.`
     let replay: Replay
     try {replay = await this.#client.wait(submission, call.signal, undefined, stream?.observe)}
     catch {throw new Error(`Cloud operation observation is unavailable.${submissionObservation} The accepted call and possible charge remain unresolved; recovery only reads the original operation.`)}
-    const result = this.#result(prepared, replay, stream?.decoder)
+    const result = this.#result(prepared, replay, stream?.decoder) ?? refusedSubmission(refusal, replay.state)
     if (!result) throw new Error(`Cloud operation observation is ${replay.state}.${submissionObservation} No valid complete model result was established. Preserve the original request and reconcile that operation; do not regenerate it.`)
     return result
   }

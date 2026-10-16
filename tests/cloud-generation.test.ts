@@ -117,3 +117,18 @@ test('HTTP refusal and absent observation retain their distinct diagnostics with
     && error.message.includes('observation is absent') && error.message.includes('HTTP 403') && !error.message.includes('Private'))
   assert.deepEqual(methods, ['POST', 'GET'])
 })
+
+test('a submission Cloud refused and never admitted ends as that refusal, without another submission', async () => {
+  const methods: string[] = [], message = 'Not enough credits for this use; buy credits or wait for the plan to renew. Nothing was reserved'
+  const model = resource(async (_url, init) => {
+    methods.push(init!.method!)
+    return init!.method === 'POST' ? Response.json({error: {code: 'capacity', message}}, {status: 429}) : new Response('{}', {status: 404})
+  })
+  const result = await model.execute(model.prepare(input, descriptor.defaults), call())
+  assert.deepEqual(result, {isError: true, content: {error: {type: 'cloud_refusal', code: 'capacity', message}}})
+  assert.deepEqual(methods, ['POST', 'GET'])
+  // A refusal does not establish absence: an operation Cloud holds is still read as the outcome.
+  const held = resource(async (_url, init) => init!.method === 'POST' ? Response.json({error: {code: 'capacity', message}}, {status: 429})
+    : new Response('{}', {status: 503}))
+  await assert.rejects(held.execute(held.prepare(input, descriptor.defaults), call()), /observation is unavailable/)
+})
