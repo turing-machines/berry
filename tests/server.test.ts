@@ -243,23 +243,35 @@ test('bundle capacity refusal remains a complete HTTP error rather than a trunca
   assert.deepEqual(new Uint8Array(await accepted.arrayBuffer()), bytes)
 })
 
-test('response expiry returns a complete diagnostic and releases a read without cancelling machine work', async t => {
-  const arrived = Promise.withResolvers<void>()
+// A sign-in during cold start outlasted a fixed 15-second server allowance and
+// was reported as an uncertain mutation, though it completed within its own bounds.
+test('a request ends when its caller stops waiting, never on a server clock', async t => {
+  const arrived = Promise.withResolvers<void>(), sent = Promise.withResolvers<void>(), settled = Promise.withResolvers<Json>()
   let aborted = false
   const resource: HostChannel = {name: 'slow', read: signal => new Promise((_resolve, reject) => {
     arrived.resolve()
     signal.addEventListener('abort', () => {aborted = true; reject(signal.reason)}, {once: true})
-  }), async send() {return null}, async *subscribe() {}}
+  }), send: () => {sent.resolve(); return settled.promise}, async *subscribe() {}}
   const w = await fixture(t, undefined, undefined, [resource])
   const work = await w.start()
   t.mock.timers.enable({apis: ['setTimeout']})
-  const response = fetch(w.url + '/resources/slow', {headers: {authorization: `Bearer ${token}`}})
+  const headers = {authorization: `Bearer ${token}`, 'content-type': 'application/json'}
+  const action = fetch(w.url + '/resources/slow', {method: 'POST', headers, body: '{}'})
+  await sent.promise
+  t.mock.timers.tick(60000)
+  settled.resolve({phase: 'connected'})
+  const answered = await action
+  assert.equal(answered.status, 200)
+  assert.deepEqual(await answered.json(), {phase: 'connected'})
+  const caller = new AbortController()
+  const read = fetch(w.url + '/resources/slow', {headers, signal: caller.signal}).catch(() => undefined)
   await arrived.promise
-  t.mock.timers.tick(15000)
-  const result = await response
-  assert.equal(result.status, 504)
-  assert.match((await result.json()).error, /observation timed out.*not cancelled/)
-  assert.equal(aborted, true)
+  t.mock.timers.tick(60000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(aborted, false, 'Only the caller ends its request')
+  caller.abort(); await read
+  for (let i = 0; !aborted && i < 100; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(aborted, true, 'A caller that stops waiting releases the work it was waiting for')
   assert.equal(w.machine.inspect(work.id).outcome, null)
   t.mock.timers.reset()
   assert.equal((await w.request('/machine')).status, 200)

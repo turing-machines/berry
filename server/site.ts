@@ -146,10 +146,10 @@ export class Site {
         if (!selected) {
           const file = await this.#content.file?.(path, lifetime.signal)
           if (!file) throw new HTTPError(404, 'File not found')
-          await serveFile(file.get, file.root, request, response, lifetime.signal, () => {})
+          await serveFile(file.get, file.root, request, response, lifetime.signal)
           return
         }
-        if ('file' in selected) await serveFile(selected.file.get, selected.file.root, request, response, lifetime.signal, () => {}, 'inline')
+        if ('file' in selected) await serveFile(selected.file.get, selected.file.root, request, response, lifetime.signal, 'inline')
         else {
           response.writeHead(200, { 'content-type': selected.mimeType, 'content-length': selected.bytes.byteLength })
           response.end(request.method === 'HEAD' ? undefined : selected.bytes)
