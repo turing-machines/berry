@@ -238,9 +238,11 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     const site = serviceAt(services, href)
     return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}}
   }
+  // A look beside the conversation pins nothing: the taskbar holds what the
+  // person opened as its own view.
   const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {
     api.log.scope('client').emit('info', 'client.panel', {reason: 'open'})
-    if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
+    setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} />

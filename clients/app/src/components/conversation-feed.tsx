@@ -1,7 +1,7 @@
 import {metrics} from '../ui/tokens.ts'
 import {useRef, useState, useSyncExternalStore} from 'react'
 import {ActivityIndicator, KeyboardAvoidingView, Platform, Text, View} from 'react-native'
-import {conversationWorking, type Conversation} from '../conversation.ts'
+import {conversationWorking, type Conversation, type MessageView} from '../conversation.ts'
 import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
@@ -21,6 +21,7 @@ import type {MediaPart} from './attachments.tsx'
 import {audioInvitation} from '../../../shared/audio.ts'
 import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
 import {WorkNavigation} from './work-navigation.tsx'
+import {displayName} from '../ui/collection.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
 
@@ -76,6 +77,17 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     states.set(message.id, working && message.id === messages.at(-1)?.id && !state.preview ? 'working' : settled ? 'done' : latest && paused ? 'waiting' : 'open')
     latest = false
   }
+  // A conversation another one speaks in is a group chat: the person's own
+  // messages stay unnamed, and each run of another speaker's messages, the
+  // conversation's own agent included, starts with that speaker's name.
+  const speaker = (message: MessageView | undefined) => message?.role === 'user' ? message.sender
+    : message?.role === 'assistant' ? '' : undefined
+  const names = new Map<string, string>()
+  if (messages.some(message => message.role === 'user' && message.sender)) messages.forEach((message, index) => {
+    const who = speaker(message)
+    if (who !== undefined && who !== speaker(messages[index - 1]))
+      names.set(message.id, who ? sender?.(who) ?? 'Another conversation' : agent ? displayName(agent) : '')
+  })
   // A virtualizer index can lag a replaced history window. Rows find their
   // neighbour by identity, never by index arithmetic against another array.
   const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
@@ -97,6 +109,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       renderItem={message => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
+        {!!names.get(message.id) && <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600', marginBottom: 4}}>{names.get(message.id)}</Text>}
         <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
@@ -104,9 +117,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
           : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
             <Message value={message.content} mine onOpen={onOpen} api={api} /></View>
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
-          : message.role === 'user' && message.sender ? <View style={{gap: 4}}>
-            <Text style={{color: color.secondary, fontSize: 12}}>{sender?.(message.sender) ?? 'Another conversation'}</Text>
-            <Message value={message.content} mine={false} onOpen={onOpen} /></View>
+          : message.role === 'user' && message.sender ? <Message value={message.content} mine={false} onOpen={onOpen} />
           : <Message value={message.content} mine={message.role === 'user'} provisional={!!message.provisional} inert={!!message.inert} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index, onReady) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
               api={api} source={source} identity={environment.identity} conversation historical={(revisions.get(source.surface) ?? source.revision) > source.revision} onInstance={onInstance} onOpen={onOpen} onReady={onReady}

@@ -27,6 +27,9 @@ const profile = app.commandLine.getSwitchValue('user-data-dir')
 app.setPath('userData', profile || join(app.getPath('appData'), 'Berry Language Machine'))
 app.setAppLogsPath(join(app.getPath('userData'), 'logs'))
 app.commandLine.appendSwitch('log-file', join(app.getPath('logs'), 'chromium.log'))
+// Glyphs use grayscale antialiasing, as on macOS: Windows' LCD subpixel text
+// tinted thin icon strokes, such as the attach "+", red and blue.
+app.commandLine.appendSwitch('disable-lcd-text')
 const activations = []
 let activate
 let invalidActivation

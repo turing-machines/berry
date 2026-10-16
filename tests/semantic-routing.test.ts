@@ -215,6 +215,9 @@ export default async function (input) { return {notes: [], query: input.query} }
       const inputs = await Promise.all(reads.map(call => machine.value(call.args!)))
       assert.ok(inputs.some(input => (input as any).query?.cursor), 'The chosen agent is beyond the first actual catalog page')
     }
+    const routing = machine.executions.filter(view => view.target.definition.name === 'route_request')
+    const progress = (await Promise.all(routing.map(view => machine.read(view.id)))).flatMap(page => page.records).filter(record => record.kind === 'progress')
+    assert.ok(progress.some(record => /^Asking \S/.test(String(record.content))), 'A handoff says plainly whom it asks while the answer is owed')
     await send('Create a meeting organizer', 2)
     await send('Look up my diary notes', 23)
     await send('In the diary, add breakfast reminders', 3)
