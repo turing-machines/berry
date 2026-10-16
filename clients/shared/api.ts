@@ -193,12 +193,23 @@ export class Api {
     return response
   }
 
+  // A caller that stops waiting abandons the answer, not the exchange: the
+  // machine completes every request it accepted, so cancelling the fetch would
+  // only turn a completed exchange into a failed one. Its allowance bounds it.
   async #json(path: string, signal: AbortSignal, body?: Json, keepalive = false): Promise<unknown> {
+    signal.throwIfAborted()
+    let abandon!: () => void
+    const abandoned = new Promise<never>((_, reject) => {abandon = () => reject(signal.reason); signal.addEventListener('abort', abandon, {once: true})})
+    try {return await Promise.race([this.#exchange(path, signal, body, keepalive), abandoned])}
+    finally {signal.removeEventListener('abort', abandon)}
+  }
+
+  async #exchange(path: string, signal: AbortSignal, body: Json | undefined, keepalive: boolean): Promise<unknown> {
     // One read allowance spans attempts and body consumption. Writes retain
     // their explicit receipt/retry owners; this loop must never replay effects.
-    const allowance = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+    const allowance = AbortSignal.timeout(30_000)
     for (let attempt = 0; ; attempt++) {
-      allowance.throwIfAborted()
+      signal.throwIfAborted(); allowance.throwIfAborted()
       try {
         const response = await this.#request(path, allowance, body, undefined, {}, keepalive)
         let text: string
@@ -215,7 +226,7 @@ export class Api {
         const backoff = error instanceof ApiError && error.status === 429 ? 1000 * (attempt + 1) + Math.random() * 500 : 200 * (attempt + 1)
         const delayMs = Math.max(backoff, error instanceof ApiError ? error.retryAfterMs ?? 0 : 0)
         this.log.emit('warn', 'request.retry', {...logError(error), route: logRoute(path), attempt: attempt + 1, delayMs})
-        await pause(allowance, delayMs)
+        await pause(AbortSignal.any([signal, allowance]), delayMs)
       }
     }
   }

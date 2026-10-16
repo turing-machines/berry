@@ -67,6 +67,20 @@ test('wire readers refuse malformed lifecycle declarations before a client can o
     waitingInput: true, portCursor: 0, calls: [], port: {input: 'true', output: true}}), /port/)
 })
 
+test('a caller that stops waiting abandons the answer and leaves the accepted exchange to complete', async () => {
+  let wire!: AbortSignal, respond!: (response: Response) => void
+  const api = new Api({url: 'http://127.0.0.1:8080', token: 'controlled-wire-token-at-least-32-characters'}, async (_url, init) => {
+    wire = init!.signal!
+    return new Promise<Response>(resolve => {respond = resolve})
+  })
+  const caller = new AbortController(), pending = api.resource('ui', caller.signal, {operation: 'resolve'})
+  await new Promise(resolve => setTimeout(resolve, 0))
+  caller.abort()
+  await assert.rejects(pending, {name: 'AbortError'})
+  assert.equal(wire.aborted, false, 'The machine completes the request; cancelling the fetch would only fail it on the wire')
+  respond(Response.json({}))
+})
+
 test('port provenance and call status must be valid data, not unchecked TypeScript assertions', () => {
   const message = {sequence: 1, at: 1, id: 'message', direction: 'output', kind: 'message', content: 'Output'}
   const page = {records: [message], cursor: 1, more: false, outcome: null}
