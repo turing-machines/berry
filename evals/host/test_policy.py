@@ -287,6 +287,20 @@ class PolicyUpdateTests(unittest.TestCase):
                 client.wait_for_policy({'windowsDirectory': directory, 'bin': str(Path(__file__).parent)})
                 wait.assert_called_once_with(1)
 
+    def test_a_receipt_torn_by_a_crash_names_no_owner(self):
+        # A host crash kept host.json's size and lost its contents (2026-10-16).
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory)/'host.json').write_bytes(b'\0' * 3081)
+            with patch.object(client.time, 'sleep') as wait:
+                client.wait_for_policy({'windowsDirectory': directory, 'bin': str(Path(__file__).parent)})
+                wait.assert_not_called()
+
+    def test_a_published_receipt_reached_the_disk_before_its_name(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(os, 'fsync', wraps=os.fsync) as durable:
+            atomic(Path(directory)/'host.json', {'implementation': 'current'})
+            durable.assert_called_once()
+            self.assertEqual(json.loads((Path(directory)/'host.json').read_text()), {'implementation': 'current'})
+
     def test_checkout_changes_do_not_require_a_different_installed_host(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory)/'host.json').write_text(json.dumps({'implementation': 'installed-owner'}))

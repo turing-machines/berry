@@ -22,6 +22,13 @@ export default async function run(session: DesktopSession) {
     await allAgents(page)
     await page.getByRole('button', {name: 'Open activity_fixture', exact: true}).click()
     const feed = page.getByTestId('conversation-history'), cards = feed.getByTestId('activity-report')
+    // A finished account folds into one line; reading its steps opens it.
+    const folded = feed.getByLabel('Activity', {exact: true}).getByRole('button', {name: /^(?:Worked for |\d+ steps$|1 step$)/})
+    const unfold = async () => {
+      await expect.poll(async () => await cards.count() + await folded.count(), {timeout: 30000}).toBeGreaterThan(0)
+      for (const toggle of await folded.all()) if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+    }
+    await unfold()
     await expect(cards).toHaveCount(7, {timeout: 30000})
     const revision = f.machine.revision
     await expect(feed.getByLabel('Progress', {exact: true})).toHaveCount(0)
@@ -79,6 +86,7 @@ export default async function run(session: DesktopSession) {
     await page.reload()
     await allAgents(page)
     await page.getByRole('button', {name: 'Open activity_fixture', exact: true}).click()
+    await unfold()
     await expect(cards).toHaveCount(7, {timeout: 30000})
     await expect(feed.locator('[data-code-block]')).toHaveCount(0)
     assert.deepEqual(await f.machine.value(f.chunk), original, 'Rendering never changes original retained evidence')

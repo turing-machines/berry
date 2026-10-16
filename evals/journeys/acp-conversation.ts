@@ -40,7 +40,7 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button',{name:'Continue after sign-in',exact:true}).click()
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await composer.fill('Keep this settings draft')
-  await page.getByRole('button', {name: 'Session settings', exact: true}).click()
+  await page.getByRole('button', {name: 'Agent menu', exact: true}).click(); await page.getByRole('menuitem', {name: 'Session settings', exact: true}).click()
   const settings = page.getByRole('dialog', {name: 'Session settings', exact: true})
   await expect(settings.getByTestId('setting-row')).toHaveCount(8)
   const firstRows = await settings.getByTestId('setting-row').evaluateAll(rows => rows.slice(0, 2).map(row => {

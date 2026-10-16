@@ -5,7 +5,7 @@ import {macArtifact} from './signature.mjs'
 import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification, nativeTheme, protocol} from 'electron'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
-import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
+import {readFile, writeFile, mkdir, rm, stat} from 'node:fs/promises'
 import {realpathSync} from 'node:fs'
 import {serveAssets} from './assets.mjs'
 import {DesktopMachine, backendEnvironmentKeys} from './machine.mjs'
@@ -210,6 +210,15 @@ else {
       if (!value || typeof value !== 'object' || !/^#[\da-f]{6}$/i.test(value.background) || !/^#[\da-f]{6}$/i.test(value.foreground)) throw new Error('Invalid window colors')
       view.window.setBackgroundColor(value.background)
       if (process.platform !== 'darwin') view.window.setTitleBarOverlay({color: value.background, symbolColor: value.foreground, height: 48})
+    })
+    // Shows the connected local machine's working folder, only as a folder: a
+    // path that is not a directory is never opened, so nothing can run.
+    ipcMain.handle('view:files', async event => {
+      const view = presentations.trusted(event), folder = machine.workspace
+      if (!folder || !machine.owns(view.connection, view.identity?.machineId)) throw new Error('Files are shown only for the machine on this computer')
+      if (!(await stat(folder)).isDirectory()) throw new Error('The working folder is unavailable')
+      const failure = await shell.openPath(folder)
+      if (failure) throw new Error(failure)
     })
     ipcMain.handle('view:external', async (event, value) => {
       presentations.trusted(event)

@@ -47,17 +47,20 @@ const windowsLocalAppData = () => localAppData ??= process.platform === 'win32' 
   : windows('/mnt/c/Windows/System32/cmd.exe', ['/d', '/c', 'echo %LOCALAPPDATA%'], {timeoutMs: 30000}).then(output => output.trim())
 
 // A build crosses into Windows once, as one tar stream that Windows tar.exe
-// unpacks into a new directory, and is published by one rename: a directory
-// named for a build is complete and is used as it is. Thousands of files read
-// one by one through \\wsl.localhost cost a round trip each, so nothing reads
-// them that way. Builds live under %LOCALAPPDATA%, which Windows does not clean
-// as it cleans %TEMP%.
+// unpacks into a new directory, and is published by one rename once its files
+// are on disk: a directory named for a build that holds the build's manifest is
+// complete and is used as it is. A host crash once kept the rename of unflushed
+// files, leaving the name over zeros; a directory that does not hold its build
+// is replaced, never used. Thousands of files read one by one through
+// \\wsl.localhost cost a round trip each, so nothing reads them that way. Builds
+// live under %LOCALAPPDATA%, which Windows does not clean as it cleans %TEMP%.
 export async function stageDesktop(distribution: string): Promise<string> {
   const manifest = await readFile(join(distribution, '.berry-desktop-files.json')), identity = createHash('sha256').update(manifest).digest('hex')
   const store = win32.join(await windowsLocalAppData(), 'BerryEvaluations', 'd'), destination = win32.join(store, identity.slice(0, 16))
+  const held = () => readFile(join(hostPath(destination), '.berry-desktop-files.json')).then(held => held.equals(manifest), () => false)
   // A build in use stays among the newest.
-  if (await readFile(join(hostPath(destination), '.berry-desktop-files.json')).then(held => held.equals(manifest), () => false))
-    return utimes(hostPath(destination), new Date(), new Date()).then(() => destination)
+  if (await held()) return utimes(hostPath(destination), new Date(), new Date()).then(() => destination)
+  await removeTree(destination)
   const partial = `${destination}.${randomUUID().slice(0, 8)}.partial`
   await mkdir(hostPath(partial), {recursive: true})
   try {
@@ -65,9 +68,14 @@ export async function stageDesktop(distribution: string): Promise<string> {
     const packed = new Promise<void>((done, fail) => packing.on('close', code => code === 0 ? done() : fail(new Error(`tar exited with ${code}`))))
     await windows(process.platform === 'win32' ? 'tar.exe' : '/mnt/c/Windows/System32/tar.exe', ['-xf', '-', '-C', partial], {input: packing.stdout!, timeoutMs: 600000})
     await packed
+    // Write-VolumeCache writes the file system cache of the build's volume to disk.
+    const volume = /^([A-Za-z]):\\/.exec(partial)?.[1]
+    if (!volume) throw new Error('Desktop builds are staged on a lettered Windows volume')
+    await windows(process.platform === 'win32' ? 'powershell.exe' : '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Write-VolumeCache -DriveLetter ' + volume], {timeoutMs: 120000})
     await rename(hostPath(partial), hostPath(destination)).catch(async error => {
       // Another preparation published the same build first.
-      if (!await stat(join(hostPath(destination), '.berry-desktop-files.json')).then(() => true, () => false)) throw error
+      if (!await held()) throw error
     })
   } finally {
     await removeTree(partial).catch(() => {})

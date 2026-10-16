@@ -93,7 +93,11 @@ test('agent reports and permission questions read paths from the working folder,
   assert.deepEqual(report.changes, [{path: 'a.js', before: null, after: 'const home = "C:\\Users\\Person\\AppData\\Local\\Berry\\workspace"'}], 'File contents stay exact')
   const question = permissionRequest({sessionId: 'native', toolCall: {toolCallId: 'run', kind: 'execute', title: 'cd "C:/Users/Person/AppData/Local/Berry/workspace/a" && npm test'},
     options: [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}, {optionId: 'no', name: 'No', kind: 'reject_once'}]},
-    [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}, {optionId: 'no', name: 'No', kind: 'reject_once'}], 'Claude Code', cwd)
+    [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}, {optionId: 'no', name: 'No', kind: 'reject_once'}], 'Claude Code', cwd, false)
   assert.deepEqual(question, {question: 'Allow Claude Code to run this command?', details: 'cd "a" && npm test',
     options: [{id: 'choice_0', label: 'Yes'}, {id: 'choice_1', label: 'No'}], multiple: false, allowText: false})
+  // The step just above already names it; the question does not repeat it.
+  const repeated = permissionRequest({sessionId: 'native', toolCall: {toolCallId: 'edit', kind: 'edit', title: 'Write a.js'},
+    options: [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}]}, [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}], 'Claude Code', cwd, true)
+  assert.equal(repeated.details, undefined)
 })

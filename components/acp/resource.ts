@@ -796,7 +796,7 @@ export class ACPResource extends Resource {
           let presentation
           try {
             if (++permissionNumber > 64 || !options.length || new Set(options.map(option => option.optionId)).size !== options.length) throw new Error('Unsupported permission choices')
-            presentation = permissionRequest(params, options, agentTitle, cwd)
+            presentation = permissionRequest(params, options, agentTitle, cwd, reports.reported(params.toolCall.toolCallId))
           } catch {await emit({type: 'acp.permission_refused', native: immutable(params) as Json}); return declined}
           const id = 'permission-' + permissionNumber
           const selected = await question(() => ask('acp.permission', id, {native: immutable(params) as Json, options: immutable(options) as Json, presentation}, value => {

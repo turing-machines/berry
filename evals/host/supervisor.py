@@ -23,7 +23,12 @@ def utc():
 
 def atomic(path, value):
     temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value))
+    # The bytes reach the disk before the name does: a host crash otherwise
+    # keeps the file's size and loses its contents, publishing a run of NULs.
+    with open(temporary, 'w') as file:
+        file.write(json.dumps(value))
+        file.flush()
+        os.fsync(file.fileno())
     # Windows readers can briefly deny replacement on the shared mount. Keep
     # the complete previous heartbeat until publication succeeds; a persistent
     # permission failure still fails closed after a bounded 200 ms allowance.

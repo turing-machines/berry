@@ -12,7 +12,7 @@ import {messageContent} from '../message-content.ts'
 import {Composer} from './composer.tsx'
 import {Message} from './message.tsx'
 import {FeedEntry} from './feed-entry.tsx'
-import {ActivityMessage} from './activity-message.tsx'
+import {ActivityMessage, type ActivityState} from './activity-message.tsx'
 import {Surface} from './surface.tsx'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Button} from '../ui/button.tsx'
@@ -61,16 +61,24 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   const since = messages.at(-1)?.at
   // An account of work runs from what started it, the person's message or else
   // its own first step, to whatever follows it: never across an earlier answer.
-  const spans = new Map<string, {since?: number; until?: number}>()
-  messages.forEach((message, index) => {
-    if (message.role !== 'activity') return
+  // It stays open while its turn is unfinished and folds once the reply or the
+  // person's next message follows it; the latest one says the work waits on the
+  // person while the turn is paused for their answer.
+  const spans = new Map<string, {since?: number; until?: number}>(), states = new Map<string, ActivityState>()
+  const paused = state.execution?.status === 'running' && state.activity === 'waiting'
+  let settled = false, latest = true
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!
+    if (message.role === 'user' || message.role === 'assistant' && typeof message.content === 'string') {settled = true; continue}
+    if (message.role !== 'activity') continue
     const before = messages[index - 1], start = before?.role === 'user' ? before.at : message.at, end = messages[index + 1]?.at
     spans.set(message.id, {...(start ? {since: start} : {}), ...(end ? {until: end} : {})})
-  })
+    states.set(message.id, working && message.id === messages.at(-1)?.id && !state.preview ? 'working' : settled ? 'done' : latest && paused ? 'waiting' : 'open')
+    latest = false
+  }
   // A virtualizer index can lag a replaced history window. Rows find their
   // neighbour by identity, never by index arithmetic against another array.
   const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
-  const last = messages.at(-1)?.id
   const revisions = new Map<string, number>()
   for (const message of state.messages) if (message.role === 'assistant') {
     for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
@@ -90,7 +98,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
         {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
-        {message.role === 'activity' ? <ActivityMessage entries={message.content} working={working && message.id === last && !state.preview} {...spans.get(message.id)} />
+        {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)} />
           : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
           : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
@@ -108,7 +116,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       </View>}
       footer={<View style={{gap: 10}}>
         {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
-        {working && !state.preview && state.messages.at(-1)?.role !== 'activity' && <ActivityMessage entries={[]} working since={since} />}
+        {working && !state.preview && state.messages.at(-1)?.role !== 'activity' && <ActivityMessage entries={[]} state="working" since={since} />}
         {failure}
       </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}

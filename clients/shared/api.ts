@@ -335,11 +335,17 @@ export class Api {
       this.#streams.add(connection)
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, bytes = 0, rotated = false, outcome = 'disconnected'
       try {
-        reader = await eventStream(await this.#response(selected, lifetime, {method: 'GET', headers: {}}, this.#stream), unavailable)
+        // A stream's request is never cancelled before it answers: a reader
+        // that stops first closes the stream once the answer arrives. Cancelled
+        // in flight, every change of observed topics was a failed request.
+        const opening = new AbortController(), bound = setTimeout(() => opening.abort(new Error(unavailable)), 30_000)
+        try {reader = await eventStream(await this.#response(selected, opening.signal, {method: 'GET', headers: {}}, this.#stream), unavailable)}
+        finally {clearTimeout(bound)}
         // A transport may not end its body on abort; cancelling the reader
         // releases a pending read and the connection either way.
         const held = reader
         lifetime.addEventListener('abort', () => void held.cancel(lifetime.reason).catch(() => {}), {once: true, signal: released.signal})
+        if (lifetime.aborted) {void held.cancel(lifetime.reason).catch(() => {}); lifetime.throwIfAborted()}
         const decoder = new TextDecoder('utf-8', {fatal: true}), events: EventSourceMessage[] = []
         const parser = createParser({maxBufferSize: maximum, onError: error => {throw error}, onEvent: event => {
           if (utf8Length(event.data) > maximum) throw new Error('Stream event exceeds client limit')

@@ -54,10 +54,11 @@ const actions: Readonly<Partial<Record<ToolKind, string>>> = {read: 'read this',
   move: 'move this', search: 'search for this', execute: 'run this command', fetch: 'fetch this'}
 
 // A native permission is one plain question. The operation's own title is its
-// subject, and the agent's once-options, as the agent names them, answer it.
-export function permissionRequest(params: RequestPermissionRequest, options: readonly PermissionOption[], agent: string, cwd: string): InputRequest {
+// subject, unless the person already sees it as the step just above, and the
+// agent's once-options, as the agent names them, answer it.
+export function permissionRequest(params: RequestPermissionRequest, options: readonly PermissionOption[], agent: string, cwd: string, shown: boolean): InputRequest {
   const {kind, title, rawInput} = params.toolCall
-  const subject = workingFolder(cwd)(title?.trim() || (isObject(rawInput) && typeof rawInput.command === 'string' ? rawInput.command : ''))
+  const subject = shown ? '' : workingFolder(cwd)(title?.trim() || (isObject(rawInput) && typeof rawInput.command === 'string' ? rawInput.command : ''))
   return readInputRequest({question: `Allow ${agent} to ${kind && actions[kind] || 'do this'}?`, ...(subject ? {details: subject} : {}),
     options: options.map((option, index) => ({id: 'choice_' + index, label: option.name})), multiple: false, allowText: false})
 }

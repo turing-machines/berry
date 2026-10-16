@@ -103,12 +103,20 @@ export class HarnessDiscovery implements HostChannel {
   // this channel's lifetime and explicit management, never to template rendering.
   async snapshot(signal: AbortSignal): Promise<HarnessSnapshot> {
     signal.throwIfAborted()
+    // The person has one of each agent. Berry offers the copy on this computer's
+    // own system first (sources are observed in that order) and, once a copy is
+    // added, no other: where an agent runs is Berry's decision, not a choice.
+    const added = (item: Observed) => this.#machine.selections.some(selection => selection.id === item.installation && selection.root)
+    const observed = [...this.#observed], offered = observed.filter(([, item]) => {
+      const copies = observed.filter(([, other]) => other.profile.id === item.profile.id).map(([, other]) => other)
+      return copies.some(added) ? added(item) : copies[0] === item
+    })
     return {contract: 'harnesses-v1', observedAt: this.#observedAt, attemptedAt: this.#attemptedAt, scanning: !!this.#scanning, incomplete: this.#incomplete, unavailable: this.#unavailable,
-      candidates: await Promise.all([...this.#observed].map(async ([id, item]) => {
+      candidates: await Promise.all(offered.map(async ([id, item]) => {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
         const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
         const packaged = machinePackage(this.#machine, selected?.preparation)
-        return {id, title: item.profile.title, icons: item.profile.icons, location: item.source.location.label, path: item.runtime.path,
+        return {id, title: item.profile.title, description: item.profile.description, icons: item.profile.icons, location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
               || packaged?.name === 'berry/harness-' + item.profile.id && previousConversationVersions.includes(packaged.version))} : {})}

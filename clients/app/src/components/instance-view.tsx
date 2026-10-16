@@ -27,6 +27,7 @@ import {Dialog} from '../platform/dialog'
 import {ActionMenu} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
+import {SessionSettings} from './conversation-settings.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
@@ -276,6 +277,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           <PanelHeader title={panel.title} close={closePanel} />
           <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />
         </View> : viewer : undefined
+  // The conversation's own settings live in its menu, not beside the composer.
+  const settings = useSyncExternalStore(feed?.subscribe ?? unsubscribed, () => feed?.snapshot().settings)
+  const [sessionSettings, setSessionSettings] = useState(false)
   const menu: MenuAction[][] = [
     [
       ...(newConversation && !state.work ? [{label: 'New conversation', icon: 'add-outline' as const,
@@ -291,10 +295,13 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     target ? [
       ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'open-outline' as const,
         onPress: () => {void openInstanceWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
+      ...(environment.presentation.showFiles ? [{label: 'Show files', icon: 'folder-open-outline' as const,
+        onPress: () => {void environment.presentation.showFiles!().catch(error => setPresentationError(error instanceof Error ? error.message : 'The files could not be shown'))}}] : []),
       {label: 'Share agent link', icon: 'share-outline', onPress: share},
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
     ] : [],
     [
+      ...(feed && settings?.options.length ? [{label: 'Session settings', icon: 'options-outline' as const, onPress: () => setSessionSettings(true)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
       ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,
         disabled: updating || state.status !== 'connected', onPress: () => {void updateConnections()}}] : []),
@@ -318,6 +325,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       <Text style={{color: color.ink, lineHeight: 22}}>Use this agent's selected connections in the same conversation. Your messages and saved data stay. Instructions and permissions must match. Nothing runs until you send a message.</Text>
       <Button label={updating ? 'Updating…' : 'Use selected connections'} primary disabled={updating} onPress={() => {void updateConnections(update)}} />
     </Dialog>}
+    {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}
     {state.work && !state.work.acceptsInput && <Text style={{color:color.secondary,padding:12}}>This work is observed here. Send changes to its coordinating agent.</Text>}
@@ -338,6 +346,8 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   </WorkArea>
   </View>
 }
+
+const unsubscribed = () => () => {}
 
 // A dock has its own presentation/draft lifetime over the same exact instance.
 // The existing Client verifies the destination; opening and closing only read.

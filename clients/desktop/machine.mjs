@@ -45,6 +45,7 @@ export class DesktopMachine {
   #stopping
   #exited
   #connection
+  #workspace
   #status = 'Stopped'
   #phase = 'connecting'
   #startedAt
@@ -90,6 +91,8 @@ export class DesktopMachine {
     return new Response(body ?? null, {status: response.status, headers: {...cors, 'cache-control': 'no-store',
       'content-type': response.headers.get('content-type') ?? 'application/octet-stream'}})
   }
+  /** The running machine's working folder, where its agents keep the person's files. */
+  get workspace() {return this.#status === 'Running' ? this.#workspace : undefined}
   owns(connection, machineId) {
     return this.#status === 'Running' && !!this.#connection && this.#connection.machineId === machineId
       && this.#connection.url === connection?.url && this.#connection.token === connection?.token
@@ -213,6 +216,8 @@ export class DesktopMachine {
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', text => { diagnostics = (diagnostics + text).slice(-65536) })
     child.on('message', message => {
+      // Every readiness, the first included, names the working folder.
+      if (message?.type === 'ready') this.#workspace = typeof message.workspace === 'string' && message.workspace ? message.workspace : undefined
       if (message?.type === 'key-protection' && typeof message.id === 'string' && message.id.length <= 64 && ['seal', 'open'].includes(message.operation) && typeof message.value === 'string' && message.value.length <= 131072) {
         Promise.resolve().then(() => options.keyProtection?.(message.operation, Buffer.from(message.value, 'base64'))).then(value => {
           if (child.connected) child.send({type: 'key-protection-result', id: message.id, ...(value ? {value: Buffer.from(value).toString('base64')} : {})}, () => {})

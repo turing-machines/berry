@@ -9,7 +9,8 @@ export {Disclosure as Details} from './disclosure.tsx'
 
 export function CollectionPage({title, description, children, actions}: {title: string; description: string; children: ReactNode; actions?: ReactNode}) {
   const {color} = useTheme(), {width} = useWindowDimensions()
-  return <ScrollView style={{flex: 1, minWidth: 0}} contentContainerStyle={{width: '100%', maxWidth: 1040, alignSelf: 'center', padding: width < 600 ? 18 : 36, gap: 24}}>
+  // The scrollbar's room is kept, so content never shifts when a list grows past the window.
+  return <ScrollView style={{flex: 1, minWidth: 0, ...({scrollbarGutter: 'stable'} as object)}} contentContainerStyle={{width: '100%', maxWidth: 1040, alignSelf: 'center', padding: width < 600 ? 18 : 36, gap: 24}}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12}}><View style={{gap: 8, flexGrow: 1, flexBasis: 240}}>
       <Text accessibilityRole="header" style={{color: color.ink, fontSize: 28, fontWeight: '700', letterSpacing: -0.6}}>{title}</Text>
       <Text style={{color: color.secondary, fontSize: 15, lineHeight: 23}}>{description}</Text>

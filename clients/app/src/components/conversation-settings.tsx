@@ -1,21 +1,21 @@
 import {Notice} from '../ui/notice.tsx'
-import {useState} from 'react'
+import {useSyncExternalStore} from 'react'
 import {Text, View} from 'react-native'
-import type {Conversation, Snapshot} from '../conversation.ts'
+import type {Conversation} from '../conversation.ts'
 import {Dialog} from '../platform/dialog.tsx'
 import {useTheme} from '../ui/theme.tsx'
-import {Button} from '../ui/button.tsx'
 import {SettingRow, SettingsChoices, SettingsGrid, SettingsToggle} from '../ui/settings.tsx'
 import {Select} from '../platform/select'
 
-export function SessionSettings({conversation, state}: {conversation: Conversation; state: Snapshot}) {
-  const {color} = useTheme(), [open, setOpen] = useState(false), settings = state.settings
+// The conversation's own settings, opened from its menu. They stay readable
+// while the agent works and say when they can change.
+export function SessionSettings({conversation, close}: {conversation: Conversation; close(): void}) {
+  const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
+  const {color} = useTheme(), settings = state.settings
   const disabled = !settings?.revision || state.status !== 'connected' || state.sending || !!state.pending || conversation.hasNewer
     || !state.agent?.available || !state.execution?.waitingInput
   return <>
-    {/* Settings stay reachable while the agent works; the dialog says when they can change. */}
-    {!!settings?.options.length && <Button label="Session settings" icon="options-outline" compact onPress={() => setOpen(true)} />}
-    {open && <Dialog title="Session settings" maxWidth={(settings?.options.length ?? 0) > 3 ? 900 : 520} close={() => setOpen(false)}>
+    <Dialog title="Session settings" maxWidth={(settings?.options.length ?? 0) > 3 ? 900 : 520} close={close}>
       <View style={{gap: 4, paddingBottom: 8}}>
         <Text style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>Customize this conversation.</Text>
         <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 12, lineHeight: 18}}>
@@ -35,6 +35,6 @@ export function SessionSettings({conversation, state}: {conversation: Conversati
               change={value => {if (value !== option.value) void conversation.configure(option.id, value)}} />}
       </SettingRow>)}</SettingsGrid>
       {!!state.error && <Notice>{state.error}</Notice>}
-    </Dialog>}
+    </Dialog>
   </>
 }
