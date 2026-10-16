@@ -308,9 +308,12 @@ export class Agents {
       const {entry, prepared, agent} = retained
       // Without opening provenance, only the recorded technical definition can
       // identify earlier work. A matching package cannot supply public labels.
+      // Its recorded grant is then also the only evidence of its authority:
+      // another preparation exporting the same target cannot widen it.
       const definition = agent ? {name: agent.id, title: agent.title, description: agent.description,
         ...(agent.welcome === undefined ? {} : {welcome: agent.welcome})} : initial.target.definition
-      return {...entry, ...definition, permissions: exportGrant(prepared, entry, this.#machine.targets), welcome: agent?.welcome, icons: agent?.icons, available: prepared.available,
+      return {...entry, ...definition, permissions: origin === undefined ? initial.permissions : exportGrant(prepared, entry, this.#machine.targets),
+        welcome: agent?.welcome, icons: agent?.icons, available: prepared.available,
         ...(prepared.preparing ? {preparing: prepared.preparing} : {}),
         ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
