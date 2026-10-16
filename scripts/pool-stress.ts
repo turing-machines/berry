@@ -46,6 +46,13 @@ async function tree(root = process.pid): Promise<Sample> {
   for (const pid of members) {const value = usage.get(pid); if (value) {rss += value.rss; cpu += value.cpu}}
   return {rssMiB: Math.round(rss / 2 ** 20), cpuSeconds: +cpu.toFixed(2), processes: members.size}
 }
+// The container's whole CPU use, including processes that already exited.
+async function containerCpu(): Promise<number | null> {
+  const stat = await readFile('/sys/fs/cgroup/cpu.stat', 'utf8').catch(() => '')
+  const usage = /^usage_usec (\d+)$/m.exec(stat)
+  return usage ? Number(usage[1]) / 1e6 : null
+}
+const spent = (before: number | null, after: number | null) => before === null || after === null ? null : +(after - before).toFixed(1)
 const percentile = (values: number[], fraction: number) => values.length
   ? +[...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(fraction * values.length))]!.toFixed(1) : null
 const summary = (values: number[]) => ({count: values.length, p50: percentile(values, .5), p99: percentile(values, .99), max: percentile(values, 1)})
@@ -70,7 +77,7 @@ function open(pool: HostPool, root: string, bundle: Uint8Array, index: number) {
 
 async function provision(pool: HostPool, root: string, bundle: Uint8Array) {
   const opened: number[] = [], uses: {name: string; token: string; use: HostUse}[] = []
-  const before = await tree(), started = performance.now()
+  const before = await tree(), started = performance.now(), container = await containerCpu()
   let next = 0
   await Promise.all(Array.from({length: parallel}, async () => {
     for (let index = next++; index < count; index = next++) {
@@ -83,7 +90,7 @@ async function provision(pool: HostPool, root: string, bundle: Uint8Array) {
   }))
   const wall = performance.now() - started, after = await tree()
   report('provision', {open: summary(opened), wallMs: Math.round(wall), perSecond: Math.round(count / wall * 1000),
-    cpuSeconds: +(after.cpuSeconds - before.cpuSeconds).toFixed(1), tree: after})
+    cpuSeconds: +(after.cpuSeconds - before.cpuSeconds).toFixed(1), containerCpuSeconds: spent(container, await containerCpu()), tree: after})
   return uses
 }
 
@@ -111,6 +118,7 @@ async function traffic(pool: HostPool, uses: readonly {name: string; token: stri
   for (const machine of uses) urls.set(machine.name, (await machine.use.readable).url)
   const latencies: number[] = [], failures: string[] = []
   const before = await tree(), started = performance.now(), deadline = started + seconds * 1000, pending: Promise<void>[] = []
+  const container = await containerCpu()
   let peakResident = 0, peakRss = before.rssMiB
   const sampler = setInterval(() => void Promise.all([pool.statistics(), tree()]).then(([statistics, sample]) => {
     peakResident = Math.max(peakResident, statistics.resident); peakRss = Math.max(peakRss, sample.rssMiB)}), 500)
@@ -131,13 +139,13 @@ async function traffic(pool: HostPool, uses: readonly {name: string; token: stri
   // A resident machine answers in a few milliseconds; a wake takes tens.
   report('traffic', {rate, seconds, requests: latencies.length, failures: failures.length, firstFailure: failures[0],
     latency: summary(latencies), over20ms: latencies.filter(value => value > 20).length, peakResident, peakRssMiB: peakRss,
-    cpuPercent: +((after.cpuSeconds - before.cpuSeconds) / wall * 100_000).toFixed(1)})
+    cpuPercent: +((after.cpuSeconds - before.cpuSeconds) / wall * 100_000).toFixed(1), containerCpuSeconds: spent(container, await containerCpu())})
 }
 
 async function recover(root: string, bundle: Uint8Array) {
   const pool = new HostPool(root, workers, 32, warnings, workers, idleMs, residentLimit)
   try {
-    const started = performance.now(), restored: number[] = []
+    const started = performance.now(), restored: number[] = [], container = await containerCpu()
     let next = 0
     const uses: {name: string; token: string; use: HostUse}[] = []
     await Promise.all(Array.from({length: parallel}, async () => {
@@ -147,7 +155,7 @@ async function recover(root: string, bundle: Uint8Array) {
         restored.push(performance.now() - begun); uses.push(machine)
       }
     }))
-    const wall = performance.now() - started, statistics = await pool.statistics()
+    const wall = performance.now() - started, statistics = await pool.statistics(), restoreCpu = spent(container, await containerCpu())
     const probe = uses.slice(0, 20), checked: number[] = []
     for (const machine of probe) {
       const begun = performance.now()
@@ -156,12 +164,15 @@ async function recover(root: string, bundle: Uint8Array) {
       if (!response.ok) throw new Error('Recovered machine refused its original credential: ' + response.status)
       checked.push(performance.now() - begun)
     }
-    report('recovery', {restore: summary(restored), wallMs: Math.round(wall), resident: statistics.resident, sleeping: statistics.sleeping,
+    report('recovery', {restore: summary(restored), wallMs: Math.round(wall), containerCpuSeconds: restoreCpu, resident: statistics.resident, sleeping: statistics.sleeping,
       firstRequest: summary(checked), tree: await tree()})
   } finally {await pool.close()}
 }
 
-if (options.phase === 'serve') {
+if (options.phase === 'recover') {
+  // Restore every machine of a kept pool root, as a pool restarted after a crash.
+  await recover(options.root!, options.bundle ? new Uint8Array(await readFile(options.bundle)) : await prepare(options.root!))
+} else if (options.phase === 'serve') {
   // The coordinator under test; the parent kills it without shutdown.
   const root = options.root!, bundle = options.bundle ? new Uint8Array(await readFile(options.bundle)) : await prepare(root)
   const pool = new HostPool(root, workers, 32, warnings, workers, idleMs, residentLimit)
@@ -173,8 +184,10 @@ if (options.phase === 'serve') {
 } else {
   const root = await mkdtemp(join(tmpdir(), 'berry-pool-stress-'))
   try {
+    // The coordinator leads its own process group, as a pool is its
+    // container's first process: a crash ends its storage workers with it.
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2), '--phase', 'serve', '--root', root],
-      {stdio: ['ignore', 'pipe', 'inherit']})
+      {stdio: ['ignore', 'pipe', 'inherit'], detached: true})
     let buffered = ''
     await new Promise<void>((resolve, reject) => {
       child.stdout.on('data', chunk => {
@@ -187,9 +200,11 @@ if (options.phase === 'serve') {
       })
       child.once('exit', code => reject(new Error('Coordinator exited before its crash point: ' + code)))
     })
-    child.kill('SIGKILL')
-    await new Promise(resolve => child.once('exit', resolve))
+    const exited = new Promise(resolve => child.once('exit', resolve))
+    process.kill(-child.pid!, 'SIGKILL')
+    await exited
     await new Promise(resolve => setTimeout(resolve, 1000))
-    await recover(root, await prepare(root))
+    // Recovery reopens each machine with the bundle it was provisioned from.
+    await recover(root, options.bundle ? new Uint8Array(await readFile(options.bundle)) : await prepare(root))
   } finally {await rm(root, {recursive: true, force: true})}
 }
