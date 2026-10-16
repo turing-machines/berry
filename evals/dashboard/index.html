@@ -383,59 +383,74 @@ function trialView(data) {
 }
 
 const working = item => ['assessing', 'queued', 'working'].includes(item.status)
+// A paused handoff is still work in progress: it waits for Resume, not for a new handoff.
+const inWork = item => working(item) || item.status === 'paused'
 const waiting = {assessing: 'The model is reviewing the screens…', queued: 'Waiting for the session: it finishes its current task first, or you close it in your terminal.'}
 
 // The one Claude Code session that takes every handoff of this runs directory.
 // One lane per scenario: its worktree and session, and its handoffs in order.
+// Lanes with work in progress show in the order that work started; finished
+// lanes wait behind Show more.
 function workView() {
   const scenarios = [...new Set([...state.lanes.map(lane => lane.scenario), ...state.handoffs.map(item => item.scenario)])]
   if (!scenarios.length) return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('p', {class: 'empty'}, 'Nothing handed off yet.'))
-  // Newest work first: a scenario's place is the time of its latest handoff.
-  const latest = scenario => state.handoffs.filter(item => item.scenario === scenario).reduce((at, item) => item.at > at ? item.at : at, '')
-  return el('div', {class: 'panel'}, el('h4', {}, 'Work'), el('ul', {class: 'list'}, scenarios.sort((a, b) => latest(b).localeCompare(latest(a)) || a.localeCompare(b)).map(scenario => {
-    const lane = state.lanes.find(item => item.scenario === scenario)
-    const handoffs = state.handoffs.filter(item => item.scenario === scenario).sort((a, b) => b.at.localeCompare(a.at))
-    const current = handoffs.find(item => ['working', 'paused', 'assessing'].includes(item.status))
-    const queued = handoffs.filter(item => item.status === 'queued').reverse()
-    const last = handoffs.find(item => !working(item))
-    const control = (item, action, label, primary) => el('button', {class: primary ? 'primary' : '', onclick: () => send('/api/control', {id: item.id, action})}, label)
-    return el('li', {class: 'item'},
-      el('div', {}, el('strong', {}, scenarioName(scenario)), ' · ',
-        el('span', {class: tone(current?.status ?? 'done')}, current ? current.status : queued.length ? 'queued' : 'idle'),
-        queued.length ? el('span', {class: 'meta'}, ` · ${queued.length} queued`) : null),
-      current ? [
-        el('div', {class: 'meta'}, current.trials.map(trial => trial.run).join(', '), ' · ', when(current.at)),
-        current.note ? el('div', {class: 'item note-sent'}, el('strong', {}, 'Your note: '), current.note) : null,
-        waiting[current.status] ? el('div', {class: 'meta'}, waiting[current.status]) : null,
-        ['working', 'paused'].includes(current.status) ? el('div', {class: 'activity'}, current.status === 'paused' ? '⏸ ' : '▶ ', current.activity ?? 'Starting…') : null,
-        el('div', {class: 'actions'},
-          current.status === 'working' ? control(current, 'pause', 'Pause') : null,
-          current.status === 'paused' ? control(current, 'resume', 'Resume', true) : null,
-          control(current, 'stop', 'Stop'),
-          current.report ? el('a', {class: 'link', href: `/api/report?id=${encodeURIComponent(current.id)}`, target: '_blank'}, 'Report') : null)] : null,
-      queued.map(item => el('div', {class: 'actions'}, el('span', {class: 'meta'}, `Queued: ${item.trials.map(trial => trial.run).join(', ')} · ${when(item.at)}`),
-        control(item, 'stop', 'Cancel'))),
-      // The finished work checked against the report's definition of done.
-      last?.checked === false ? el('div', {class: 'meta warn'}, 'Checking the result against the report once its rerun ends…')
-        : last?.checked ? [
-          last.open?.length ? el('div', {class: 'item bad'}, el('strong', {}, `Not done: ${last.open.length} item${last.open.length === 1 ? '' : 's'} remain`),
-            queued.length || current ? ' · sent back to the session' : (last.round ?? 0) >= 2 ? ' · needs you after two automatic rounds' : null,
-            el('ul', {class: 'list'}, last.open.map(item => el('li', {class: 'meta'}, item)))) : null,
-          last.blocked?.length ? el('div', {class: 'item'}, el('strong', {class: 'warn'}, `Waits for your decision: ${last.blocked.length} item${last.blocked.length === 1 ? '' : 's'}`),
-            el('div', {class: 'meta'}, 'The session says only you can change these. Resolve a comment, or answer it and send the session a message: your answers go with it.'),
-            el('ul', {class: 'list'}, last.blocked.map(item => el('li', {class: 'meta'}, item)))) : null,
-          last.open?.length || last.blocked?.length ? null : el('div', {class: 'meta ok'}, 'Done: the rerun is clean and every item is fixed.')] : null,
-      last ? el('details', {}, el('summary', {}, `Last: ${last.status} · ${when(last.at)}${last.costUSD !== undefined ? ` · $${last.costUSD.toFixed(2)}` : ''}`),
-        last.summary ? el('div', {class: 'reply'}, markdown(last.summary)) : null,
-        last.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(last.id)}`, target: '_blank'}, 'Report')) : null) : null,
-      lane ? el('div', {class: 'meta'}, ...(lane.worktree ? ['Worktree ', el('code', {}, lane.worktree), ' on ', el('code', {}, lane.branch), ' · ',
-        lane.unmerged ? `${lane.unmerged} commit${lane.unmerged === 1 ? '' : 's'} not in main` : 'nothing waiting to merge']
-        : ['Its worktree on ', el('code', {}, lane.branch), ' is created with its next handoff.'])) : null,
-      messageView(scenario, handoffs.find(item => item.session)),
-      lane?.session ? el('div', {class: 'meta'}, 'Session: ', el('code', {}, `claude --resume ${lane.session}`), ' ',
-        el('button', {class: 'link', disabled: !!current && current.status !== 'assessing', title: 'Its next handoff starts a fresh session',
-          onclick: () => send('/api/settings', {reset: scenario})}, 'New session')) : null)
-  })))
+  const lanes = scenarios.map(scenario => {
+    const handoffs = state.handoffs.filter(item => item.scenario === scenario), active = handoffs.filter(inWork)
+    const at = items => items.map(item => item.at).sort()
+    return {scenario, busy: active.length > 0, since: at(active)[0] ?? '', last: at(handoffs).at(-1) ?? ''}
+  })
+  const busy = lanes.filter(lane => lane.busy).sort((a, b) => a.since.localeCompare(b.since) || a.scenario.localeCompare(b.scenario))
+  const finished = lanes.filter(lane => !lane.busy).sort((a, b) => a.last.localeCompare(b.last) || a.scenario.localeCompare(b.scenario))
+  return el('div', {class: 'panel'}, el('h4', {}, 'Work'),
+    busy.length ? el('ul', {class: 'list'}, busy.map(lane => laneView(lane.scenario))) : el('p', {class: 'empty'}, 'Nothing in work.'),
+    finished.length ? el('details', {open: state.finishedOpen, ontoggle: event => {state.finishedOpen = event.target.open}},
+      el('summary', {class: 'meta'}, `Show ${finished.length} finished`),
+      el('ul', {class: 'list'}, finished.map(lane => laneView(lane.scenario)))) : null)
+}
+
+function laneView(scenario) {
+  const lane = state.lanes.find(item => item.scenario === scenario)
+  const handoffs = state.handoffs.filter(item => item.scenario === scenario).sort((a, b) => b.at.localeCompare(a.at))
+  const current = handoffs.find(item => ['working', 'paused', 'assessing'].includes(item.status))
+  const queued = handoffs.filter(item => item.status === 'queued').reverse()
+  const last = handoffs.find(item => !working(item))
+  const control = (item, action, label, primary) => el('button', {class: primary ? 'primary' : '', onclick: () => send('/api/control', {id: item.id, action})}, label)
+  return el('li', {class: 'item'},
+    el('div', {}, el('strong', {}, scenarioName(scenario)), ' · ',
+      el('span', {class: tone(current?.status ?? 'done')}, current ? current.status : queued.length ? 'queued' : 'idle'),
+      queued.length ? el('span', {class: 'meta'}, ` · ${queued.length} queued`) : null),
+    current ? [
+      el('div', {class: 'meta'}, current.trials.map(trial => trial.run).join(', '), ' · ', when(current.at)),
+      current.note ? el('div', {class: 'item note-sent'}, el('strong', {}, 'Your note: '), current.note) : null,
+      waiting[current.status] ? el('div', {class: 'meta'}, waiting[current.status]) : null,
+      ['working', 'paused'].includes(current.status) ? el('div', {class: 'activity'}, current.status === 'paused' ? '⏸ ' : '▶ ', current.activity ?? 'Starting…') : null,
+      el('div', {class: 'actions'},
+        current.status === 'working' ? control(current, 'pause', 'Pause') : null,
+        current.status === 'paused' ? control(current, 'resume', 'Resume', true) : null,
+        control(current, 'stop', 'Stop'),
+        current.report ? el('a', {class: 'link', href: `/api/report?id=${encodeURIComponent(current.id)}`, target: '_blank'}, 'Report') : null)] : null,
+    queued.map(item => el('div', {class: 'actions'}, el('span', {class: 'meta'}, `Queued: ${item.trials.map(trial => trial.run).join(', ')} · ${when(item.at)}`),
+      control(item, 'stop', 'Cancel'))),
+    // The finished work checked against the report's definition of done.
+    last?.checked === false ? el('div', {class: 'meta warn'}, 'Checking the result against the report once its rerun ends…')
+      : last?.checked ? [
+        last.open?.length ? el('div', {class: 'item bad'}, el('strong', {}, `Not done: ${last.open.length} item${last.open.length === 1 ? '' : 's'} remain`),
+          queued.length || current ? ' · sent back to the session' : (last.round ?? 0) >= 2 ? ' · needs you after two automatic rounds' : null,
+          el('ul', {class: 'list'}, last.open.map(item => el('li', {class: 'meta'}, item)))) : null,
+        last.blocked?.length ? el('div', {class: 'item'}, el('strong', {class: 'warn'}, `Waits for your decision: ${last.blocked.length} item${last.blocked.length === 1 ? '' : 's'}`),
+          el('div', {class: 'meta'}, 'The session says only you can change these. Resolve a comment, or answer it and send the session a message: your answers go with it.'),
+          el('ul', {class: 'list'}, last.blocked.map(item => el('li', {class: 'meta'}, item)))) : null,
+        last.open?.length || last.blocked?.length ? null : el('div', {class: 'meta ok'}, 'Done: the rerun is clean and every item is fixed.')] : null,
+    last ? el('details', {}, el('summary', {}, `Last: ${last.status} · ${when(last.at)}${last.costUSD !== undefined ? ` · $${last.costUSD.toFixed(2)}` : ''}`),
+      last.summary ? el('div', {class: 'reply'}, markdown(last.summary)) : null,
+      last.report ? el('div', {class: 'meta'}, el('a', {href: `/api/report?id=${encodeURIComponent(last.id)}`, target: '_blank'}, 'Report')) : null) : null,
+    lane ? el('div', {class: 'meta'}, ...(lane.worktree ? ['Worktree ', el('code', {}, lane.worktree), ' on ', el('code', {}, lane.branch), ' · ',
+      lane.unmerged ? `${lane.unmerged} commit${lane.unmerged === 1 ? '' : 's'} not in main` : 'nothing waiting to merge']
+      : ['Its worktree on ', el('code', {}, lane.branch), ' is created with its next handoff.'])) : null,
+    messageView(scenario, handoffs.find(item => item.session)),
+    lane?.session ? el('div', {class: 'meta'}, 'Session: ', el('code', {}, `claude --resume ${lane.session}`), ' ',
+      el('button', {class: 'link', disabled: !!current && current.status !== 'assessing', title: 'Its next handoff starts a fresh session',
+        onclick: () => send('/api/settings', {reset: scenario})}, 'New session')) : null)
 }
 
 // A message continues the session that did the last work, after anything still in progress.

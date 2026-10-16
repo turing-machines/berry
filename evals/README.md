@@ -1316,7 +1316,8 @@ check sees.
 
 The **Work** panel shows each scenario's current handoff, its queue, the
 session's current action, the worktree's commits not yet in main and the
-session. A reviewer pauses, resumes or stops a handoff (signals reach the
+session. Scenarios with work in progress show in the order that work started;
+finished ones wait behind **Show N finished**. A reviewer pauses, resumes or stops a handoff (signals reach the
 session's process tree), cancels a queued one, and sends the session a message
 that continues it after its current work. A model suggestion may repeat a
 problem the review already holds as a task, a reviewer comment or accepted
