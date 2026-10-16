@@ -6,6 +6,7 @@ import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FaultStore, flush } from './helpers.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
+import {isObject} from '../utils/object.ts'
 const clock = new SystemClock()
 
 test('a reconstructed service driver cannot substitute a different admitted implementation', async t => {
@@ -53,8 +54,26 @@ test('retained driver versions resolve exactly without changing the current driv
   await services.start('Exact', 'process', {}, 'exact', undefined, undefined, undefined, undefined, 'old')
   assert.deepEqual(starts, ['old', 'old', 'current', 'old'])
   await assert.rejects(services.start('Missing', 'process', {}, 'missing', undefined, undefined, undefined, undefined, 'missing'), /Unknown service driver/)
-  assert.throws(() => services.retain(driver('late')), /Cannot retain/)
+  assert.throws(() => services.retain({...driver('late'), name: 'unknown'}), /Cannot retain/)
   assert.deepEqual(starts, ['old', 'old', 'current', 'old'])
+})
+
+test('a driver retained after opening converges the services that waited for it', async t => {
+  const history = await History.open(new MemoryStore(), () => 'late-driver'), starts: string[] = []
+  const driver = (version: string): ServiceDriver => ({name: 'process', version, recover: async () => ({stopped: {reason: 'Original fixture runtime ended'}}), validate: async () => {},
+    start: async () => {starts.push(version); return {read: () => ({version}), close: async () => {}}}})
+  const first = new Services(new State(history), [driver('old')], clock)
+  await first.start('Old', 'process', {}, 'accepted')
+  await first.close()
+  // An agent's delegated bindings retain the old driver only after Services opened.
+  const services = new Services(new State(history), [driver('current')], clock)
+  t.after(async () => {await services.close(); await history.close()})
+  await services.open()
+  services.retain(driver('old'))
+  for (let i = 0; i < 300 && starts.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(starts, ['old', 'old'])
+  const record = (await services.list()).find(item => isObject(item) && item.name === 'Old') as {status?: string; binding?: string} | undefined
+  assert.deepEqual([record?.status, record?.binding], ['running', 'old'])
 })
 
 test('exact replacement joins the old owner, leaves copies alone and refuses competing replacements', async () => {

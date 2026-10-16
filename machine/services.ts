@@ -341,11 +341,28 @@ export class Services {
       : `. Services ${mayLive(record) ? 'checks the original process again' : 'restarts it'} in ${seconds(restartDelay(record.restarts ?? 0))}`
   }
 
+  // An installation can bring a retained driver at any time, also after the
+  // records were loaded: every service waiting for that exact driver then
+  // converges. Refusing a late driver ended the whole runtime when a retained
+  // agent's delegated bindings activated after Services had opened.
   retain(driver: ServiceDriver): void {
     driver = captureServiceDriver(driver)
-    if (this.#opening || !this.#drivers.has(driver.name) || !driver.version) throw new Error('Cannot retain this service driver')
+    if (!this.#drivers.has(driver.name) || !driver.version) throw new Error('Cannot retain this service driver')
     const key = address([driver.name, driver.version])
-    if (!this.#implementations.has(key)) this.#implementations.set(key, driver)
+    if (this.#implementations.has(key)) return
+    this.#implementations.set(key, driver)
+    void this.#opening?.then(() => {
+      for (const {id, driver, binding} of this.#records) {
+        if (address([driver, binding]) !== key) continue
+        // The awaited driver is here: a pending backoff gives way to an attempt now.
+        const pending = this.#restarting.get(id)
+        pending?.abort.abort()
+        void (pending?.done ?? Promise.resolve()).then(() => {
+          const current = this.#records.find(item => item.id === id)
+          if (current) this.#converge(current, 0)
+        })
+      }
+    }, () => {})
   }
 
   // A start admits a service, which then stays desired until it is stopped.
