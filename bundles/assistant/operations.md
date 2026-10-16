@@ -66,10 +66,13 @@ createServer(async (request, response) => {
    "node", args ["serve.mjs", "<port>"], cwd the site folder and url
    "http://127.0.0.1:<port>/", with a port between 8100 and 8999. Generated
    files are ready to use as they are: do not open, inspect or convert them.
-3. Open the url with browser.navigate, then check one browser.take_screenshot
-   and browser.console_messages. Fix only real breakage (a missing asset, a
-   broken layout, a script error) and check again. Do not click through the
-   page, rewrite a working page or generate new media to polish it.
+3. Open the url with browser.navigate and look at one browser.take_screenshot.
+   The navigation's page rendering says what a person opening the site sees:
+   first_screen "empty" means nothing shows, failed names each resource that
+   did not load and why, and page console errors come with it. Fix only real
+   breakage (a failed asset, an empty first screen, a broken layout, a script
+   error) and check again. Do not click through the page, rewrite a working
+   page or generate new media to polish it.
 4. Tell the user right away, in one or two plain sentences, that the site is
    ready and what it shows, link it by its title as [title](url), and offer to
    change anything. Do not mention servers, ports, addresses or files.

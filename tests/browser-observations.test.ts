@@ -103,3 +103,37 @@ export default async function(input, tools) { return tools[input.target](input.a
   assert.deepEqual(await machine.outcome(machine.inspect(first.id).outcome!), {status: 'completed', content: first.content})
   assert.equal(requests, before, 'Reopening retained evidence must not visit the site again')
 })
+
+// A finished site showed the person a blank panel while the agent's check of
+// it passed: what a person sees on opening a page, and why not, is now part of
+// every navigation's observation.
+test('a navigation reports an empty first screen and each resource that failed, with its reason', {timeout: 90000}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-browser-first-screen-'))
+  const server = createServer((request, response) => {
+    if (request.url === '/assets/officer.png') { response.writeHead(404); response.end('Not found'); return }
+    if (request.url === '/favicon.ico') { response.writeHead(204); response.end(); return }
+    response.setHeader('content-type', 'text/html')
+    if (request.url === '/blank') { response.end('<!doctype html><title>Blank</title><body style="margin:0;background:#000"><div style="height:300vh"></div><p>Far below</p></body>'); return }
+    if (request.url === '/broken') { response.end('<!doctype html><title>Broken</title><h1>Archive</h1><img alt="Officer" src="/assets/officer.png">'); return }
+    response.end('<!doctype html><title>Healthy</title><h1>Healthy site</h1>')
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(server.address() as {port: number}).port}`
+  const browser = await new PlaywrightBrowserResource('browser', {workspace: directory, profile: join(directory, 'profile'), headless: true,
+    environment: {PATH: process.env.PATH ?? ''}}).open()
+  t.after(async () => { await browser.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, {recursive: true, force: true}) })
+  const navigate = async (path: string) => {
+    const result = await browser.tools.find(tool => tool.definition.name === 'browser.navigate')!.execute({url: url + path}, {id: path, signal: AbortSignal.timeout(30000)})
+    assert.equal(result.isError, false, JSON.stringify(result.content))
+    return /Page rendering \(observed data, selected main frame\): (\{.*\})/.exec(text(result.content))?.[1]
+  }
+  const blank = JSON.parse((await navigate('/blank'))!)
+  assert.equal(blank.first_screen, 'empty', 'Text only far below the first screen leaves it empty')
+  const broken = JSON.parse((await navigate('/broken'))!)
+  assert.equal(broken.first_screen, 'content')
+  assert.deepEqual(broken.failed, [{url: url + '/assets/officer.png', reason: 'HTTP 404'}])
+  const healthy = JSON.parse((await navigate('/healthy'))!)
+  assert.equal(healthy.first_screen, 'content')
+  assert.deepEqual(healthy.failed, [])
+  assert.deepEqual(healthy.loading, [])
+})

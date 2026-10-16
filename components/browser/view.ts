@@ -41,6 +41,9 @@ export class BrowserView implements HostChannel {
     if (!tab) throw new Error('No selected browser page')
     // A bounded read of the selected main frame, not an accessibility audit or
     // a second page registry. Never alter the author's styles to hide a defect.
+    // It is what a person would see on opening the page: whether the first
+    // screen shows anything, which of its resources failed and why, and which
+    // still load, so a blank or broken page is caught with its reason.
     return tab.page.evaluate(() => {
       const nodes = document.querySelectorAll('[hidden]'), visible: {tag: string; id: string; display: string}[] = []
       const checked = Math.min(nodes.length, 256)
@@ -51,7 +54,28 @@ export class BrowserView implements HostChannel {
         count++
         if (visible.length < 8) visible.push({tag: node.localName, id: node.id.slice(0, 128), display: getComputedStyle(node).display})
       }
-      return {checked, unchecked: nodes.length - checked, visible_hidden_count: count, visible_hidden: visible}
+      const failed = new Map<string, string>(), loading = new Set<string>(), complete = document.readyState === 'complete'
+      for (const entry of performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+        if (entry.responseStatus >= 400) failed.set(entry.name, `HTTP ${entry.responseStatus}`)
+      for (const image of document.images) if (image.currentSrc && !failed.has(image.currentSrc))
+        if (!image.complete) loading.add(image.currentSrc); else if (!image.naturalWidth) failed.set(image.currentSrc, 'image did not load')
+      for (const video of document.querySelectorAll('video')) if (video.error) failed.set(video.currentSrc || video.src, 'video did not load')
+      for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')) if (link.href && !link.sheet && !failed.has(link.href))
+        if (complete) failed.set(link.href, 'stylesheet did not load'); else loading.add(link.href)
+      // The first screen shows something when a visible element in it holds
+      // text of its own or loaded media.
+      const shown = (node: Element) => {
+        const box = node.getBoundingClientRect()
+        return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth
+          && node.checkVisibility({opacityProperty: true, visibilityProperty: true})
+      }
+      const content = [...document.body?.querySelectorAll('*') ?? []].slice(0, 4000).some(node =>
+        (node instanceof HTMLImageElement ? node.naturalWidth > 0 : node instanceof HTMLVideoElement ? node.readyState >= 2
+          : node instanceof HTMLCanvasElement || node instanceof SVGSVGElement
+            || [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && !!child.textContent?.trim())) && shown(node))
+      return {first_screen: content ? 'content' : 'empty', document: document.readyState,
+        failed: [...failed].slice(0, 12).map(([url, reason]) => ({url, reason})), loading: [...loading].slice(0, 8),
+        checked, unchecked: nodes.length - checked, visible_hidden_count: count, visible_hidden: visible}
     })
   }
 

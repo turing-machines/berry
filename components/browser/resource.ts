@@ -230,7 +230,8 @@ export class PlaywrightBrowserResource extends BrowserResource {
           const rendering = await this.view.rendering()
           signal.throwIfAborted()
           content.push({type: 'text', text: 'Page rendering (observed data, selected main frame): '
-            + JSON.stringify(rendering) + '\nvisible_hidden lists elements marked hidden that CSS still renders; inspect their visibility rules.'})
+            + JSON.stringify(rendering) + '\nfirst_screen "empty" means a person opening this page sees nothing in its first screen; failed names each resource'
+            + ' the page could not load and why, and loading those still arriving. visible_hidden lists elements marked hidden that CSS still renders; inspect their visibility rules.'})
         } catch {
           signal.throwIfAborted()
           content.push({type: 'text', text: 'Page rendering observation unavailable; this does not establish a healthy interface.'})
