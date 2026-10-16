@@ -2,7 +2,7 @@ kind: component
 name: berry/local-computer
 version: "2"
 component:
-  contributes: {"drivers":["process"],"environment":["host.platform","host.runtime","composition.workspace"]}
+  contributes: {"channels":["workspace-*"],"drivers":["process"],"environment":["host.platform","host.runtime","composition.workspace"]}
   module: ../../component.ts#LocalComputerV2
   descriptor:
     secretUses:

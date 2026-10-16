@@ -16,11 +16,14 @@ export type ButtonProps = {
   selected?: boolean
 }
 export type MenuAction = {label: string; icon: IconName; onPress(): void; disabled?: boolean; selected?: boolean}
-export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]}
+// A menu shows what it belongs to when it has a name for it, an ellipsis otherwise.
+export type ActionMenuProps = {label: string; title: string; groups: readonly (readonly MenuAction[])[]; trigger?: ReactNode}
 export type CheckboxProps = {label: string; accessibilityLabel: string; checked: boolean; disabled: boolean; change(): void}
 export type DialogProps = {title: string; close(): void; children: ReactNode; wide?: boolean; maxWidth?: number; edge?: 'left' | 'right' | 'top' | 'bottom'}
 export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void}
-export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode}
+// A window's own menu is its title, opening what the window shows.
+export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode
+  menu?: Omit<ActionMenuProps, 'trigger'> | undefined}
 export type ThemeStylesProps = {dark: boolean; thumb: string; hover: string; track: string; focus: string}
 export type TextFieldProps = Omit<TextInputProps, 'accessibilityLabel'> & {
   accessibilityLabel: string

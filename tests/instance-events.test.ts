@@ -1,7 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {EventSchema} from '@ag-ui/core/schemas'
-import {builderMachine, candidate, observation} from './fixtures/agent-builder.ts'
 import {instanceUIFixture} from './fixtures/instance-ui.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
@@ -50,39 +49,6 @@ test('a declared instance view reads standard AG-UI facts without invoking, cros
   await assert.rejects(f.ui.resource.send({...command, source:plain}, signal()), /observation authority/)
   const {scope: _scope, ...independentOffer} = f.offer
   assert.throws(() => readInterfaces([{...independentOffer, events:'ag-ui'}]), /Invalid interface declaration/)
-})
-
-test('the shipped Builder view retains exact candidate and independent evidence while leaving its delivery policy unchanged', async t => {
-  let root = ''
-  const failed = observation('failed', 'Input without number was rejected; expected manual review.')
-  const passed = observation('passed', 'Input without number reached manual review on the retained candidate.')
-  const f = await builderMachine(t, {
-    develop: () => ({answer:candidate({id:'sample', version:0, root})}),
-    verify: round => ({answer:round === 1 ? failed : passed}), evaluate:['revise','accepted'],
-  })
-  root = await f.sample()
-  const selected = f.builder
-  const source = await f.ui.send({operation:'launch', root:selected.preparation!, name:'review', requestId:'review', instanceId:f.conversation}, signal()) as any
-  const result = await f.ask('Create and install delivered_sample.')
-  assert.equal(result.status, 'completed')
-  const count = f.machine.executions.length, requests = f.seen.length
-  const child = f.machine.inspect(f.conversation).calls.find(item => item.target?.definition.name === 'develop')!.childId!
-  const command = {operation:'ag_ui', machineId:f.machine.id, generation:f.machine.generation, source, executionId:child}
-  const events: any[] = []
-  let cursor = 0, more = true
-  while (more) {
-    const page = await f.ui.send({...command, after:cursor}, signal()) as any
-    events.push(...page.events); cursor = page.cursor; more = page.more
-  }
-  const positions = events.filter(item => item.type === 'ACTIVITY_SNAPSHOT' && item.activityType === 'execution.position')
-  const reviews = positions.filter(item => item.content.name === 'evaluate').map(item => item.content.input.value.observation)
-  assert.deepEqual(reviews, [failed, passed], 'No model recopies or summarizes the accepted reports for the interface')
-  assert.ok(positions.some(item => item.content.name === 'verify' && item.content.input.value.candidate.selection.root === root))
-  assert.ok(events.some(item => item.type === 'TOOL_CALL_RESULT' && item.metadata.berry.result.value.content.preparation === root))
-  assert.equal(f.machine.executions.length, count)
-  assert.equal(f.seen.length, requests)
-  assert.equal(f.installs().length, 1)
-  assert.ok(events.every(item => EventSchema.safeParse(item).success))
 })
 
 test('the UI observation bridge binds its own source and refuses caller-supplied scope', async () => {

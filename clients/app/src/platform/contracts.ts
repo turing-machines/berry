@@ -47,7 +47,7 @@ export interface Environment {
   startAtLogin?(enabled?: boolean): Promise<boolean>
   local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
     onStartup(listener: (state: Startup) => void): () => void
-    /** Carries the local machine's held event streams outside the request transport's per-host connections. */
+    /** Carries held event streams outside the request transport's per-host connections: the local machine's through the desktop, any other directly. */
     stream?: typeof fetch}>
 }
 

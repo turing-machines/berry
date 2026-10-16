@@ -20,6 +20,15 @@ import {checkBearer, checkOrigin, authorizationCallback} from './admission.ts'
 import {isObject} from '../utils/object.ts'
 import {watch} from './watch.ts'
 
+// An accepted event stream answers at once: its headers leave before its first
+// event, so a reader knows it is connected while nothing has happened yet.
+// Node otherwise holds them until the first write, and a reader that left in
+// that wait cancelled a request that had no answer.
+function startEvents(response: ServerResponse): void {
+  response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
+  response.flushHeaders()
+}
+
 export type RequestContext = Readonly<{port: number; path: string; observed?: () => void}>
 
 export type Configuration = Readonly<{
@@ -298,7 +307,7 @@ export class Server {
           if (topic === 'machine') sources.set(topic, signal => this.#observeInfo(signal))
           else sources.set(topic, signal => this.#observeResource(topic.slice(10), signal))
         }
-        response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
+        startEvents(response)
         const initial = new Set(topics)
         for await (const item of watch(sources, lifetime.signal)) {
           const {name} = item, failed = 'failure' in item
@@ -314,7 +323,7 @@ export class Server {
         json(this.#info())
       } else if (resource === 'machine' && id === 'events' && path.length === 2 && request.method === 'GET') {
         if (request.headers['last-event-id']) throw new HTTPError(400, 'Machine observations have no replay cursor')
-        response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
+        startEvents(response)
         for await (const info of this.#observeInfo(lifetime.signal)) {
           const data = `data: ${JSON.stringify(info)}\n\n`
           if (Buffer.byteLength(data) > 2_097_152) throw new Error('Machine observation exceeds 2 MiB')
@@ -473,7 +482,7 @@ export class Server {
           const iterator = stream[Symbol.asyncIterator]()
           try {
             const first = request.method === 'POST' ? await iterator.next() : undefined
-            response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+            startEvents(response)
             let item = first ?? await iterator.next()
             while (!item.done) {
               const data = `data: ${JSON.stringify(item.value)}\n\n`
@@ -548,7 +557,7 @@ export class Server {
         if (action === undefined) json(await this.#machine.read(id, after, limit))
         else {
           const stream = this.#machine.subscribe(id, { signal: lifetime.signal, after, limit })
-          response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+          startEvents(response)
           for await (const page of stream) {
             const data = `id: ${page.cursor}\ndata: ${JSON.stringify(page)}\n\n`
             if (!response.write(data)) {

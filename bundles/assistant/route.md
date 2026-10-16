@@ -190,6 +190,8 @@ export default async function (input, tools, port) {
     return {status: observed.status, answer: observed.output ?? null, ...(observed.outcome ? {outcome: observed.outcome} : {})}
   }
   if (!destination && !selected) throw new Error('No retained destination was selected; no message was sent.')
+  // The person sees who now works on the request while it is owed.
+  port.emit('Asking ' + (destination ? destination.title ?? destination.name : selected.agent?.title ?? selected.description), 'progress')
   // A conversation takes every message through its port, its first one included,
   // so each side shows who asked what. Other work takes the request as input.
   const invoked = destination && !destination.conversation

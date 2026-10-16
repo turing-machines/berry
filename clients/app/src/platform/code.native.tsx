@@ -5,9 +5,9 @@ import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
 import {setStringAsync} from './clipboard.ts'
 
-export const Code = memo(function Code({text, language = '', title, embedded = false}: {text: string; language?: string; title?: string; embedded?: boolean}) {
+export const Code = memo(function Code({text, language = '', title, embedded = false, fill = false}: {text: string; language?: string; title?: string; embedded?: boolean; fill?: boolean}) {
   const {color} = useTheme(), [expanded, setExpanded] = useState(false), [message, setMessage] = useState('')
-  const lines = useMemo(() => codeLines(displayCode(text)), [text]), folded = !embedded && (lines.length > 18 || text.length > 12000)
+  const lines = useMemo(() => codeLines(displayCode(text)), [text]), folded = !embedded && !fill && (lines.length > 18 || text.length > 12000)
   const shown = expanded || !folded ? lines : lines.slice(0, 12).map(line => line.slice(0, 1000))
   return <View style={{minWidth: 0, backgroundColor: embedded ? undefined : color.panel, borderWidth: embedded ? 0 : 1, borderColor: color.border, borderRadius: embedded ? 0 : 12, overflow: 'hidden', marginVertical: embedded ? 0 : 10}}>
     <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, gap: 8}}>

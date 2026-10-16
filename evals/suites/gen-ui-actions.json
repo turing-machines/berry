@@ -7,6 +7,7 @@
     "tests/callable-presentation.test.ts",
     "tests/gen-ui-continuation.test.ts",
     "tests/input-presentation.test.ts",
+    "tests/instance-events.test.ts",
     "tests/instance-ui.test.ts",
     "tests/mcp-app.test.ts",
     "tests/permission-inspection.test.ts",

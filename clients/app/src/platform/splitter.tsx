@@ -5,7 +5,7 @@ import { useTheme } from '../ui/theme.tsx'
 
 export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
   const { color } = useTheme()
-  const [active, setActive] = useState(false)
+  const [active, setActive] = useState(false), [near, setNear] = useState(false)
   const start = useRef<{ x: number; value: number; pointer: number } | undefined>(undefined)
   const change = (next: number) => onChange(Math.round(Math.max(min, Math.min(max, next))))
   useEffect(() => {
@@ -35,6 +35,9 @@ export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
     style={{ width: 8, flexShrink: 0, cursor: 'col-resize', touchAction: 'none', userSelect: 'none',
       display: 'flex', alignItems: 'center', justifyContent: 'center', background: active ? color.accentSoft : color.ground,
       outlineColor: color.accent }}
+    // The grip shows where the panel can be resized only when the pointer or
+    // keyboard is there: a resting divider is the panel's edge alone.
+    onPointerEnter={() => setNear(true)} onPointerLeave={() => setNear(false)} onFocus={() => setNear(true)} onBlur={() => setNear(false)}
     onPointerDown={event => {
       if (event.button !== 0) return
       event.preventDefault()
@@ -48,6 +51,6 @@ export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
       event.preventDefault()
       change(event.key === 'Home' ? min : event.key === 'End' ? max : value + (event.key === 'ArrowLeft' ? 24 : -24))
     }}>
-    <div style={{ width: 2, height: 36, borderRadius: 2, background: active ? color.accent : color.border, pointerEvents: 'none' }} />
+    <div style={{ width: 2, height: 36, borderRadius: 2, background: active ? color.accent : near ? color.border : 'transparent', pointerEvents: 'none' }} />
   </div>
 }

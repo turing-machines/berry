@@ -108,7 +108,9 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
     }, options.runtime ?? host.code, undefined, host.files, undefined, log)
   const {machine} = opened
   // The ordinary Host drives accepted work exactly as it does for a served machine.
-  const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock(), undefined, undefined, undefined, log)
+  // As a served machine does, components release before History closes: a
+  // service the builder left running still records its stop.
+  const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock(), undefined, undefined, undefined, log, () => host.release(machine))
   await server.listen()
   t.after(async () => { await server.close(); await host.close(); rmSync(directory, {recursive: true, force: true}) })
   assert.equal(await startAssembly(machine, opened.assembly, Date.now()), undefined, 'The focused assembly starts no work by itself')
@@ -150,7 +152,7 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
   const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
     .filter(call => call.target?.definition.name === "machine.package.select")
   const schedules = host.channels(machine).find(resource => resource.name === 'schedules')!
-  return {machine, builder, conversation, ask, sample, seen, installs, schedules, ui: host.channels(machine).find(resource => resource.name === 'ui')!, server, directory, limits:opened.assembly.limits}
+  return {machine, builder, conversation, ask, sample, seen, installs, schedules, ui: host.channels(machine).find(resource => resource.name === 'ui')!, channels: host.channels(machine), server, directory, limits:opened.assembly.limits}
 }
 
 const root = 'sha256:' + 'c'.repeat(64)

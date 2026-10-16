@@ -397,6 +397,16 @@ test('HTTP admission fixes authority and bounds request syntax, media size and l
   assert.equal(w.machine.executions.length, 0)
 })
 
+test('an accepted event stream answers before its first event', async t => {
+  const quiet: HostChannel = {name: 'quiet', read: async () => null, send: async () => null,
+    async *subscribe(signal) {await new Promise(resolve => signal.addEventListener('abort', resolve, {once: true}))}}
+  const w = await fixture(t, undefined, undefined, [quiet])
+  const response = await w.request('/observations?topics=resources/quiet')
+  assert.equal(response.status, 200, 'The headers leave while the resource has said nothing yet')
+  assert.match(response.headers.get('content-type')!, /text\/event-stream/)
+  await response.body!.cancel()
+})
+
 test('concurrent duplicate starts, media input and reconnecting SSE use the existing machine journal', async t => {
   const w = await fixture(t)
   const [first, duplicate] = await Promise.all([w.start(), w.start()])

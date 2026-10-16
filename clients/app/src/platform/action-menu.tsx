@@ -5,17 +5,17 @@ import {useTheme} from '../ui/theme.tsx'
 
 
 /** A contextual command surface. Its caller owns every action and its outcome. */
-export function ActionMenu({label, title, groups}: ActionMenuProps) {
+export function ActionMenu({label, title, groups, trigger: shown}: ActionMenuProps) {
   const {color} = useTheme(), id = useId(), trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false), last = useRef(false)
   const reveal = (end = false) => {last.current = end; setOpen(true)}
   return <>
-    <button ref={trigger} type="button" title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
+    <button ref={trigger} type="button" title={shown ? undefined : label} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
       className="berry-menu-trigger" onClick={() => reveal()} onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {event.preventDefault(); reveal(event.key === 'ArrowUp')}
-      }} style={{border: 0, borderRadius: 10, width: 44, height: 44, padding: 0, color: color.secondary,
-        background: open ? color.fill : 'transparent', display: 'grid', placeItems: 'center', cursor: 'pointer'}}>
-      <Ionicons name="ellipsis-horizontal" size={21} color={color.secondary} />
+      }} style={{border: 0, borderRadius: 10, minWidth: 44, height: 44, padding: shown ? '0 8px' : 0, color: color.ink,
+        background: open ? color.fill : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, cursor: 'pointer', font: 'inherit'}}>
+      {shown ? <>{shown}<Ionicons name="chevron-down" size={14} color={color.secondary} /></> : <Ionicons name="ellipsis-horizontal" size={21} color={color.secondary} />}
     </button>
     {open && <MenuSurface id={id} title={title} groups={groups} trigger={trigger.current!} last={last.current} close={() => setOpen(false)} />}
   </>

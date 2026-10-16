@@ -13,24 +13,6 @@ exports:
   - continue_development
   - resume
   - handoff
-resources:
-  - uri: file:///review.html
-    mimeType: text/html
-    path: review.html
-  - uri: file:///review.js
-    mimeType: text/javascript
-    path: review.js
-interfaces:
-  - name: review
-    title: Development review
-    fallback: Follow development progress and independent checks. Discuss changes in
-      the conversation.
-    format: html
-    entry: agent_builder
-    scope: instance
-    events: ag-ui
-    index: file:///review.html
-    actions: []
 imports:
   - name: machine_environment
     manifest: ../environment/package.yaml

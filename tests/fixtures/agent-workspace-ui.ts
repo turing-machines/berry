@@ -1,5 +1,5 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
-import {options, switchTo, startupView} from './client-navigation.ts'
+import {history, options, startupView} from './client-navigation.ts'
 import {readFileSync} from 'node:fs'
 
 // One behavioral journey for Chromium and the packaged Windows renderer.
@@ -55,7 +55,10 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
     }
     Object.assign(window, {workspaceFrames: watch}); sample()
   })
-  await switchTo(page, 'Site workshop')
+  // The side panel pins nothing; the person opens the work as its own view.
+  await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Switch to Site workshop', exact: true})).toHaveCount(0)
+  await history(page)
+  await page.getByRole('button', {name: 'Open Site workshop', exact: true}).click()
   await expect(main.getByText('Building section 12.', {exact: true})).toBeVisible()
   await expect(composer).toHaveValue('')
   await composer.fill('Recipient main draft')

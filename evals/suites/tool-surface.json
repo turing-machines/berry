@@ -2,7 +2,6 @@
   "description": "Components, packages, agent builder and composition authority.",
   "tests": [
     "tests/agent-builder-flow.test.ts",
-    "tests/agent-builder-review.test.ts",
     "tests/agent-builder-ui.test.ts",
     "tests/agent-manifests.test.ts",
     "tests/architecture-boundaries.test.ts",
@@ -42,11 +41,12 @@
     "tests/preparation-connections.test.ts",
     "tests/presentation.test.ts",
     "tests/recipient-authority.test.ts",
-    "tests/workflow-authority.test.ts"
+    "tests/workflow-authority.test.ts",
+    "tests/workspace-view.test.ts"
   ],
   "cases": [
     {
-      "scenario": "evals/scenarios/agent-builder-review.ts"
+      "scenario": "evals/scenarios/agent-builder-workbench.ts"
     },
     {
       "scenario": "evals/scenarios/component-upgrade.ts"
