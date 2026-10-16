@@ -164,7 +164,7 @@ test('independent history capture preserves Unicode boundaries and partial repla
 test('native replay chunks preserve Unicode without optional message identifiers', async t => {
   const history = await History.open(new MemoryStore(), () => 'unicode-replay')
   t.after(() => history.close())
-  const writer = new TranscriptWriter(history.retain.bind(history), {source: 'any-peer'}, 'unicode-capture')
+  const writer = new TranscriptWriter(history.retain.bind(history), {source: 'any-peer'}, 'unicode-capture', '/workspace')
   const text = 'x'.repeat(16383) + '🍓tail'
   await appendTranscript(writer, {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}})
   const manifest = readTranscript(await history.value((await writer.finish('complete')).$ref))
@@ -177,8 +177,8 @@ test('native replay chunks preserve Unicode without optional message identifiers
 test('live and imported native activity reduce the same partial patches and retain original evidence', async t => {
   const history = await History.open(new MemoryStore(), () => 'activity-projection')
   t.after(() => history.close())
-  const writer = new TranscriptWriter(history.retain.bind(history), {source: 'any-ACP-peer'}, 'same-prefix')
-  const live = new ACPReports('same-prefix', 4)
+  const writer = new TranscriptWriter(history.retain.bind(history), {source: 'any-ACP-peer'}, 'same-prefix', '/workspace')
+  const live = new ACPReports('same-prefix', 4, '/workspace')
   const updates: SessionUpdate[] = [
     {sessionUpdate: 'tool_call', toolCallId: 'opaque', title: 'Inspect project', status: 'in_progress',
       content: [{type: 'content', content: {type: 'text', text: 'Original output'}}], rawInput: {privateObservation: 'retained'}},

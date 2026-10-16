@@ -48,7 +48,7 @@ type Ledger = {presented: number; allowed: number; cancelled: number; signIn: nu
 // A section that did not run because its agent was not added is null.
 type Run = {id: string; title: string; sections: Record<string, boolean | null>
   discovery: {candidates: readonly HarnessCandidateView[]; unavailable: readonly string[]; incomplete: boolean} | null
-  candidate: HarnessCandidateView | null; review: string | null; workingFolder: string | null; agent: string | null; instance: string | null
+  candidate: HarnessCandidateView | null; review: string | null; agent: string | null; instance: string | null
   openedMs: number | null; turns: Turn[]; ledger: Ledger | null; failed: string[]}
 
 const execute = promisify(execFile)
@@ -67,7 +67,9 @@ export default async function run(session: DesktopSession) {
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   const visible = (locator: Locator) => locator.filter({visible: true})
   // A permission request is a plain question; the person allows it by choosing its yes.
-  const allowOnce = visible(page.getByTestId('input-request').filter({hasText: /^Allow .+ to .+\?/}).getByRole('button', {name: /^(?:Yes|Allow)\b/, disabled: false}))
+  const yes = {name: /^(?:Yes|Allow)\b/, disabled: false}
+  const asking = visible(page.getByTestId('input-request').filter({hasText: /^Allow .+ to .+\?/}).filter({has: page.getByRole('button', yes)}))
+  const allowOnce = asking.getByRole('button', yes)
   const signIn = visible(page.getByTestId('interaction-request').filter({hasText: /Sign in to /}))
   const refusal = visible(page.getByTestId('discovered-agents').getByRole('alert'))
   // Every section starts on Agents after a reload, whatever the section before it did.
@@ -205,25 +207,16 @@ export default async function run(session: DesktopSession) {
     }
     run.candidate = candidate
     const offer = page.getByRole('button', {name: `Add ${agent.title} from ${candidate.location}`, exact: true})
-    const confirm = page.getByRole('button', {name: `Add and open ${agent.title}`, exact: true})
     await step(agent, 'find it under Available on your computer', async () => {
       await expect(page.getByText('Available on your computer', {exact: true})).toBeVisible({timeout: 60000})
       await offer.scrollIntoViewIfNeeded()
       await expect(offer).toBeEnabled()
-    })
-    await step(agent, 'review adding it', async () => {
-      await offer.click()
-      await expect.poll(async () => await visible(confirm).count() + await refusal.count(), {timeout: 60000}).toBeGreaterThan(0)
-      await refused(`Berry could not review ${agent.title}`)
-      await expect(confirm).toBeEnabled()
-      await expect(page.getByText('Working folder', {exact: true})).toBeVisible()
       run.review = clip(await page.getByTestId('discovered-agents').innerText(), 8000)
-      const lines = run.review.split('\n').map(line => line.trim()).filter(Boolean), at = lines.indexOf('Working folder')
-      run.workingFolder = at < 0 ? null : lines[at + 1] ?? null
     })
+    // One tap adds it with its existing sign-in and opens its conversation.
     await step(agent, 'add and open it', async () => {
       const started = Date.now()
-      await confirm.click()
+      await offer.click()
       run.agent = await poll(`${agent.title} was not added within 2 minutes`, 120000, async () => {
         await refused(`Berry could not add ${agent.title}`)
         return (await harnesses()).candidates.find(item => item.id === candidate.id)?.installed
@@ -304,9 +297,8 @@ export default async function run(session: DesktopSession) {
       }
     }
     const allow = () => step(agent, `allow permission request ${turn.permissions.length + 1} of the ${name}`, async () => {
-      const choice = allowOnce.last()
+      const card = asking.last(), choice = card.getByRole('button', yes)
       await choice.waitFor({timeout: 15000}).catch(() => {throw new Error(`${agent.title} asked something that is not a permission request`)})
-      const card = visible(page.getByTestId('input-request')).filter({has: choice})
       turn.permissions.push({index: turn.permissions.length + 1, atMs: Date.now() - sent, request: clip(await card.innerText({timeout: 5000}).catch(() => ''), 8000),
         options: await card.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? ''))})
       // Choosing the answer sends it; nothing else is asked.
@@ -371,7 +363,7 @@ export default async function run(session: DesktopSession) {
 
   const runs: Run[] = []
   for (const agent of agents) {
-    const run: Run = {id: agent.id, title: agent.title, sections: {}, discovery: null, candidate: null, review: null, workingFolder: null,
+    const run: Run = {id: agent.id, title: agent.title, sections: {}, discovery: null, candidate: null, review: null,
       agent: null, instance: null, openedMs: null, turns: [], ledger: null, failed: []}
     runs.push(run)
     const asked = requests(agent)

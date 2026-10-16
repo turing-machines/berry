@@ -451,7 +451,7 @@ for (const version of ['1','9']) test(`reviewed version-${version} presentation 
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '11')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '12')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)

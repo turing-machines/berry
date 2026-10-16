@@ -83,7 +83,7 @@ export class HostExecutableSource implements ExecutableSource {
     this.endpoint = immutable({...endpoint, principal: information.principal})
     this.#bridge = bridge
     this.location = immutable({id: endpoint.kind === 'wsl' ? 'wsl:' + endpoint.distribution + ':' + information.principal : 'windows:' + information.principal,
-      label: endpoint.kind === 'wsl' ? 'WSL · ' + endpoint.distribution : 'Windows', platform: information.platform, home: information.home, workspace})
+      label: endpoint.kind === 'wsl' ? endpoint.distribution : 'Windows', platform: information.platform, home: information.home, workspace})
   }
   static async open(endpoint: HostEndpoint, workspace: string, signal: AbortSignal): Promise<HostExecutableSource> {
     const bridge = await openHost(endpoint, signal)
@@ -118,7 +118,7 @@ export async function executableSources(workspace: string, environment: Readonly
   const sources: ExecutableSource[] = [local]
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') sources.push(result.value)
-    else unavailable.push(endpoints[index]!.kind === 'wsl' ? 'WSL · ' + (endpoints[index] as Extract<HostEndpoint, {kind: 'wsl'}>).distribution : 'Windows')
+    else unavailable.push(endpoints[index]!.kind === 'wsl' ? (endpoints[index] as Extract<HostEndpoint, {kind: 'wsl'}>).distribution : 'Windows')
   })
   if (signal.aborted) {await Promise.allSettled(sources.map(source => source.close())); signal.throwIfAborted()}
   return {sources, unavailable}

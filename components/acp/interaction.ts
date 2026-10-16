@@ -1,6 +1,7 @@
 import type {CreateElicitationRequest, PermissionOption, RequestPermissionRequest, ToolKind} from '@agentclientprotocol/sdk'
 import {readInteractionRequest, type InteractionRequest} from '../../machine/ui/interaction.ts'
 import {readInputRequest, type InputRequest} from '../../machine/ui/input.ts'
+import {workingFolder} from './presentation.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 
 // Protocol declarations become inert common controls. No ACP type or runtime
@@ -54,9 +55,9 @@ const actions: Readonly<Partial<Record<ToolKind, string>>> = {read: 'read this',
 
 // A native permission is one plain question. The operation's own title is its
 // subject, and the agent's once-options, as the agent names them, answer it.
-export function permissionRequest(params: RequestPermissionRequest, options: readonly PermissionOption[], agent: string): InputRequest {
+export function permissionRequest(params: RequestPermissionRequest, options: readonly PermissionOption[], agent: string, cwd: string): InputRequest {
   const {kind, title, rawInput} = params.toolCall
-  const subject = title?.trim() || (isObject(rawInput) && typeof rawInput.command === 'string' ? rawInput.command : undefined)
+  const subject = workingFolder(cwd)(title?.trim() || (isObject(rawInput) && typeof rawInput.command === 'string' ? rawInput.command : ''))
   return readInputRequest({question: `Allow ${agent} to ${kind && actions[kind] || 'do this'}?`, ...(subject ? {details: subject} : {}),
     options: options.map((option, index) => ({id: 'choice_' + index, label: option.name})), multiple: false, allowText: false})
 }

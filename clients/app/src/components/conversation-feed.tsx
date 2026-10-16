@@ -61,12 +61,13 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   // and background work reporting here, such as a build that outlives its reply.
   const working = (state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting')
     && !conversation.hasNewer
-  const since = messages.findLast(message => message.role === 'user')?.at
-  // An account of work runs from the person's message to whatever follows it.
+  const since = messages.at(-1)?.at
+  // An account of work runs from what started it, the person's message or else
+  // its own first step, to whatever follows it: never across an earlier answer.
   const spans = new Map<string, {since?: number; until?: number}>()
   messages.forEach((message, index) => {
     if (message.role !== 'activity') return
-    const start = messages.slice(0, index).findLast(item => item.role === 'user')?.at, end = messages[index + 1]?.at
+    const before = messages[index - 1], start = before?.role === 'user' ? before.at : message.at, end = messages[index + 1]?.at
     spans.set(message.id, {...(start ? {since: start} : {}), ...(end ? {until: end} : {})})
   })
   // A virtualizer index can lag a replaced history window. Rows find their

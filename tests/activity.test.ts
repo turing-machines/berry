@@ -120,7 +120,7 @@ test('shared Activity joins imported reports and live patches across pages and i
   }), 'chat'), resume: () => null,
     port: {input: true, output: true, limits: {messages: 512, bytes: 4_194_304, pending: 8}}}
   const clock = new TestClock(); clock.time = Date.now()
-  const f = await setup([chat], undefined, clock), writer = new TranscriptWriter(f.history.retain.bind(f.history), {}, 'original-capture')
+  const f = await setup([chat], undefined, clock), writer = new TranscriptWriter(f.history.retain.bind(f.history), {}, 'original-capture', '/workspace')
   await writer.append({role: 'activity', text: 'Imported operation', report: {type: 'activity.report', id: 'same-native-id', title: 'Imported operation', status: 'running'}})
   await writer.append({role: 'activity', nativeId: 'retained-console', text: 'Read console — pending'})
   for (let index = 0; index < 70; index++) await writer.append({role: 'assistant', text: 'x'.repeat(16384)})

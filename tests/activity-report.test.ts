@@ -49,7 +49,7 @@ test('retained calls join interleaved status updates across chunks by identity, 
 
 test('ACP command source survives compact headings and status-only patches without inferred shell or execution authority', () => {
   const source = "cat > example.js <<'EOF'\n" + 'console.log("original 🍓")\n'.repeat(80) + 'EOF'
-  const owner = new ACPReports('native', 4)
+  const owner = new ACPReports('native', 4, '/workspace')
   const initial = owner.update({sessionUpdate: 'tool_call', toolCallId: 'opaque', title: source,
     kind: 'execute', status: 'in_progress', rawInput: {command: source}})!
   const completed = owner.update({sessionUpdate: 'tool_call_update', toolCallId: 'opaque', title: null, content: null, status: 'completed'})!
@@ -75,4 +75,24 @@ test('command suggestions are bounded ordinary text, with complete withdrawal an
   for (const commands of [[command, command], [{...command, name: '/review'}], [{...command, name: 'a\nb'}],
     [{...command, action: 'execute'}], [{...command, hint: 'x'.repeat(201)}]])
     assert.equal(readConversationCommands({type: 'conversation.commands', commands}), undefined)
+})
+
+// Coding agents name files by absolute paths under a long working folder; the
+// person reads them from that folder, as the agent works there.
+test('agent reports and permission questions read paths from the working folder, keeping contents and the original update exact', async () => {
+  const {workingFolder} = await import('../components/acp/presentation.ts'), {permissionRequest} = await import('../components/acp/interaction.ts')
+  const cwd = 'C:\\Users\\Person\\AppData\\Local\\Berry\\workspace', place = workingFolder(cwd)
+  assert.equal(place('mkdir -p "C:/Users/Person/AppData/Local/Berry/workspace/word-count"'), 'mkdir -p "word-count"')
+  assert.equal(place('ls "c:\\users\\person\\appdata\\local\\berry\\workspace"'), 'ls "."')
+  assert.equal(place('C:/Users/Person/AppData/Local/Berry/workspace-old/a.js'), 'C:/Users/Person/AppData/Local/Berry/workspace-old/a.js')
+  assert.equal(workingFolder('/mnt/c/work')('cat /mnt/c/work/a.js /mnt/c/workshop/b.js'), 'cat a.js /mnt/c/workshop/b.js')
+  const report = new ACPReports('native', 4, cwd).update({sessionUpdate: 'tool_call', toolCallId: 'edit', title: 'Write C:\\Users\\Person\\AppData\\Local\\Berry\\workspace\\a.js',
+    kind: 'edit', status: 'pending', content: [{type: 'diff', path: cwd + '\\a.js', oldText: null, newText: 'const home = "C:\\Users\\Person\\AppData\\Local\\Berry\\workspace"'}]})!
+  assert.equal(report.title, 'Write a.js')
+  assert.deepEqual(report.changes, [{path: 'a.js', before: null, after: 'const home = "C:\\Users\\Person\\AppData\\Local\\Berry\\workspace"'}], 'File contents stay exact')
+  const question = permissionRequest({sessionId: 'native', toolCall: {toolCallId: 'run', kind: 'execute', title: 'cd "C:/Users/Person/AppData/Local/Berry/workspace/a" && npm test'},
+    options: [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}, {optionId: 'no', name: 'No', kind: 'reject_once'}]},
+    [{optionId: 'yes', name: 'Yes', kind: 'allow_once'}, {optionId: 'no', name: 'No', kind: 'reject_once'}], 'Claude Code', cwd)
+  assert.deepEqual(question, {question: 'Allow Claude Code to run this command?', details: 'cd "a" && npm test',
+    options: [{id: 'choice_0', label: 'Yes'}, {id: 'choice_1', label: 'No'}], multiple: false, allowText: false})
 })

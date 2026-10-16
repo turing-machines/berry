@@ -180,6 +180,7 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
   // viewport and close action. All share one mount and outbox.
   const closed=!unavailable && !viewport && !input && !!value?.current && !inactive && !opened
   const beside=!!onPresent && !inline
+  const bubble={paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}
   return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : {}), ...(viewport || conversation ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
     {!conversation && !viewport && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Saved view'}</Text>}
     {!conversation && !viewport && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
@@ -187,7 +188,7 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
     {conversation && closed && value && <View style={{maxWidth: 420}}><ReferenceChip color={color} title={value.title} detail={value.fallback} testID="surface-chip"
       hint={beside ? 'Opens in the side panel' : 'Shows it here'} icon={<CollectionIcon icon="albums-outline" />}
       onOpen={() => {if (beside) onPresent?.(value.title); else setOpened(true)}} /></View>}
-    {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
+    {value?.inputRequest && <InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer} frame={inline ? bubble : undefined}
       disabled={inactive || !outbox || pending.length>0}
       submit={async answer=>{
         let receipt
@@ -195,8 +196,8 @@ export function Surface({api, source, identity, onInstance, onOpen, onPresent, o
         catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed');throw error}
         // A refused answer leaves the question open; its outbox entry says why.
         if(isObject(receipt) && 'refused' in receipt)throw new Error('The answer was refused')
-      }} /></View>}
-    {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
+      }} />}
+    {value?.interactionRequest && outbox && <View style={inline ? bubble : undefined}>
       <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={dispatch}
         disabled={inactive || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />

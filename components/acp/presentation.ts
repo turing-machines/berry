@@ -22,6 +22,17 @@ export function acpMessageContent(update: SessionUpdate): string | Content | und
   return readContent({parts: [{mediaType: content.mimeType, raw: content.data, filename: 'native-' + content.type}]})!
 }
 
+// A path inside the working folder reads relative to it, where the agent runs:
+// the folder itself is ".", anything in it is its path from there. Windows paths
+// match either separator and any case. Original updates keep the exact paths.
+export function workingFolder(cwd: string): (text: string) => string {
+  const parts = cwd.split(/[\\/]+/u).filter(Boolean)
+  if (!parts.length) return text => text
+  const root = (cwd.startsWith('/') ? '/' : '') + parts.map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[\\\\/]+')
+  const pattern = new RegExp(root + '(?:[\\\\/]+|(?=["\'\\s]|$))', /^[a-z]:$/iu.test(parts[0]!) ? 'giu' : 'gu')
+  return text => text.replace(pattern, (match: string) => /[\\/]$/u.test(match) ? '' : '.')
+}
+
 const statuses: Readonly<Record<string, ReportStatus>> = {pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed'}
 const status = (value: string | undefined): ReportStatus => value === undefined ? 'unknown' : statuses[value] ?? 'unknown'
 
@@ -31,7 +42,8 @@ export class ACPReports {
   readonly #prefix: string
   readonly #limit: number
   readonly #reports = new Map<string, {report: ActivityReport; codeAbbreviated: boolean}>()
-  constructor(prefix: string, limit: number) {this.#prefix = prefix; this.#limit = limit}
+  readonly #place: (text: string) => string
+  constructor(prefix: string, limit: number, cwd: string) {this.#prefix = prefix; this.#limit = limit; this.#place = workingFolder(cwd)}
   update(update: SessionUpdate): ActivityReport | undefined {
     if (update.sessionUpdate !== 'plan' && update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return
     let abbreviated = false
@@ -51,16 +63,16 @@ export class ACPReports {
       for (const item of update.content) {
         if (item.type === 'content' && item.content.type === 'text') text = clip(text + (text ? '\n' : '') + item.content.text, 8192)
         else if (item.type === 'diff') {
-          if (next.length < 8) next.push({path: clip(item.path, 1024), before: item.oldText == null ? null : clip(item.oldText, 4096), after: clip(item.newText, 4096)})
+          if (next.length < 8) next.push({path: clip(this.#place(item.path), 1024), before: item.oldText == null ? null : clip(item.oldText, 4096), after: clip(item.newText, 4096)})
           else abbreviated = true
         } else abbreviated = true
       }
       changes = next
     } else abbreviated ||= previous?.abbreviated ?? false
-    const title = update.title == null ? previous?.title ?? 'Agent operation' : update.title || 'Agent operation'
+    const title = update.title == null ? previous?.title ?? 'Agent operation' : this.#place(update.title) || 'Agent operation'
     // A native command is source, never a multi-screen card heading. Keep its
     // reported bytes independently of the compact label and partial patches.
-    const command = isObject(update.rawInput) && typeof update.rawInput.command === 'string' ? update.rawInput.command : undefined
+    const command = isObject(update.rawInput) && typeof update.rawInput.command === 'string' ? this.#place(update.rawInput.command) : undefined
     const source = command ?? (update.title != null && (title.includes('\n') || title.length > 160) ? title : undefined)
     const code = source !== undefined ? {text: clip(source, 65536)} : previous?.code
     const codeAbbreviated = source !== undefined ? source.length > 65536 : held?.codeAbbreviated ?? false

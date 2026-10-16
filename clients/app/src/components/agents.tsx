@@ -98,6 +98,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
         </View>
         {agent.conversation && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Open returns to your existing conversation. New conversation starts a separate one.</Text>}
       </View>
+      <DiscoveredAgents api={api} state={state} refresh={refresh} open={open} {...(apply ? {apply} : {})} agent={agent.id} />
       {agent.selection && <View style={{padding: 24, gap: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Connections & tools</Text>
         <Text style={{color: color.secondary, lineHeight: 22}}>After changing components, check whether this agent can use the updated setup.</Text>
@@ -129,6 +130,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
     .filter(offer => (offer.title + ' ' + offer.fallback).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   return <CollectionPage title="All agents" description="Your agents and what they can do." actions={<BundleInstall api={api} state={state} environment={environment} refresh={refresh} open={open} configure={configure} />}>
     {listed.length > 4 && <CollectionSearch label="Search agents" value={search} onChange={setSearch} />}
+    <DiscoveredAgents api={api} state={state} search={search} refresh={refresh} open={open} {...(apply ? {apply} : {})} />
     <CollectionGrid>
       {matching.map(item => <View key={item.id} testID={`agent-${item.id}`} style={{flexGrow: 1, padding: 24, gap: 16, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
@@ -154,7 +156,6 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       description={search ? 'Try a different name or clear your search.' : 'No agents are configured on this machine.'}>
       {search && <Button label="Clear search" onPress={() => setSearch('')} />}
     </CollectionEmpty>}
-    <DiscoveredAgents api={api} state={state} search={search} refresh={refresh} open={open} {...(apply ? {apply} : {})} />
     {!!state.error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>The agent could not be opened. Try again or review its setup.</Text><Details><Text selectable style={{color: color.secondary}}>{state.error}</Text></Details></View>}
   </CollectionPage>
 }
