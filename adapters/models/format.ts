@@ -3,7 +3,7 @@ import { encode, type Json } from '../../machine/memory/value.ts'
 import { modelJson } from './json-text.ts'
 import { schemaDocument, validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult, CallNotification } from '../../machine/models/generation.ts'
-import { readContent } from '../../machine/ports/content.ts'
+import { readContent, type Content, type Part } from '../../machine/ports/content.ts'
 import { MediaType } from '../../utils/media-type.ts'
 import {mediaEvidence} from '../../machine/context/evidence.ts'
 import type { Budget } from '../../machine/control/limits.ts'
@@ -135,10 +135,7 @@ export function budgetMessage(budget: Budget): string | undefined {
 // evidence in the model exchange rather than terminate the caller. Validate the
 // content envelope first; malformed data remains an error, not an omission.
 export function toolContent(input: Json, present: (value: Json) => Json): Json {
-  const content = readContent(input)
-  // A structured result can describe another invocation, including its media.
-  // Its nested fields are literal data, not attachments to this model request.
-  // Only the result's own Content envelope opts into native media delivery.
+  const content = readContent(input) ?? attached(input)
   if (!content) return present(inputText(input))
   return present({ parts: content.parts.map(part => {
     try { present({ parts: [part] }); return part }
@@ -147,4 +144,31 @@ export function toolContent(input: Json, present: (value: Json) => Json): Json {
       return { text: `Media omitted from model context: ${part.mediaType}${part.filename ? ` (${part.filename})` : ''}. ${error.message}. The original Tool result is retained. This omission concerns model presentation, not whether the tool executed or the media exists. The model has not observed the omitted pixels or audio. Use an authorized reader or conversion tool to inspect a supported representation when the task requires it; do not recreate the original effect to obtain another copy.` }
     }
   }) })
+}
+
+// A structured result can carry media, such as the screenshot a context reader
+// returns with the request it reads. A model observes media as media, never as
+// its base64 spelling: spelled out, that one screenshot exceeded a 500,000-token
+// context, and every recovery summarized away the files just read, so the
+// routine read them again, round after round. The fields stay JSON text, each
+// embedded media value named there by its place among the parts that follow.
+// A retained reference or URL stays literal data and is never fetched.
+function attached(input: Json): Content | undefined {
+  const media: Extract<Part, {raw: string}>[] = []
+  const place = (value: Json): Json => {
+    if (Array.isArray(value)) return value.map(place)
+    if (!isObject(value)) return value
+    if (typeof value.mediaType === 'string' && typeof value.raw === 'string') {
+      let part: Part | undefined
+      try { part = readContent({parts: [value]})!.parts[0] } catch { /* Malformed media stays literal data. */ }
+      if (part && 'raw' in part) {
+        let index = media.findIndex(item => item.raw === part.raw && item.mediaType === part.mediaType)
+        if (index < 0) index = media.push(part) - 1
+        return {attached: index + 1, mediaType: part.mediaType, ...(part.filename ? {filename: part.filename} : {})}
+      }
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, place(item)]))
+  }
+  const text = inputText(place(input))
+  return media.length ? {parts: [{text: `${text}\n\nEach {"attached": n} above is media part n that follows.`}, ...media]} : undefined
 }

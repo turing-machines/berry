@@ -45,6 +45,13 @@ tools:
         steps: 1536
         concurrency: 2
         timeout: 14400000
+  - check_round:
+      output: true
+      limits:
+        calls: 512
+        steps: 1536
+        concurrency: 2
+        timeout: 14400000
   - verify:
       output: true
       limits:

@@ -35,6 +35,28 @@ test('unsupported completed Tool media remains usable across async notifications
   }
 })
 
+test('media inside a structured Tool result reaches the model as media, never as base64 text', () => {
+  // The shape of a context reader result: the request it reads carries a screenshot.
+  const raw = Buffer.alloc(30000, 7).toString('base64')
+  const screenshot = {mediaType: 'image/png', raw, filename: 'selection.png'}
+  const content = {messages: [{id: 'request', content: {parts: [{text: 'Rewrite the text here'}, screenshot]}}],
+    evidence: {note: 'the same screenshot again', image: screenshot}, calls: [{id: 'earlier', name: 'develop'}]}
+  const turn: GenerationTurn = {response: {status: 'tool_calls', text: '', calls: [{id: 'read', name: 'read', args: {}}], continuation: null, usage: {}, metadata: null},
+    results: [{id: 'read', outcome: {status: 'completed', content}}], replay: 'portable'}
+  for (const [connection, sees] of [['openrouter-haiku', true], ['anthropic-haiku', true], ['openrouter-deepseek-flash', false]] as const) {
+    const selected = models(source, {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
+      throw new Error('Preparing a request must not dispatch inference')
+    }, [connection]).resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: false, structured_output: false})
+    const body = (selected.generation.prepare({...input, turns: [turn]}, selected.settings) as {body: Json}).body
+    const text = JSON.stringify(body)
+    assert.equal(text.split(raw).length - 1, sees ? 1 : 0, `${connection}: the bytes cross once as media, or not at all`)
+    assert.match(text, /\\"attached\\":1,\\"filename\\":\\"selection.png\\",\\"mediaType\\":\\"image\/png\\"/)
+    assert.match(text, /Rewrite the text here/)
+    assert.match(text, /\\"name\\":\\"develop\\"/)
+    if (!sees) assert.match(text, /Media omitted from model context: image\/png \(selection.png\)/)
+  }
+})
+
 test('structured completion accepts one complete JSON fence without guessing or weakening its schema', () => {
   const schema = {type: 'object' as const, properties: {done: {type: 'boolean' as const}}, required: ['done'], additionalProperties: false}
   for (const fence of ['```json\n', '```\n', '~~~json\r\n']) {

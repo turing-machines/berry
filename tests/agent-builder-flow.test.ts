@@ -87,6 +87,24 @@ test('blocked and complete decisions end with a report and install nothing', asy
   })
 })
 
+test('a repair round that leaves the same requirement blocked ends as blocked without another observation', async t => {
+  const blocked = {item: 'Generate the background video.', status: 'blocked', note: 'No offered Tool generates video.'}
+  const report = {done: false, summary: 'Stopped.', problems: ['No offered Tool generates video.']}
+  const run = await builderMachine(t, {
+    develop: () => ({answer: {...candidate(null) as object, plan: [{item: 'The page plays a background video.', status: 'done'}, blocked]}}),
+    verify: () => ({answer: observation('failed', 'The page plays a stock clip, not a generated one. BLOCKED-5')}),
+    conclude: text => {
+      assert.ok(text.includes('blocked') && text.includes('BLOCKED-5'), 'The report carries the decision and the last observation')
+      return {answer: report}
+    },
+    evaluate: ['revise'],
+  })
+  const outcome = await run.ask(goal)
+  assert.deepEqual(outcome, {status: 'completed', content: report})
+  assert.deepEqual(run.seen.map(item => item.role).filter(role => role !== 'agent_builder'), ['develop', 'verify', 'evaluate', 'develop', 'conclude'])
+  assert.equal(run.installs().length, 0)
+})
+
 test('a malformed candidate report is corrected by the builder before any observation', async t => {
   let root = ''
   const run = await builderMachine(t, {

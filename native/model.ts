@@ -32,11 +32,14 @@ type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'to
   callModes?: Readonly<Record<string, 'sync' | 'async'>>;
   catalogs?: readonly Dependency[];
   outstanding?: readonly string[]; notifications?: readonly CallNotification[]; queued?: readonly CallNotification[];
-  repairs?: number;
+  repairs?: number; overflows?: number;
   contextSource?: string;
   instructions?: string; rendered?: true;
   compaction?: Readonly<{part: number; offset: number; length?: number; summary: string; calls?: readonly string[]; feedback?: number}> }>
 
+
+const repairExhausted = (attempts: number) => new ModelConstraintError({error: {type: 'context_repair_exhausted', attempts,
+  message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; no smaller admissible continuation was established. Preserve the candidate and call receipts. A caller must resolve the capacity limitation before further dependent work; do not repeat effects or silently replace the original input with a shorter goal.'}})
 
 async function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[], memory: ContentReader): Promise<ContextTurn> {
   // Only executable proposals enter Control. Adapter rejections stay in the
@@ -308,9 +311,7 @@ export class ModelRoutine {
   #compact(state: State, consume: readonly string[], input: Json | undefined, context: Context, end: number): Step {
     const {model} = this.#selection(state)
     const repairs = (state.repairs ?? 0) + (state.compaction ? 0 : 1)
-    if (repairs > this.#management.compaction.max_attempts || end <= context.selection.start)
-      throw new ModelConstraintError({error: {type: 'context_repair_exhausted', attempts: state.repairs ?? 0,
-        message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; no smaller admissible continuation was established. Preserve the candidate and call receipts. A caller must resolve the capacity limitation before further dependent work; do not repeat effects or silently replace the original input with a shorter goal.'}})
+    if (repairs > this.#management.compaction.max_attempts || end <= context.selection.start) throw repairExhausted(state.repairs ?? 0)
     const evidence = summaryInput(context, end, state.instructions ?? this.#source.instructions, input)
     if (this.#summary) return {state: {...state, phase: 'summary', summaryUntil: end, repairs}, consume,
       calls: [{target: this.#summary.target, permissions: this.#summary.permissions, args: evidence}]}
@@ -621,8 +622,14 @@ export class ModelRoutine {
         && !this.#context) {
         const context = new Context(saved.context)
         const end = this.#source.compaction ? compactUntil(context, this.#source.compaction, true) : this.#capacity(saved).until(context, true)
+        // Repairs of one request restart with the next, but a model that calls
+        // again for the results a summary dropped overflows again: a builder did
+        // so fourteen times in eleven minutes. An overflow is an exchange beyond
+        // all headroom, so its repairs are counted for the whole position.
+        const overflows = (saved.overflows ?? 0) + 1
+        if (overflows > this.#management.compaction.max_attempts) throw repairExhausted(overflows - 1)
         if (end > context.selection.start) {
-          const pending = {...saved, notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])]}
+          const pending = {...saved, overflows, notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])]}
           if (this.#summary || !this.#source.compaction) return this.#compact(pending, consume, input, context, end)
           return this.#generate(pending, consume, input, context.select({start: end}), [], runtime)
         }

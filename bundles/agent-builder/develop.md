@@ -5,6 +5,9 @@ model:
   select:
     operation: generation
     interaction: stream
+    input_modalities:
+      - text
+      - image
   max_output_tokens: 65536
 input:
   type: object
@@ -180,11 +183,19 @@ tools:
   - browser.take_screenshot
   - browser.console_messages
   - browser.run_code
+# Offered when this machine provides them.
+permissions:
+  - files.export
+  - openrouter-nano-banana-pro
+  - openrouter-seedance-2.5
+  - gemini-media.image
+  - gemini-media.clip
 next:
-  to: verify
+  to: check_round
   input:
     goal: $.input.goal
     candidate: $.output
+    round: $.input
 ---
 You build what the goal asks for and hand over a candidate. The machine runs a
 loop: you build or repair, an independent observer checks the candidate as a
@@ -247,6 +258,11 @@ port and data location service arguments so probes and the observer can run a
 disposable copy. Delete probes with computer.delete when done; keep the program
 and manifest. Nothing else belongs at the workspace root except browser/, which
 the browser Tools own.
+
+Generate the images and video a deliverable needs with the offered generation
+tools, and place each generated file into its program with files.export. When
+the goal asks for generated media and none is offered, mark that item blocked
+rather than drawing or downloading a substitute.
 
 When a test needs a sample input such as a photo, get one small public sample
 once into the probe directory and reuse it. To wait for work you started, use

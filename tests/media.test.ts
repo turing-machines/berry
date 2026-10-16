@@ -202,7 +202,7 @@ test('unsupported tool media is explicitly projected while supported parts and o
   }
 })
 
-test('inspection of another media invocation stays literal Tool evidence for both model protocols', () => {
+test('inspection of another media invocation keeps its fields exact and shows its media as media for both model protocols', () => {
   for (const provider of ['openrouter', 'anthropic']) {
     const connection = provider === 'openrouter' ? 'openrouter-deepseek-v4.1-flash' : 'anthropic-haiku'
     const model = models(source, {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
@@ -216,9 +216,14 @@ test('inspection of another media invocation stays literal Tool evidence for bot
     const prepared = model.generation.prepare({instructions: 'Inspect the result and repair failures.', tools: [], turns: [{response,
       results: [{id: 'inspect', outcome: {status: 'completed', content: report}}]}]}, model.settings) as any
     const last = prepared.body.messages.at(-1)
-    const text = provider === 'openrouter' ? last.content : last.content[0].content
-    assert.equal(typeof text, 'string')
-    assert.deepEqual(JSON.parse(text), report, 'Inspection data remains exact literal evidence, not a new attachment')
+    const parts = provider === 'openrouter' ? last.content : last.content[0].content
+    const [text, note] = parts[0].text.split('\n\n')
+    assert.deepEqual(JSON.parse(text), {...report, input: {parts: [image.parts[0], {attached: 1, mediaType: 'image/png'}]}},
+      'Inspection fields stay exact; the media value is named by its place')
+    assert.match(note, /media part n that follows/)
+    assert.equal(parts.length, 2)
+    assert.ok(JSON.stringify(parts[1]).includes('AAAA'), 'The inspected image follows as media')
+    assert.equal(parts[0].text.includes('AAAA'), false)
     assert.throws(() => model.generation.prepare({instructions: 'Inspect', input: report, tools: [], turns: []}, model.settings), /outside.*envelope/)
   }
 })

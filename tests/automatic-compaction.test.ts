@@ -319,3 +319,42 @@ test('a provider capacity refusal compacts completed evidence without repeating 
     assert.ok(failed.every(call => call.target?.id === 'model'))
   } finally {await control.close()}
 })
+
+test('a model that calls again for results a summary dropped ends at the overflow allowance, not in a loop', async () => {
+  const management = {...contextPolicy, compaction: {...contextPolicy.compaction, max_attempts: 2}}
+  let reads = 0, summaries = 0
+  const model: Generation = {
+    definition: {name: 'generate', description: 'Observed generation', input: {type: 'object'}, output: {type: 'object'}},
+    prepare: input => ({input}),
+    async execute(args) {
+      const input = (args as {input: GenerationInput}).input
+      if (input.instructions === contextPolicy.compaction.instructions) {
+        summaries++
+        return {isError: false, content: response('The file was read; its text is needed to edit it.')}
+      }
+      // Each read alone exceeds the context; a summary of it cannot replace it.
+      if (Buffer.byteLength(encode(input as unknown as Json)) > 15000) return {isError: true, content: {error: {type: 'context_length_exceeded'}}}
+      return {isError: false, content: response('', [{id: `read-${reads}`, name: 'read', args: 'index.html'}])}
+    },
+  }
+  const read = tool(async () => ({isError: false, content: (++reads, 'page text '.repeat(2000))}), 'read')
+  assert.ok('tool' in read)
+  const binding = {...read, tool: {...read.tool, definition: {...read.tool.definition, output: {}}}}
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'})])
+  const source = parseRoutine('---\nname: nested\ndescription: Repeated read witness\nmodel: {provider: fixture, id: fixture}\ntools: [read]\n---\nEdit the page.')
+  const routine = composeWithPolicy(management, [source], catalog, [binding], ['model', 'read']).routines[0]!
+  const parent = {id: 'parent', version: '1', definition: {name: 'parent', description: 'Outer composition'},
+    step: ({state, results}: any) => state === null
+      ? {state: true, consume: [], calls: [{target: 'nested', permissions: routine.permissions, args: 'Edit the page'}]}
+      : {state, consume: results.map((r: any) => r.id), calls: [], result: results[0].outcome}}
+  const {control} = await setup([...catalog.bindings, binding, routine.binding, parent])
+  try {
+    const id = await control.start('parent', undefined, ['model', 'read', 'nested'], {...limits, calls: 200, steps: 200})
+    const outcome = await control.run(id)
+    assert.equal(outcome.status, 'failed', JSON.stringify(outcome))
+    assert.equal((outcome.content as any).error.type, 'context_repair_exhausted')
+    assert.equal((outcome.content as any).error.attempts, 2)
+    assert.equal(reads, 3, 'Two repairs, then the third overflow ends the position')
+    assert.ok(summaries >= 2)
+  } finally {await control.close()}
+})
