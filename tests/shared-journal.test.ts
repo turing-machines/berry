@@ -111,6 +111,9 @@ test('shared content lookup is scoped even when peer records reuse identical phy
   assert.deepEqual(a.get([{sequence: 0, ref}]), [encode(first.blocks[ref]!)])
   assert.deepEqual(b.get([{sequence: 0, ref}]), a.get([{sequence: 0, ref}]))
   assert.deepEqual(missing.get([{sequence: 0, ref}]), [undefined])
+  // A page returns each record exactly as written, its pages included.
+  assert.equal(a.page(-1)[0]!.record, encode(first))
+  assert.ok(Object.keys(first.blocks).length > 1)
 })
 
 test('shared activation refuses an existing private History instead of creating an empty replacement', async t => {
