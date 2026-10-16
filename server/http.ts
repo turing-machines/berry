@@ -24,9 +24,15 @@ import {watch} from './watch.ts'
 // event, so a reader knows it is connected while nothing has happened yet.
 // Node otherwise holds them until the first write, and a reader that left in
 // that wait cancelled a request that had no answer.
+// A quiet stream is still open. Intermediaries end idle bodies (Node's fetch,
+// which carries the desktop's window streams, after 300 s), so every stream
+// carries a comment line every 15 s, as the HTML event stream format advises.
 function startEvents(response: ServerResponse): void {
   response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
   response.flushHeaders()
+  const beat = setInterval(() => {if (!response.writableEnded && !response.destroyed) response.write(':\n\n')}, 15000)
+  beat.unref()
+  response.once('close', () => clearInterval(beat))
 }
 
 export type RequestContext = Readonly<{port: number; path: string; observed?: () => void}>

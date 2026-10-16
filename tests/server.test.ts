@@ -308,6 +308,26 @@ test('host resources inherit HTTP authority and release transient observers with
   assert.equal(replay.status, 400); await replay.text()
 })
 
+test('a quiet event stream keeps answering so an idle relay never ends it', async t => {
+  // The desktop relays window streams with Node's fetch, which ended a stream
+  // after 300 s without bytes: the workspace view stopped following its files.
+  const resource: HostChannel = {name: 'browser', read: async () => null, send: async () => null,
+    async *subscribe(signal) {
+      yield {type: 'state'}
+      await new Promise<void>(resolve => {if (signal.aborted) resolve(); else signal.addEventListener('abort', () => resolve(), {once: true})})
+    },
+  }
+  const w = await fixture(t, undefined, 'http://127.0.0.1:17891', [resource])
+  const reader = (await fetch(w.url + '/resources/browser/events', {headers: {authorization: `Bearer ${token}`}, signal: AbortSignal.timeout(30000)})).body!.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  while (!text.includes('data: {"type":"state"}')) text += decoder.decode((await reader.read()).value)
+  const started = Date.now(), beat = await reader.read()
+  assert.equal(decoder.decode(beat.value), ':\n\n')
+  assert.ok(Date.now() - started < 16000)
+  await reader.cancel()
+})
+
 test('one explicit browser origin permits preflight but never replaces bearer authentication', async t => {
   const origin = 'http://127.0.0.1:17891'
   const w = await fixture(t, undefined, origin)
