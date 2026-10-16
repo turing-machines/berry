@@ -105,7 +105,7 @@ there is no text-only fallback. Refusal returns current settings and permits a
 new explicit input. Oversized permission descriptions refuse before approval.
 Ordinary code continuation restores prior receipts and outputs without
 dispatching accepted calls again.
-Version 12 continues an interrupted turn (host restart, lost process, failed
+Version 13 continues an interrupted turn (host restart, lost process, failed
 admission) in the same native session: its result stays unknown, the component
 releases the session once its processes are confirmed stopped, and the
 conversation sends one new prompt asking the agent to continue from its own

@@ -25,8 +25,8 @@ import {buildFile} from './build.ts'
 const communication = ["machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish"]
 const conversationTools = ["machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write", "machine.catalog.read"]
 const capabilities = [...communication, ...conversationTools]
-const conversationVersion = '12'
-const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']
+const conversationVersion = '13'
+const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']
 const sessionCapabilities = {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}
 type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
 type Sources = Awaited<ReturnType<typeof executableSources>>
