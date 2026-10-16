@@ -7,6 +7,7 @@ import {validateInput, type ToolDefinition} from '../../machine/control/tool-def
 import type {SecretResolver} from '../../machine/secrets.ts'
 import type {Services} from '../../machine/services.ts'
 import {isObject} from '../../utils/object.ts'
+import {Semaphore} from '../../utils/semaphore.ts'
 import {mcpConfiguration, mcpConfigurationSchema, mcpPolicy, type MCPConfiguration, type MCPOptions} from './configuration.ts'
 import {MCPConnectionResource, MCPUncertain, mcpToolDefinition, mcpModelVisible} from './resource.ts'
 import type {OAuthClient} from '../../adapters/oauth/client.ts'
@@ -35,6 +36,9 @@ export class MCPConnections {
   readonly #barriers = new Map<string, Promise<unknown>>()
   readonly #readers = new Map<string, Set<Promise<unknown>>>()
   readonly #operations = new Set<Promise<unknown>>()
+  // At most eight logical requests run at once; one beyond them waits for a
+  // permit in arrival order, so a batch of parallel calls completes.
+  readonly #requests = new Semaphore(8)
   readonly #lifetime = new AbortController()
   #closed = false
 
@@ -255,13 +259,18 @@ export class MCPConnections {
   }
   #schedule(id: string, readOnly: boolean, admission: AbortSignal, run: (signal: AbortSignal, release: () => void) => Promise<ToolResult>): Promise<ToolResult> {
     if (this.#closed) return Promise.resolve(this.#refuse('MCP owner is closed'))
-    if (this.#operations.size >= 8) return Promise.resolve({...this.#refuse('MCP request capacity reached; nothing was dispatched'), retry: {kind: 'transient'}})
     const predecessors = [this.#barriers.get(id), ...(!readOnly ? this.#readers.get(id) ?? [] : [])]
     // Each protocol request has a transport deadline. Control owns the whole
     // call's deadline; a durable remote task can legitimately outlive a request.
     const signal = AbortSignal.any([admission, this.#lifetime.signal])
     const gate = Promise.withResolvers<void>()
-    const operation = Promise.all(predecessors).then(() => {signal.throwIfAborted(); return run(signal, gate.resolve)})
+    const operation = Promise.all(predecessors).then(async () => {
+      signal.throwIfAborted()
+      // Cancellation or close while waiting for a permit dispatches nothing.
+      const release = await this.#requests.acquire(signal).catch(() => undefined)
+      if (!release) return this.#refuse(this.#closed ? 'MCP owner is closed' : 'MCP request was cancelled while waiting for capacity; nothing was dispatched')
+      try {return await run(signal, gate.resolve)} finally {release()}
+    })
     const settled = operation.then(() => {}, () => {})
     void settled.then(gate.resolve)
     this.#operations.add(settled)

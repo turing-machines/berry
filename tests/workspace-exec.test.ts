@@ -202,3 +202,68 @@ test('recorded exec progress survives recovery without repeating a possibly exec
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), observed)
   assert.equal(observed, 'x')
 })
+
+test('one step of twelve commands completes on a computer bounded at eight live processes', { timeout: 30000 }, async t => {
+  const f = await fixture(t)
+  const binding: Binding = { id: 'computer.exec', version: f.processes.version, tool: f.exec, port: commandPort }
+  const span = `const fs = require('node:fs'); fs.appendFileSync('spans', Date.now() + ' +\\n')
+    setTimeout(() => { fs.appendFileSync('spans', Date.now() + ' -\\n'); console.log(process.argv[1]) }, 300)`
+  const main = program(({ state, results }) => state === null
+    ? { state: 'waiting', consume: [], calls: Array.from({ length: 12 }, (_, index) => ({ target: 'computer.exec', args: {
+      command: process.execPath, args: ['-e', span, String(index)] } })) }
+    : { state: 'done', consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: results.map(result =>
+      `${result.outcome.status}:${String((result.outcome.content as { stdout?: string }).stdout ?? JSON.stringify(result.outcome.content)).trim()}`) } })
+  const { control } = await setup([main, binding])
+  t.after(() => control.close())
+  let peak = 0
+  const sampling = setInterval(() => { peak = Math.max(peak, f.processes.live) }, 5)
+  t.after(() => clearInterval(sampling))
+  const id = await control.start('main', undefined, ['computer.exec'], { calls: 12, steps: 3, concurrency: 1, deadline: 10000 })
+  const outcome = await control.run(id)
+  clearInterval(sampling)
+  assert.equal(outcome.status, 'completed')
+  assert.deepEqual((outcome.content as string[]).toSorted((a, b) => Number(a.split(':')[1]) - Number(b.split(':')[1])),
+    Array.from({ length: 12 }, (_, index) => `completed:${index}`), 'Every command ran; none was refused for capacity')
+  assert.equal(peak, 8, 'The owner admitted eight at once and queued the rest')
+  // Independently of the owner's accounting: the operating-system processes
+  // themselves never overlapped beyond eight.
+  let running = 0, overlap = 0
+  const events = (await readFile(join(f.root, 'spans'), 'utf8')).trim().split('\n').map(line => line.split(' '))
+    .map(([at, kind]) => ({ at: Number(at), delta: kind === '+' ? 1 : -1 })).toSorted((a, b) => a.at - b.at || a.delta - b.delta)
+  for (const event of events) overlap = Math.max(overlap, running += event.delta)
+  assert.equal(events.length, 24)
+  assert.ok(overlap <= 8, `At most eight commands ran at once (${overlap})`)
+})
+
+test('a command waiting for a process slot leaves without starting on cancellation or close, and the next waiter starts', { timeout: 30000 }, async t => {
+  const f = await fixture(t)
+  const hold = (signal: AbortSignal) => f.run('setInterval(() => {}, 1000)', { signal, timeout: 20000 }).catch(error => error as Error)
+  const holders = Array.from({ length: 8 }, () => new AbortController())
+  const held = holders.map(holder => hold(holder.signal))
+  await waitFor(() => f.processes.live === 8)
+  const cancel = new AbortController()
+  const cancelled = f.run(`require('node:fs').writeFileSync('cancelled-started', '')`, { signal: cancel.signal })
+  const next = f.run('console.log("next")')
+  await clock.wait(100)
+  assert.equal(f.processes.live, 8, 'Waiting commands hold no process')
+  cancel.abort()
+  const refusal = await cancelled
+  assert.equal(refusal.isError, true)
+  assert.match(String(refusal.content), /did not start/)
+  holders[0]!.abort()
+  const started = await next
+  assert.equal(started.isError, false)
+  assert.equal((started.content as { stdout: string }).stdout.trim(), 'next')
+  assert.equal(await readFile(join(f.root, 'cancelled-started')).then(() => true, () => false), false)
+  const another = new AbortController()
+  held.push(hold(another.signal))
+  await waitFor(() => f.processes.live === 8)
+  const closing = f.run(`require('node:fs').writeFileSync('closed-started', '')`)
+  await clock.wait(50)
+  await f.processes.close()
+  const closed = await closing
+  assert.equal(closed.isError, true)
+  assert.match(String(closed.content), /closed before this command started/)
+  assert.equal(await readFile(join(f.root, 'closed-started')).then(() => true, () => false), false)
+  await Promise.all(held)
+})

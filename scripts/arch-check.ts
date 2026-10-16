@@ -8,7 +8,7 @@ import {architectureRoots as roots, architectureConfigurations, architectureSour
 const root = process.cwd()
 const graph = new Map<string, string[]>()
 const pureUtilities = new Set(['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts',
-  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts', 'utils/markdown.ts', 'utils/log.ts', 'utils/deadlines.ts', 'utils/mp4.ts'])
+  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts', 'utils/markdown.ts', 'utils/log.ts', 'utils/deadlines.ts', 'utils/mp4.ts', 'utils/semaphore.ts'])
 const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',

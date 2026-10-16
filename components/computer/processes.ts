@@ -5,6 +5,7 @@ import { Workspace, Refusal } from '../../adapters/workspace/workspace.ts'
 import type { ProcessHandle, ProcessExecutor } from '../../machine/computer.ts'
 import type {CommandComputer} from './contract.ts'
 import type {Environment} from '../../machine/secrets.ts'
+import {Semaphore} from '../../utils/semaphore.ts'
 
 type Invocation = Parameters<Tool['execute']>[1]
 export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; environment?: Environment; timeout?: number; yield_time_ms?: number }>
@@ -24,12 +25,16 @@ export class Processes {
   readonly #sessions = new Map<string, Session>()
   readonly #recovering = new Map<string, Promise<Session>>()
   readonly #live = new Set<ProcessHandle>()
+  // At most eight processes run at once. A command beyond them waits for a
+  // slot in arrival order rather than being refused, so a batch of parallel
+  // calls completes; its cancellation (including the execution deadline)
+  // or close ends the wait before any process starts.
+  readonly #slots = new Semaphore(8)
   // Commands still running; a host keeps them alive rather than sleeping.
-  get live(): number {return this.#live.size + this.#starting}
+  get live(): number {return this.#slots.used}
   readonly #operations = new Map<AbortController, Promise<ToolResult>>()
   readonly #failures: Error[] = []
   #closed = false
-  #starting = 0
 
   constructor(workspace: Workspace, clock: Clock, computer: CommandComputer & ProcessExecutor) {
     this.#workspace = workspace
@@ -49,20 +54,22 @@ export class Processes {
       const cwd = await this.#workspace.directory(args.cwd ?? '.')
       signal.throwIfAborted()
       if (this.#closed) throw new Refusal('Computer is closed')
-      if (this.#live.size + this.#starting >= 8) throw new Refusal('Computer process capacity reached')
+      const release = await this.#slots.acquire(signal).catch(error => {
+        if (!signal.aborted) throw error
+        throw new Refusal(this.#closed ? 'Computer closed before this command started' : 'Cancelled while waiting for a process slot; the command did not start')
+      })
       let sequence = 0
       let deadline = this.#clock.now() + timeout
       const session_id = address(call.id)
-      this.#starting++
       let process: ProcessHandle
       const launch = {command: args.command, ...(args.args ? {args: args.args} : {}), cwd, timeout, bytes: yielded ? 1048576 : 65536}
       try {process = yielded ? await this.#computer.own('command:' + session_id, launch, args.environment, signal)
         : await this.#computer.start(launch, args.environment, async fragment => {
         signal.throwIfAborted()
         await call.port?.emit({ id: `${call.id}:${++sequence}`, kind: 'message', content: fragment })
-      }, signal)} finally {this.#starting--}
+      }, signal)} catch (error) {release(); throw error}
       this.#live.add(process)
-      const settled = () => { this.#live.delete(process); if (process.cleanupFailure) this.#failures.push(process.cleanupFailure) }
+      const settled = () => { this.#live.delete(process); release(); if (process.cleanupFailure) this.#failures.push(process.cleanupFailure) }
       void process.done.then(settled, settled)
       const abort = () => { void process.stop().catch(() => {}) }
       signal.addEventListener('abort', abort, { once: true })
@@ -112,7 +119,8 @@ export class Processes {
             this.#sessions.set(args.session_id, recovered)
             if (!process.finished) {
               this.#live.add(process)
-              void process.done.finally(() => this.#live.delete(process)).catch(() => {})
+              const release = this.#slots.occupy()
+              void process.done.finally(() => {this.#live.delete(process); release()}).catch(() => {})
             }
             return recovered
           })()

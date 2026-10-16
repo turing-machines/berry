@@ -194,22 +194,32 @@ test('independent qualified reads overlap; cancelling one request leaves its pee
   assert.equal(f.observed.initializations, 1)
 })
 
-test('effects form barriers with session reads and request admission is bounded', async t => {
+test('effects form barriers with session reads; requests beyond the bound wait for capacity instead of being refused', async t => {
   const f = await httpMCP(t), admitted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const held: (() => void)[] = []
+  let reading = 0, peak = 0
   f.intercept((message, response) => {
-    if (message.method !== 'tools/call' || message.params.name !== 'generate') return false
-    admitted.resolve()
-    void release.promise.then(() => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, result: {content: []}})))
+    if (message.method !== 'tools/call') return false
+    const reply = () => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, result: {content: []}}))
+    if (message.params.name === 'generate') {admitted.resolve(); void release.promise.then(reply); return true}
+    peak = Math.max(peak, ++reading)
+    held.push(() => {reading--; reply()})
     return true
   })
   const effect = f.call('generate'); await admitted.promise
-  const readers = Array.from({length: 7}, () => f.call('other_read'))
+  const readers = Array.from({length: 10}, () => f.call('other_read'))
   await setTimeout(20)
   assert.equal(f.observed.reads, 0, 'Reads cannot race an operation that may mutate session context')
-  assert.equal((await f.call('other_read')).retry?.kind, 'transient')
   release.resolve(); await effect
-  assert.ok((await Promise.all(readers)).every(result => !result.isError))
-  assert.equal(f.observed.reads, 7)
+  await until(() => held.length === 8)
+  await setTimeout(20)
+  assert.equal(held.length, 8, 'At most eight requests are in flight; the others wait in arrival order')
+  for (const reply of held.splice(0)) reply()
+  await until(() => held.length === 2)
+  for (const reply of held.splice(0)) reply()
+  const results = await Promise.all(readers)
+  assert.ok(results.every(result => !result.isError && result.retry === undefined), JSON.stringify(results))
+  assert.equal(f.observed.reads, 10); assert.equal(peak, 8)
 })
 
 test('resident stdio activation uses Services, validates foreign schemas and restores without agent calls', {timeout: 30000}, async t => {

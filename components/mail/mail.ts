@@ -34,7 +34,6 @@ export class Mail {
   readonly #access: BindingContext
   readonly #boxes: ReadonlyMap<string, MailResource>
   #tail: Promise<unknown> = Promise.resolve()
-  #queued = 0
   readonly #lifetime = new AbortController()
   async close(): Promise<void> {this.#lifetime.abort(); await this.#tail}
 
@@ -140,11 +139,12 @@ export class Mail {
     if (!box) return {isError: true, content: {error: 'Unknown configured mailbox; use action:addresses. The host owner configures addresses and secret grants.'}}
     if (input.action === 'send' && !box.sender || input.action !== 'send' && !box.inbox)
       return {isError: true, content: {error: 'The configured mail provider does not support this action; nothing was dispatched'}}
-    if (this.#queued >= 8) return {isError: true, content: {error: 'Mail operation capacity reached; nothing was dispatched'}}
-    this.#queued++
+    // One operation at a time, in arrival order. Cancellation or close while
+    // waiting for the turn dispatches nothing.
     const operation = this.#tail.then(async () => {
+      if (this.#lifetime.signal.aborted) return {isError: true, content: {error: 'Mail owner is closed; nothing was dispatched'}}
+      if (call.signal.aborted) return {isError: true, content: {error: 'Mail operation was cancelled while waiting; nothing was dispatched'}}
       const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(120000)])
-      signal.throwIfAborted()
       try {
         if (input.action === 'send') return {isError: false, content: await box.sender!.send(input, call.id, signal)}
         if (input.action === 'read') {
@@ -161,7 +161,7 @@ export class Mail {
         return {isError: true, content: {error: error.message}}
       }
     })
-    this.#tail = operation.finally(() => {this.#queued--}).catch(() => {})
+    this.#tail = operation.catch(() => {})
     return operation
   }
 }

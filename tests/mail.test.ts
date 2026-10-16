@@ -117,6 +117,11 @@ test('a send-only provider shares Mail admission without implementing a Resend i
   const result = await mail.binding.tool.execute({action: 'send', mailbox: 'outgoing', to: ['recipient@example.com'], subject: 'Receipt', text: 'Original'}, {id: 'send', signal: signal()})
   assert.equal(result.isError, false)
   assert.equal(sent, 1)
+  // A parallel batch waits its turn in the serial queue rather than being refused.
+  const batch = await Promise.all(Array.from({length: 12}, (_, index) => mail.binding.tool.execute({action: 'send', mailbox: 'outgoing',
+    to: ['recipient@example.com'], subject: 'Batch ' + index, text: 'Original'}, {id: 'batch-' + index, signal: signal()})))
+  assert.ok(batch.every(item => !item.isError), JSON.stringify(batch))
+  assert.equal(sent, 13)
 })
 
 test('mail custody, exact outgoing attachments, raw incoming evidence and provider uncertainty', async t => {
