@@ -16,7 +16,6 @@ import { Views, serviceHasView, serviceJoins } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
 import {AgentWorkspace, OfferView} from './instance-view.tsx'
 import {RetainedWork} from './retained-work.tsx'
-import {useWindowTitle} from './window-frame.tsx'
 import {WorkArea} from './work-area.tsx'
 import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
@@ -129,7 +128,6 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const installedAgent = state.agents?.find(item => item.id === state.agentId)
   const newConversation = client && !dedicated && !isHome && installedAgent?.available && installedAgent.conversation
     ? () => {void showInstance(client.launch(installedAgent.id))} : undefined
-  useWindowTitle({title: place === 'resources' ? {recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[resourceTab] : displayName({name: place})}, place !== 'instance' && place !== 'home')
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   const closeInstance = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'instance' && state.instanceId === id) showHome()}
   const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) showHome()}

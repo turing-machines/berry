@@ -38,7 +38,7 @@ export default async function run(session: DesktopSession) {
     })
     const openLong = async () => {
       await history(page)
-      await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
+      await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
       await expect(composer).toBeEditable()
     }
     const list = page.locator('[data-testid="conversation-history"]:visible')
@@ -188,7 +188,7 @@ export default async function run(session: DesktopSession) {
       })
       historyOpenMs = await session.step('Open a long conversation', async () => {
         const openingStarted = performance.now()
-        await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
+        await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
         await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible({timeout: 15000})
         return performance.now() - openingStarted
       })
@@ -238,7 +238,7 @@ export default async function run(session: DesktopSession) {
       bookmarkReopenMs = await session.step('Reopen the conversation at the saved position', async () => {
         await history(page)
         const restoringStarted = performance.now()
-        await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
+        await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
         try {
           await expect(page.getByText(anchor.text, {exact: false})).toBeVisible()
           await expect.poll(async () => page.locator('[data-testid="conversation-message"]:visible').evaluateAll((nodes, text) => {

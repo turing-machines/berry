@@ -1,5 +1,19 @@
+import {readFileSync} from 'node:fs'
 import type {RuntimeProfile} from '../../adapters/discovery/executables.ts'
 import type {AgentWelcome} from '../../machine/agent-welcome.ts'
+import type {Icon} from '../../machine/icon.ts'
+
+// Each agent's own icon from the ACP registry (agentclientprotocol/registry,
+// Apache-2.0, b97b762), drawn on a light and a dark tile as MCP Icon themes.
+function registryIcons(id: string): readonly Icon[] {
+  const svg = readFileSync(new URL(`./icons/${id}.svg`, import.meta.url), 'utf8')
+  const viewBox = /<svg[^>]*\sviewBox="([^"]+)"/u.exec(svg)?.[1]
+  if (!viewBox) throw new Error('Agent icon has no view box: ' + id)
+  const body = svg.replace(/^[\s\S]*?<svg[^>]*>/u, '').replace(/<\/svg>\s*$/u, '')
+  const tile = (theme: 'light' | 'dark', ground: string, ink: string): Icon => ({theme, mimeType: 'image/svg+xml', src: 'data:image/svg+xml;base64,'
+    + Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="19" fill="${ground}"/><svg x="16" y="16" width="32" height="32" viewBox="${viewBox}" color="${ink}">${body}</svg></svg>`).toString('base64')})
+  return [tile('light', '#F1F1F3', '#18181B'), tile('dark', '#2C2C30', '#F4F4F5')]
+}
 import {claudeAuthCorrection, type BridgeCorrection} from './bridges/release.ts'
 
 // These describe integrations shipped in this exact distribution. They are not
@@ -9,6 +23,7 @@ export abstract class HarnessProfile {
   abstract readonly title: string
   // What the person reads about the agent and how its first conversation opens.
   abstract readonly description: string
+  get icons(): readonly Icon[] {return registryIcons(this.id)}
   readonly welcome: AgentWelcome = {text: 'What should we make?', suggestions: [
     'Make a simple web page about my favorite recipes',
     'Write a small script that renames my photos by date',

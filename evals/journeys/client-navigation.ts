@@ -52,7 +52,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText(/\/execution\/|sha256:/)).toHaveCount(0)
   await expect(page.getByRole('button', {name: /in new window$/})).toHaveCount(0)
   const existing = first.find(item => item.name === 'agent-builder')!
-  await page.getByTestId('instance-' + existing.id).getByRole('button', {name: 'Open instance of Agent Builder', exact: true}).click()
+  await page.getByTestId('instance-' + existing.id).getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   await page.reload()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
@@ -146,7 +146,7 @@ export default async function run(session: DesktopSession) {
   await history(page)
   await page.getByRole('button', {name: 'Tools', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Open Browser', exact: true})).toBeVisible()
-  await expect(page.getByRole('button', {name: /^Open instance of/})).toHaveCount(0)
+  await expect(page.locator('[data-testid^="instance-"]')).toHaveCount(0)
   await page.evaluate(() => {
     const Original = window.ResizeObserver, pending: (() => void)[] = []
     window.ResizeObserver = class extends Original {
@@ -192,7 +192,7 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('agents-dark.png', await page.screenshot(), 'image/png')
   const second = opened.find(item => item.id !== home && item.id !== existing.id)!
   await history(page)
-  await page.getByTestId('instance-' + second.id).getByRole('button', {name: 'Open instance of Agent Builder', exact: true}).click()
+  await page.getByTestId('instance-' + second.id).getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   // Destinations, two open conversations and the account do not fit 360 pixels.
   await page.setViewportSize({width: 360, height: 800})
   for (const position of positions) {
@@ -256,11 +256,12 @@ export default async function run(session: DesktopSession) {
   await row.getByRole('button', {name: 'Technical details', exact: true}).click()
   await expect(row.getByText(unavailable.reason!, {exact: true})).toBeVisible()
   await session.evidence.save('diagnostics.png', await session.page.screenshot(), 'image/png')
-  await row.getByRole('button', {name: 'Open instance of Agent Builder', exact: true}).click()
+  await row.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   // Restart selects fresh dynamic origins. Draft retention was checked above
   // within the same client origin; machine history is independent of that scope.
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
-  await expect(session.page.getByRole('button', {name: 'Send', exact: true})).toBeDisabled()
+  // Send appears only with something to send.
+  await expect(session.page.getByRole('button', {name: 'Send', exact: true})).toHaveCount(0)
   await expect(session.page.getByText(unavailable.reason!, {exact: true})).toHaveCount(0)
   const interfaceNotice = session.page.getByText('This interface is unavailable with the current setup.', {exact: true})
   await expect(interfaceNotice).toBeVisible()

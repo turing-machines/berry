@@ -233,7 +233,7 @@ export class HarnessDiscovery implements HostChannel {
     const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
     return this.#machine.admit(packageBundle(exportBundle(memory, packaged.content.$ref),
       {name: 'berry/harness-' + profile.id, version: conversationVersion},
-      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, entry: 'conversation'}}))
+      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, icons: profile.icons, entry: 'conversation'}}))
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()

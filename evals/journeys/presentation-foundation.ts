@@ -126,7 +126,7 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
       const instance = await api.startAgent(agent.id, request, session.signal)
       await session.wait(() => api.status(instance, session.signal), value => value.outcome !== null)
       await history(page)
-      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open instance of /}).click()
+      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open /}).click()
       return instance
     }
     const board = await openFinite('board', 'board-once')

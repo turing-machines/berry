@@ -1,4 +1,4 @@
-import {ActivityIndicator, Text, View} from 'react-native'
+import {ActivityIndicator, Text} from 'react-native'
 import type {Snapshot} from '../client.ts'
 import type {PendingAgent} from '../../../shared/api.ts'
 import {useTheme} from '../ui/theme.tsx'
@@ -20,14 +20,13 @@ export function Home({state, pendingAgents, agents, configure, retry, open}: {
     {loading ? <ActivityIndicator accessibilityLabel="Opening Home" color={color.accent} />
       : <CollectionEmpty icon="chatbubble-ellipses-outline" title={pending ? `Set up ${pending.title}`
         : state.home?.instanceId ? 'Your conversation could not be opened' : ready ? 'Your Home is ready' : 'Your Home agent is unavailable'}
-        description={pending ? 'Finish the connection setup to open your Home conversation.'
+        description={pending ? `${pending.title} needs one more step before it can chat with you.`
           : state.home?.instanceId ? 'Your saved conversation is still on this machine. Reconnect to try opening it again.'
             : ready ? 'Open your Home conversation to start.' : 'Review your agents and machine setup. Earlier conversations remain in History.'}>
         {pending || selected && !selected.available ? <Button label="Finish setup" primary onPress={configure} />
           : ready ? <Button label="Open Home" primary onPress={open} /> : <Button label="Reconnect" primary onPress={retry} />}
       </CollectionEmpty>}
-    {!!(state.error || pending?.reason || selected?.reason) && <View accessibilityRole="alert">
-      <Details><Text selectable style={{color: color.secondary}}>{state.error || pending?.reason || selected?.reason}</Text></Details>
-    </View>}
+    {/* The card above says what to do; the exact reason is only a detail of it. */}
+    {!!(state.error || pending?.reason || selected?.reason) && <Details><Text selectable style={{color: color.secondary}}>{state.error || pending?.reason || selected?.reason}</Text></Details>}
   </CollectionPage>
 }

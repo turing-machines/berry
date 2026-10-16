@@ -78,7 +78,10 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
     if (overlap >= 0 || !state.messages.length) return
     const index = state.anchor ? state.messages.findIndex(message => message.id === state.anchor!.id) : -1
     if (index >= 0) virtuoso.current?.scrollToIndex({index, align: 'start', offset: state.anchor!.offset, behavior: 'auto'})
-    else if (following.current) scheduleFollow()
+    // A newly loaded window opens at its latest row through the virtualizer,
+    // which renders that row as it scrolls; a pixel offset from estimated
+    // heights would show an empty list until the next frame.
+    else if (following.current) {virtuoso.current?.scrollToIndex({index: state.messages.length - 1, align: 'end', behavior: 'auto'}); scheduleFollow()}
   }, [state.messages])
   const bookmarkFrame = useRef<number | undefined>(undefined), followFrame = useRef<number | undefined>(undefined)
   const scheduleFollow = () => {
@@ -182,7 +185,9 @@ function HistoryWindow({ref, conversation, state, inset, header, footer, empty, 
   return <Virtuoso ref={virtuoso} scrollerRef={scroller} data={state.messages} firstItemIndex={firstItemIndex} components={components}
     context={{header, footer, inset, empty: state.messages.length ? null : empty, onLayout: preserveReading}}
     aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}
-    style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable'}}
+    // Messages leave at the top edge softly instead of being cut under the title.
+    style={{flex: 1, minHeight: 0, background: color.ground, overflowAnchor: 'none', overscrollBehavior: 'contain', scrollbarGutter: 'stable',
+      maskImage: 'linear-gradient(to bottom, transparent 0, #000 24px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 24px)'}}
     defaultItemHeight={120} initialTopMostItemIndex={initial} followOutput={false}
     skipAnimationFrameInResizeObserver
     atBottomThreshold={3} increaseViewportBy={{top: 1000, bottom: 1000}}

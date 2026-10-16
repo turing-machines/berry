@@ -399,7 +399,7 @@ export default async function run(session: DesktopSession) {
         await step(agent, 'open History', () => history(page))
         const current = await item(instance)
         await step(agent, 'reopen its conversation from History', async () => {
-          await page.getByTestId('instance-' + instance).getByRole('button', {name: `Open instance of ${current.title ?? current.name}`, exact: true}).click()
+          await page.getByTestId('instance-' + instance).getByRole('button', {name: `Open ${current.title ?? current.name}`, exact: true}).click()
           await expect(composer).toBeEditable({timeout: 60000})
         })
         // The latest request before the reload is on screen; every earlier one is in the conversation.
