@@ -26,7 +26,10 @@ export type PoolOptions = Readonly<{
   leaseMs?: number
   idleMs?: number
   residentLimit?: number
-  components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool'>
+  components: Omit<HostStart['components'], 'state' | 'workspace' | 'workspaceIdentity' | 'hostedAccount' | 'codePool' | 'sandboxEndpoint'>
+  // The host's sandbox socket. Each activation's programs run in a sandbox
+  // scoped to its own storage; without it they would share this process tree.
+  sandbox?: string
   bind?: HostStart['bind']
   clientOrigin?: string
 }>
@@ -387,6 +390,7 @@ export class HostPoolServer {
         components: {...this.#options.components, state: join(root, 'state', 'machine.sqlite'), workspace: join(root, 'workspace'),
           environment: {...this.#options.components.environment, HOME: join(root, 'home')},
           ...(value.workspaceIdentity === undefined ? {} : {workspaceIdentity: value.workspaceIdentity as string}),
+          ...(this.#options.sandbox ? {sandboxEndpoint: {socket: this.#options.sandbox, scope: value.volumeId}} : {}),
           ...(account ? {hostedAccount: account} : {})}}}
     this.#activations.set(sequence, record)
     this.#arm(record)

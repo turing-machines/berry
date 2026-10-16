@@ -19,7 +19,7 @@ export class DockerContainerComponent extends Component<ComponentContribution> {
     const configuration = installation.selection?.configuration ?? {}
     if (!isObject(configuration) || Object.keys(configuration).length) throw new Error('Container daemon access belongs to host configuration')
     this.#docker = new DockerClient(host.dockerEnvironment ?? host.environment)
-    this.#access = host.access; this.#secrets = host.secrets; this.#restricted = host.sandbox !== undefined
+    this.#access = host.access; this.#secrets = host.secrets; this.#restricted = host.sandbox !== undefined || host.sandboxEndpoint !== undefined
   }
   start(): ComponentContribution {
     if (this.#restricted) throw new Error('Container services cannot bypass the configured Computer sandbox')

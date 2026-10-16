@@ -10,6 +10,7 @@ import {resolveEnvironment, SecretGuard} from '../../adapters/secrets/environmen
 import type {Environment} from '../../machine/secrets.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {DockerSandboxResource} from '../sandbox/resource.ts'
+import type {RemoteSandbox} from './sandbox.ts'
 import {ProcessOwners} from './owner.ts'
 import {Processes} from './processes.ts'
 import {processTools, commandPort} from './tools.ts'
@@ -53,8 +54,12 @@ function environmentLaunch(launch: Launch): Launch {
   return launch
 }
 
+const entries = (environment: Readonly<Record<string, string>>): Environment => Object.entries(environment).map(([name, value]) => ({name, value}))
+
 // One host launch boundary shared by finite commands and owned services.
 // Resource custody is configured by the host, never inferred from a caller ID.
+// A hosted machine supplies a remote sandbox: tools, files and credential
+// custody stay here while every program runs in that sandbox.
 export class LocalComputerResource extends ProcessResource implements ProcessExecutor {
   readonly commands: Processes | undefined
   readonly #workspace: Workspace | undefined
@@ -65,25 +70,28 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   readonly #clock: Clock
   readonly #secrets: SecretResolver | undefined
   readonly #sandbox: DockerSandboxResource | undefined
+  readonly #remote: RemoteSandbox | undefined
   readonly #owners: ProcessOwners | undefined
   readonly #owned = new Map<string, Promise<ProcessHandle>>()
   readonly #reservations = new Map<string, () => void>()
   readonly #runtime: string
-  constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace, projects: readonly string[] = []) {
-    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version, directory, workspacePolicy(workspace?.version, projects)),
-      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspacePolicy(workspace?.version, projects)))
+  constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace, projects: readonly string[] = [], remote?: RemoteSandbox) {
+    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version ?? remote?.version, directory, workspacePolicy(workspace?.version, projects)),
+      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version ?? remote?.version, directory, workspacePolicy(workspace?.version, projects)))
+    if (remote && (sandbox || directory || projects.length)) throw new Refusal('A remote sandbox owns process execution, durable owners and roots by itself')
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
     this.#secrets = secrets
     this.#sandbox = sandbox
-    this.#runtime = sandbox ? 'node' : runtimeName(environment)
+    this.#remote = remote
+    this.#runtime = sandbox || remote ? 'node' : runtimeName(environment)
     /* binding identity is shared with the authenticated durable owner */
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspacePolicy(workspace.version, projects)!} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
     this.#workspace = workspace
     if (projects.length > 32 || projects.some(path => typeof path !== 'string' || !path) || sandbox && projects.length) throw new Refusal('Additional project roots require a reviewed native Computer')
     this.#projects = projects.map(root => new Workspace(root))
-    this.#interfaces = Object.freeze([Object.freeze({name: 'berry.process', version: 1}), Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
+    this.#interfaces = Object.freeze([Object.freeze({name: 'berry.process', version: 1}), Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory || remote ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
       ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1}),Object.freeze({name:'berry.workspace.select',version:1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }
@@ -97,9 +105,10 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
       ...(this.#workspace ? fileTools(this.component, this.#workspace).map(tool => ({id: tool.definition.name, version: this.#workspace!.version, tool})) : [])]
   }
   bind(content: ComponentContent): BoundComponent {return {bindings: this.#workspace ? directoryTools(this.component, this.#workspace, content) : []}}
+  override get resident(): boolean {return (this.commands?.live ?? 0) > 0}
   async close(): Promise<void> {
     this.#closed = true
-    await this.commands?.close()
+    try {await this.commands?.close()} finally {await this.#remote?.close()}
   }
   #available(): void {if (this.#closed) throw new Refusal('Computer resource is closed; no new process was launched or adopted')}
 
@@ -165,34 +174,45 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     return this.#workspace.write(path,content,version,signal)
   }
 
-  get platform() {return this.#sandbox ? 'linux' : process.platform}
+  get platform() {return this.#sandbox || this.#remote ? 'linux' : process.platform}
   get runtime() {return this.#runtime}
-  get sandboxed() {return this.#sandbox !== undefined}
-  get durable() {return this.#owners !== undefined}
-  get description() {return this.#sandbox?.description ?? 'Execution uses the host account and is not an OS sandbox.'}
-  async own(id: string, launch: Launch, added: Environment = [], signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
+  get sandboxed() {return this.#sandbox !== undefined || this.#remote !== undefined}
+  get durable() {return this.#owners !== undefined || this.#remote !== undefined}
+  get description() {return this.#sandbox?.description ?? this.#remote?.description ?? 'Execution uses the host account and is not an OS sandbox.'}
+  async own(id: string, launch: Launch, added: Environment = [], signal?: AbortSignal, cleanup?: string, redactions: readonly string[] = []): Promise<ProcessHandle> {
     this.#available()
     launch = environmentLaunch(launch)
     added = immutable(added)
-    if (!this.#owners) return this.start(launch, added, undefined, signal)
+    const remote = this.#remote
+    if (remote) return this.#hold(id, async () => {
+      const resolved = await resolveEnvironment(this.#secrets, {}, added)
+      signal?.throwIfAborted()
+      this.#available()
+      return remote.own(id, launch, entries(resolved.environment), [...resolved.values, ...redactions], signal)
+    })
+    if (!this.#owners) return this.start(launch, added, undefined, signal, redactions)
     return this.#hold(id, async () => {
       const resolved = await resolveEnvironment(this.#secrets, {}, added)
       const sandbox = await this.#sandbox?.ownerConfiguration(signal)
       signal?.throwIfAborted()
       this.#available()
-      return this.#owners!.start(id, launch, Object.entries(resolved.environment).map(([name, value]) => ({name, value})), resolved.values, signal, cleanup, sandbox)
+      return this.#owners!.start(id, launch, entries(resolved.environment), [...resolved.values, ...redactions], signal, cleanup, sandbox)
     })
   }
   async attach(id: string): Promise<ProcessHandle> {
     this.#available()
+    const remote = this.#remote
+    if (remote) return this.#hold(id, () => remote.attach(id))
     if (!this.#owners) throw new Error('Durable process ownership is not configured')
     return this.#hold(id, () => this.#owners!.attach(id))
   }
-  async inspect(id: string) {
+  async inspect(id: string): Promise<Awaited<ReturnType<ProcessOwners['inspect']>> | undefined> {
+    if (this.#remote) return this.#remote.inspect(id)
     if (!this.#owners) return undefined
     return this.#owners.inspect(id)
   }
-  async termination(id: string) {
+  async termination(id: string): Promise<Awaited<ReturnType<ProcessOwners['termination']>> | undefined> {
+    if (this.#remote) return this.#remote.termination(id)
     if (!this.#owners || this.#sandbox) return
     return this.#owners.termination(id)
   }
@@ -224,11 +244,20 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     const active = await this.#owners.active()
     this.#sandbox.inherit([...active.keys()].filter(key => key !== adopting && !this.#reservations.has(key)).length)
   }
-  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<Process | Pty> {
+  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<ProcessHandle> {
     this.#available()
     signal?.throwIfAborted()
     launch = environmentLaunch(launch)
     added = immutable(added)
+    if (this.#remote) {
+      // The sandbox applies its own base environment and inheritance.
+      let resolved: Awaited<ReturnType<typeof resolveEnvironment>>
+      try {resolved = await resolveEnvironment(this.#secrets, {}, added)}
+      catch (error) {throw new Refusal(error instanceof Error ? error.message : 'Environment resolution refused')}
+      signal?.throwIfAborted()
+      this.#available()
+      return this.#remote.start(launch, entries(resolved.environment), [...resolved.values, ...redactions], emit, signal)
+    }
     await this.#capacity()
     let environment = this.#sandbox ? {} : {...this.#environment}
     if (launch.inheritEnvironment !== undefined) {

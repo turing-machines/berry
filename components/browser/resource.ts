@@ -9,6 +9,7 @@ import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import { BrowserView } from './view.ts'
+import type { RemoteSandbox } from '../computer/sandbox.ts'
 import { navigationGuidance, navigationURL, observationGuidance } from './navigation.ts'
 import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
@@ -47,9 +48,12 @@ export class PlaywrightBrowserResource extends BrowserResource {
   #closed = false
   #closing: Promise<void> | undefined
   readonly #lifetime = new AbortController()
+  readonly #sandbox: RemoteSandbox | undefined
   #signal: AbortSignal | undefined
 
-  constructor(component: string, configuration: BrowserConfiguration) {
+  // A hosted machine's browser runs in its sandbox; this side drives it over
+  // the DevTools protocol and owns no browser process.
+  constructor(component: string, configuration: BrowserConfiguration, sandbox?: RemoteSandbox) {
     const captured = immutable({...configuration, workspace: resolve(configuration.workspace), profile: resolve(configuration.profile),
       embedded: configuration.embedded ?? false})
     // The desktop host owns a stable profile behind a disposable CDP locator.
@@ -57,7 +61,8 @@ export class PlaywrightBrowserResource extends BrowserResource {
     // Unrelated inherited environment values do not replace a browser binding.
     const {environment: _environment, cdpEndpoint, ...scope} = captured
     super(component, 'browser', address({component, configuration: {...scope,
-      ...(!captured.embedded && cdpEndpoint ? {cdpEndpoint} : {})}}))
+      ...(!captured.embedded && cdpEndpoint ? {cdpEndpoint} : {})}, ...(sandbox ? {sandbox: sandbox.version} : {})}))
+    this.#sandbox = sandbox
     this.#configuration = captured
     this.view = new BrowserView(async (name, args, signal) => {
       const tool = this.tools.find(tool => tool.definition.name === `${this.component}.${name.slice('browser_'.length)}`)!
@@ -116,10 +121,12 @@ export class PlaywrightBrowserResource extends BrowserResource {
     if (this.#closed) throw new Error('Browser is closed')
     this.#signal?.throwIfAborted()
     if (!this.#context) {
-      const configuration = this.#configuration
-      mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
+      const configuration = this.#configuration, sandbox = this.#sandbox
+      if (!sandbox) mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
       mkdirSync(join(configuration.workspace, 'browser'), { recursive: true })
-      const pending = configuration.cdpEndpoint ? chromium.connectOverCDP(configuration.cdpEndpoint, {
+      const pending = sandbox ? sandbox.browser().then(endpoint => chromium.connectOverCDP(endpoint, {timeout: 20000}))
+        .then(browser => browser.contexts()[0] ?? browser.newContext())
+        : configuration.cdpEndpoint ? chromium.connectOverCDP(configuration.cdpEndpoint, {
         // CDP attachment keeps the native viewport. Apply the driver's ordinary
         // download policy through BrowserHost's guest-only protocol bridge.
         timeout: 20000,
@@ -145,7 +152,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
       const context = await pending
       // Playwright may expose targets from several external contexts through
       // this CDP context. Disconnect; never infer page ownership from that view.
-      if (this.#configuration.cdpEndpoint) await context.browser()?.close()
+      if (this.#configuration.cdpEndpoint || this.#sandbox) await context.browser()?.close()
       else await context.close()
     }
     finally { if (this.#context === pending) this.#context = undefined }

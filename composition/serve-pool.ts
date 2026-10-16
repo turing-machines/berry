@@ -8,8 +8,9 @@ import {address} from '../machine/memory/value.ts'
 import {dirname, isAbsolute, join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 
-type Configuration = Omit<PoolOptions, 'components' | 'artifacts'> & Readonly<{
+type Configuration = Omit<PoolOptions, 'components' | 'artifacts' | 'sandbox'> & Readonly<{
   endpoint: string
+  sandbox: string
   artifacts: Readonly<Record<string, Readonly<{bundle: string; directory: string}>>>
 }>
 
@@ -17,8 +18,10 @@ async function configuration(path: string) {
   const bytes = await readFile(path)
   if (bytes.length > 16_384) throw new Error('Pool configuration exceeds 16384 bytes')
   const config: unknown = JSON.parse(bytes.toString('utf8'))
-  if (!isObject(config) || !hasKeys(config, ['endpoint', 'root', 'artifacts', 'codeWorkers', 'codeQueue'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs', 'idleMs', 'residentLimit'])
+  // Tenant programs always run in a host sandbox; a pool without one refuses.
+  if (!isObject(config) || !hasKeys(config, ['endpoint', 'root', 'artifacts', 'codeWorkers', 'codeQueue', 'sandbox'], ['bind', 'clientOrigin', 'storageWorkers', 'leaseMs', 'idleMs', 'residentLimit'])
     || typeof config.endpoint !== 'string' || !isAbsolute(config.endpoint) || typeof config.root !== 'string' || !isObject(config.artifacts)
+    || typeof config.sandbox !== 'string' || !isAbsolute(config.sandbox)
     || typeof config.codeWorkers !== 'number' || typeof config.codeQueue !== 'number'
     || config.storageWorkers !== undefined && typeof config.storageWorkers !== 'number'
     || config.leaseMs !== undefined && typeof config.leaseMs !== 'number'
@@ -45,7 +48,7 @@ try {
   const original = address(config)
   const {workspaceIdentity, ...constraints} = hostConfiguration(process.env)
   if (workspaceIdentity !== undefined) throw new Error('Pool workspace identity must be supplied per activation')
-  pool = new HostPoolServer({root: config.root, artifacts, codeWorkers: config.codeWorkers, codeQueue: config.codeQueue,
+  pool = new HostPoolServer({root: config.root, artifacts, codeWorkers: config.codeWorkers, codeQueue: config.codeQueue, sandbox: config.sandbox,
     ...(config.storageWorkers === undefined ? {} : {storageWorkers: config.storageWorkers}),
     ...(config.leaseMs === undefined ? {} : {leaseMs: config.leaseMs}),
     ...(config.idleMs === undefined ? {} : {idleMs: config.idleMs}),

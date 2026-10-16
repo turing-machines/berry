@@ -6,6 +6,7 @@ import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord, ComponentPackage} from '../../machine/components.ts'
 import {LocalComputerResource} from './resource.ts'
 import {DockerSandboxResource} from '../sandbox/resource.ts'
+import {RemoteSandbox} from './sandbox.ts'
 import {sandboxConfiguration} from '../sandbox/contract.ts'
 import {isObject} from '../../utils/object.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
@@ -40,7 +41,12 @@ export class LocalComputerComponent extends Component<ComponentContribution> {
     }
     if (this.#requiredSandbox && (!boundary || address(boundary.configuration) !== address(this.#requiredSandbox)))
       throw new Error('Local Computer must retain the sandbox constraints required by its host')
-    const resource = this.#resource = state ? new LocalComputerResource(this.id, environment, clock, secrets, boundary, state + '.processes', workspace, this.#projects) : undefined
+    const {sandboxEndpoint} = this.#host
+    if (sandboxEndpoint && (boundary || this.#projects.length || !workspace))
+      throw new Error('A hosted sandbox runs one workspace without another sandbox or project roots')
+    const resource = this.#resource = sandboxEndpoint
+      ? new LocalComputerResource(this.id, {}, clock, secrets, undefined, undefined, workspace, [], new RemoteSandbox(this.id, sandboxEndpoint, workspace!.root))
+      : state ? new LocalComputerResource(this.id, environment, clock, secrets, boundary, state + '.processes', workspace, this.#projects) : undefined
     if (!resource) return {bindings: []}
     return {resources: [resource], environment: workspace ? {'host.platform': resource.platform, 'host.runtime': resource.runtime, 'composition.workspace': workspace.root} : {},
       drivers: workspace && access ? [new ProcessServiceDriver(access.content, clock, workspace, resource, permissions)] : [],

@@ -31,5 +31,8 @@ export abstract class Resource {
   get component(): string {return this.#component}
   get id(): string {return this.#id}
   get identity(): string {return this.#identity}
+  // Current work that would end if its host slept, such as a running command.
+  // A host that puts idle machines to sleep keeps this machine awake instead.
+  get resident(): boolean {return false}
   abstract get interfaces(): readonly ResourceInterface[]
 }

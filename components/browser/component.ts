@@ -5,10 +5,12 @@ import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {isObject} from '../../utils/object.ts'
 import {PlaywrightBrowserResource} from './resource.ts'
+import {RemoteSandbox} from '../computer/sandbox.ts'
 
 export class PlaywrightBrowserComponent extends Component<ComponentContribution> {
   static readonly package = componentDescriptor(new URL("./package.yaml", import.meta.url))
   readonly resource: PlaywrightBrowserResource | undefined
+  readonly #sandbox: RemoteSandbox | undefined
 
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)
@@ -18,10 +20,14 @@ export class PlaywrightBrowserComponent extends Component<ComponentContribution>
       || settings.executablePath !== undefined && typeof settings.executablePath !== 'string'
       || settings.cdpEndpoint !== undefined && typeof settings.cdpEndpoint !== 'string') throw new Error('Invalid browser installation settings')
     if (host.browserEndpoint && settings.cdpEndpoint) throw new Error('This host supplies the browser connection; an installation cannot replace its owned browser')
+    // A hosted machine's browser runs in its sandbox, beside its programs.
+    if (host.sandboxEndpoint && (settings.cdpEndpoint || settings.executablePath || host.browserEndpoint))
+      throw new Error('A hosted machine\'s browser is the one in its sandbox')
+    this.#sandbox = host.sandboxEndpoint && host.workspace ? new RemoteSandbox(this.id, host.sandboxEndpoint, host.workspace.root) : undefined
     this.resource = host.workspace && host.state ? new PlaywrightBrowserResource(this.id, {
       workspace: host.workspace.root, profile: host.state + '.browser', environment: host.environment, headless: true, ...settings,
       ...(host.browserEndpoint ? {cdpEndpoint: host.browserEndpoint, embedded: true} : {}),
-    }) : undefined
+    }, this.#sandbox) : undefined
   }
 
   async start(): Promise<ComponentContribution> {
@@ -32,5 +38,7 @@ export class PlaywrightBrowserComponent extends Component<ComponentContribution>
       views: [{id: 'browser', title: 'Browser', profile: 'browser', resource: resource.view.name}]}
   }
 
-  override async close(): Promise<void> {await this.resource?.close()}
+  override async close(): Promise<void> {
+    try {await this.resource?.close()} finally {await this.#sandbox?.close()}
+  }
 }

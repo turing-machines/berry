@@ -394,7 +394,8 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
   await f.pool.close()
   const launch = async () => {
     const endpoint = join(f.root, randomUUID() + '.endpoint'), config = join(f.root, randomUUID() + '.json')
-    await writeFile(config, JSON.stringify({root: f.root, artifacts: {[f.artifact]: {bundle, directory: f.directory}}, endpoint, codeWorkers: 1, codeQueue: 32}))
+    await writeFile(config, JSON.stringify({root: f.root, artifacts: {[f.artifact]: {bundle, directory: f.directory}}, endpoint, codeWorkers: 1, codeQueue: 32,
+      sandbox: join(f.root, 'sandbox.sock')}))
     const child = spawn(process.execPath, [fileURLToPath(new URL('../composition/serve-pool.ts', import.meta.url)), config],
       {stdio: ['ignore', 'pipe', 'pipe'], env: {PATH: process.env.PATH}})
     const closed = once(child, 'close'), ready = Promise.withResolvers<any>()

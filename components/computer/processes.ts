@@ -24,6 +24,8 @@ export class Processes {
   readonly #sessions = new Map<string, Session>()
   readonly #recovering = new Map<string, Promise<Session>>()
   readonly #live = new Set<ProcessHandle>()
+  // Commands still running; a host keeps them alive rather than sleeping.
+  get live(): number {return this.#live.size + this.#starting}
   readonly #operations = new Map<AbortController, Promise<ToolResult>>()
   readonly #failures: Error[] = []
   #closed = false

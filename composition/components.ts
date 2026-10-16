@@ -12,6 +12,7 @@ import {ComponentManager, type ComponentPackage, type ComponentPlan, type Compon
 import {componentCapabilities} from '../machine/component-capabilities.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
+import {sandboxEndpoint, type SandboxEndpoint} from '../components/computer/sandbox.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {Secrets, type SecretKeyProtection} from '../machine/secrets.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
@@ -65,7 +66,7 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
   codePool?: JavaScriptPool;
   hostedAccount?: HostedAccount;
   accountModelsAvailable?(): void;
-  keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
+  keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; sandboxEndpoint?: SandboxEndpoint; dockerEnvironment?: Readonly<Record<string, string>>;
   access?: ConnectionAccess; credentialEnvironment?: Readonly<Record<string, string>>; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
   revision?: string; steps?: readonly string[]; contributes?: ComponentContributions}>
@@ -138,6 +139,7 @@ type Attachment = {
   catalog?: ModelCatalog
   environment: ReadonlyMap<string, string>;
   observations(signal: AbortSignal, details?: boolean): Promise<readonly ComponentObservation[]>
+  resident(): boolean
   refreshResources(id: string, signal: AbortSignal): Promise<void>
   activate(ids: readonly string[], signal: AbortSignal): Promise<void>
   administration?: readonly HostChannel[]
@@ -295,6 +297,7 @@ export class HostComponents implements MachineComponents {
         this.#context = {clock: this.#clock, environment: options?.environment ?? {},
           ...(this.#workspace ? {workspace: this.#workspace} : {}),
           ...(statePath ? {state: statePath} : {}), ...(options?.sandbox ? {sandbox: options.sandbox} : {}),
+          ...(options?.sandboxEndpoint ? {sandboxEndpoint: sandboxEndpoint(options.sandboxEndpoint)} : {}),
           ...(options?.dockerEnvironment ? {dockerEnvironment: options.dockerEnvironment} : {}),
           ...(options?.browserEndpoint ? {browserEndpoint: options.browserEndpoint} : {})}
         this.#registered = this.#extensions
@@ -332,6 +335,8 @@ export class HostComponents implements MachineComponents {
     const selected = entry.record.selection
     const source = this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
     if (selected.package.execution === 'host-module-v1' && !implementations.has(id)) {
+      // Installed module code would run beside other machines' kernels.
+      if (this.#options?.sandboxEndpoint) throw new Error('A hosted machine runs no installed host module code: ' + selected.package.id)
       attachment.signal.throwIfAborted()
       const module = new ComponentModule(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record)
       implementations.set(id, {module, opening: module.open(attachment.signal)})
@@ -704,6 +709,8 @@ export class HostComponents implements MachineComponents {
       const held: Attachment = {secrets, manager, authority, scope, retainedBindings: new Map(),
         channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits, configuration.models, configuration.capabilities)], views: [], providers: [],
         unavailable: [], environment,
+        resident: () => [...contributions.map(item => item.registration.component.id), ...packages.keys()]
+          .some(id => suppliedResources(id).some(resource => resource.resident)),
         activate: async (ids, signal) => {
           signal.throwIfAborted()
           if (this.#closing || this.#attachments.get(machine) !== attachment || !machine.available) throw new Error('Machine components are closing')
@@ -1035,7 +1042,7 @@ export class HostComponents implements MachineComponents {
     const attachment = this.#attachments.get(machine), held = attachment?.current
     if (attachment?.status !== 'ready' || !held) return {busy: true}
     const schedules = held.schedules?.residency
-    return {busy: !!held.services?.resident || !!schedules?.busy,
+    return {busy: !!held.services?.resident || !!schedules?.busy || held.resident(),
       ...(schedules?.wakeAt === undefined ? {} : {wakeAt: schedules.wakeAt})}
   }
   hostedAccount(machine: Machine): HostedAccount | undefined {

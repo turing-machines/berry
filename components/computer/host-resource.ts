@@ -1,4 +1,5 @@
-import {ProcessResource, type Launch, type ProcessHandle, type ProcessObservation} from '../../machine/computer.ts'
+import {ProcessResource, type Launch, type ProcessHandle} from '../../machine/computer.ts'
+import {HostProcess} from './host-process.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {HostBridge} from '../../adapters/discovery/bridge.ts'
@@ -152,63 +153,5 @@ export class HostComputerResource extends ProcessResource {
     const outcomes = await Promise.allSettled([...this.#handles].map(handle => handle.stop()))
     await this.#bridge.close()
     if (outcomes.some(outcome => outcome.status === 'rejected')) throw new Error('Native host process cleanup remains unconfirmed')
-  }
-}
-
-type Observation = Readonly<{observation: ProcessObservation; finished: boolean; cleanupFailure: string | null}>
-class HostProcess implements ProcessHandle {
-  readonly ready = Promise.resolve()
-  readonly done: Promise<void>
-  readonly context?: {cwd: string; deadline: number | null}
-  readonly #bridge: HostBridge
-  readonly #id: string
-  readonly #resolve: () => void
-  readonly #reject: (error: Error) => void
-  #finished = false
-  #failure: Error | undefined
-  #cursor = 0
-  #stopping: Promise<void> | undefined
-  constructor(bridge: HostBridge, id: string, context?: {cwd: string; deadline: number | null}) {
-    this.#bridge = bridge; this.#id = id
-    if (context) this.context = context
-    let resolve!: () => void, reject!: (error: Error) => void
-    this.done = new Promise<void>((accept, refuse) => {resolve = accept; reject = refuse})
-    this.#resolve = resolve; this.#reject = reject
-    void this.done.catch(() => {})
-  }
-  get finished() {return this.#finished}
-  get cleanupFailure() {return this.#failure}
-  get cursor() {return this.#cursor}
-  #observe(value: Observation) {
-    if (value.cleanupFailure) this.#failure = new Error(value.cleanupFailure)
-    if (value.finished) {
-      this.#finished = true
-      if (this.#failure) this.#reject(this.#failure); else this.#resolve()
-    }
-    return value.observation
-  }
-  async read(after = this.#cursor): Promise<ProcessObservation> {
-    return this.#observe(await this.#bridge.request<Observation>({action: 'read', call: this.#id, after}, AbortSignal.timeout(5000)))
-  }
-  async observe(after: number, milliseconds: number, signal: AbortSignal): Promise<ProcessObservation> {
-    return this.#observe(await this.#bridge.request<Observation>({action: 'observe', call: this.#id, after, milliseconds}, signal, 5000))
-  }
-  async discard(after: number): Promise<void> {
-    await this.#bridge.request({action: 'discard', call: this.#id, after}, AbortSignal.timeout(5000)); this.#cursor = after
-  }
-  async write(chars: string, end: boolean, signal: AbortSignal): Promise<void> {
-    await this.#bridge.request({action: 'write', call: this.#id, chars, end}, signal, 5000)
-  }
-  stop(): Promise<void> {
-    return this.#stopping ??= (async () => {
-      try {
-        const result = await this.#bridge.request<{cleanupFailure: string | null}>({action: 'stop', call: this.#id}, AbortSignal.timeout(35000), 35000)
-        if (result.cleanupFailure) throw new Error(result.cleanupFailure)
-        this.#finished = true; this.#resolve()
-      } catch (error) {
-        this.#failure = error instanceof Error ? error : new Error('Host cleanup is unconfirmed')
-        this.#reject(this.#failure); throw this.#failure
-      }
-    })()
   }
 }

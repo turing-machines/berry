@@ -1,8 +1,8 @@
 import {homedir} from 'node:os'
-import {realpath} from 'node:fs/promises'
+import {mkdir, realpath} from 'node:fs/promises'
 import {StringDecoder} from 'node:string_decoder'
 import {dirname, delimiter, win32, join} from 'node:path'
-import {execFile} from 'node:child_process'
+import {execFile, spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
@@ -47,6 +47,32 @@ async function ownerDirectory(scope: Json | undefined): Promise<string> {
   return process.platform === 'win32' ? join(home, 'AppData', 'Local', 'Berry', 'processes', scope)
     : join(home, '.local', 'state', 'berry', 'processes', scope)
 }
+// A hosted machine's browser: one headless Chromium per connection, ending
+// with it. The sandbox is its isolation boundary, so Chromium's own namespace
+// sandbox, which needs privileges the sandbox withholds, is not used. Its
+// profile persists in this home.
+let browser: Promise<string> | undefined
+async function launchBrowser(): Promise<string> {
+  const [{chromium}] = await Promise.all([import('playwright-core'), prepareEnvironment()])
+  const profile = join(await realpath(homedir()), '.config', 'berry', 'browser')
+  await mkdir(profile, {recursive: true, mode: 0o700})
+  lifetime.signal.throwIfAborted()
+  const child = spawn(chromium.executablePath(), ['--headless', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--disable-dev-shm-usage', 'about:blank'],
+  {env: environment, stdio: ['ignore', 'ignore', 'pipe']})
+  lifetime.signal.addEventListener('abort', () => child.kill(), {once: true})
+  return new Promise<string>((resolve, reject) => {
+    let diagnostics = ''
+    const timer = setTimeout(() => {child.kill(); reject(new Error('Browser did not publish its DevTools endpoint'))}, 30000)
+    child.once('error', error => {clearTimeout(timer); reject(error)})
+    child.once('exit', () => {clearTimeout(timer); browser = undefined; reject(new Error('Browser exited before it was ready'))})
+    child.stderr.on('data', (chunk: Buffer) => {
+      diagnostics = (diagnostics + chunk.toString('utf8')).slice(-8192)
+      const endpoint = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[a-f0-9-]+)/.exec(diagnostics)?.[1]
+      if (endpoint) {clearTimeout(timer); resolve(endpoint)}
+    })
+  })
+}
 async function execute(input: Json): Promise<unknown> {
   if (!isObject(input) || typeof input.action !== 'string') throw new Error('Invalid host request')
   const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(35000)])
@@ -88,6 +114,7 @@ async function execute(input: Json): Promise<unknown> {
     return null
   }
   if (!computer) throw new Error('Process access is not configured')
+  if (input.action === 'browser') return {endpoint: await (browser ??= launchBrowser())}
   if (input.action === 'workspace') {
     if (typeof input.path !== 'string') throw new Error('Project directory is required')
     const workspace = await computer.workspace(input.path, signal)
@@ -118,20 +145,40 @@ async function execute(input: Json): Promise<unknown> {
   }
   if (typeof input.call !== 'string' || !input.call || input.call.length > 512) throw new Error('Original call identity is required')
   const id = input.call
-  if (input.action === 'own' || input.action === 'attach') {
+  // Durable journals answer without a live connection; a supervisor recovers
+  // a service from them before deciding whether to attach.
+  if (input.action === 'inspect') return await computer.inspect(id) ?? null
+  if (input.action === 'termination') return await computer.termination(id) ?? null
+  if (input.action === 'own' || input.action === 'attach' || input.action === 'start') {
     // Completed connections can be attached again through the durable owner;
     // do not exhaust a host merely because eight earlier turns finished.
     for (const [key, handle] of handles) if (key !== id && handle.finished) handles.delete(key)
     if (handles.size >= 8 && !handles.has(id)) throw new Error('Host process connection capacity reached')
     if (handles.has(id)) throw new Error('Original host call already has a connection; no launch was repeated')
+    // A caller holding custody resolves credentials before the request and
+    // names the values to withhold; this helper never resolves a secret.
+    const redactions = input.redactions ?? []
+    if (!Array.isArray(redactions) || redactions.length > 128 || redactions.some(value => typeof value !== 'string')) throw new Error('Invalid process redactions')
     const handle = input.action === 'attach' ? await computer.attach(id)
-      : await computer.own(id, input.launch as Launch, input.environment as Environment, signal)
+      : input.action === 'start' ? await computer.start(input.launch as Launch, input.environment as Environment, undefined, signal, redactions as string[])
+      : await computer.own(id, input.launch as Launch, input.environment as Environment, signal, undefined, redactions as string[])
     handles.set(id, handle)
     void handle.done.catch(() => {})
     return {context: handle.context ?? null}
   }
   const handle = handles.get(id)
   if (!handle) throw new Error('Original process connection is unavailable')
+  if (input.action === 'wait') {
+    const milliseconds = Math.min(25000, Math.max(0, Number(input.milliseconds) || 0))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([handle.done.catch(() => {}), new Promise<void>(resolve => {timer = setTimeout(resolve, milliseconds)}), new Promise<void>(resolve => lifetime.signal.addEventListener('abort', () => resolve(), {once: true}))])
+    clearTimeout(timer)
+    return {finished: handle.finished, cleanupFailure: handle.cleanupFailure?.message ?? null}
+  }
+  if (input.action === 'resize') {
+    if (!handle.resize) throw new Refusal('This process has no terminal to resize')
+    await handle.resize(Number(input.cols), Number(input.rows)); return null
+  }
   if (input.action === 'write') {
     if (typeof input.chars !== 'string' || typeof input.end !== 'boolean') throw new Error('Invalid process input')
     await handle.write(input.chars, input.end, signal); return null
@@ -144,6 +191,14 @@ async function execute(input: Json): Promise<unknown> {
     return {observation, finished: handle.finished, cleanupFailure: handle.cleanupFailure?.message ?? null}
   }
   throw new Error('Unsupported host request')
+}
+// The caller rebuilds these classes; their handling differs from a failure.
+// Discovery never loads the process graph just to classify its own errors.
+async function kind(error: unknown): Promise<{kind?: string}> {
+  if (error instanceof Refusal) return {kind: 'refusal'}
+  if (!computer) return {}
+  const [{OwnerUnavailable}, {SandboxUncertain}] = await Promise.all([import('./owner.ts'), import('../sandbox/contract.ts')])
+  return error instanceof OwnerUnavailable ? {kind: 'owner-unavailable'} : error instanceof SandboxUncertain ? {kind: 'sandbox-uncertain'} : {}
 }
 const decoder = new StringDecoder('utf8')
 let buffer = '', output = Promise.resolve(), queued = 0, exiting = false
@@ -182,8 +237,8 @@ process.stdin.on('data', (chunk: Buffer) => {
       frame = JSON.parse(line) as typeof frame
       if (!Number.isSafeInteger(frame.id) || requests.size >= 32 || lifetime.signal.aborted) throw new Error('Host capacity refused')
     } catch {disconnect(1); return}
-    const request = execute(frame.value).then(value => respond({id: frame.id, value}), error => respond({id: frame.id,
-      error: error instanceof Error ? error.message : 'Host operation failed'})).finally(() => requests.delete(request))
+    const request = execute(frame.value).then(value => respond({id: frame.id, value}), async error => respond({id: frame.id,
+      error: error instanceof Error ? error.message : 'Host operation failed', ...await kind(error).catch(() => ({}))})).finally(() => requests.delete(request))
     requests.add(request)
   }
 })

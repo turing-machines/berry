@@ -6,6 +6,7 @@ import type {Workspace} from '../adapters/workspace/workspace.ts'
 import type {SecretResolver, SecretKeyProtection, ManagedCredentials} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {SandboxConfiguration} from './sandbox/contract.ts'
+import type {SandboxEndpoint} from './computer/sandbox.ts'
 import type {BindingContext} from './contracts.ts'
 import type {AccountModels} from './models/account.ts'
 
@@ -28,6 +29,9 @@ export type ComponentHost = Readonly<{
   environment: Readonly<Record<string, string>>
   state?: string
   sandbox?: SandboxConfiguration
+  // A hosted machine's isolated execution. When present, no component of this
+  // machine launches a native program in the host's own process tree.
+  sandboxEndpoint?: SandboxEndpoint
   dockerEnvironment?: Readonly<Record<string, string>>
   browserEndpoint?: string
   permissions?: readonly string[]

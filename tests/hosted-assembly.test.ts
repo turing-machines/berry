@@ -16,6 +16,9 @@ test('the hosted Assistant keeps its authored model connections, which reach Clo
   const value = JSON.parse(hostedDeclaration(source))
   assert.ok(value.packages['berry/openrouter'] && value.packages['berry/gemini-live'])
   assert.ok(!value.packages['berry/anthropic'] && !value.packages['berry/windows-audio'] && !value.packages['berry/cloud-call'])
+  assert.ok(!value.packages['berry/docker-services'], 'Nothing native runs outside the machine sandbox')
+  assert.ok(value.packages['berry/local-computer'] && value.packages['berry/mcp'] && value.packages['berry/playwright-browser'],
+    'Programs, MCP servers and the browser run in the sandbox')
   assert.deepEqual(value.models, JSON.parse(JSON.stringify((await import('yaml')).parse(source).models)), 'Roles and preference stay authored')
   assert.ok(value.permissions.includes('openrouter-nano-banana-pro') && value.permissions.includes('openrouter-gpt-6-luna'))
   assert.ok(!value.permissions.some((id: string) => /^(anthropic-|windows-audio\.|alsa-audio\.|webrtc-audio\.)/.test(id)))
