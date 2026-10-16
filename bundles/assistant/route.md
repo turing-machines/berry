@@ -53,7 +53,7 @@ port:
     pending: 16
 ---
 export default async function (input, tools, port) {
-  const context = await tools["machine.context.read"]({recent: 3})
+  const context = await tools["machine.context.read"]({recent: 12})
   const received = context.messages ?? []
   const messages = received.filter(message => !message.source)
   if (received.length && !messages.length) return {decision: 'self', reason: 'Inter-agent input already has an explicit destination.'}
@@ -95,7 +95,9 @@ export default async function (input, tools, port) {
       return result.values[path + '.output']
     }
   }
-  const recent = context.turns.slice(-3).map(turn => ({messages: turn.messages ?? [], response: turn.response.text ?? ''}))
+  // The classifier reads the user's recent exchanges, not the Tool steps between them.
+  const recent = context.turns.filter(turn => turn.messages?.length || turn.response.text).slice(-6)
+    .map(turn => ({messages: turn.messages ?? [], response: turn.response.text ?? ''}))
   const workEvidence = item => ({description: item.description, status: item.status,
     agent: item.agent ? {name: item.agent.name, title: item.agent.title} : null,
     request: item.request ? {preview: item.request.preview, truncated: item.request.truncated} : null,

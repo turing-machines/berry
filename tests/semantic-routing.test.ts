@@ -96,6 +96,8 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
       }
       const request = typeof evidence.request === 'string' ? evidence.request : (evidence.request as {parts: {text: string}[]}).parts[0]!.text
       assert.ok(evidence.options.every(option => option.description !== 'Look up earlier notes'), 'Routing offers only conversations that accept input')
+      if (request.startsWith('In the Blade Runner')) assert.match(JSON.stringify((evidence as {recent?: Json}).recent), /choose the details/,
+        'The classifier reads the user\'s recent exchanges, not only the latest model steps')
       let index = -1
       if (evidence.kind === 'work') {
         if (request.startsWith('Improve')) index = evidence.options.findIndex(item => item.recent.some((message: any) => message.preview.includes('public translation')))
