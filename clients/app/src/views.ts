@@ -3,11 +3,21 @@ import {ObservableState, snapshot} from '../../shared/state.ts'
 import {readClientState} from './client-storage.ts'
 import type {Service} from '../../../machine/services.ts'
 import type {OfferReference} from './presentation.ts'
+import {serviceRecipient, type ServiceView} from '../../../server/presentation.ts'
 
 // Services owns liveness; saved open preferences cannot revive a terminated
 // service. An unconfirmed termination still needs a visible observation.
 export function serviceHasView(service: Pick<Service, 'status'>): boolean {
   return ['starting', 'running', 'unknown'].includes(service.status)
+}
+
+// A site joins the taskbar by itself only when it is meant to stay: not an
+// agent's temporary test copy (restore: false), and, when it answers for an
+// agent, only once that agent is installed. Until then it is work in progress:
+// a failed build left its half-made site in the taskbar beside "Nothing was installed".
+export function serviceJoins(service: ServiceView, installed: ReadonlySet<string>): boolean {
+  const agent = serviceRecipient(service)
+  return !service.instanceId && service.restore !== false && serviceHasView(service) && (agent === undefined || installed.has(agent))
 }
 
 export type InterfaceChoice = {kind: 'offer'; reference: OfferReference} | {kind: 'service'; id: string} | null

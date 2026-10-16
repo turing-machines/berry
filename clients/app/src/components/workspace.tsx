@@ -1,7 +1,7 @@
 import {SettingsPage} from '../ui/settings.tsx'
 import {Notice} from '../ui/notice.tsx'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { BackHandler, ScrollView, Text, View } from 'react-native'
+import { AppState, BackHandler, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../ui/theme.tsx'
 import {selectedHome, type Client, type Snapshot} from '../client.ts'
 import type { Environment, Startup } from '../platform/contracts.ts'
@@ -12,7 +12,7 @@ import { useResource } from '../resource.ts'
 import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
 import {readServices, servicePresentation} from '../../../../server/presentation.ts'
 import { ServicePane } from './service.tsx'
-import { Views, serviceHasView } from '../views.ts'
+import { Views, serviceHasView, serviceJoins } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
 import {AgentWorkspace, OfferView} from './instance-view.tsx'
 import {RetainedWork} from './retained-work.tsx'
@@ -150,12 +150,22 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       selected: place === 'service' && serviceId === item.id, disabled: false, open: () => showService(item.id),
     })),
   ]
-  // A site joins the taskbar by itself only when it is meant to stay: an
-  // agent's temporary test copy (restore: false) remains under Tools.
+  const installed = new Set(state.agents?.flatMap(agent => agent.selection?.preparation ? [agent.selection.preparation] : []))
   const liveIds = JSON.stringify([
     ...(state.instances ?? []).filter(item => item.id !== homeId && ['idle', 'running'].includes(item.status)).map(item => item.id),
-    ...(services.value?.items ?? []).filter(item => !item.instanceId && item.restore !== false && serviceHasView(item)).map(item => item.id),
+    ...(services.value?.items ?? []).filter(item => serviceJoins(item, installed)).map(item => item.id),
   ])
+  // A conversation that answers while the person looks elsewhere says so, as a
+  // chat app does: its work goes on when they leave, and they come back to it.
+  const statuses = useRef(new Map<string, string>())
+  useEffect(() => {
+    for (const item of state.instances ?? []) {
+      const before = statuses.current.get(item.id), watched = AppState.currentState === 'active' && (place === 'instance' || place === 'home') && state.instanceId === item.id
+      statuses.current.set(item.id, item.status)
+      if (!dedicated && before === 'running' && item.status === 'idle' && !watched)
+        void environment.notify?.({title: displayName(item), text: item.preview ? `Replied to: ${item.preview}` : 'Replied.'}).catch(() => {})
+    }
+  }, [state.instances])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
   const opened = viewState.ready ? entries.filter(item => viewState.opened.includes(item.id)) : []
   if (state.resetting) return <Loading label="Resetting machine…" />

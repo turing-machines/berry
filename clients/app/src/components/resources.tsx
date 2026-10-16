@@ -115,7 +115,7 @@ export function Resources({api, tab, navigate, state, environment, componentView
       {services.map(item => <View key={item.id} testID={`service-${item.id}`} style={card}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
           <CollectionIcon icon={item.driver === 'http' ? 'globe-outline' : 'terminal-outline'} />
-          <View style={{flex: 1, minWidth: 0, gap: 6}}><Text style={{color: color.ink, fontWeight: '600'}}>{item.name}</Text>
+          <View style={{flex: 1, minWidth: 0, gap: 6}}><Text style={{color: color.ink, fontWeight: '600'}}>{displayName(item)}</Text>
             <StatusLabel label={{starting: 'Starting', running: 'Running', stopped: 'Stopped', completed: 'Finished', failed: 'Failed', unknown: 'Status unavailable'}[item.status]}
               attention={item.status === 'failed' || item.status === 'unknown'} />
           </View>
