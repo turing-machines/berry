@@ -15,7 +15,6 @@ export interface ServiceConnectionAccess {
 export interface HostedServiceDriver extends ServiceDriver {
   readonly definition?: ToolDefinition
   readonly delegation?: ToolDelegation
-  readonly restoreDefault?: boolean
   connect?(connections: ServiceConnectionAccess): void
   prepare?(input: Json, call: Parameters<Tool['execute']>[1]): Promise<Json>
   observe?(record: Json | undefined): Json | undefined

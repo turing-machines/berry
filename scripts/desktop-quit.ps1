@@ -22,13 +22,18 @@ function StopExact($process) {
         if (!$process.HasExited) { throw }
     } finally { $process.Dispose() }
 }
-# Shell loss closes the runtime's original IPC channel. Give that owner a
-# bounded opportunity to stop services and retain their termination receipts
-# before forcing any remaining runtime/helper processes. No idle test is needed.
-$shells = @(Get-Process | Where-Object { $_.Path -and $_.Path.Equals((Join-Path $directory 'Berry.exe'), [StringComparison]::OrdinalIgnoreCase) })
-foreach ($process in $shells) { StopExact $process }
-$grace = [DateTime]::UtcNow.AddSeconds(10)
-if ($shells.Count) {
+# Replacement stops Berry the way every quit does: the running shell's Quit
+# stops its runtime, which stops each service and retains its termination
+# receipt, so the next start restores what was running. Terminating the shell
+# is not a quit. libuv puts the runtime the shell forks into the shell's
+# kill-on-close job, so Windows ends that runtime with the shell before it
+# records anything; the process owners it leaves were then forced here, and
+# every service came back unknown. Forcing is only the fallback once the
+# application's own bounds (its runtime stop forces after 10 s) have passed.
+$requested = [bool]@(Get-Process | Where-Object { $_.Path -and $_.Path.Equals((Join-Path $directory 'Berry.exe'), [StringComparison]::OrdinalIgnoreCase) }).Count
+if ($requested) {
+    $null = & (Join-Path $PSScriptRoot 'desktop-launch.ps1') -Installation $directory -Arguments '--berry-quit'
+    $grace = [DateTime]::UtcNow.AddSeconds(30)
     do {
         $remaining = @(Get-Process | Where-Object { InInstallation $_.Path })
         if (!$remaining.Count) { break }
@@ -44,4 +49,4 @@ do {
     Start-Sleep -Milliseconds 100
 } while ($true)
 [PSCustomObject]@{at = [DateTime]::UtcNow.ToString('o'); installation = $directory;
-    action = 'Stop Berry for replacement'; forced = [bool]$stopped.Count; stopped = @($stopped); remaining = 0} | ConvertTo-Json -Compress
+    action = 'Stop Berry for replacement'; quit = $requested; forced = [bool]$stopped.Count; stopped = @($stopped); remaining = 0} | ConvertTo-Json -Compress

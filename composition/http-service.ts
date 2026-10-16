@@ -22,7 +22,6 @@ export class HttpServiceDriver implements HostedServiceDriver {
   readonly name = 'http'
   readonly definition = web
   readonly version = address({implementation: 'http-service-v1', definition: web, authority: 'admitted-exports'})
-  readonly restoreDefault = true
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #access: InvocationAccess

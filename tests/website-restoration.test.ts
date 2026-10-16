@@ -1,18 +1,88 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises'
+import {mkdir, mkdtemp, readFile, writeFile, rm} from 'node:fs/promises'
+import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {delimiter, dirname, join} from 'node:path'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
-import {Services} from '../machine/services.ts'
+import {Services, type Service} from '../machine/services.ts'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {address} from '../machine/memory/value.ts'
+import {compose} from '../composition/compose.ts'
+import {Hosting} from '../composition/hosting.ts'
+
+// A desktop update stops Berry with its own Quit and starts the new release on
+// the same History and process owners. The person's site, started the way the
+// Assistant starts one (no restore flag), must serve again afterwards; on the
+// way every incarnation has a definite receipt, and none is launched twice.
+test('a site started without a restore flag serves again after an orderly host restart, with a definite receipt for each incarnation', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-site-restart-')), ownerRoot = join(root, 'owners')
+  // As composition/desktop-host.ts: `node` names the host's own executable.
+  const environment = {...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
+    PATH: dirname(process.execPath) + delimiter + (process.env.PATH ?? '')}
+  const clock = new SystemClock(), workspace = new Workspace(root)
+  await mkdir(join(root, 'site'))
+  await writeFile(join(root, 'site', 'serve.mjs'), `import {appendFileSync} from 'node:fs'
+import {createServer} from 'node:http'
+appendFileSync('starts', 'once\\n')
+createServer((request, response) => response.end('Amber Sector')).listen(Number(process.argv[2]), '127.0.0.1')`)
+  const reservation = createServer()
+  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
+  const port = (reservation.address() as {port: number}).port, url = `http://127.0.0.1:${port}/`
+  await new Promise<void>(resolve => reservation.close(() => resolve()))
+  const opened: {close(): Promise<void>}[] = []
+  t.after(async () => {for (const host of opened.reverse()) await host.close().catch(() => {}); await workspace.close(); await rm(root, {recursive: true, force: true})})
+  const open = async (store: MemoryStore) => {
+    const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, ownerRoot)
+    let hosting!: Hosting
+    const machine = await compose(store, machine => {
+      hosting = new Hosting(machine, clock, [new ProcessServiceDriver(machine, clock, workspace, computer)])
+      return hosting.bindings
+    }, 2)
+    await hosting.resource.open!()
+    let closing: Promise<void> | undefined
+    const host = {hosting, close: () => closing ??= (async () => {try {await hosting.close()} finally {await machine.close(); await computer.close()}})()}
+    opened.push(host)
+    return host
+  }
+  const serves = async () => {
+    try {return await (await fetch(url, {signal: AbortSignal.timeout(2000)})).text()} catch {return undefined}
+  }
+  const store = new MemoryStore(), first = await open(store)
+  const start = first.hosting.bindings.find(binding => binding.id === 'machine.service.start')!
+  if (!('tool' in start)) throw new Error('Missing machine.service.start')
+  const receipt = await start.tool.execute({name: 'Amber Sector', command: 'node', args: ['serve.mjs', String(port)], cwd: 'site', url},
+    {id: 'assistant-site-call', signal: new AbortController().signal}) as {isError: boolean; content: Service & {ready: boolean}}
+  assert.equal(receipt.isError, false, JSON.stringify(receipt.content))
+  assert.equal(receipt.content.ready, true)
+  assert.equal(await serves(), 'Amber Sector')
+  const id = receipt.content.id
+
+  // The application's Quit: Services stops the site and records that it stopped.
+  await first.close()
+  assert.equal(await serves(), undefined, 'An orderly host shutdown stops the site')
+  const stopped = (await first.hosting.services.record(id))!
+  assert.deepEqual({status: stopped.status, desired: stopped.desired, incarnation: stopped.incarnation ?? 0}, {status: 'stopped', desired: 'running', incarnation: 0})
+
+  // The next release opens the same History and process owners.
+  const second = await open(new MemoryStore(await Array.fromAsync(store.read())))
+  const restored = (await second.hosting.services.record(id))!
+  assert.equal(restored.status, 'running', JSON.stringify(restored))
+  assert.equal(restored.incarnation, 1)
+  assert.equal(await serves(), 'Amber Sector')
+  assert.equal(await readFile(join(root, 'site', 'starts'), 'utf8'), 'once\nonce\n', 'One fresh incarnation, never a replay of the stopped one')
+  assert.equal(restored.restore, true, 'Only an explicit restore:false marks a temporary check')
+  const predecessor = JSON.parse(await readFile(join(ownerRoot, address(id).slice(7), 'journal.json'), 'utf8'))
+  assert.deepEqual({finished: predecessor.finished, state: predecessor.observation.state}, {finished: true, state: 'exited'})
+  await second.close()
+  assert.equal((await second.hosting.services.record(id))!.status, 'stopped')
+})
 
 test('a website resumes accepted restore intent after local boot termination without overwriting its old process receipt', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-website-restoration-')), ownerRoot = join(root, 'owners')

@@ -64,7 +64,7 @@ try {
   // the candidate reader takes the SQLite transaction that excludes new writers.
   const receipt = await updateDesktop(source, 'C:\\Berry', profile.stdout.trim() + '\\Berry Language Machine\\machine\\machine.sqlite', () =>
     run(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
-      '-File', fileURLToPath(new URL('desktop-quit.ps1', import.meta.url))], 30_000), undefined, expectedInstalled, repack)
+      '-File', fileURLToPath(new URL('desktop-quit.ps1', import.meta.url))], 60_000), undefined, expectedInstalled, repack)
   console.log(JSON.stringify(receipt))
   run(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
     '-File', fileURLToPath(new URL('desktop-launch.ps1', import.meta.url))], 30_000)

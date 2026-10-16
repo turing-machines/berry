@@ -19,11 +19,10 @@ import type {HostedServiceDriver} from '../machine/service-driver.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
 
 function captureDriver(driver: HostedServiceDriver): HostedServiceDriver {
-  const {definition, delegation, restoreDefault, connect, prepare, observe, delegated} = driver
+  const {definition, delegation, connect, prepare, observe, delegated} = driver
   const captured: HostedServiceDriver = Object.freeze({...captureServiceDriver(driver),
     ...(definition ? {definition: immutable(definition)} : {}),
     ...(delegation ? {delegation: immutable(delegation)} : {}),
-    ...(restoreDefault === undefined ? {} : {restoreDefault}),
     ...(connect ? {connect: connect.bind(driver)} : {}),
     ...(prepare ? {prepare: prepare.bind(driver)} : {}),
     ...(observe ? {observe: observe.bind(driver)} : {}),
@@ -108,7 +107,10 @@ export class Hosting {
         call.signal.throwIfAborted()
         return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
       }
-      const record = await this.services.start(configuration.name, driver.name, retained, configuration.restore ?? driver.restoreDefault ?? false, call.id, call.signal, instanceId, undefined, previous?.id, driver.version)
+      // A started service is the person's until it is stopped: it comes back
+      // after an orderly restart unless the caller declares it a temporary
+      // check with restore:false. Defaulting to false lost delivered sites.
+      const record = await this.services.start(configuration.name, driver.name, retained, configuration.restore ?? true, call.id, call.signal, instanceId, undefined, previous?.id, driver.version)
       // The readiness of a declared HTTP interface is part of the receipt.
       const live = record.status === 'running' ? await this.services.read(record.id).catch(() => undefined) : undefined
       const ready = isObject(live) && typeof live.ready === 'boolean' ? {ready: live.ready} : {}
