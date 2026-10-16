@@ -163,7 +163,7 @@ function ScheduleEditor({api, state, environment, item, connected, close}: {
       <Button label="Skip missed" selected={missed === 'skip'} disabled={locked} onPress={() => setMissed('skip')} /></View>
     <Details label="Execution limits">
       {field('Calls per execution', calls, setCalls)}{field('Steps per execution', steps, setSteps)}
-      {field('Concurrent calls', concurrency, setConcurrency)}{field('Timeout in seconds', timeout, setTimeout)}
+      {field('Tasks at once', concurrency, setConcurrency)}{field('Timeout in seconds', timeout, setTimeout)}
     </Details>
     <Text style={{color: color.secondary}}>Waiting uses no model. The agent decides what work to do with its granted tools; model and provider work may incur charges. Notifications require an explicit action by the agent.</Text>
     {item?.status === 'paused' && <Text style={{color: color.secondary}}>This schedule will remain paused after saving.</Text>}

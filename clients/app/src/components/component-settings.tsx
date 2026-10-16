@@ -122,12 +122,12 @@ function MachineLimits({api, limits, connected, error: observationError, acknowl
   const draft = review?.api === api ? review : undefined
   if (!limits) return <Text style={{color: color.secondary}}>{observationError || (connected ? 'This host does not expose editable execution limits.' : 'Loading execution limits…')}</Text>
   return <Section title="Execution limits" description="These limits bound each new task. Increasing them permits more work and can increase resource use and model costs. Saved changes take effect after reopening this machine; existing tasks keep their original limits.">
-    <Text style={{color: color.secondary}}>Currently applied: {limits.applied.calls} calls · {limits.applied.steps} steps · {limits.applied.concurrency} concurrent calls · {limits.applied.timeout} ms</Text>
+    <Text style={{color: color.secondary}}>Currently applied: {limits.applied.calls} calls · {limits.applied.steps} steps · {limits.applied.concurrency} tasks at once · {limits.applied.timeout} ms</Text>
     <ConfigurationForm label="Execution limits" disabled={busy || !connected} value={draft?.value ?? limits.selected} onChange={value => setDraft({api, version: draft?.version ?? limits.version, value})}
       schema={{type: 'object', additionalProperties: false, required: ['calls', 'steps', 'concurrency', 'timeout'], properties: {
         calls: {type: 'integer', minimum: 0, description: 'Maximum calls admitted by one task.'},
         steps: {type: 'integer', minimum: 1, description: 'Maximum execution steps in one task.'},
-        concurrency: {type: 'integer', minimum: 1, description: 'Maximum simultaneous calls. Live audio needs capacity for capture, the model session and its control commands.'},
+        concurrency: {type: 'integer', minimum: 1, description: 'Maximum tasks and subagents doing work at the same time. All calls of one step run together.'},
         timeout: {type: 'integer', minimum: 1, description: 'Task duration in milliseconds.'},
       }}} />
     {draft && draft.version !== limits.version && <Notice>The saved configuration changed. Discard this draft and review the current values.</Notice>}
