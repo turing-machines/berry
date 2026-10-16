@@ -1,6 +1,6 @@
 import type { Json } from '../../machine/memory/value.ts'
 import { modality } from '../../machine/ports/content.ts'
-import { inputText, modelContent } from '../../adapters/models/format.ts'
+import { fileText, inputText, modelContent } from '../../adapters/models/format.ts'
 import { MediaType } from '../../utils/media-type.ts'
 
 export function userContent(input: Json, modalities: readonly string[]): Json {
@@ -9,6 +9,9 @@ export function userContent(input: Json, modalities: readonly string[]): Json {
   return content.parts.map(part => {
     if (!modalities.includes(modality(part))) throw new Error(`Model does not accept ${modality(part)} input; select a model whose input_modalities include ${modality(part)}`)
     if ('text' in part) return { type: 'text', text: part.text }
+    // Chat Completions has no plain-text file part; a document is delimited text.
+    const text = fileText(part)
+    if (text !== undefined) return { type: 'text', text: `<document>\n<source>${part.filename ?? 'attachment'}</source>\n<document_content>\n${text}\n</document_content>\n</document>` }
     const mime = new MediaType(part.mediaType)
     if (Object.keys(mime.parameters).length) throw new Error(`This OpenRouter adapter does not implement MIME parameters for ${mime.essence}; parameters cannot be silently discarded`)
     const url = 'url' in part ? part.url : mime.dataURL(part.raw)

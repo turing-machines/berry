@@ -60,7 +60,7 @@ test('provider context rejection retains a repairable constraint without leaking
     {id: 'review', signal: signal()})
   assert.equal(sent, 1)
   assert.equal((result.content as any).error.type, 'context_length_exceeded')
-  assert.equal((result.content as any).error.context_length, 32000)
+  assert.equal((result.content as any).error.context_length, 262144)
   assert.equal(JSON.stringify(result).includes('fixture-secret'), false)
 })
 

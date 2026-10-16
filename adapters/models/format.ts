@@ -4,6 +4,7 @@ import { modelJson } from './json-text.ts'
 import { schemaDocument, validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult, CallNotification } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
+import { MediaType } from '../../utils/media-type.ts'
 import {mediaEvidence} from '../../machine/context/evidence.ts'
 import type { Budget } from '../../machine/control/limits.ts'
 import type { Message } from '../../machine/ports/port.ts'
@@ -89,6 +90,17 @@ export function inputText(input: Json): string {
 // The native media spelling has one model-facing envelope. Never silently send
 // a recognised media value as JSON/base64 prose. Code and ports still carry any
 // JSON; the caller must explicitly construct model content at this boundary.
+// A textual file is its text. Model APIs take text, not arbitrary file types,
+// so a person's .txt, .md or .json attachment reaches the model as its UTF-8
+// text instead of being refused. Other charsets and URLs stay files.
+export function fileText(part: Readonly<{mediaType: string; raw?: string; url?: string; filename?: string}>): string | undefined {
+  const mime = new MediaType(part.mediaType), charset = mime.parameters.charset?.toLowerCase()
+  if (!mime.textual || mime.type === 'image' || part.raw === undefined || Object.keys(mime.parameters).some(name => name !== 'charset')
+    || charset !== undefined && charset !== 'utf-8') return undefined
+  try {return new TextDecoder('utf-8', {fatal: true}).decode(Buffer.from(part.raw, 'base64'))}
+  catch {throw new Error(`${part.filename ?? 'The attached file'} is declared ${mime.essence} but is not valid UTF-8 text`)}
+}
+
 export function modelContent(input: Json) {
   const content = readContent(input)
   // An explicit retained reference is tool-readable data, not inline provider

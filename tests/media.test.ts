@@ -130,6 +130,11 @@ test('provider compilers encode media without describing, fetching or dropping i
   assert.throws(() => openrouter({ parts: [{ mediaType: 'audio/wav', url: 'https://example.com/a.wav' }] }, ['audio']), /inline bytes/)
   assert.throws(() => openrouter({ parts: [{ mediaType: 'application/x-unknown', raw: 'AAAA' }] }, ['file']), /does not implement/)
   assert.equal(openrouter({ amount: 12 }, ['text']), '{"amount":12}')
+  // A person's text file reaches the model as its text, never as a refused file type.
+  const notes = { parts: [{ mediaType: 'text/plain; charset=utf-8', raw: Buffer.from('Pick blue.').toString('base64'), filename: 'notes.txt' }] }
+  assert.deepEqual(openrouter(notes, ['file']), [{ type: 'text', text: '<document>\n<source>notes.txt</source>\n<document_content>\nPick blue.\n</document_content>\n</document>' }])
+  assert.deepEqual(anthropic(notes, ['file']), [{ type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'Pick blue.' }, title: 'notes.txt' }])
+  assert.throws(() => openrouter({ parts: [{ mediaType: 'text/plain', raw: Buffer.from([0xff, 0xfe]).toString('base64') }] }, ['file']), /not valid UTF-8/)
 })
 
 test('tool screenshots retain their call identity and compile as images through both provider SDKs', async () => {
