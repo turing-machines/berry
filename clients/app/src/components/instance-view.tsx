@@ -208,6 +208,15 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     setChoice({kind: 'service', id: fresh.at(-1)!.id})
     finishedSite.current = fresh.at(-1)!.id
   }, [services, instanceId, offers, choice, conversation, api, restored, state.execution?.status])
+  // Work in this conversation may rewrite the site it shows: when it ends, the
+  // page loads again, so the person sees what was built rather than the page
+  // from before the change.
+  const [revision, setRevision] = useState(0), working = useRef(false)
+  useEffect(() => {
+    const running = state.execution?.status === 'running'
+    if (working.current && !running) setRevision(value => value + 1)
+    working.current = running
+  }, [state.execution?.status])
   useEffect(() => {
     if (state.execution?.status === 'running' || !finishedSite.current) return
     finishedSite.current = undefined
@@ -247,7 +256,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
-  const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} />
+  const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} revision={revision} />
     : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected service interface is no longer available.</Text> : error && !offers ? <View style={{padding:24,gap:12}}>
     <Notice>{error}</Notice>
     <Button label="Retry instance interfaces" onPress={()=>setAttempt(value=>value+1)} />

@@ -3,13 +3,14 @@ import {dirname,join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import type {DesktopSession} from '../windows/session.ts'
 import {builderWorkbenchServer} from '../../tests/fixtures/builder-workbench-server.ts'
-import {builderWorkbenchUI} from '../../tests/fixtures/builder-workbench-ui.ts'
+import {builderWorkbenchUI, followUp, followUpAnswer} from '../../tests/fixtures/builder-workbench-ui.ts'
 
 export default async function run(session: DesktopSession) {
   assert.equal(process.platform,'win32')
   const packaged = await import(pathToFileURL(join(dirname(process.execPath),'../host/adapters/code/javascript.ts')).href)
   const runtime = new packaged.JavaScript()
-  const f = await builderWorkbenchServer(new URL(session.page.url()).origin,runtime)
+  const f = await builderWorkbenchServer(new URL(session.page.url()).origin,runtime,{conversation: text => text === followUp
+    ? new Promise<{answer: string}>(resolve => setTimeout(() => resolve({answer: followUpAnswer}), 2000)) : undefined})
   const errors: string[] = []
   session.page.on('pageerror',error => errors.push(error.message))
   try {

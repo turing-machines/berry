@@ -31,7 +31,11 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
 
 // A service has the same content in its own view and an explicitly attached
 // instance dock. The surrounding WorkArea owns the header and close action.
-export function ServiceContent({service, api}: {service: ServiceView; api: Api}) {
+// The page shows the service as it stands now: it loads again when a new
+// process serves it and, through revision, when work that may have changed its
+// files ends. A site served from the workspace keeps its URL while the builder
+// rewrites it, so the URL alone left the person looking at the old page.
+export function ServiceContent({service, api, revision = 0}: {service: ServiceView; api: Api; revision?: number}) {
   const {color} = useTheme(), {scroll} = useAutoScroll(service.id)
   const observation = service.observation
   const remote = !!api.connection.hosted && service.endpoint === 'http' && service.incarnation !== undefined && !serviceUnavailable(service, true)
@@ -59,7 +63,7 @@ export function ServiceContent({service, api}: {service: ServiceView; api: Api})
   const url = remote ? current?.url : observation?.url
   const reason = remote ? current?.error ?? (url ? undefined : 'Opening private application…') : serviceUnavailable(service, api.sameHost)
   return url && !reason
-    ? <SiteView key={url} name={service.name} url={url} />
+    ? <SiteView key={`${url} ${service.incarnation} ${revision}`} name={service.name} url={url} />
     : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}>
       {!!observation?.presentation && !!reason && <Text accessibilityRole="alert" style={{color: color.muted}}>{reason}</Text>}
       <Text selectable style={{color: color.secondary, ...(observation?.screen ? {fontFamily: 'monospace'} : {})}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr, observation?.screen?.lines.join('\n')].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>

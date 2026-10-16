@@ -139,4 +139,17 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   await tabs.getByRole('tab', {name:'Sample site',exact:true}).click()
   await expect(files).toHaveCount(0)
   await expect(site.getByRole('heading', {name:'Sample site',exact:true})).toBeVisible()
+
+  // Work in the conversation may rewrite the site it shows: when it ends, the
+  // page loads again instead of staying as it was before the change.
+  const frame = panel.locator('iframe[title="Sample site"]')
+  await frame.evaluate(node => {node.setAttribute('data-before-work', '')})
+  await composer.fill(followUp)
+  await composer.press('Enter')
+  await expect(page.locator('#workspace-main:visible').getByText(followUpAnswer, {exact:true})).toBeVisible({timeout:30000})
+  await expect(panel.locator('iframe[title="Sample site"][data-before-work]')).toHaveCount(0)
+  await expect(site.getByRole('heading', {name:'Sample site',exact:true})).toBeVisible()
 }
+
+// A later message the conversation answers itself, slowly enough that its work is seen running.
+export const followUp = 'Thanks, that is what I wanted.', followUpAnswer = 'Glad it works.'
