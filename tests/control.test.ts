@@ -493,13 +493,23 @@ test('a child with limits of its own has its own allowance, bounded by the calle
   assert.throws(() => childLimits({calls: 1, steps: 1, concurrency: 1, timeout: 5, extra: 1} as never, limits, 0), /Invalid child limits/)
 })
 
-test('recovery refuses a changed binding', async () => {
+// Until 2026-10-16 recovery finished such work as failed. A missing exact
+// program now leaves it waiting (tests/control-recovery.test.ts); a changed
+// implementation is still never substituted for the recorded one.
+test('recovery never substitutes a changed program binding', async () => {
+  let substituted = 0
   const initial = await setup([program(batch), tool(async () => ({ isError: false, content: 'ok' }))])
   const id = await initial.control.start('main', undefined, ['echo'], limits)
   const records = await Array.fromAsync(initial.store.read())
   await initial.control.close()
-  const changed = await setup([{ ...program(batch), version: '2' }, tool(async () => ({ isError: false, content: 'ok' }))], new MemoryStore(records))
-  assert.equal((await changed.control.run(id)).status, 'failed')
+  const changed = await setup([{ ...program(input => {substituted++; return batch(input)}), version: '2' },
+    tool(async () => ({ isError: false, content: 'ok' }))], new MemoryStore(records))
+  await changed.control.pump()
+  assert.equal(changed.control.view(id).outcome, null)
+  assert.equal(changed.control.view(id).steps, 0)
+  changed.clock.time = limits.deadline
+  assert.equal((await changed.control.run(id)).status, 'deadline')
+  assert.equal(substituted, 0)
   await changed.control.close()
 })
 

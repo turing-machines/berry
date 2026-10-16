@@ -353,7 +353,12 @@ test('recorded model selection cannot change during recovery', async () => {
   const newRoutine = composeRoutines([parsed], changed, [], ['test-model']).routines[0]!
   assert.notEqual(newRoutine.binding.version, firstRoutine.binding.version)
   const next = await setup([...changed.bindings, newRoutine.binding], new MemoryStore((await Array.fromAsync(first.store.read()))))
-  assert.equal((await next.control.run(id)).status, 'failed')
+  // Formerly finished as failed; since 2026-10-16 the work waits for its own
+  // recorded routine and still never runs on the changed selection.
+  await next.control.pump()
+  assert.equal(next.control.view(id).outcome, null)
+  next.clock.time = limits.deadline
+  assert.equal((await next.control.run(id)).status, 'deadline')
   assert.equal(generation.requests.length, 1)
   await next.control.close()
 })
@@ -477,7 +482,7 @@ test('self-recursion consumes the shared allowance and cannot create an unbounde
   await control.close()
 })
 
-test('a changed child invalidates the parent snapshot before a recorded tool proposal can execute', async () => {
+test('a changed child leaves the parent snapshot waiting before a recorded tool proposal can execute', async () => {
   const generation = new ScriptedGeneration()
   generation.respond = () => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'child', name: 'child', args: 'input' }] })
   const model = catalog(generation)
@@ -496,7 +501,13 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   await first.control.close()
   const changed = composeRoutines([definitions[0]!, parseRoutine(source('', 'Changed child.', 'child'))], model, [], grants).routines
   const next = await setup([...model.bindings, ...changed.map(r => r.binding)], new MemoryStore((await Array.fromAsync(first.store.read()))))
-  assert.equal((await next.control.run(id)).status, 'failed')
+  // Formerly finished as failed; since 2026-10-16 the parent waits for its own
+  // recorded snapshot and the changed child never receives its proposal.
+  await next.control.pump()
+  assert.equal(next.control.view(id).outcome, null)
+  assert.equal(next.control.executions.length, 1)
+  next.clock.time = limits.deadline
+  assert.equal((await next.control.run(id)).status, 'deadline')
   assert.equal(generation.requests.length, 1)
   assert.equal(next.control.executions.length, 1)
   await next.control.close()
@@ -624,7 +635,7 @@ test('invalid context selection cannot dispatch the next generation or alter gra
   await control.close()
 })
 
-test('changed context policy is rejected on recovery before any new model request', async () => {
+test('changed context policy is never used on recovery and makes no new model request', async () => {
   const generation = new ScriptedGeneration()
   generation.respond = () => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'echo', name: 'echo' }] })
   const model = catalog(generation)
@@ -642,7 +653,12 @@ test('changed context policy is rejected on recovery before any new model reques
   const changed = build('2')
   assert.notEqual(changed.binding.version, initial.binding.version)
   const restored = await setup([...model.bindings, echo, changed.binding], new MemoryStore((await Array.fromAsync(first.store.read()))))
-  assert.equal((await restored.control.run(id)).status, 'failed')
+  // Formerly finished as failed; since 2026-10-16 the work waits for its own
+  // recorded policy and the changed one never issues a request.
+  await restored.control.pump()
+  assert.equal(restored.control.view(id).outcome, null)
+  restored.clock.time = limits.deadline
+  assert.equal((await restored.control.run(id)).status, 'deadline')
   assert.equal(generation.requests.length, 1)
   await restored.control.close()
   assert.throws(() => build(''), /Invalid routine context policy/)

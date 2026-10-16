@@ -154,7 +154,12 @@ test('classification decodes its declared output after restart without repeating
 
   const edited = composeRoutines([parseRoutine(native.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev']).routines[0]!
   const changed = await setup([...catalog.bindings, edited.binding], new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
-  assert.equal((await changed.control.run(id)).status, 'failed')
+  // Formerly finished as failed; since 2026-10-16 the work waits for its own
+  // recorded routine and the edited one never issues a request.
+  await changed.control.pump()
+  assert.equal(changed.control.view(id).outcome, null)
+  changed.clock.time = limits.deadline
+  assert.equal((await changed.control.run(id)).status, 'deadline')
   assert.equal(requests, 1)
   await changed.control.close()
 })

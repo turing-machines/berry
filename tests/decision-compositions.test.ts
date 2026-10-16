@@ -208,7 +208,7 @@ test('search rejects citations to evidence that was not selected', async () => {
   await control.close()
 })
 
-test('changed model defaults invalidate a suspended composition instead of silently changing the next request', async () => {
+test('changed model defaults leave a suspended composition waiting instead of silently changing the next request', async () => {
   const c = components(input => judgments(input, { route: 'fast' }))
   const original = new Cascade(c.classifier, c.fast, c.strong)
   const first = await setup([...c.bindings, original.binding])
@@ -219,7 +219,12 @@ test('changed model defaults invalidate a suspended composition instead of silen
   await first.control.close()
   const changed = new Cascade(c.classifier, new ControlledGeneration({...c.fast.descriptor, defaults: {max_output_tokens: 128}}, c.fast, {identity: c.fast.identity}), c.strong)
   const second = await setup([...c.bindings, changed.binding], new MemoryStore(records))
-  assert.equal((await second.control.run(id)).status, 'failed')
+  // Formerly finished as failed; since 2026-10-16 the work waits for its own
+  // recorded program and still never runs on the changed one.
+  await second.control.pump()
+  assert.equal(second.control.view(id).outcome, null)
+  second.clock.time = limits.deadline
+  assert.equal((await second.control.run(id)).status, 'deadline')
   assert.deepEqual(c.requests.map(r => r.target), ['judge'])
   await second.control.close()
 })

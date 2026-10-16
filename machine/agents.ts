@@ -332,7 +332,10 @@ export class Agents {
     const available = entry?.available === true
     const preparing = !!entry && 'preparing' in entry && entry.preparing === true
     const continuable = available && this.#machine.canResume(execution.id)
-    const reason = preparing ? undefined : !available ? (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
+    const unavailable = (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
+    // Open work is not ended by its missing binding; it continues once the
+    // same binding is available again, or after an explicit update or stop.
+    const reason = preparing ? undefined : !available ? execution.outcome ? unavailable : 'Open work waits until its recorded binding is available again: ' + unavailable
       : execution.outcome && !continuable ? 'This instance has finished and does not support continuation' : undefined
     const activity = this.#machine.queries.activity(id)
     // Interface metadata never decides lifetime. A continuing binding can wait

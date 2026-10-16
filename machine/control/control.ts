@@ -25,6 +25,7 @@ import type { BundleLimits } from '../memory/bundle.ts'
 import {Logger, logError} from '../../utils/log.ts'
 
 const failure = (content: Json): Outcome => ({ status: 'failed', content })
+type Program = Extract<Binding, {step: unknown}>
 // Internal wakeup topic; execution, call and port ids are slash-separated paths.
 const PROGRESS = 'progress'
 
@@ -187,12 +188,19 @@ export class Control {
   // The caller supplies a retained execution view, including its exact position.
   // Interpret state only through that accepted implementation, never a newer one.
   async describeState(view: ExecutionView): Promise<Json> {
-    const target = view.position?.target ?? view.target
-    const binding = this.#bindings.get(target)
-    if (!binding || address(binding.target) !== address(target)) throw new Error('Recorded state implementation is unavailable or changed')
-    if ('tool' in binding.implementation || !binding.implementation.describeState) throw new Error('This implementation has no public state description')
+    const program = this.#program(view)
+    if (!program) throw new Error('Recorded state implementation is unavailable or changed')
+    if (!program.describeState) throw new Error('This implementation has no public state description')
     const retained = this.#retained(view.state === null ? [] : [view.state])
-    return immutable(await binding.implementation.describeState(view.state === null ? null : await retained.memory.get(view.state), retained.reader))
+    return immutable(await program.describeState(view.state === null ? null : await retained.memory.get(view.state), retained.reader))
+  }
+
+  // The exact recorded program of an execution's current position, when this
+  // host supplies it. Its absence describes the host, never the work: Control
+  // neither substitutes another implementation nor records an outcome for it.
+  #program(view: ExecutionView): Program | undefined {
+    const target = view.position?.target ?? view.target, configured = this.#bindings.get(target)
+    return configured && address(configured.target) === address(target) && 'step' in configured.implementation ? configured.implementation : undefined
   }
 
   #retained(roots: readonly string[]): Retained {
@@ -451,12 +459,11 @@ export class Control {
           await this.#finishTree(transaction, id, { status: 'deadline', content: 'Execution deadline reached' })
           return
         }
-        const configured = this.#bindings.get(execution.view.position?.target ?? execution.view.target)
-        if (!configured || address(configured.target) !== address(execution.view.position?.target ?? execution.view.target)) {
-          if (this.#bindings.preparing(execution.view.position?.target ?? execution.view.target)) return
-          await this.#finishTree(transaction, id, failure('Recorded program binding is unavailable or changed'))
-          return
-        }
+        // Accepted work waits for its exact program: while this host lacks it,
+        // the execution keeps its calls, input and results unchanged. Only an
+        // explicit end, its own deadline or a reviewed continuation finishes it.
+        const program = this.#program(execution.view)
+        if (!program) return
         for (const call of execution.view.calls) {
           if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
             if (call.target && this.#bindings.preparing(call.target)) continue
@@ -476,11 +483,15 @@ export class Control {
         this.#computing.delete(id)
         // A proposal computed from an older view is discarded and planned
         // again from the current one in this pass; no later poll replans it.
-        if (pending?.computed && execution.view === pending.execution) await this.#advance(transaction, execution.view, pending.computed, pending.retained)
-        else if (execution.ready) await this.#advance(transaction, execution.view)
+        if (pending?.computed && execution.view === pending.execution) await this.#advance(transaction, execution.view, program, pending.computed, pending.retained)
+        else if (execution.ready) await this.#advance(transaction, execution.view, program)
       })
     }
     for (const id of [...this.#active]) {
+      // A waiting execution's planned calls wait with it. Dispatching them would
+      // act for a program this host does not hold; refusing them would record
+      // this host's absence of a Tool as the call's outcome.
+      if (!this.#program(this.#execution(id).view)) continue
       // One admission covers every call the execution has proposed: calls of
       // one step are independent by construction and never wait for each other.
       let admitted = false
@@ -561,12 +572,10 @@ export class Control {
       const pending = execution.ports[id]!.pending
       const foreground = execution.calls.filter(call => !call.async && !call.outcome)
       const outcome: Outcome = {status: 'cancelled', content: 'Response interrupted; background work remains active and external effects may remain unresolved'}
-      const target = execution.position?.target ?? execution.target
-      const configured = this.#bindings.get(target)
-      if (!configured || address(configured.target) !== address(target) || 'tool' in configured.implementation)
-        throw new Error('Recorded response binding is unavailable or changed')
-      const binding = configured.implementation
-      if (!binding.interrupt) {
+      // Without its program, as without an interrupt method, nothing can retain
+      // a stopped response's state: stopping is then an explicit cancellation.
+      const binding = this.#program(execution)
+      if (!binding?.interrupt) {
         if (execution.calls.some(call => call.async && !call.outcome)) throw new Error('This program cannot interrupt a response while retaining background work')
         await this.#finishTree(transaction, id, {status: 'cancelled', content: 'Response interrupted; external effects may remain unresolved'})
         return
@@ -712,15 +721,10 @@ export class Control {
     }
   }
 
-  async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step, retained?: Retained): Promise<void> {
+  async #advance(transaction: Transaction, execution: ExecutionView, program: Program, computed?: () => Step, retained?: Retained): Promise<void> {
     const target = execution.position?.target ?? execution.target
     const permissions = executionPermissions(execution)
     const offset = execution.position?.offset ?? 0
-    const configured = this.#bindings.get(target)
-    if (!configured || address(configured.target) !== address(target) || !('step' in configured.implementation)) {
-      await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
-      return
-    }
     const usage = this.#usage.get(execution.allowance)!
     if (usage.steps >= execution.limits.steps) {
       await this.#finishTree(transaction, execution.id, failure('Shared step allowance exhausted'))
@@ -745,7 +749,7 @@ export class Control {
       let proposal: Step | Promise<Step>
       const observed = (outcome: string) => this.#log.emit(outcome === 'completed' ? 'debug' : 'warn', 'step.proposed', {
         executionId: execution.id, targetId: address(target), durationMs: this.#log.elapsed(started), outcome})
-      try {proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, permissions, calls: execution.calls.slice(offset),
+      try {proposal = computed ? computed() : program.step(Object.freeze({ state, input, memory: retained.memory, permissions, calls: execution.calls.slice(offset),
         background: execution.calls.slice(0, offset),
         notifications: await Promise.all(execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(async id => ({id, outcome: await this.outcome(execution.calls.find(call => call.id === id)!.outcome!)}))),
         observation: executionObservation(execution, target => {

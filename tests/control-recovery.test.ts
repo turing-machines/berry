@@ -6,7 +6,8 @@ import type {Tool, ToolResult} from '../machine/control/tool.ts'
 import {setup, program, tool, limits, FaultStore} from './helpers.ts'
 import {Host} from '../composition/host.ts'
 import {Machine} from '../machine/machine.ts'
-import {targetOf} from '../machine/control/step.ts'
+import {targetOf, type Binding} from '../machine/control/step.ts'
+import {executionStatus} from '../machine/control/execution.ts'
 
 const relay = (name: string, targets: string[]) => program(({state, results}) => {
   if (state === null) return {state: 0, consume: [], calls: targets.map(target => ({target, args: {task: 'retained'}}))}
@@ -73,6 +74,89 @@ for (const resolution of ['original', 'changed', 'withdrawn'] as const) test(`re
   assert.equal(effects, 1, 'Restoration never repeats the accepted external effect')
   assert.equal(recoveries, resolution === 'original' ? 1 : 0)
   assert.equal(next.control.view(id).calls[0]!.outcome?.status, resolution === 'original' ? 'completed' : 'unknown')
+})
+
+const port = {input: true, output: true, limits: {messages: 32, bytes: 4096, pending: 8}}
+const answering: Binding = {...program(({state, messages}) => ({state: [...(state ?? []) as string[], ...messages.map(item => String(item.content))],
+  consume: [], consumeMessages: messages.map(item => item.id), calls: [], wait: true,
+  updates: messages.map(item => ({kind: 'message' as const, content: 'Answered ' + String(item.content)}))})), port}
+
+// Incident 2026-10-16: on a start whose preparation failed to activate, Control
+// finished an open conversation as failed once loading ended without its
+// program. That absence describes the host start, not the work: the execution
+// waits with its input until its exact program returns or an explicit end.
+for (const end of ['restored', 'cancelled', 'interrupted', 'deadline'] as const) test(`open work waits for its exact program across a start without it: ${end}`, async t => {
+  const first = await setup([answering])
+  const id = await first.control.start('main', undefined, [], limits)
+  await first.control.pump()
+  const target = first.control.view(id).target
+  assert.equal(executionStatus(first.control.view(id)), 'idle')
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  const absent = await setup([], new MemoryStore(records), first.clock)
+  t.after(() => absent.control.close())
+  absent.bindings.defer([target])()
+  await absent.control.pump()
+  assert.equal(absent.control.view(id).outcome, null, 'Loading ended without the program; the work is not ended by it')
+  assert.equal(executionStatus(absent.control.view(id)), 'idle')
+  await absent.control.send(id, {id: 'meanwhile', content: 'kept'})
+  await absent.control.pump()
+  assert.deepEqual(absent.control.view(id).ports[id]!.pending, ['meanwhile'], 'Input admitted while waiting is retained')
+  assert.equal(absent.control.view(id).outcome, null)
+  if (end === 'cancelled' || end === 'interrupted') {
+    await absent.control[end === 'cancelled' ? 'cancel' : 'interrupt'](id)
+    assert.equal(absent.control.view(id).outcome?.status, 'cancelled', 'The person can still stop waiting work')
+    return
+  }
+  if (end === 'deadline') {
+    absent.clock.time = limits.deadline
+    await absent.control.pump()
+    assert.equal(absent.control.view(id).outcome?.status, 'deadline', 'The execution keeps its own deadline')
+    return
+  }
+  const waited = await Array.fromAsync(absent.store.read())
+  await absent.control.close()
+  const restored = await setup([answering], new MemoryStore(waited), first.clock)
+  t.after(() => restored.control.close())
+  await restored.control.pump()
+  const view = restored.control.view(id)
+  assert.equal(view.outcome, null)
+  assert.equal(executionStatus(view), 'idle')
+  assert.deepEqual(await restored.control.value(view.state!), ['kept'])
+  assert.deepEqual((await restored.control.read(id)).records.filter(record => record.direction === 'output').map(record => record.content),
+    ['Answered kept'], 'Input retained while waiting is answered once its program returns')
+})
+
+test('a waiting execution keeps its planned and dispatched calls for its own program', async t => {
+  let effects = 0, recoveries = 0
+  const operation = {id: 'effect', version: '1', tool: {definition: {name: 'effect', description: 'Exact retained operation'},
+    execute: async (): Promise<ToolResult> => {effects++; return new Promise(() => {})},
+    recover: async (): Promise<ToolResult> => {recoveries++; return {isError: false, content: 'Recovered'}}}}
+  const later = {id: 'later', version: '1', tool: {definition: {name: 'later', description: 'Exact planned operation'},
+    execute: async (): Promise<ToolResult> => {effects++; return {isError: false, content: 'Later'}}}}
+  const parent = relay('main', ['effect', 'later'])
+  const first = await setup([parent, operation])
+  const hold = first.bindings.defer([targetOf(later)])
+  const id = await first.control.start('main', undefined, ['effect', 'later'], limits)
+  await first.control.pump()
+  assert.deepEqual(first.control.view(id).calls.map(call => [call.dispatched, call.outcome]), [[true, null], [false, null]])
+  const records = await Array.fromAsync(first.store.read())
+  hold()
+  await first.control.close()
+  // Neither the program nor its operations are supplied on this start.
+  const absent = await setup([], new MemoryStore(records), first.clock)
+  t.after(() => absent.control.close())
+  await absent.control.pump()
+  assert.deepEqual(absent.control.view(id).calls.map(call => [call.dispatched, call.outcome]), [[true, null], [false, null]],
+    'No refusal or unknown result is recorded on account of this host start')
+  assert.equal(absent.control.view(id).outcome, null)
+  const waited = await Array.fromAsync(absent.store.read())
+  await absent.control.close()
+  const restored = await setup([parent, operation, later], new MemoryStore(waited), first.clock)
+  t.after(() => restored.control.close())
+  assert.deepEqual(await restored.control.run(id), {status: 'completed', content: ['READY']})
+  assert.equal(effects, 2, 'The dispatched effect is recovered, not repeated')
+  assert.equal(recoveries, 1)
 })
 
 test('automatic host recovery waits until retained resources are ready', async t => {

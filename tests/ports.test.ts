@@ -306,7 +306,7 @@ test('message identities are endpoint-scoped, payloads are frozen, and message c
   await c.control.close()
 })
 
-test('waiting consumes no Tool slot and changing the pinned port declaration fails recovery', async () => {
+test('waiting consumes no Tool slot and a changed pinned port declaration never runs recovered work', async () => {
   const bindings = [waiting, caller, worker(async () => ({ isError: false, content: 'done' }))]
   const first = await setup(bindings, undefined, undefined, 1)
   const waitingId = await first.control.start('ask', undefined, [], limits)
@@ -318,8 +318,11 @@ test('waiting consumes no Tool slot and changing the pinned port declaration fai
   const changed = { ...waiting, port: { ...port, limits: { ...port.limits, bytes: 8_192 } } }
   const second = await setup([changed, ...bindings.slice(1)], new MemoryStore(records))
   await second.control.send(waitingId, { id: 'one', content: 'answer' })
-  assert.equal((await second.control.run(waitingId)).status, 'failed')
-  assert.equal(second.control.view(waitingId).waitingInput, false)
+  await second.control.pump()
+  // Formerly finished as failed; since 2026-10-16 the work waits for its exact
+  // declaration, keeping the input, and never runs under the changed one.
+  assert.equal(second.control.view(waitingId).outcome, null)
+  assert.deepEqual(second.control.view(waitingId).ports[waitingId]!.pending, ['one'])
   await second.control.close()
 })
 

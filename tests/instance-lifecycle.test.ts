@@ -4,10 +4,12 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Agents} from '../machine/agents.ts'
 import {State} from '../machine/history/state.ts'
 import {Services} from '../machine/services.ts'
-import type {Binding} from '../machine/control/step.ts'
+import {Installations} from '../machine/installations.ts'
+import {Machine} from '../machine/machine.ts'
+import {targetOf, type Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 import {flush, program, setup, tool} from './helpers.ts'
-import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
+import {hostAgentId, hostAgentLoader, hostAgentMachine} from './fixtures/host-agent.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 const clock = new SystemClock()
 
@@ -158,4 +160,82 @@ test('retained work derives bounded previews and descendant activity from histor
   const reopened = await hostAgentMachine(restored, config.entry)
   t.after(() => reopened.close())
   assert.deepEqual(await new Agents(reopened, config, first.clock).describe(id), final, 'Replayed projection is identical')
+})
+
+const answering: Binding = {...program(({state, messages}) => ({state: [...(state ?? []) as string[], ...messages.map(item => String(item.content))],
+  consume: [], consumeMessages: messages.map(item => item.id), calls: [], wait: true,
+  updates: messages.map(item => ({kind: 'message' as const, content: 'Answered ' + String(item.content)}))})), port, resume: ({state}) => state}
+const conversation = {target: 'main', permissions: [], conversation: true as const}
+
+async function openConversation() {
+  const first = await setup([answering])
+  const machine = await hostAgentMachine(first, conversation)
+  const id = await new Agents(machine, {entry: conversation, limits: allowance}, first.clock).start(hostAgentId('main'), undefined, 'open')
+  await first.control.pump()
+  assert.equal(machine.inspect(id).status, 'idle')
+  const records = await Array.fromAsync(first.store.read())
+  await machine.close()
+  return {id, records, clock: first.clock}
+}
+
+// Incident 2026-10-16: a start whose preparation threw during activation
+// finished the person's open conversation as failed. The missing binding
+// describes that start; the conversation waits for it and keeps its input.
+for (const start of ['activation throws', 'binding absent'] as const) test(`an open conversation waits through a start without its binding and continues on the next: ${start}`, async t => {
+  const {id, records, clock} = await openConversation(), configuration = {entry: conversation, limits: allowance}
+  const next = await setup([], new MemoryStore(records), clock)
+  const state = new State(next.history), installations = await Installations.open(next.history, next.bindings, state, true)
+  const waiting = new Machine(next.control, installations, state), agents = new Agents(waiting, configuration, clock)
+  t.after(() => waiting.close())
+  if (start === 'activation throws') await assert.rejects(installations.bind(() => {throw new Error('Cannot retain this service driver')}), /Cannot retain/)
+  else await installations.bind(hostAgentLoader)
+  await next.control.pump()
+  assert.equal(waiting.inspect(id).outcome, null, 'A binding missing on this start is not an outcome of the conversation')
+  assert.equal(agents.instance(id).status, 'idle')
+  assert.equal(agents.instance(id).acceptsInput, false)
+  if (start === 'binding absent') {
+    assert.equal(agents.instance(id).available, false)
+    assert.match(agents.instance(id).reason!, /^Open work waits until its recorded binding is available again: Host fixture binding is unavailable/)
+    await agents.sendInput(id, {id: 'meanwhile', content: 'Kept while waiting'}, {...allowance, deadline: clock.now() + allowance.timeout})
+    await next.control.pump()
+    assert.deepEqual(waiting.inspect(id).ports[id]!.pending, ['meanwhile'], 'Input admitted while waiting is retained')
+    assert.equal(waiting.inspect(id).outcome, null)
+  }
+  const waited = await Array.fromAsync(next.store.read())
+  await waiting.close()
+  const restored = await setup([answering], new MemoryStore(waited), clock)
+  const reopened = await hostAgentMachine(restored, conversation)
+  t.after(() => reopened.close())
+  await restored.control.pump()
+  const view = reopened.inspect(id), instance = new Agents(reopened, configuration, clock).instance(id)
+  assert.equal(view.outcome, null)
+  assert.equal(instance.status, 'idle')
+  assert.equal(instance.acceptsInput, true)
+  assert.deepEqual(await reopened.value(view.state!), start === 'binding absent' ? ['Kept while waiting'] : [])
+  assert.deepEqual((await reopened.read(id)).records.filter(record => record.direction === 'output').map(record => record.content),
+    start === 'binding absent' ? ['Answered Kept while waiting'] : [], 'Retained input is answered exactly once')
+})
+
+test('an explicit conversation update moves waiting work to a new preparation', async t => {
+  const {id, records, clock} = await openConversation(), configuration = {entry: conversation, limits: allowance}
+  // This start supplies another implementation under the same public name, never the recorded one.
+  const replacement = {...answering, version: '2'}
+  const next = await setup([replacement], new MemoryStore(records), clock)
+  const machine = await hostAgentMachine(next, conversation), agents = new Agents(machine, configuration, clock)
+  t.after(() => machine.close())
+  await next.control.pump()
+  assert.equal(machine.inspect(id).outcome, null, 'A changed implementation is neither substituted nor recorded as a failure')
+  assert.equal(agents.instance(id).available, false)
+  const retained = machine.installations[0]!.installation
+  const root = await machine.prepare(await machine.export(retained.package?.$ref ?? retained.composition.$ref), retained.permissions)
+  await machine.selectInstallation('host', machine.selections[0]!.version, root)
+  const review = agents.reviewContinuation(id, id, root)
+  const successor = await agents.updateContinuation(id, id, root, review.review)
+  assert.notEqual(successor, id)
+  assert.deepEqual(await machine.outcome(machine.inspect(id).outcome!), {status: 'cancelled', content: {reason: 'configuration-applied-at-idle-boundary'}})
+  assert.deepEqual(machine.inspect(successor).target, targetOf(replacement))
+  await agents.sendInput(id, {id: 'after', content: 'After update'}, {...allowance, deadline: clock.now() + allowance.timeout})
+  await next.control.pump()
+  assert.deepEqual(await machine.value(machine.inspect(successor).state!), ['After update'])
+  assert.equal(agents.instance(id).status, 'idle')
 })

@@ -344,7 +344,8 @@ export default function(input) { return 'Healthy' }
     assert.deepEqual((await reopened.export()), snapshot)
     assert.ok(!reopened.targets.some(target => target.id === accepted.target.id))
     // Real startup preflight still verifies the current assembly, while the
-    // incompatible installed root is left to Control's terminal transition.
+    // unavailable installed root waits for its exact binding (2026-10-16; it
+    // was formerly finished as failed).
     const yaml = join(dir, 'assembly.yaml')
     writeFileSync(yaml, 'capabilities: [echo]\nentry: echo\npermissions: []\nlimits: {calls: 0, steps: 1, concurrency: 1, timeout: 10000}\n')
     const echo = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Startup' },
@@ -359,7 +360,7 @@ export default function(input) { return 'Healthy' }
     assert.doesNotThrow(() => checkAssembly(host, assembly))
     const next = await host.invoke(healthy, 'healthy', undefined, liveLimits())
     assert.deepEqual(await host.run(next), { status: 'completed', content: 'Healthy' })
-    assert.equal(host.inspect(unfinished).outcome!.status, 'failed')
+    assert.equal(host.inspect(unfinished).outcome, null, 'unavailable work waits; its binding is absent from this host only')
     assert.equal(host.inspect(unfinished).calls.length, 0, 'unavailable work cannot dispatch under replacement resources')
     assert.equal(m.requests.length, 0)
     const after = (await host.export())
@@ -368,9 +369,11 @@ export default function(input) { return 'Healthy' }
     t.after(() => restored.close())
     assert.ok(restored.installations.every(item => item.available))
     assert.deepEqual((await restored.export()), after)
+    assert.equal((await restored.run(unfinished)).status, 'completed', 'retained work continues on its own restored binding')
+    assert.equal(m.requests.length, 1)
     const fresh = await restored.invoke(old, 'agent', 'Fresh explicit work', liveLimits())
     assert.equal((await restored.run(fresh)).status, 'completed')
-    assert.equal(m.requests.length, 1)
+    assert.equal(m.requests.length, 2)
     await restored.close()
   }
 })
@@ -445,7 +448,9 @@ export default async function(input, tools) { return tools['echo']('work') }
   await flush()
   assert.equal(effects, 0)
   assert.equal(next.view(id).calls[0]!.dispatched, false)
-  assert.equal(next.view(id).outcome!.status, 'failed')
+  // Formerly finished as failed; since 2026-10-16 the work waits for its own
+  // program, and its planned calls wait with it rather than use the host's Tool.
+  assert.equal(next.view(id).outcome, null)
 })
 
 test('generic linking rejects a later missing dependency without publishing an earlier valid leaf', () => {
