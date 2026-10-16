@@ -1,6 +1,6 @@
 import {connectMcpApp} from './mcp-app.ts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {Text, View} from 'react-native'
+import {ActivityIndicator, Text, View} from 'react-native'
 import type {SiteViewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 import {Button} from '../ui/button.tsx'
@@ -12,6 +12,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [loaded, setLoaded] = useState(false)
   const {color} = useTheme()
   const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -30,6 +31,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   useLayoutEffect(present,[present])
   useEffect(() => {
     setLoadError('')
+    setLoaded(false)
     document.current.loaded = false
     return window.berry?.onFrameFailure?.(failure => {
       if (failure.url !== url) return
@@ -89,7 +91,13 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
       <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The interface may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
       <Text selectable style={{color: color.secondary, fontSize: 12}}>{loadError}</Text>
       <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh-outline" onPress={() => setAttempt(value => value + 1)} /></View>
-    </View>}<iframe key={url + ':' + attempt} ref={frame} inert={inert} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; present();if(!onResize)ready.current?.()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
+    </View>}<View style={{flex: 1, minHeight: 0, display: loadError ? 'none' : 'flex'}}>
+    {/* A frame stays transparent until its page paints: the person sees the
+        page opening behind it, never an empty white panel. */}
+    {!loaded && <View pointerEvents="none" style={{position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center'}}>
+      <ActivityIndicator accessibilityLabel={'Opening ' + name} color={color.accent} />
+    </View>}
+    <iframe key={url + ':' + attempt} ref={frame} inert={inert} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; setLoaded(true); present();if(!onResize)ready.current?.()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
     sandbox={format === 'mcp-app' ? 'allow-scripts allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-downloads'}
-    style={{border: 0, display: loadError ? 'none' : 'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></>
+    style={{border: 0, display: 'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></View></>
 }
