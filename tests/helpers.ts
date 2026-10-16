@@ -1,7 +1,9 @@
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
-import type { Binding, StepHandler } from '../machine/control/step.ts'
+import { targetOf, type Binding, type StepHandler } from '../machine/control/step.ts'
+import type {BoundComposition, Entry} from '../machine/installations.ts'
+import {grant} from '../machine/permissions.ts'
 import type { Tool } from '../machine/control/tool.ts'
 import type { Store } from '../machine/history/store.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -50,6 +52,14 @@ export const batch: StepHandler = ({ state, results }) => {
   const next = [...state as readonly string[], ...results.map(result => String(result.outcome.content))]
   return { state: next, consume: results.map(result => result.id), calls: [],
     ...(next.length === 2 ? { result: { status: 'completed' as const, content: next } } : {}) }
+}
+
+// The grant the machine admits for a directly loaded export (42d9467b): its
+// pinned permissions plus its declared optional ones among the supplied Tools
+// its preparation was granted. A preparation no longer captures that inventory.
+export function admittedGrant(bound: Pick<BoundComposition, 'optional' | 'supplied'>, entry: Entry, grants: readonly string[],
+  supplied: readonly Binding[]): readonly string[] {
+  return grant(entry.permissions, bound.optional?.[entry.name], (bound.supplied ?? []).filter(id => grants.includes(id)), supplied.map(targetOf))
 }
 
 export async function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4, log = testLog()) {

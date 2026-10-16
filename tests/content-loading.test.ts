@@ -18,7 +18,7 @@ import { parseSource } from '../native/parse.ts'
 import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import { compose } from '../composition/compose.ts'
 import {address, type Json} from '../machine/memory/value.ts'
-import { setup, limits, FaultStore, flush, tool, modelState } from './helpers.ts'
+import { setup, limits, FaultStore, flush, tool, modelState, admittedGrant } from './helpers.ts'
 import { contentToolName, contentMessages, catalogTools } from '../native/content.ts'
 import {Context} from '../machine/context/context.ts'
 import { targetOf } from '../machine/control/step.ts'
@@ -180,12 +180,12 @@ test('code receives granted Tools directly and records no schema-loading calls',
   try {
     await history.admit(bytes)
     for (const value of restored.captures!) await history.retain(value)
-    const entry = restored.exports[0]!
-    const id = await control.start(entry.target, {id: local.id, args: {text: 'Original request'}}, entry.permissions, limits)
+    const entry = restored.exports[0]!, permissions = admittedGrant(restored, entry, [local.id, spare.id], [local, foreign, {...spare, version: 'changed'}])
+    const id = await control.start(entry.target, {id: local.id, args: {text: 'Original request'}}, permissions, limits)
     assert.deepEqual(await control.run(id), {status: 'completed', content: {text: 'Original request'}})
     assert.equal(control.view(id).calls.length, 1)
     assert.equal(effects, 1)
-    const denied = await control.start(entry.target, {id: foreign.id, args: {}}, entry.permissions, limits)
+    const denied = await control.start(entry.target, {id: foreign.id, args: {}}, permissions, limits)
     assert.equal((await control.run(denied)).status, 'failed')
     assert.equal(effects, 1)
   } finally {await control.close()}
@@ -251,7 +251,7 @@ test('staggered catalog results resume the model once with both original outcome
   try {
     await history.admit(bytes)
     for (const value of b.captures!) await history.retain(value)
-    const entry = b.exports[0]!, id = await control.start(entry.target, 'Read', entry.permissions, {...limits, steps: 80})
+    const entry = b.exports[0]!, id = await control.start(entry.target, 'Read', admittedGrant(b, entry, ['model', provider.id], [provider]), {...limits, steps: 80})
     await until(control, () => invoked.length === 2)
     gates[0]!.resolve()
     await until(control, () => control.view(id).calls.some(call => call.target?.definition.name === 'read_0' && !!call.outcome))
@@ -291,7 +291,7 @@ for (const allowed of [true, false]) test(`nested model receives ready catalog c
   try {
     await history.admit(bytes)
     for (const value of b.captures!) await history.retain(value)
-    const entry = b.exports[0]!, id = await control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 80})
+    const entry = b.exports[0]!, id = await control.start(entry.target, 'Task', admittedGrant(b, entry, ['model', 'provider'], [provider.binding]), {...limits, steps: 80})
     assert.equal((await control.run(id)).status, 'completed')
     assert.equal(provider.effects, allowed ? 1 : 0)
     assert.equal(f.requests.length, allowed ? 2 : 1)
@@ -314,7 +314,7 @@ test('a pending model decision restores its exact catalog snapshot after supplie
   const first = await setup([provider.binding, ...b.bindings])
   await first.history.admit(bytes)
   for (const value of b.captures!) await first.history.retain(value)
-  const entry = b.exports[0]!, id = await first.control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 80})
+  const entry = b.exports[0]!, id = await first.control.start(entry.target, 'Task', admittedGrant(b, entry, ['model', 'provider'], [provider.binding]), {...limits, steps: 80})
   await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
   assert.equal(provider.effects, 0)
   const records = await Array.fromAsync(first.store.read())
@@ -347,7 +347,7 @@ test('an existing code workflow selects a newly connected operation and replays 
   try {
     await history.admit(bytes)
     for (const value of restored.captures!) await history.retain(value)
-    const entry = restored.exports[0]!, id = await control.start(entry.target, 'business value', entry.permissions, limits)
+    const entry = restored.exports[0]!, id = await control.start(entry.target, 'business value', admittedGrant(restored, entry, ['provider'], [provider.binding]), limits)
     assert.deepEqual(await control.run(id), {status: 'completed', content: {value: 'business value'}})
     assert.equal(provider.effects, 1)
     const selected = control.view(id).calls.find(call => call.target?.id === 'provider')!

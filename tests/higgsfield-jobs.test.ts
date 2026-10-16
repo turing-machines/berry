@@ -9,7 +9,7 @@ import {loadComposition} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'
-import {limits, setup} from './helpers.ts'
+import {admittedGrant, limits, setup} from './helpers.ts'
 
 const job = 'ab583566-3258-4a32-bd88-a0937544f770'
 
@@ -121,7 +121,8 @@ test(`${name} receipt shapes complete inside one business call and two model req
   t.after(() => control.close())
   await history.admit(bytes)
   for (const capture of prepared.captures!) await history.retain(capture)
-  const entry = prepared.exports[0]!, id = await control.start(entry.target, 'A test video', entry.permissions, {...limits, steps: 80})
+  const entry = prepared.exports[0]!
+  const id = await control.start(entry.target, 'A test video', admittedGrant(prepared, entry, ['model', 'resource'], [p.f.binding]), {...limits, steps: 80})
   const running = control.run(id)
   await p.observing
   assert.equal(p.submissions, 1)

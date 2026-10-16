@@ -94,7 +94,7 @@ test('model resources pin immutable descriptions and derive their interfaces fro
   assert.equal(classifier.component, owner.id)
 })
 
-test('price observations preserve prepared execution across reopen; changed resource identity refuses substitution', async t => {
+test('price observations preserve prepared execution across reopen; a changed resource identity records new work under its own binding', async t => {
   let calls = 0, store = new MemoryStore()
   const open = async (current: GenerationDescriptor, identity = 'local-account-one') => {
     let catalog: ModelCatalog, usage: Usage
@@ -139,11 +139,20 @@ test('price observations preserve prepared execution across reopen; changed reso
   assert.equal((await owner.machine.run(second)).status, 'completed')
   assert.equal((await owner.usage.read() as {usd: string}).usd, '3')
   await reopen(refreshed, 'local-account-two')
-  assert.equal(owner.machine.installations.find(item => item.root === root)?.available, false)
+  // Model connections are bound by connection ID (42d9467b): a changed resource
+  // identity keeps the preparation. New work is recorded against the current
+  // binding; accepted calls, outcomes and receipts keep the original identity.
+  assert.equal(owner.machine.installations.find(item => item.root === root)?.available, true)
   assert.deepEqual(owner.machine.selections, selected)
   assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(first).outcome!), original.outcome)
-  await assert.rejects(async () => owner.machine.invoke(root, 'reply', null, limits()), /unavailable|changed/i)
-  assert.equal(calls, 2)
+  assert.deepEqual((await owner.machine.state!.get('model-usage', address(firstCall))).value, receipt)
+  const third = await owner.machine.invoke(root, 'reply', null, limits())
+  assert.equal((await owner.machine.run(third)).status, 'completed')
+  const recorded = original.calls[0]!.target!, renewed = (await owner.machine.details(third)).calls[0]!.target!
+  assert.equal(renewed.id, recorded.id)
+  assert.notEqual(renewed.version, recorded.version, 'The changed identity is recorded as a different binding')
+  assert.deepEqual((await owner.machine.details(first)).calls[0]!.target, recorded)
+  assert.equal(calls, 3)
 })
 
 test('custody observations are atomic, stable across unrelated changes and fenced before dispatch or recovery', async t => {
