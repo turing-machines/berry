@@ -19,8 +19,9 @@ import {fileURLToPath} from 'node:url'
 const windows = /\b(?:taskkill|tskill|Stop-Process)\b|\.Kill\(\)|\bcall\s+terminate\b|-MethodName\s+Terminate\b/i
 const named = /(?:^|[\s;&|(`])(?:pkill|killall|fuser\s+(?:-\S+\s+)*-k)\b|\bsystemctl\b[^;&|\n]*\b(?:stop|kill|restart)\b/i
 const journey = /(?:\bnpm\s+run\s+eval\s+--|\bscripts\/eval\.ts)\s+(?:run|suite)\b/
-// How a session asks the review page at `page` to run a journey from its worktree and waits for it.
-const asking = (page: string) => `Ask the review page to run it: \`curl -s -X POST ${page}api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"<scenario path>\\", \\"checkout\\": \\"$PWD\\"}"\` answers with the run's id; wait with \`until curl -s '${page}api/launch?run=<run>' | grep -qE '"state":"(finished|failed)"'; do sleep 30; done\`.`
+// How a session asks the review page at `page` to run a journey from its worktree (evals/dashboard/page.ts).
+export const pageCommand = (page: string) => `node ${fileURLToPath(new URL('./page.ts', import.meta.url))} ${page}`
+const asking = (page: string) => `Ask the review page to run it from this worktree and wait for its end: \`${pageCommand(page)} run <scenario path>\`; if it still runs after nine minutes, \`${pageCommand(page)} wait <run>\` waits again.`
 
 // Why the command may not run, or nothing when it may. Process IDs a command
 // reads from a file, as in `kill $(cat server.pid)`, are read from that file.

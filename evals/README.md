@@ -1293,7 +1293,11 @@ changes in the worktree as work that remains. The page runs a session's
 journey from the session's worktree, with that worktree's harness and the main
 checkout's credential file, as its own systemd service (`POST /api/scenarios`
 with `checkout`; `GET /api/launch?run=` reports its state), so pausing or
-stopping the session leaves the run going. It uses the person's Claude Code login (an
+stopping the session leaves the run going. The session reaches the page
+through one command, `node evals/dashboard/page.ts <page> run|wait|reply`, which
+its settings allow: an allow rule resolves before the auto mode classifier,
+which once took a session's reads of its own run for a change to shared
+resources. It uses the person's Claude Code login (an
 evaluation `ANTHROPIC_API_KEY` and other credentials stay out of its
 environment) and runs as a systemd user service, so it outlives the page. A
 Claude Code hook (`evals/dashboard/guard.ts`) checks its shell commands: it
@@ -1308,7 +1312,19 @@ The **Work** panel shows each scenario's current handoff, its queue, the
 session's current action, the worktree's commits not yet in main and the
 session. A reviewer pauses, resumes or stops a handoff (signals reach the
 session's process tree), cancels a queued one, and sends the session a message
-that continues it after its current work. The run list selects finished runs to
+that continues it after its current work. A model suggestion may repeat a
+problem the review already holds as a task, a reviewer comment or accepted
+suggestion of another run that may be in work in another scenario's iteration.
+The review page triages each reviewed trial against the open tasks of other
+runs (`evals/dashboard/triage.ts`, a model call, since other words, screens and
+journeys can name one problem) when its review completes and again when it is
+viewed after new tasks appeared; the judge's own assessment stays a judgement
+of its run. Such a suggestion shows the task and where it stands (accepted, in
+work, fixed or blocked) and stays out of the count to decide; **Add to that
+task** records it as a duplicate of the task, resolved where it was seen, and
+the task's report lists every run and screen where it was seen again. A
+problem seen again after the session replied that it is fixed is not done.
+Automatic mode leaves duplicates with their tasks. The run list selects finished runs to
 delete together with their comments and marked screens, or deletes all
 finished runs; a running run can be stopped. **Scenarios** lists every case of
 the controlled suites, marks those whose journeys record steps, and runs one

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {request} from 'node:http'
-import {execFileSync} from 'node:child_process'
+import {execFile, execFileSync} from 'node:child_process'
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
@@ -13,12 +13,14 @@ import {uxGrader, uxVersion} from '../evals/graders/ux.ts'
 import {Dashboard, serveDashboard} from '../evals/dashboard/server.ts'
 import {Scenarios} from '../evals/dashboard/scenarios.ts'
 import {snapshot} from '../evals/snapshot.ts'
-import {refusal} from '../evals/dashboard/guard.ts'
+import {pageCommand, refusal} from '../evals/dashboard/guard.ts'
 import {logRetention} from '../adapters/log/node.ts'
 import {guarded} from '../evals/dashboard/iteration.ts'
 
 const screen = new Uint8Array([137, 80, 78, 71, 1, 2, 3])
 const view = async () => ({screenshot: screen, aria: '- button "Send"', url: 'http://127.0.0.1:5000/', viewport: {width: 1180, height: 900}})
+// Triage answers from a model; tests that do not exercise it find no duplicates.
+const untriaged = async () => ({choices: [{message: {content: '{"duplicates":[]}'}}]}) as unknown as OpenAI.Chat.Completions.ChatCompletion
 const step = (index: number, name: string, durationMs = 300) => ({index, name, started: Date.parse('2026-10-15T10:00:00Z') + index, durationMs, status: 'done', errors: []})
 
 test('a journey step records its screen, duration and platform errors, and keeps the action outcome', async () => {
@@ -228,14 +230,14 @@ test('the review page shows finished and live steps with findings, the previous 
     await writeFile(join(root, 'run-0', 'experiment.json'), JSON.stringify({status: 'preparing-desktop', started: '2026-01-01T09:00:00.000Z',
       owner: {pid: 2147483646, boot: 'gone', start: '1'}}))
 
-    const dashboard = await serveDashboard(root, 0)
+    const dashboard = await serveDashboard(root, 0, {triage: {request: untriaged}})
     try {
       const runs = JSON.parse((await call(dashboard.url + 'api/runs')).body.toString())
       assert.deepEqual(runs.map((run: {id: string; status: string; active: boolean; trials: {status: string}[]}) => [run.id, run.status, run.active, run.trials[0]?.status]),
         [['run-3', 'preparing-desktop', true, undefined], ['run-2', 'running', true, 'running'], ['run-1', 'pass', false, 'pass'], ['run-0', 'interrupted', false, undefined]])
       const old = JSON.parse((await call(dashboard.url + 'api/trial?run=run-1&trial=001')).body.toString())
       assert.equal(old.live, false)
-      assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', steps: [1], also: []}])
+      assert.deepEqual(old.findings, [{grader: 'ux', summary: 'Visual defect: The send button overlaps the field.', step: 'Open home', steps: [1], also: [], task: null}])
       assert.deepEqual([...(await call(dashboard.url + old.steps[0].screenshot.slice(1))).body], [...screen])
       assert.deepEqual(JSON.parse((await call(dashboard.url + 'api/evidence?run=run-1&trial=001&name=scenario')).body.toString()), {description: 'First use'})
       const live = JSON.parse((await call(dashboard.url + 'api/trial?run=run-2&trial=001')).body.toString())
@@ -317,10 +319,12 @@ test('a review session stops only its own processes, never Windows desktops or p
   for (const command of ['kill 41', 'kill -9 41', 'kill -s TERM 41', 'sleep 1 & kill $!', 'kill %1', 'kill -0 42', 'npm test; echo done', 'node -e "process.kill(1)"',
     'npm run eval -- status x', 'npm run eval -- assess x'])
     assert.equal(refusal(command, own), undefined, command)
-  assert.deepEqual(JSON.parse(guarded('/repo', 'http://localhost:4848/')).hooks.PreToolUse[0].hooks[0].command,
-    `"${process.execPath}" "/repo/evals/dashboard/guard.ts" "http://localhost:4848/"`)
-  assert.ok(refusal('npm run eval -- run evals/scenarios/x.ts', own, undefined, 'http://localhost:9/')!.includes(
-    `\`curl -s -X POST http://localhost:9/api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"<scenario path>\\", \\"checkout\\": \\"$PWD\\"}"\``))
+  const settings = JSON.parse(guarded('/repo', 'http://localhost:4848/'))
+  assert.deepEqual(settings.hooks.PreToolUse[0].hooks[0].command, `"${process.execPath}" "/repo/evals/dashboard/guard.ts" "http://localhost:4848/"`)
+  // The page's own command is allowed, so the auto mode classifier never guesses about it.
+  assert.deepEqual(settings.permissions.allow, [`Bash(${pageCommand('http://localhost:4848/')} *)`])
+  assert.equal(pageCommand('http://localhost:9/'), `node ${join(process.cwd(), 'evals/dashboard/page.ts')} http://localhost:9/`)
+  assert.ok(refusal('npm run eval -- run evals/scenarios/x.ts', own, undefined, 'http://localhost:9/')!.includes(`\`${pageCommand('http://localhost:9/')} run <scenario path>\``))
   // Process IDs read from a file are checked like written ones.
   const files: Record<string, string> = {'/tmp/own.pid': '41\n', '/tmp/other.pid': '42\n'}
   assert.equal(refusal('kill $(cat /tmp/own.pid)', own, path => files[path]), undefined)
@@ -332,7 +336,7 @@ test('a review session stops only its own processes, never Windows desktops or p
 test('a new run opens the review page unless a page already follows the runs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'berry-review-open-'))
   const opened: string[] = []
-  const dashboard = await serveDashboard(root, 0, {open: url => opened.push(url), scanMs: 20})
+  const dashboard = await serveDashboard(root, 0, {open: url => opened.push(url), scanMs: 20, triage: {request: untriaged}})
   const start = async (id: string) => {
     await mkdir(join(root, id))
     await writeFile(join(root, id, 'experiment.json'), JSON.stringify({status: 'preparing-desktop'}))
@@ -384,7 +388,7 @@ test('each scenario works in its own worktree and session: scenarios in parallel
   type Started = {command: string; args: readonly string[]; cwd: string; output: string; key: string | undefined; pid: number}
   const started: Started[] = [], running = new Set<number>(), signals: [number, string][] = []
   let pid = 100, open: readonly string[] = []
-  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, iterations: {
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, triage: {request: untriaged}, scanMs: 20, repository, iterations: {
     start: (command, args, options) => {started.push({command, args, cwd: options.cwd, output: options.output, key: options.environment.ANTHROPIC_API_KEY, pid: ++pid}); running.add(pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
     signal: async (process, signal) => {signals.push([process.pid, signal]); if (signal === 'SIGTERM') running.delete(process.pid)},
@@ -442,8 +446,8 @@ test('each scenario works in its own worktree and session: scenarios in parallel
     // The run's platform logs are files the session may read; reruns log at the trace level.
     const log = report.match(/## Platform logs\n\nJSON lines of this run at log level trace[^\n]*\n\n- (\S+) \(42 bytes\)/)![1]!
     assert.equal(await readFile(log, 'utf8'), '{"level":"trace","message":"Opened home"}\n')
-    assert.ok(report.includes(`\`curl -s -X POST ${dashboard.url}api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"evals/scenarios/client-ux.ts\\", \\"checkout\\": \\"$PWD\\"}"\``))
-    assert.ok(report.includes(`\`until curl -s '${dashboard.url}api/launch?run=<run>' | grep -qE '"state":"(finished|failed)"'; do sleep 30; done\``))
+    assert.ok(report.includes(`\`${pageCommand(dashboard.url)} run evals/scenarios/client-ux.ts\``))
+    assert.ok(report.includes(`\`${pageCommand(dashboard.url)} wait <run>\` waits again`))
     assert.doesNotMatch(report, /npm run eval -- (?:run|suite)/)
     assert.match(report, /Stop only processes you started yourself/)
     await writeFile(first.output, JSON.stringify({type: 'assistant', message: {content: [{type: 'tool_use', name: 'Bash', input: {description: 'Rebuild the desktop'}}]}}) + '\n')
@@ -553,7 +557,7 @@ test('a finished trial gets its model review at once, and a handoff waits for it
     await evidence.seal()
     await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started: '2026-01-01T10:00:00.000Z', status: 'pass'}))
   }
-  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, iterations: {
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, triage: {request: untriaged}, scanMs: 20, repository, iterations: {
     start: (_command, args, options) => {started.push({args, log: options.log, pid: ++pid}); running.add(pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
     signal: async () => {}, sessions: async () => [], worktree: async () => repository}})
@@ -613,7 +617,7 @@ test('finished work is checked against the definition of done and what remains g
     await writeFile(join(directory, 'assessments', 'a.json'), JSON.stringify({at: at, status, grades: [{id: 'ux', version: uxVersion, required: false, status: 'pass', explanation: 'Reviewed', evidence: [], metrics: {steps: 1}, findings: []}]}))
     await writeFile(join(root, id, 'experiment.json'), JSON.stringify({started: at, status}))
   }
-  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, iterations: {
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, triage: {request: untriaged}, scanMs: 20, repository, iterations: {
     start: (command, args, options) => {started.push({command, args, output: options.output, pid: ++pid}); running.add(pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid),
     signal: async () => {}, sessions: async () => [], worktree: async () => repository}})
@@ -649,7 +653,7 @@ test('finished work is checked against the definition of done and what remains g
     const report = await readFile((await handoffs()).find(item => item.id === first!.id)!.report!, 'utf8')
     assert.match(report, /## Definition of done\n\nYour work is done only when all of these hold\.[\s\S]*There is no "not a defect"[\s\S]*Improve the system, not only this run/)
     assert.match(report, /Work that needs more code, a new mechanism or more time is not blocked: do it\./)
-    assert.match(report, /"author": "agent", "resolution": "fixed", "text": "<reply>"/)
+    assert.ok(report.includes(`\`${pageCommand(dashboard.url)} reply <comment id> fixed "<what changed and the evidence>"\``))
     assert.match(report, /\n4\. Integrate each fix as soon as its checks and the build pass; do not hold it for the journey\.[^\n]*\n {0}5\. Once main has your fixes, run the journey again/)
     assert.doesNotMatch(report, /say so with the evidence/)
     // A rerun that still shows the error is not done, nor is a comment without
@@ -685,6 +689,8 @@ test('finished work is checked against the definition of done and what remains g
     await new Promise(resolve => setTimeout(resolve, 100))
     assert.ok(!(await handoffs()).some(item => (item.round ?? 0) > 2), 'At most two automatic rounds')
     assert.ok((await handoffs()).find(item => item.id === third.id)!.open!.length > 0)
+    // A problem seen again after its fix is not fixed.
+    await comment({author: 'user', origin: 'model', scenario: ux, step: 'Open home', run: 'run-4', trial: '001', text: 'The welcome text is still long.', duplicate: welcome.id})
     // The reviewer's answer reopens a blocked comment, and a message carries it.
     await comment({author: 'user', ref: notify.id, text: 'Notify only from the installed app.'})
     const message = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {follow: third.id, text: 'See my answer.'}})).body.toString()) as Handoff
@@ -694,7 +700,125 @@ test('finished work is checked against the definition of done and what remains g
     await finish('run-5', false)
     await until(async () => (await handoffs()).find(item => item.id === message.id)!.checked === true)
     const last = (await handoffs()).find(item => item.id === message.id)!
-    assert.deepEqual([last.open, last.blocked], [[`Comment ${notify.id} on step "Open home": the reviewer answered your reply: Notify only from the installed app.`], []])
+    assert.deepEqual([last.open, last.blocked], [[`Comment ${welcome.id} on step "Open home": seen again after your reply, on run run-4 at step "Open home": The welcome text is still long.`,
+      `Comment ${notify.id} on step "Open home": the reviewer answered your reply: Notify only from the installed app.`], []])
+  } finally {
+    await dashboard.close()
+    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('a review session runs a journey through the page command, waits for it and replies on a comment', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-page-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
+  const started: {args: readonly string[]; cwd: string}[] = []
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, triage: {request: untriaged}, scenarios: {
+    start: (_command, args, options) => {started.push({args, cwd: options.cwd}); return 700 + started.length},
+    identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async () => true}})
+  const page = (...args: string[]) => new Promise<{code: number; output: string}>(resolve => execFile(process.execPath, [join(process.cwd(), 'evals/dashboard/page.ts'), dashboard.url, ...args],
+    {cwd: repository, env: {...process.env, BERRY_PAGE_POLL_MS: '20'}}, (error, stdout, stderr) => resolve({code: error ? Number(error.code ?? 1) : 0, output: stdout + stderr})))
+  try {
+    await mkdir(join(repository, 'evals/suites'), {recursive: true}); await mkdir(join(repository, 'evals/scenarios'))
+    await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: 'evals/scenarios/finite.ts'}]}))
+    await writeFile(join(repository, 'evals/scenarios/finite.ts'), "scenario({boundary: 'api'})")
+    // The page runs the journey from the session's checkout; the command waits for its end.
+    const running = page('run', 'evals/scenarios/finite.ts')
+    for (let i = 0; i < 500 && !started.length; i++) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(started[0]!.cwd, repository)
+    const run = basename(started[0]!.args.at(-1)!)
+    await mkdir(join(root, run), {recursive: true})
+    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started: new Date().toISOString(), status: 'pass'}))
+    const ran = await running
+    assert.equal(ran.code, 0, ran.output)
+    assert.match(ran.output, new RegExp(`\\{"run":"${run}","started":true\\}\\n\\{"run":"${run}","at":"[^"]+","state":"finished","status":"pass"\\}`))
+    assert.equal((await page('wait', run)).code, 0)
+    // A reply carries its resolution; one without a valid resolution is refused.
+    const [task] = JSON.parse((await call(dashboard.url + 'api/comments', {method: 'POST', type: 'application/json',
+      body: {author: 'user', scenario: 'evals/scenarios/finite.ts', step: 'Open home', text: 'Too slow.'}})).body.toString()) as {id: string}[]
+    assert.equal((await page('reply', task!.id, 'fixed', 'Answers', 'at', 'once.')).code, 0)
+    const refused = await page('reply', task!.id, 'explained', 'Not a defect.')
+    assert.notEqual(refused.code, 0)
+    assert.match(refused.output, /Only an agent reply with text has a resolution/)
+    const [replied] = JSON.parse((await call(dashboard.url + 'api/comments')).body.toString()) as {replies: {author: string; text: string; resolution?: string}[]}[]
+    assert.deepEqual(replied!.replies.map(reply => [reply.author, reply.resolution, reply.text]), [['agent', 'fixed', 'Answers at once.']])
+  } finally {
+    await dashboard.close()
+    for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
+  }
+})
+
+test('triage marks a suggestion that repeats an open task of another run, and that task gathers where it was seen again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-review-triage-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
+  const ux = 'evals/scenarios/client-ux.ts', tracker = 'evals/scenarios/consumer-calorie-tracker.ts', json = 'application/json'
+  const asked: {findings: {id: number; summary: string}[]; tasks: {id: string; journey: string; text: string}[]}[] = []
+  // The model names the task about the bundle wording for the finding about it.
+  const request = async (body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming) => {
+    const input = JSON.parse(String(body.messages.at(-1)!.content)) as (typeof asked)[number]
+    asked.push(input)
+    const task = input.tasks.find(item => /bundle/.test(item.text)), finding = input.findings.find(item => /bundle/.test(item.summary))
+    return {choices: [{message: {content: JSON.stringify({duplicates: task && finding ? [{finding: finding.id, task: task.id}, {finding: 99, task: 'unknown'}] : []})}}]} as unknown as OpenAI.Chat.Completions.ChatCompletion
+  }
+  const trial = async (run: string, scenario: string, findings: readonly string[]) => {
+    const directory = join(root, run, 'trials', '001')
+    await mkdir(join(directory, 'assessments'), {recursive: true})
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify({scenario, started: '2026-01-01T10:00:00.000Z'}))
+    await writeFile(join(directory, 'report.json'), JSON.stringify({status: 'pass'}))
+    const evidence = new Evidence(join(directory, 'evidence'), 1_000_000)
+    await evidence.json('scenario', {description: 'First use'})
+    await evidence.save('desktop/steps/001/screenshot.png', screen, 'image/png')
+    await evidence.json('desktop/steps/001/step', step(1, 'Open home'))
+    await evidence.seal()
+    await writeFile(join(directory, 'assessments', 'a.json'), JSON.stringify({at: '2026-01-01T10:10:00.000Z', status: 'pass', grades: [{id: 'ux', version: uxVersion, required: false,
+      status: 'inconclusive', explanation: 'Reviewed', evidence: ['desktop/steps/001/step'], metrics: {steps: 1},
+      findings: findings.map(summary => ({summary, layer: 'client', confidence: 'hypothesis', evidence: ['desktop/steps/001/step']}))}]}))
+    await writeFile(join(root, run, 'experiment.json'), JSON.stringify({started: '2026-01-01T10:00:00.000Z', status: 'pass'}))
+  }
+  const started: {args: readonly string[]; pid: number}[] = []
+  let pid = 900
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, triage: {request}, iterations: {
+    start: (_command, args) => {started.push({args, pid: ++pid}); return pid}, identify: async id => ({pid: id, boot: 'boot', start: String(id)}),
+    alive: async () => true, signal: async () => {}, sessions: async () => [], worktree: async () => repository}})
+  const comment = async (body: Record<string, unknown>) => call(dashboard.url + 'api/comments', {method: 'POST', type: json, body})
+  type Finding = {summary: string; task: {id: string; scenario: string; run: string; step: string; text: string; state: string} | null}
+  const findings = async () => (JSON.parse((await call(dashboard.url + 'api/trial?run=run-2&trial=001')).body.toString()) as {findings: Finding[]}).findings
+  const until = async (done: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 500; i++) {if (await done()) return; await new Promise(resolve => setTimeout(resolve, 20))}
+    assert.fail('The expected triage did not arrive')
+  }
+  try {
+    await mkdir(join(repository, 'evals/suites'), {recursive: true})
+    await writeFile(join(repository, 'evals/suites/client.json'), JSON.stringify({cases: [{scenario: ux}]}))
+    await trial('run-1', ux, [])
+    // A task of the client-ux review, and a later run of another scenario that meets the same problem.
+    const task = (JSON.parse((await comment({author: 'user', scenario: ux, step: 'Open home', run: 'run-1', trial: '001', text: 'Rename "Install a bundle" in plain words.'})).body.toString()) as {id: string}[])[0]!
+    await trial('run-2', tracker, ['Technical detail shown: the Agents page says "Install a bundle".', 'Visual defect: the logo is blurry.'])
+    await until(async () => (await findings())[0]!.task !== null)
+    const [same, other] = await findings()
+    assert.deepEqual(same!.task, {id: task.id, scenario: ux, run: 'run-1', trial: '001', step: 'Open home', text: 'Rename "Install a bundle" in plain words.', state: 'accepted'})
+    assert.equal(other!.task, null)
+    assert.deepEqual(asked[0]!.tasks.map(item => [item.id, item.journey]), [[task.id, 'client-ux']], 'Tasks of other runs, with their journey')
+    // Without new tasks a trial is not triaged again; a new task triages it again when it is viewed.
+    await findings(); await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(asked.length, 1)
+    await comment({author: 'user', scenario: ux, step: 'Open home', run: 'run-1', trial: '001', text: 'The logo is blurry.'})
+    await findings()
+    await until(() => asked.length === 2)
+    // A duplicate names an existing task and is resolved where it was seen.
+    for (const invalid of [{duplicate: 'unknown'}, {duplicate: task.id, status: 'open'}])
+      assert.equal((await comment({author: 'user', origin: 'model', scenario: tracker, step: 'Open home', run: 'run-2', trial: '001', text: same!.summary, ...invalid})).status, 400)
+    const added = JSON.parse((await comment({author: 'user', origin: 'model', scenario: tracker, step: 'Open home', run: 'run-2', trial: '001', text: same!.summary, duplicate: task.id})).body.toString()) as
+      {id: string; duplicate?: string; status: string}[]
+    const duplicate = added.find(item => item.duplicate)!
+    assert.deepEqual([duplicate.duplicate, duplicate.status], [task.id, 'resolved'])
+    assert.equal((await comment({author: 'user', origin: 'model', scenario: tracker, step: 'Open home', run: 'run-2', trial: '001', text: 'Again', duplicate: duplicate.id})).status, 400,
+      'A duplicate of a duplicate names no task')
+    // The task's session sees where it was seen again, with that run's screen.
+    const [handoff] = JSON.parse((await call(dashboard.url + 'api/handoffs', {method: 'POST', type: json, body: {trials: [{run: 'run-1', trial: '001'}]}})).body.toString()) as {id: string}[]
+    await until(async () => (JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as {id: string; report?: string}[]).find(item => item.id === handoff!.id)!.report !== undefined)
+    const report = await readFile((JSON.parse((await call(dashboard.url + 'api/handoffs')).body.toString()) as {id: string; report: string}[]).find(item => item.id === handoff!.id)!.report, 'utf8')
+    const seen = report.match(/  - Seen again on run run-2 at step "Open home" \(screen: (\S+)\): Technical detail shown: the Agents page says "Install a bundle"\./)
+    assert.ok(seen, report)
+    assert.deepEqual([...await readFile(seen[1]!)], [...screen])
+    assert.equal((await findings())[0]!.task!.state, 'in work', 'A handed-off task is in work')
   } finally {
     await dashboard.close()
     for (const directory of [root, repository]) await rm(directory, {recursive: true, force: true})
@@ -705,7 +829,7 @@ test('the scenario manager builds each run from its checkout\'s current source, 
   const root = await mkdtemp(join(tmpdir(), 'berry-review-scenarios-')), repository = await mkdtemp(join(tmpdir(), 'berry-review-repository-'))
   const started: {command: string; args: readonly string[]; cwd: string; log: string | undefined; pid: number}[] = [], running = new Set<number>()
   let pid = 500
-  const dashboard = await serveDashboard(root, 0, {open: () => {}, scanMs: 20, repository, scenarios: {
+  const dashboard = await serveDashboard(root, 0, {open: () => {}, triage: {request: untriaged}, scanMs: 20, repository, scenarios: {
     start: (command, args, options) => {started.push({command, args, cwd: options.cwd, log: options.environment.BERRY_LOG, pid: ++pid}); running.add(pid); return pid},
     identify: async id => ({pid: id, boot: 'boot', start: String(id)}), alive: async process => running.has(process.pid)}})
   const json = 'application/json'

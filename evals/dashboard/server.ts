@@ -12,6 +12,7 @@ import type {Assessment} from '../report.ts'
 import {Iterations} from './iteration.ts'
 import {Scenarios} from './scenarios.ts'
 import {Reviews} from './reviews.ts'
+import {Triage} from './triage.ts'
 
 // A local review page over a directory of evaluation runs. It shows each
 // trial's recorded steps, the graders' findings on them and the reviewers'
@@ -33,12 +34,14 @@ export type CommentEntry = Readonly<{
   scenario?: string; step?: string; run?: string; trial?: string
   text?: string; origin?: 'model'; regions?: readonly Region[]
   status?: 'open' | 'resolved' | 'rejected'; resolution?: Resolution
+  // The task this comment repeats: the problem was seen again here and stays with that task.
+  duplicate?: string
 }>
 export type Reply = Readonly<{at: string; author: 'user' | 'agent'; text: string; resolution?: Resolution}>
 export type Comment = Readonly<{
   id: string; at: string; author: 'user' | 'agent'; scenario: string; step: string; run?: string; trial?: string
   text: string; origin?: 'model'; regions?: readonly Region[]; status: 'open' | 'resolved' | 'rejected'
-  replies: readonly Reply[]
+  replies: readonly Reply[]; duplicate?: string
 }>
 
 // A comment is an entry without `ref`; later entries with `ref` add a reply,
@@ -49,7 +52,8 @@ export function foldComments(entries: readonly CommentEntry[]): Comment[] {
     if (!entry.ref) {
       comments.set(entry.id, {id: entry.id, at: entry.at, author: entry.author, scenario: entry.scenario!, step: entry.step!,
         ...(entry.run ? {run: entry.run} : {}), ...(entry.trial ? {trial: entry.trial} : {}), text: entry.text!,
-        ...(entry.origin ? {origin: entry.origin} : {}), ...(entry.regions ? {regions: entry.regions} : {}), status: entry.status ?? 'open', replies: []})
+        ...(entry.origin ? {origin: entry.origin} : {}), ...(entry.regions ? {regions: entry.regions} : {}), status: entry.status ?? 'open', replies: [],
+        ...(entry.duplicate ? {duplicate: entry.duplicate} : {})})
       continue
     }
     const comment = comments.get(entry.ref)
@@ -245,6 +249,12 @@ export class Dashboard {
         throw new Error('Only an agent reply with text has a resolution: fixed or blocked')
       if (ref && body && value.author === 'agent' && settled === undefined)
         throw new Error('An agent reply says how it left the item: "resolution": "fixed" when the product is fixed, or "blocked" when only the person can change what remains')
+      // A duplicate is resolved where it was seen; its task stays open where it is.
+      const duplicate = text('duplicate', 64)
+      if (duplicate !== undefined) {
+        const task = (await this.comments()).find(comment => comment.id === duplicate)
+        if (ref || !task || task.duplicate || status !== undefined && status !== 'resolved') throw new Error('A duplicate is a new comment that names an existing task')
+      }
       const comments = await this.comments()
       if (ref ? !comments.some(comment => comment.id === ref) || !body && !status : !scenario || !step || !body)
         throw new Error(ref ? 'A reply names an existing comment and carries text or a status' : 'A comment needs a scenario, a step and text')
@@ -260,7 +270,7 @@ export class Dashboard {
       const entry = {id: randomUUID(), at: new Date().toISOString(), author: value.author as 'user' | 'agent',
         ...(ref ? {ref} : {scenario, step, run: text('run', 128), trial: text('trial', 128)}),
         text: body, ...(value.origin ? {origin: 'model' as const} : {}), ...(status ? {status: status as CommentEntry['status']} : {}),
-        ...(settled ? {resolution: settled as Resolution} : {}),
+        ...(settled ? {resolution: settled as Resolution} : {}), ...(duplicate ? {duplicate, status: 'resolved' as const} : {}),
         ...(regions ? {regions: (regions as Region[]).map(({x, y, width, height}) => ({x, y, width, height}))} : {})}
       if (image) {
         await mkdir(join(this.root, 'marks'), {recursive: true})
@@ -299,10 +309,11 @@ export function openChrome(url: string): void {
 // A page polls the run list every three seconds and follows a new run itself.
 // When no page has polled for ten seconds, a new run opens the page in Chrome.
 export async function serveDashboard(root: string, port: number, options: Readonly<{open?: (url: string) => void; scanMs?: number; repository?: string
-  iterations?: ConstructorParameters<typeof Iterations>[5]; scenarios?: ConstructorParameters<typeof Scenarios>[2]}> = {}): Promise<{url: string; close(): Promise<void>}> {
+  iterations?: ConstructorParameters<typeof Iterations>[6]; scenarios?: ConstructorParameters<typeof Scenarios>[2]; triage?: ConstructorParameters<typeof Triage>[1]}> = {}): Promise<{url: string; close(): Promise<void>}> {
   const dashboard = new Dashboard(root), open = options.open ?? openChrome, repository = options.repository ?? process.cwd()
   const scenarios = new Scenarios(dashboard, repository, options.scenarios)
   const reviews = new Reviews(dashboard, repository, options.iterations)
+  const triage = new Triage(dashboard, options.triage)
   let iterations: Iterations | undefined
   const known = new Set((await dashboard.runs()).map(run => run.id))
   let watched = 0
@@ -324,10 +335,18 @@ export async function serveDashboard(root: string, port: number, options: Readon
         return send(200, await Promise.all((await dashboard.runs()).map(async run => ({id: run.id, started: run.started, status: run.status, active: inProgress(run.status),
           trials: (await dashboard.trials(run)).map(trial => ({id: trial.id, scenario: trial.scenario, status: trial.status}))}))))
       // `tested` says where the run's commit stands against main, so a run of an older product reads as one.
+      // A finding that duplicates an open task names it and where it stands; a
+      // view after new tasks appeared triages the trial again in the background.
       if (request.method === 'GET' && url.pathname === '/api/trial') {
-        const view = await dashboard.trial(query('run'), query('trial'))
-        return send(200, {...view, tested: view.source ? await scenarios.revision(view.source.commit) : null,
-          review: await reviews.state(await dashboard.locate(query('run'), query('trial')))})
+        const view = await dashboard.trial(query('run'), query('trial')), trial = await dashboard.locate(query('run'), query('trial'))
+        const duplicates = await triage.duplicates(trial), comments = await dashboard.comments()
+        void triage.ensure(trial)
+        const findings = await Promise.all(view.findings.map(async finding => {
+          const task = comments.find(comment => comment.id === duplicates.get(finding.summary) && comment.status === 'open')
+          return {...finding, task: task ? {id: task.id, scenario: task.scenario, run: task.run ?? null, trial: task.trial ?? null, step: task.step, text: task.text,
+            state: iterations ? await iterations.standing(task) : 'accepted'} : null}
+        }))
+        return send(200, {...view, findings, tested: view.source ? await scenarios.revision(view.source.commit) : null, review: await reviews.state(trial)})
       }
       if (request.method === 'GET' && url.pathname === '/api/evidence') {
         const {mediaType, bytes} = await dashboard.evidence(query('run'), query('trial'), query('name'), query('live') === '1')
@@ -410,7 +429,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
   await new Promise<void>((resolve, reject) => {server.once('error', reject); server.listen(port, '127.0.0.1', resolve)})
   const address = server.address(), listening = typeof address === 'object' && address ? address.port : port
   const url = `http://localhost:${listening}/`
-  iterations = new Iterations(dashboard, repository, url, reviews, scenarios, options.iterations)
+  iterations = new Iterations(dashboard, repository, url, reviews, scenarios, triage, options.iterations)
   let scanning = false
   const scan = setInterval(async () => {
     if (scanning) return
@@ -421,6 +440,7 @@ export async function serveDashboard(root: string, port: number, options: Readon
       if (added.length && Date.now() - watched > 10000) {watched = Date.now(); open(url)}
       await scenarios.tick()
       await reviews.tick()
+      await triage.tick()
       await iterations.tick()
     } catch (error) {console.log(JSON.stringify({dashboard: url, scan: error instanceof Error ? error.message : String(error)}))}
     finally {scanning = false}

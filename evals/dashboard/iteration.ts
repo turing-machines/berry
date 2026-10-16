@@ -12,6 +12,8 @@ import type {Comment, Dashboard, Resolution, Trial} from './server.ts'
 import {consumerAudience, designStandard} from '../audience.ts'
 import type {Reviews} from './reviews.ts'
 import {reviewCheckout, type Scenarios} from './scenarios.ts'
+import type {Triage} from './triage.ts'
+import {pageCommand} from './guard.ts'
 import {inProgress} from '../runner.ts'
 
 // Reviewed trials are handed to Claude Code, one scenario at a time per
@@ -62,9 +64,13 @@ const openSessions = async () => {
   return (JSON.parse(stdout) as {sessionId?: string}[]).flatMap(item => item.sessionId ? [item.sessionId] : [])
 }
 export const scenarioName = (path: string) => path.split('/').pop()!.replace(/\.ts$/, '')
-// A session runs with the process guard (evals/dashboard/guard.ts) as a Claude Code hook.
-export const guarded = (repository: string, page: string) => JSON.stringify({hooks: {PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command',
-  command: `"${process.execPath}" "${join(repository, 'evals/dashboard/guard.ts')}" "${page}"`}]}]}})
+// A session runs with the process guard (evals/dashboard/guard.ts) as a
+// Claude Code hook, and may use the review page's command (evals/dashboard/page.ts)
+// without the auto mode classifier, which once took a session's reads of its
+// own run for a change to shared resources.
+export const guarded = (repository: string, page: string) => JSON.stringify({
+  permissions: {allow: [`Bash(${pageCommand(page)} *)`]},
+  hooks: {PreToolUse: [{matcher: 'Bash', hooks: [{type: 'command', command: `"${process.execPath}" "${join(repository, 'evals/dashboard/guard.ts')}" "${page}"`}]}]}})
 const branch = (scenario: string) => `review/${scenarioName(scenario)}`
 // A scenario's worktree sits beside the main checkout and, like the other
 // worktrees, shares its installed dependencies.
@@ -95,6 +101,12 @@ const resolution = (comment: Comment): Resolution | undefined => {
 }
 // The reviewer's answer that follows an agent's reply.
 const answered = (comment: Comment) => comment.replies.at(-1)?.author === 'user' && comment.replies.some(reply => reply.author === 'agent')
+// Duplicates of a task seen after the session's latest reply on it: a problem
+// seen again after its fix is not fixed.
+const again = (comment: Comment, comments: readonly Comment[]) => {
+  const replied = comment.replies.findLast(reply => reply.author === 'agent')?.at ?? ''
+  return comments.filter(other => other.duplicate === comment.id && other.at > replied)
+}
 
 export class Iterations {
   readonly #dashboard: Dashboard
@@ -102,10 +114,11 @@ export class Iterations {
   readonly #url: string
   readonly #reviews: Reviews
   readonly #scenarios: Scenarios
+  readonly #triage: Triage
   readonly #with: Collaborators
   #writes: Promise<unknown> = Promise.resolve()
-  constructor(dashboard: Dashboard, repository: string, url: string, reviews: Reviews, scenarios: Scenarios, options: Partial<Collaborators> = {}) {
-    this.#dashboard = dashboard; this.#repository = repository; this.#url = url; this.#reviews = reviews; this.#scenarios = scenarios
+  constructor(dashboard: Dashboard, repository: string, url: string, reviews: Reviews, scenarios: Scenarios, triage: Triage, options: Partial<Collaborators> = {}) {
+    this.#dashboard = dashboard; this.#repository = repository; this.#url = url; this.#reviews = reviews; this.#scenarios = scenarios; this.#triage = triage
     this.#with = {start: startProcess, identify: pid => identity(pid).catch(() => undefined), alive, signal: signalTree,
       sessions: openSessions, worktree: worktreeOf(repository), ...options}
   }
@@ -117,6 +130,15 @@ export class Iterations {
       handoffs.set(entry.id, {...handoffs.get(entry.id), ...entry})
     }
     return Promise.all([...handoffs.values()].map(async handoff => ['working', 'paused'].includes(handoff.status) ? {...handoff, activity: await this.#activity(handoff)} : handoff))
+  }
+  // Where a task stands: fixed or blocked by its session's latest reply unless
+  // it was seen again since, in work while a handoff holds its run, otherwise
+  // accepted and not handed off yet.
+  async standing(task: Comment): Promise<'accepted' | 'in work' | 'fixed' | 'blocked'> {
+    const settled = resolution(task)
+    if (settled === 'blocked' || settled === 'fixed' && !again(task, await this.#dashboard.comments()).length) return settled
+    return (await this.handoffs()).some(handoff => !['stopped', 'empty', 'failed'].includes(handoff.status)
+      && handoff.trials.some(item => item.run === task.run && item.trial === task.trial)) ? 'in work' : 'accepted'
   }
   #record(entry: Partial<Handoff> & Readonly<{id: string}>): Promise<void> {
     const write = this.#writes.then(() => appendFile(join(this.#dashboard.root, 'handoffs.jsonl'), JSON.stringify(entry) + '\n', {mode: 0o600}))
@@ -264,12 +286,13 @@ export class Iterations {
     if (ahead) open.push(`${ahead} commit${ahead === 1 ? '' : 's'} of ${branch(handoff.scenario)} ${ahead === 1 ? 'is' : 'are'} not in main: integrate each checked fix into main at once, as step 4 of the report says.`)
     const loose = handoff.worktree ? (await git(handoff.worktree, 'status', '--porcelain'))?.split('\n').filter(Boolean).length ?? 0 : 0
     if (loose) open.push(`The worktree ${handoff.worktree} has ${loose} uncommitted change${loose === 1 ? '' : 's'}: check, commit and integrate them, or remove what is not needed.`)
-    const blocked: string[] = []
-    for (const comment of (await this.#dashboard.comments()).filter(comment => comment.status === 'open'
+    const blocked: string[] = [], comments = await this.#dashboard.comments()
+    for (const comment of comments.filter(comment => comment.status === 'open'
       && handoff.trials.some(item => item.run === comment.run && item.trial === comment.trial)
       && (handoff.mode === 'auto' || comment.origin !== 'model' || comment.author === 'user'))) {
-      const settled = resolution(comment), about = `Comment ${comment.id} on step "${comment.step}"`, last = comment.replies.at(-1)
-      if (settled === 'blocked') blocked.push(`${about}: ${clip(comment.text, 200)} — blocked: ${clip(last!.text, 400)}`)
+      const settled = resolution(comment), about = `Comment ${comment.id} on step "${comment.step}"`, last = comment.replies.at(-1), seen = again(comment, comments)
+      if (settled === 'fixed' && seen.length) open.push(`${about}: seen again after your reply, ${seen.map(other => `on run ${other.run ?? 'unknown'} at step "${other.step}": ${clip(other.text, 300)}`).join('; ')}`)
+      else if (settled === 'blocked') blocked.push(`${about}: ${clip(comment.text, 200)} — blocked: ${clip(last!.text, 400)}`)
       else if (!settled) open.push(answered(comment) ? `${about}: the reviewer answered your reply: ${clip(last!.text, 400)}`
         : `${about} has no reply saying it is fixed or blocked: ${clip(comment.text, 200)}`)
     }
@@ -319,9 +342,14 @@ export class Iterations {
       const view = await this.#dashboard.trial(selected.run, selected.trial), judge = view.grades.find(grade => grade.id === 'ux')
       if (!judge?.metrics.steps) notes.push(`The model review of ${scenarioName(selected.scenario)} (${selected.run}) did not complete: ${judge?.explanation ?? 'no review'}`)
       if (handoff.mode !== 'auto') continue
-      // Without a reviewer, an undecided finding becomes an open comment of the agent.
+      // Without a reviewer, an undecided finding becomes an open comment of the
+      // agent, unless triage found it to duplicate an open task: it stays with that task.
+      const trial = await this.#dashboard.locate(selected.run, selected.trial)
+      await this.#triage.ensure(trial)
+      const duplicates = await this.#triage.duplicates(trial), kept = view.findings.filter(finding => duplicates.has(finding.summary)).length
+      if (kept) notes.push(`${kept} model finding${kept === 1 ? '' : 's'} of ${scenarioName(selected.scenario)} (${selected.run}) duplicate${kept === 1 ? 's' : ''} open tasks and stay${kept === 1 ? 's' : ''} with them.`)
       for (const finding of view.findings) {
-        if (!finding.step) continue
+        if (!finding.step || duplicates.has(finding.summary)) continue
         const text = finding.also.length ? `${finding.summary} Also seen on steps ${finding.also.join(', ')}.` : finding.summary
         if (!comments.some(comment => comment.origin === 'model' && comment.run === selected.run && comment.trial === selected.trial
           && comment.step === finding.step && comment.text.startsWith(finding.summary)))
@@ -355,6 +383,16 @@ export class Iterations {
     if (!handoff.note && !open.length && !trials.some(item => item.failed.length || erred(item.platform))) return undefined
     const directory = this.#directory(handoff)
     const marks = new Set(await readdir(join(this.#dashboard.root, 'marks')).catch(() => [] as string[]))
+    // Where each task was seen again, with that run's screen of the step.
+    const all = await this.#dashboard.comments(), witnesses = new Map<string, string[]>()
+    for (const comment of open) for (const other of all.filter(item => item.duplicate === comment.id)) {
+      const trial = other.run && other.trial ? await this.#dashboard.locate(other.run, other.trial).catch(() => undefined) : undefined
+      const reader = trial ? await EvidenceReader.open(join(trial.directory, 'evidence')).catch(() => undefined) : undefined
+      const step = reader ? (await readSteps(reader)).find(item => item.name === other.step) : undefined
+      const screen = reader && step?.screenshot ? join(directory, `seen-${other.id}.png`) : undefined
+      if (screen) await writeFile(screen, await reader!.bytes(step!.screenshot!))
+      witnesses.set(comment.id, [...witnesses.get(comment.id) ?? [], `  - Seen again on run ${other.run ?? 'unknown'} at step "${other.step}"${screen ? ` (screen: ${screen})` : ''}: ${other.text}`])
+    }
     const percent = (value: number) => `${Math.round(value * 1000) / 10}%`
     // Marked areas are red boxes numbered 1..n on the run's screen, saved as the
     // comment's marked screen.
@@ -366,7 +404,8 @@ export class Iterations {
           : `  - The reviewer marked ${regions.length === 1 ? 'one area' : `${regions.length} areas`} on the screen of run ${comment.run ?? 'unknown'}; no marked screen was saved.`,
           `  - Boxes as fractions of that screen (left, top, width, height): ${regions
             .map((region, index) => `${index + 1}) ${percent(region.x)}, ${percent(region.y)}, ${percent(region.width)}, ${percent(region.height)}`).join('; ')}`] : []),
-        ...comment.replies.map(reply => `  - Reply (${reply.author === 'user' ? 'reviewer' : `agent${reply.resolution ? `, ${reply.resolution}` : ''}`}): ${reply.text}`)].join('\n')
+        ...comment.replies.map(reply => `  - Reply (${reply.author === 'user' ? 'reviewer' : `agent${reply.resolution ? `, ${reply.resolution}` : ''}`}): ${reply.text}`),
+        ...witnesses.get(comment.id) ?? []].join('\n')
     }
     // Requirements first, then hypotheses.
     const listed = (comments: readonly (typeof open)[number][]) => {
@@ -376,8 +415,7 @@ export class Iterations {
     }
     // The review page runs the journey, so the run goes on when the session is paused or stopped.
     const rerun = await this.#scenarios.listed(handoff.scenario)
-      ? [`5. Once main has your fixes, run the journey again through the review page, which owns the run: it goes on when this session is paused or stopped, and the session guard refuses journey runs started here. The page builds the desktop of this worktree from its current source and runs the journey on it, at the trace log level: \`curl -s -X POST ${this.#url}api/scenarios -H 'content-type: application/json' -d "{\\"scenario\\": \\"${handoff.scenario}\\", \\"checkout\\": \\"$PWD\\"}"\` answers with the run's id; the run writes ${this.#dashboard.root}/<run>.`,
-        `   Wait for its end: \`until curl -s '${this.#url}api/launch?run=<run>' | grep -qE '"state":"(finished|failed)"'; do sleep 30; done\`. A run that failed to start leaves its output at ${this.#url}api/launch-log?run=<run>. To check another journey, run it the same way with its scenario.`]
+      ? [`5. Once main has your fixes, run the journey again through the review page, which owns the run: it goes on when this session is paused or stopped, and the session guard refuses journey runs started here. From this worktree, \`${pageCommand(this.#url)} run ${handoff.scenario}\` has the page build the desktop from this worktree's current source and run the journey on it at the trace log level, into ${this.#dashboard.root}/<run>, and waits for its end. If it still runs after nine minutes, \`${pageCommand(this.#url)} wait <run>\` waits again. Use this command for the page; it is allowed for this session. To check another journey, run it the same way with its scenario.`]
       : [`5. The review page cannot run ${handoff.scenario}: neither a suite nor its live journeys list it. Say that this journey could not be run again.`]
     const blocks: string[] = []
     for (const {selected, trial, reader, steps, platform, failed} of trials) {
@@ -480,7 +518,7 @@ export class Iterations {
       '3. Run the affected tests, then rebuild the desktop distribution: `npm run desktop:build -- win32 x64`. Stop only processes you started yourself: the desktops of other runs and sessions use the same evaluation directories and runtime artifacts, so a matching path or name does not make a process yours.',
       `4. Integrate each fix as soon as its checks and the build pass; do not hold it for the journey. Every other run and session tests main, so a fix waiting in this branch shows them a product that no longer exists, and they find the same problem again. Commit on this branch with a sentence-case message and no co-author line, run \`git rebase main\` (rerun the affected checks if main changed), and fast-forward main: \`git -C ${this.#repository} merge --ff-only ${branch(handoff.scenario)}\`. If git refuses, for example because the main checkout has uncommitted changes in the same files, do not force anything: say that the branch waits to be merged. What the journey then shows, fix and integrate the same way.`,
       ...rerun,
-      `6. Reply to every item with its resolution: "fixed" with what changed and the evidence, or "blocked" only for what this checkout cannot change, with what the person must provide or decide: \`curl -s -X POST ${this.#url}api/comments -H 'content-type: application/json' -d '{"ref": "<comment id>", "author": "agent", "resolution": "fixed", "text": "<reply>"}'\`. A reply without a resolution is refused. Your latest reply counts: when the reviewer answers after it, act on the answer and reply again. Do not resolve items; the reviewer resolves them on the new runs.`,
+      `6. Reply to every item with its resolution: "fixed" with what changed and the evidence, or "blocked" only for what this checkout cannot change, with what the person must provide or decide: \`${pageCommand(this.#url)} reply <comment id> fixed "<what changed and the evidence>"\`, or \`blocked\` in place of \`fixed\`. A reply without a resolution is refused. Your latest reply counts: when the reviewer answers after it, act on the answer and reply again. Do not resolve items; the reviewer resolves them on the new runs.`,
       '7. End with a summary in four parts: Platform (each invariant you enforced, the primitive you derived, reused or refactored, its name in the canon, and the code it let you delete), Fixed (each item, what changed and the evidence), Blocked (only items this checkout cannot change, with their evidence and the remaining step), and the rerun that shows the result and whether main has it.',
       ...(notes.length ? ['', ...notes] : []), '', ...blocks, ''].join('\n'))
     return report

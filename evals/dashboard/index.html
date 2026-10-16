@@ -328,7 +328,9 @@ function trialView(data) {
   const totalMs = data.steps.reduce((sum, step) => sum + step.durationMs, 0)
   const errors = data.steps.reduce((sum, step) => sum + step.errors.length, 0)
   const unplaced = data.findings.filter(finding => !finding.step)
-  const undecided = data.findings.filter(finding => finding.step && !decided(finding, finding.step, comments)).length
+  // A suggestion that duplicates an open task is not a new decision.
+  const undecided = data.findings.filter(finding => finding.step && !finding.task && !decided(finding, finding.step, comments)).length
+  const known = data.findings.filter(finding => finding.step && finding.task && !decided(finding, finding.step, comments)).length
   return [
     el('h2', {}, scenarioName(scenario)),
     el('p', {class: 'description'}, data.description),
@@ -343,6 +345,7 @@ function trialView(data) {
       el('span', {class: `chip ${data.steps.some(step => step.durationMs > 1000) ? 'warn' : ''}`}, `${data.steps.filter(step => step.durationMs > 1000).length} steps over 1 s`),
       el('span', {class: `chip ${errors ? 'bad' : ''}`}, `${errors} platform errors`),
       el('span', {class: `chip ${undecided ? 'warn' : ''}`}, `${undecided} suggestions to decide`),
+      known ? el('span', {class: 'chip', title: 'Suggestions that repeat a task the review already has'}, `${known} already tasks`) : null,
       el('span', {class: 'chip'}, `${comments.filter(comment => comment.status === 'open' && !suggested(comment)).length} open comments`),
       testedView(data),
       el('span', {class: 'chip'}, when(data.started))),
@@ -476,10 +479,20 @@ const seenOn = steps => steps.length > 1 ? el('div', {class: 'meta'}, `Seen on s
 // with all of them, so it applies to every one and the session sees them all.
 function suggestionView(data, finding) {
   const text = finding.steps.length > 1 ? `${finding.summary} Seen on steps ${finding.steps.join(', ')}.` : finding.summary
-  const decide = status => post({scenario: data.scenario, step: finding.step, run: data.run, trial: data.trial, text, origin: 'model', status})
+  const decide = (status, more = {}) => post({scenario: data.scenario, step: finding.step, run: data.run, trial: data.trial, text, origin: 'model', status, ...more})
+  const task = finding.task
   return el('li', {class: 'item'}, finding.summary, seenOn(finding.steps),
-    el('div', {class: 'actions'}, el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'), el('button', {onclick: () => decide('rejected')}, 'Reject')))
+    // Triage found the same problem among the review's open tasks.
+    task ? el('div', {class: 'item note-sent'}, el('strong', {}, `Already a task · ${task.state} · ${scenarioName(task.scenario)}: `), taskLink(task), ' ', task.text) : null,
+    el('div', {class: 'actions'}, task
+      ? [el('button', {class: 'primary', title: 'This run becomes another place the task was seen', onclick: () => post({scenario: data.scenario, step: finding.step,
+          run: data.run, trial: data.trial, text, origin: 'model', duplicate: task.id})}, 'Add to that task'),
+        el('button', {onclick: () => decide('open')}, 'Accept as a new task')]
+      : el('button', {class: 'primary', onclick: () => decide('open')}, 'Accept as a task'),
+      el('button', {onclick: () => decide('rejected')}, 'Reject')))
 }
+// The run and step a task was written on.
+const taskLink = task => task.run ? el('button', {class: 'link', onclick: () => select(task.run, task.trial ?? '001')}, `${task.run} · ${task.step}`) : null
 
 // The model review starts when the run finishes; its suggestions then appear on the steps.
 function reviewView(data) {
@@ -732,13 +745,14 @@ function commentView(comment, number) {
     comment.text,
     comment.regions ? el('div', {class: 'meta'}, `${comment.regions.length} marked area${comment.regions.length > 1 ? 's' : ''} on ${comment.run ?? 'an earlier run'}`,
       el('a', {href: `/api/mark?id=${encodeURIComponent(comment.id)}`, target: '_blank'}, 'Marked screen')) : null,
+    comment.duplicate ? (task => el('div', {class: 'meta'}, 'Duplicate of the task ', task ? [taskLink(task), ': ', task.text] : 'that was deleted'))(state.comments.find(item => item.id === comment.duplicate)) : null,
     el('div', {class: 'meta'},
-      el('span', {class: comment.status === 'open' ? 'warn' : 'ok'}, comment.status),
+      el('span', {class: comment.duplicate ? 'ok' : comment.status === 'open' ? 'warn' : 'ok'}, comment.duplicate ? 'duplicate' : comment.status),
       el('span', {}, `${comment.origin === 'model' ? 'from model · ' : ''}${comment.author} · ${when(comment.at)}${comment.run ? ' · ' + comment.run : ''}`),
-      el('button', {class: 'link', onclick: () => post({ref: comment.id, status: comment.status === 'open' ? 'resolved' : 'open'})},
+      comment.duplicate ? null : el('button', {class: 'link', onclick: () => post({ref: comment.id, status: comment.status === 'open' ? 'resolved' : 'open'})},
         comment.status === 'open' ? 'Resolve' : 'Reopen'),
       comment.origin === 'model' && comment.author === 'user' ? el('button', {class: 'link', title: 'Make it a suggestion you have not decided on again',
-        onclick: () => undecide(comment)}, 'Undo accept') : null,
+        onclick: () => undecide(comment)}, comment.duplicate ? 'Undo' : 'Undo accept') : null,
       el('button', {class: 'link', onclick: () => {if (confirm('Delete this comment with its replies and marked areas?')) remove(`/api/comments?id=${encodeURIComponent(comment.id)}`)}}, 'Delete'),
       state.replying === comment.id ? null : el('button', {class: 'link', onclick: open}, 'Reply')),
     comment.replies.map(item => el('div', {class: 'reply'}, item.author === 'agent' ? markdown(item.text) : item.text, el('div', {class: 'meta'},
