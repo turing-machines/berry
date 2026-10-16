@@ -2,6 +2,7 @@ import {DesktopKeyProtection} from './key-protection.ts'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import {setTimeout as delay} from 'node:timers/promises'
 import { HostComponents } from './components.ts'
 import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
@@ -103,6 +104,11 @@ try {
             .read(new AbortController().signal) as {imports: readonly unknown[]}
           readable = true
           process.send!({type: 'ready', connection, credentialsImported: imports.imports.length === 0})
+          // Component imports block this thread for hundreds of milliseconds
+          // at a time. The opening client reads what is open first (about 0.4 s
+          // measured); activation starts when a request needs it, or after
+          // half a second.
+          await Promise.race([host.server.demanded, delay(500, undefined, {ref: false})])
         })
       const {machine, assembly} = current
       progress('restoring')
