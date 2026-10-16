@@ -15,16 +15,20 @@ export function InputRequestView({request, answer, disabled, submit}: {
 }) {
   const {color}=useTheme()
   const [selected,setSelected]=useState<readonly string[]>([]), [text,setText]=useState(''), [busy,setBusy]=useState(false)
+  // An accepted answer is the answer at once; its delivery is the machine's business.
+  const [sent,setSent]=useState<InputAnswer>()
+  const given=answer ?? sent
   useEffect(()=>{if(answer){setSelected(answer.selected);setText(answer.text)}},[answer])
-  const locked=disabled || busy || !!answer
-  const send=async(value:InputAnswer)=>{setBusy(true);try{await submit(value)}finally{setBusy(false)}}
+  const locked=disabled || busy || !!given
+  const send=async(value:InputAnswer)=>{setBusy(true);try{await submit(value);setSent(value)}catch{/* The surface shows why. */}finally{setBusy(false)}}
+  // An answered question is one quiet line: what was asked and what was chosen.
+  if(given)return <View testID="input-request" style={{gap:4}}>
+    <Text style={{color:color.secondary,fontSize:14}}>{request.question}</Text>
+    <Text style={{color:color.ink,fontSize:15,fontWeight:'600'}}>{inputAnswerText(given,given.selected.map(id=>request.options.find(option=>option.id===id)?.label ?? id))}</Text>
+  </View>
   const question=<View style={{gap:8}}>
     <Text style={{color:color.ink,fontSize:15}}>{request.question}</Text>
     {request.details!==undefined && <RequestDetails text={request.details} />}
-  </View>
-  if(answer)return <View testID="input-request" style={{gap:8}}>
-    {question}
-    <Text style={{color:color.secondary,fontWeight:'600'}}>{inputAnswerText(answer,answer.selected.map(id=>request.options.find(option=>option.id===id)?.label ?? id))}</Text>
   </View>
   if(!request.multiple && !request.allowText)return <View testID="input-request" style={{gap:10}}>
     {question}
