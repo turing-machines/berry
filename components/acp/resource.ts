@@ -447,7 +447,6 @@ export class ACPResource extends Resource {
   async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation): Promise<ToolResult> {
     await this.#yieldBackground()
     const config = this.#configuration, session = previous ?? call.id
-    const reports = new ACPReports(call.id, 128)
     const connected = request !== undefined
     const interactive = connected && config.session.interaction, authenticate = connected && config.session.authentication
     const operating = connected && config.session.workspace, attachments = connected && config.session.attachments
@@ -659,7 +658,7 @@ export class ACPResource extends Resource {
           cwd: selectedNative?.cwd ?? config.cwd, ...(origin ? {instance: origin.instance} : {}),
           ...(request?.operation === 'open' ? {imported: request.native} : {})}
       }
-      const cwd = association.cwd ?? config.cwd
+      const cwd = association.cwd ?? config.cwd, reports = new ACPReports(call.id, 128, cwd)
       operation = 'validate directories'
       const project = operating ? await computerWorkspaceAccess(this.#computer)?.workspace(cwd, signal) : undefined
       if (association.workspace && project?.version !== association.workspace) throw new Error('Native project directory changed')
@@ -797,7 +796,7 @@ export class ACPResource extends Resource {
           let presentation
           try {
             if (++permissionNumber > 64 || !options.length || new Set(options.map(option => option.optionId)).size !== options.length) throw new Error('Unsupported permission choices')
-            presentation = permissionRequest(params, options, agentTitle)
+            presentation = permissionRequest(params, options, agentTitle, cwd)
           } catch {await emit({type: 'acp.permission_refused', native: immutable(params) as Json}); return declined}
           const id = 'permission-' + permissionNumber
           const selected = await question(() => ask('acp.permission', id, {native: immutable(params) as Json, options: immutable(options) as Json, presentation}, value => {
@@ -911,7 +910,7 @@ export class ACPResource extends Resource {
         native = association.native; phase = 'history'
         const load = initialized.agentCapabilities?.loadSession && (selectedNative !== undefined || !initialized.agentCapabilities?.sessionCapabilities?.resume)
         if (request && this.#retain && (load || !association.transcript)) transcript = new TranscriptWriter(this.#retain,
-          association.imported ?? {source: this.component, scope: this.#scope, nativeId: native, cwd}, call.id)
+          association.imported ?? {source: this.component, scope: this.#scope, nativeId: native, cwd}, call.id, cwd)
         sessionDispatched = true
         const restored = load
           ? await connection.agent.request('session/load', {sessionId: native, cwd, mcpServers})

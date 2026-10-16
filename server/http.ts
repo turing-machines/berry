@@ -224,12 +224,6 @@ export class Server {
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
       response.end(JSON.stringify(value))
     }
-    let timeout: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
-      if (response.headersSent) response.destroy()
-      else json({error: request.method === 'GET' ? 'Machine observation timed out; the running work was not cancelled.'
-        : 'Machine response timed out; the operation may have been accepted. Inspect its receipt or retry the same request identity.'}, 504)
-      lifetime.abort(new Error('HTTP response allowance expired'))
-    }, 15000)
     try {
       this.#readResources()
       if (this.#stopping || this.#draining || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
@@ -304,7 +298,6 @@ export class Server {
           if (topic === 'machine') sources.set(topic, signal => this.#observeInfo(signal))
           else sources.set(topic, signal => this.#observeResource(topic.slice(10), signal))
         }
-        clearTimeout(timeout); timeout = undefined
         response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
         const initial = new Set(topics)
         for await (const item of watch(sources, lifetime.signal)) {
@@ -321,7 +314,6 @@ export class Server {
         json(this.#info())
       } else if (resource === 'machine' && id === 'events' && path.length === 2 && request.method === 'GET') {
         if (request.headers['last-event-id']) throw new HTTPError(400, 'Machine observations have no replay cursor')
-        clearTimeout(timeout); timeout = undefined
         response.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
         for await (const info of this.#observeInfo(lifetime.signal)) {
           const data = `data: ${JSON.stringify(info)}\n\n`
@@ -340,18 +332,10 @@ export class Server {
       } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
         json({items: this.#machine.targets})
       } else if (resource === 'files' && path.length === 1 && request.method === 'POST') {
-        clearTimeout(timeout)
-        timeout = setTimeout(() => {
-          json({error: 'File upload allowance expired; inspect retained results before repeating the transfer.'}, 504)
-          lifetime.abort(new Error('File upload allowance expired'))
-        }, 300000)
         json(await this.#operation(() => receiveFile(value => this.#machine.retain(value), request, lifetime.signal)))
       } else if (resource === 'files' && id && path.length === 2 && ['GET', 'HEAD'].includes(request.method!)) {
         response.setHeader('access-control-expose-headers', 'X-Berry-Request-Id, Content-Length, Content-Range, Content-Disposition, Accept-Ranges, ETag')
-        await this.#operation(() => serveFile(root => this.#machine.value(root), id, request, response, lifetime.signal, () => {
-          clearTimeout(timeout)
-          timeout = undefined
-        }))
+        await this.#operation(() => serveFile(root => this.#machine.value(root), id, request, response, lifetime.signal))
       } else if (resource === 'bundles' && path.length === 1 && request.method === 'POST') {
         const bytes = await bodyBytes(request, bundleLimits.bytes)
         lifetime.signal.throwIfAborted()
@@ -364,8 +348,6 @@ export class Server {
         const allowance = {bytes: integer(url.searchParams.get('bytes'), bundleLimits.bytes), values: integer(url.searchParams.get('values'), bundleLimits.values)}
         const stream = await this.#operation(async () => { validateBundleLimits(allowance); return this.#machine.exportStream(id, allowance) })
         const first = await this.#operation(() => stream.next())
-        clearTimeout(timeout)
-        timeout = undefined
         response.writeHead(200, {'content-type': 'application/json'})
         try {
           const write = async (chunk: Uint8Array) => {
@@ -491,8 +473,6 @@ export class Server {
           const iterator = stream[Symbol.asyncIterator]()
           try {
             const first = request.method === 'POST' ? await iterator.next() : undefined
-            clearTimeout(timeout)
-            timeout = undefined
             response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
             let item = first ?? await iterator.next()
             while (!item.done) {
@@ -568,8 +548,6 @@ export class Server {
         if (action === undefined) json(await this.#machine.read(id, after, limit))
         else {
           const stream = this.#machine.subscribe(id, { signal: lifetime.signal, after, limit })
-          clearTimeout(timeout)
-          timeout = undefined
           response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
           for await (const page of stream) {
             const data = `id: ${page.cursor}\ndata: ${JSON.stringify(page)}\n\n`
@@ -582,7 +560,7 @@ export class Server {
         }
       } else throw new HTTPError(404, 'Unknown endpoint')
     } catch (error) {
-      if (response.writableEnded) { /* A timeout already sent its diagnostic. */ }
+      if (response.writableEnded) { /* The response was already complete. */ }
       else if (response.headersSent || response.destroyed) response.destroy()
       else {
         response.setHeader('connection', 'close')
@@ -591,7 +569,6 @@ export class Server {
       }
       if (!this.#machine.available && !this.#machine.quiescing && !this.#stopping) this.#fail(new Error('Machine stopped after an uncertain operation'))
     } finally {
-      clearTimeout(timeout)
       lifetime.abort()
       response.removeListener('close', closed)
       this.#responses.delete(response)

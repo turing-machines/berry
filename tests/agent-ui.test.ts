@@ -8,7 +8,7 @@ import { agentFixture } from './fixtures/agent-ui.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/shared/api.ts'
-import { Client, selectedAgent } from '../clients/app/src/client.ts'
+import { Client, selectedAgent, selectedHome } from '../clients/app/src/client.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {reference} from '../machine/memory/memory.ts'
@@ -43,11 +43,13 @@ test('Home first opens explicitly after setup and retains the original ended cha
   await client.refreshAgents()
   assert.equal(client.snapshot().agents!.find(agent => agent.id === publicId)!.available, true)
   assert.equal(fixture.machine.executions.length, 0, 'Setup and listing cannot start Home')
-  // Selecting the now available Home is an explicit conversation opening.
-  // A preparing Home can instead present its draft without starting code.
+  // The now available Home presents its launcher without starting code, as on
+  // a first launch; its first explicit opening starts the original conversation.
+  assert.equal(selectedHome(client.snapshot()), true, 'Setup presents Home')
   await client.selectHome()
-  assert.equal(fixture.machine.executions.length, 1, 'Explicit Home selection opens its original conversation once')
+  assert.equal(fixture.machine.executions.length, 0, 'Presenting Home does not open it')
   await client.openHome()
+  assert.equal(fixture.machine.executions.length, 1, 'Explicit Home opening opens its original conversation once')
   const home = client.snapshot().home!.instanceId!
   assert.ok(home)
   assert.equal(client.snapshot().instanceId, home)

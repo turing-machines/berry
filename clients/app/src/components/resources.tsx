@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {Text, View} from 'react-native'
+import {Pressable, Text, View} from 'react-native'
 import type {Api, Instance} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -41,16 +41,19 @@ export function Resources({api, tab, navigate, state, environment, componentView
   const matching = items.filter(item => [item.title, item.name, item.preview, item.id].some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
     && (filter === 'all' || (filter === 'working' ? item.status === 'running' : attention(item))))
   const card = {padding: 20, gap: 14, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface} as const
+  const tools = tab === 'tools' || !!(componentViews.length || surfaces.length || pending.length || services.length)
+  const scheduled = tab === 'scheduled' || !!schedules.length
   return <CollectionPage title={{recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[tab]}
     description={{recent: 'Your conversations and results.', tools: 'Open the tools, saved views and services available on your machine.', scheduled: 'Your reminders and recurring activities.'}[tab]}>
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 12, borderBottomWidth: 1, borderColor: color.border}}>
+    {/* A section appears once it has something to show, like search below. */}
+    {(tools || scheduled) && <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 12, borderBottomWidth: 1, borderColor: color.border}}>
       <Button label="Recent" icon="time-outline" selected={tab === 'recent'} onPress={() => navigate('recent')} />
-      <Button label="Tools" icon="construct-outline" selected={tab === 'tools'} onPress={() => navigate('tools')} />
-      <Button label="Scheduled" icon="calendar-outline" selected={tab === 'scheduled'} onPress={() => navigate('scheduled')} />
-    </View>
+      {tools && <Button label="Tools" icon="construct-outline" selected={tab === 'tools'} onPress={() => navigate('tools')} />}
+      {scheduled && <Button label="Scheduled" icon="calendar-outline" selected={tab === 'scheduled'} onPress={() => navigate('scheduled')} />}
+    </View>}
     {state.status !== 'connected' && <Text accessibilityRole="alert" style={{color: color.secondary}}>Reconnecting. This list may not be up to date.</Text>}
     {tab === 'recent' ? <>
-      {!!items.length && <>
+      {items.length > 4 && <>
         <CollectionSearch label="Search history" value={search} onChange={setSearch} />
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 4}}>
           <Button label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
@@ -60,19 +63,21 @@ export function Resources({api, tab, navigate, state, environment, componentView
       </>}
       <CollectionGrid>{matching.map(item => {
         const label = item.title ?? item.name, expanded = details === item.id
+        // The card opens its conversation, like a row in Messages: who it is
+        // with, what it is about, when, and a status only when one matters.
         return <View key={item.id} testID={`instance-${item.id}`} style={{...card, flexGrow: 1}}>
-          <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: 14}}>
-            {item.icons ? <AgentIcon name={displayName(item)} icons={item.icons} size={44} /> : <CollectionIcon icon={item.conversation ? 'chatbubble-ellipses-outline' : 'document-text-outline'} />}
-            <View style={{flex: 1, minWidth: 0, gap: 6}}>
-              <Text numberOfLines={2} style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{item.preview || displayName(item)}</Text>
-              <Text style={{color: color.muted, fontSize: 12}}>{item.preview ? displayName(item) + ' · ' : ''}{activityTime(item.updatedAt)}</Text>
-            </View>
+          <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: 8}}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${label}`} disabled={!!state.resetting || !!state.selecting} onPress={() => openInstance(item.id)}
+              style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 14}}>
+              {item.icons ? <AgentIcon name={displayName(item)} icons={item.icons} size={44} /> : <CollectionIcon icon={item.conversation ? 'chatbubble-ellipses-outline' : 'document-text-outline'} />}
+              <View style={{flex: 1, minWidth: 0, gap: 4}}>
+                <Text numberOfLines={1} style={{color: color.ink, fontSize: 15, fontWeight: '600'}}>{displayName(item)}</Text>
+                {!!item.preview && <Text numberOfLines={2} style={{color: color.secondary, fontSize: 14, lineHeight: 20}}>{item.preview}</Text>}
+                <Text style={{color: color.muted, fontSize: 12}}>{activityTime(item.updatedAt)}</Text>
+                {(item.status !== 'idle' || attention(item)) && <View style={{alignItems: 'flex-start', paddingTop: 4}}><StatusLabel label={instanceStatus(item)} attention={attention(item)} /></View>}
+              </View>
+            </Pressable>
             <Button label={`Details for ${label}`} icon="ellipsis-horizontal" compact selected={expanded} onPress={() => setDetails(expanded ? undefined : item.id)} />
-          </View>
-          <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8}}>
-            <StatusLabel label={instanceStatus(item)} attention={attention(item)} />
-            <Button label={!item.available || item.status === 'terminated' ? 'View history' : 'Open'} accessibilityLabel={`Open instance of ${label}`}
-              icon="arrow-forward" disabled={!!state.resetting || !!state.selecting} onPress={() => openInstance(item.id)} />
           </View>
           {!item.available && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Your history is saved. The original setup is unavailable, so this conversation cannot continue right now.</Text>}
           {expanded && <View style={{gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12}}>

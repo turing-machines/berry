@@ -101,8 +101,9 @@ listitem or tab, stops being a button to assistive technology and automation.
 Put list or grouping semantics on a wrapper element instead.
 Verify edits with before/after data, undo with restored values, and exports
 with actual downloaded bytes. Successful clicks and HTTP status are insufficient.
-Use browser.handle_dialog and browser.file_upload for agent-owned interactions;
-automated checks must not require the user to dismiss dialogs. Inspect actual
+Verify a page journey with one browser.run_code script run whole; it accepts
+dialogs and uploads workspace files through setInputFiles. Automated checks must
+not require the user to dismiss dialogs. Inspect actual
 pixels after the final revision for visual requirements. A capture limitation
 does not authorize taking user focus or pretending that the screenshot exists.
 

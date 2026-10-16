@@ -20,7 +20,9 @@ export function WindowBar({title, status, problem, actions}: WindowBarProps) {
       <span data-testid="window-title" style={{paddingInlineStart: 10, fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{title}</span>
       {!!status && <span role="status" style={{fontSize: 12, color: problem ? color.danger : color.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{status}</span>}
       <div style={{flex: 1, minWidth: 24}} />
-      <div style={{display: 'flex', flexShrink: 0, WebkitAppRegion: 'no-drag'} as CSSProperties}>{actions}</div>
+      {/* The app's own menu keeps clear of the system's window buttons. */}
+      <div style={{display: 'flex', alignItems: 'center', flexShrink: 0, paddingInlineEnd: native && chrome.platform !== 'darwin' ? 12 : 0, WebkitAppRegion: 'no-drag'} as CSSProperties}>{actions}</div>
+      {native && chrome.platform !== 'darwin' && !!actions && <div aria-hidden="true" style={{width: 1, height: 20, flexShrink: 0, background: color.border}} />}
     </div>
   </header>
 }

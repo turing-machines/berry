@@ -19,8 +19,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { apiError, readRetry, waitForRetry } from '../../adapters/models/retry.ts'
 import { recoverInference } from '../../adapters/models/recovery.ts'
-import { ModelConstraintError } from '../../machine/models/constraints.ts'
-import { contextError, inputLimit } from '../../machine/models/input.ts'
+import { contextError } from '../../machine/models/input.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
@@ -111,14 +110,7 @@ export class AnthropicGeneration extends GenerationResource {
       }) }
     const retry = readRetry(input.retry)
     const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
-    ModelConstraintError.check(this.#capacity(prepared))
     return prepared
-  }
-
-  #capacity(request: Prepared) {
-    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
-      value && typeof value === 'object' && ['image', 'document'].includes(value.type) ? {type: value.type} : value)) as Json
-    return inputLimit(textual, this.descriptor.context_length, request.body.max_tokens as number)
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
@@ -132,8 +124,6 @@ export class AnthropicGeneration extends GenerationResource {
     // Accepted older requests keep their exact wire schemas and decoder.
     const dialect = matches(anthropicDialect) ? anthropicDialect : matches(plainDialect) ? plainDialect : undefined
     if (!dialect) return {isError: true, content: 'Prepared tool schemas do not match the configured model dialect'}
-    const overflow = this.#capacity(request)
-    if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal)
     let body: Record<string, Json>
     try {

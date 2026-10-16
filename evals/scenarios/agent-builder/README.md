@@ -73,6 +73,10 @@ that report itself. Only a `completed` report reaches the classifier, whose one
 way back is `revise`: a sent-back report must reach a position that can act on
 it, and a bare classifier label cannot tell an observer what is missing. A live
 run looped 15 times through an `observe` decision on unchanged all-passed rows.
+The builder checks an interface with one `browser.run_code` script per journey
+and lists it in `candidate.verification`; the observer reads each script, reruns
+it whole and observes only what the scripts leave out. A run that verified a
+page click by click spent 165 model calls re-reading 70,000-140,000 tokens each.
 Its granted `computer.exec` still permits host effects; role separation is not a
 security sandbox.
 

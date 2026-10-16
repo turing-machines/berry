@@ -41,7 +41,7 @@ test('unchanged native replays retain projection rows and cursors while original
   owner = {id: 'any-harness', identity: 'native-profile',
     list: async () => ({supported: true, complete: true, items: [{session, cwd: '/project'}]}),
     capture: async () => {
-      const writer = new TranscriptWriter(value => f.machine.retain(value), session, 'capture-' + ++captures)
+      const writer = new TranscriptWriter(value => f.machine.retain(value), session, 'capture-' + ++captures, '/workspace')
       for (const text of ['First orchid decision', 'Second orchid decision', 'Third orchid decision'])
         await appendTranscript(writer, {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}})
       await appendTranscript(writer, {sessionUpdate: 'tool_call', toolCallId: 'original-job', title: 'Inspect project', status})

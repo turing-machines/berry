@@ -22,7 +22,6 @@ export default async function run(session: DesktopSession) {
   assert.ok(found)
   await allAgents(page)
   await page.getByRole('button', {name: `Add OpenCode from ${found.location}`, exact: true}).click()
-  await page.getByRole('button', {name: 'Add and open OpenCode', exact: true}).click()
   await expect(page.getByText('Sign in to OpenCode', {exact: true}).first()).toBeVisible({timeout: 45000})
   // Human authentication must not own the entire agent selector.
   await allAgents(page)
@@ -63,13 +62,13 @@ export default async function run(session: DesktopSession) {
   await allAgents(page)
   await page.getByRole('button', {name: `Review update for OpenCode from ${found.location}`, exact: true}).click()
   await page.getByRole('button', {name: 'Update connection for OpenCode', exact: true}).click()
-  await expect(page.getByText(/Applying your update and reconnecting|Restoring your conversations|Preparing your updated connections|Reconnecting your workspace/).first()).toBeVisible({timeout: 45000})
+  await expect(page.getByText(/Applying your update and reconnecting|Restoring your conversations|Applying your changes|Opening Berry/).first()).toBeVisible({timeout: 45000})
   await expect(page.getByRole('button', {name: `Manage access for OpenCode from ${found.location}`, exact: true})).toBeEnabled({timeout: 90000})
   await session.attachLocal()
   await session.wait(instances, items => items.length === 2 && items.every(item => item.available))
   for (const [index, item] of [first, second].entries()) {
     await history(page)
-    await page.getByTestId('instance-' + item.id).getByRole('button', {name: 'Open instance of OpenCode', exact: true}).click()
+    await page.getByTestId('instance-' + item.id).getByRole('button', {name: 'Open OpenCode', exact: true}).click()
     await expect(composer).toHaveValue(index === 0 ? 'First retained draft' : 'Second retained draft')
     await send(`Chat ${index} after update`, `Reply 2: Chat ${index} after update`)
     const records = await session.historyRecords(item.id)

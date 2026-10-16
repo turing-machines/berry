@@ -656,7 +656,7 @@ test('the Cloud view is admitted through the real machine HTTP host and exposes 
   const f = await fixture(t), token = 'controlled-host-access-' + randomUUID()
   const host = new Host(f.machine, {token, limits: {calls: 1, steps: 4, concurrency: 1, timeout: 10000}}, new SystemClock(), [f.channel()])
   t.after(() => host.close())
-  const api = new Api({url: await host.listen(), token}, fetch, 'poll')
+  const api = new Api({url: await host.listen(), token}, fetch)
   const before = await api.resource(f.channel().name, signal()) as View
   assert.equal(before.phase, 'signed-out')
   assert.equal(f.state.grants, 0)

@@ -20,10 +20,10 @@ export function ConnectionProgress({place, error, phase, retry, remote}: {place:
 
 export function MachineProgress({phase}: {phase?: string | undefined}) {
   const {color} = useTheme()
-  const label = phase === 'stopping' ? 'Saving work and closing connections…'
-    : phase === 'components' || phase === 'assembly' ? 'Preparing your updated connections…'
+  const label = phase === 'stopping' ? 'Saving your work…'
+    : phase === 'components' || phase === 'assembly' ? 'Applying your changes…'
     : phase === 'history' || phase === 'restoring' ? 'Restoring your conversations…'
-    : phase === 'services' ? 'Reconnecting your workspace…' : 'Opening your workspace…'
+    : 'Opening Berry…'
   return <View testID="machine-progress" accessibilityRole="progressbar" style={{flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8}}>
     <ActivityIndicator size="small" color={color.accent} /><Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{label}</Text>
   </View>

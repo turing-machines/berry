@@ -27,7 +27,7 @@ export async function receiveFile(retain: (value: Json) => Promise<string>, requ
 // This route inherits the machine host's authenticated account boundary, like
 // bundle export. Tool readers instead receive only captured operand authority.
 export async function serveFile(get: (root: string) => Promise<Json>, root: string, request: IncomingMessage,
-  response: ServerResponse, signal: AbortSignal, ready: () => void, disposition: 'attachment' | 'inline' = 'attachment'): Promise<void> {
+  response: ServerResponse, signal: AbortSignal, disposition: 'attachment' | 'inline' = 'attachment'): Promise<void> {
   const file = readFile(await get(root)), etag = `"${root}"`
   let start = 0, end = file.bytes - 1, partial = false
   const range = request.method === 'GET' && (request.headers['if-range'] === undefined || request.headers['if-range'] === etag)
@@ -46,7 +46,6 @@ export async function serveFile(get: (root: string) => Promise<Json>, root: stri
     partial = true
   }
   signal.throwIfAborted()
-  ready()
   response.writeHead(partial ? 206 : 200, {'content-type': file.mediaType, 'content-length': String(end - start + 1),
     'content-disposition': `${disposition}; filename*=UTF-8''${encodeURIComponent(file.filename).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))}`,
     'accept-ranges': 'bytes', etag, ...(partial ? {'content-range': `bytes ${start}-${end}/${file.bytes}`} : {})})

@@ -1,8 +1,6 @@
 import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {ModelConstraintError} from '../machine/models/constraints.ts'
-import {inputLimit} from '../machine/models/input.ts'
 import {Compaction} from '../machine/context/compaction.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
@@ -81,7 +79,7 @@ test('repeated default compaction advances durable base across restart and retai
   } finally {await subject.control.close()}
 })
 
-function fixture(overflow = false, large = false, outputTokens = 512, preflight = false, management: ContextManagement = contextPolicy) {
+function fixture(overflow = false, large = false, outputTokens = 512, capacity = false, management: ContextManagement = contextPolicy) {
   let effects = 0
   const inputs: GenerationInput[] = []
   const summarizations: GenerationInput[] = []
@@ -90,12 +88,14 @@ function fixture(overflow = false, large = false, outputTokens = 512, preflight 
     prepare: (input, settings) => {
       assert.equal(settings.max_output_tokens, input.instructions === contextPolicy.compaction.instructions
         ? Math.min(outputTokens, contextPolicy.compaction.max_output_tokens) : outputTokens)
-      if (preflight) ModelConstraintError.check(inputLimit({input}, Math.max(descriptor.context_length, outputTokens * 2), outputTokens))
       return {input}
     },
     async execute(args) {
       const input = (args as {input: GenerationInput}).input
       inputs.push(input)
+      // The provider alone refuses an input above its capacity.
+      if (capacity && Buffer.byteLength(encode(input as unknown as Json)) > 2 * (Math.max(descriptor.context_length, outputTokens * 2) - outputTokens))
+        return {isError: true, content: {error: {type: 'context_length_exceeded'}}}
       if (input.instructions === contextPolicy.compaction.instructions) {
         summarizations.push(input)
         assert.deepEqual(input.tools, [])
@@ -306,7 +306,7 @@ test('concurrent agents compact independently under the shared model capacity', 
   } finally {await control.close()}
 })
 
-test('pure preparation refusal compacts completed evidence before another inference is proposed', async () => {
+test('a provider capacity refusal compacts completed evidence without repeating accepted effects', async () => {
   const f = fixture(true, true, 512, true)
   const {control} = await setup(f.bindings)
   try {
@@ -314,6 +314,8 @@ test('pure preparation refusal compacts completed evidence before another infere
     assert.equal((await control.run(id)).status, 'completed')
     assert.equal(f.effects(), 3)
     assert.ok(f.summarizations.length)
-    assert.ok(control.executions.flatMap(execution => execution.calls).every(call => call.outcome?.status === 'completed'))
+    const failed = control.executions.flatMap(execution => execution.calls).filter(call => call.outcome?.status !== 'completed')
+    assert.ok(failed.length > 0, 'The provider received and refused the oversized input')
+    assert.ok(failed.every(call => call.target?.id === 'model'))
   } finally {await control.close()}
 })

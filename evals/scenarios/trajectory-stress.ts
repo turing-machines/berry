@@ -66,7 +66,7 @@ export default scenario({
     const host = new Host(new Machine(control), {token: 'trajectory-stress-isolated-owner-token', limits: {calls: 1, steps: 1, concurrency: 1, timeout: 60000}},
       clock, [], () => reset.request(control.machineId, control.generation), undefined, trial.log)
     trial.defer('close host', () => host.close())
-    const api = new Api({url: await host.listen(), token: 'trajectory-stress-isolated-owner-token'}, fetch, undefined, trial.log)
+    const api = new Api({url: await host.listen(), token: 'trajectory-stress-isolated-owner-token'}, fetch, trial.log)
     const resetting = performance.now()
     await api.reset(0, trial.signal)
     await host.closed

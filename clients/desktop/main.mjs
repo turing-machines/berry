@@ -2,7 +2,7 @@ import {credentialEnvironment} from './generated/credentials.mjs'
 import {requireCompleteDeployment} from './generated/deployment.mjs'
 import {desktopProcess, desktopQuit} from './generated/lifetime.mjs'
 import {macArtifact} from './signature.mjs'
-import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification, nativeTheme} from 'electron'
+import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification, nativeTheme, protocol} from 'electron'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
@@ -21,6 +21,8 @@ import {NodeLogging} from './generated/node-logging.mjs'
 import {logError, parseLog} from './generated/log.mjs'
 
 BrowserHost.configure(app)
+// Windows reach the local machine's event streams through DesktopMachine.relay.
+protocol.registerSchemesAsPrivileged([{scheme: 'berry-machine', privileges: {standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true}}])
 const profile = app.commandLine.getSwitchValue('user-data-dir')
 app.setPath('userData', profile || join(app.getPath('appData'), 'Berry Language Machine'))
 app.setAppLogsPath(join(app.getPath('userData'), 'logs'))
@@ -121,6 +123,7 @@ else {
         }
         return selected
       }})
+    protocol.handle('berry-machine', request => machine.relay(request, assets.url))
     // An ordinary launch always opens the local machine. Start it before the shell
     // window so the runtime loads meanwhile; the first client request joins this
     // attempt and its outcome. Boot waits for the browser endpoint below.

@@ -9,8 +9,6 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/descriptor.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
-import {ModelConstraintError} from '../machine/models/constraints.ts'
-import {inputLimit} from '../machine/models/input.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
 import type {ClassificationInput} from '../machine/models/classification.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -55,10 +53,7 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
       },
     }, {identity: 'controlled-model'}))),
     new ControlledClassification({...classifier, context_length: capacities.classify ?? common.context_length}, {definition: {name: 'classify', description: 'Classify'},
-      prepare: (input: ClassificationInput) => {
-        ModelConstraintError.check(inputLimit(input, capacities.classify ?? common.context_length))
-        return input
-      },
+      prepare: (input: ClassificationInput) => input,
       async execute(args: unknown) {
         const input = args as ClassificationInput
         choices.push(input)

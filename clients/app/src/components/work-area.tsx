@@ -8,10 +8,9 @@ import {Button} from '../ui/button.tsx'
 
 // The frame owns presentation geometry only. Closing a view, stopping work and
 // selecting an auxiliary panel remain explicit actions of its caller.
-export function WorkArea({title, status, problem = false, actions, close, auxiliary, wide = false, storage, children, header = true, floating}: {
+export function WorkArea({title, status, problem = false, actions, close, auxiliary, wide = false, storage, children, header = true}: {
   title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined;
   auxiliary?: ((resizing: boolean) => ReactNode) | undefined; wide?: boolean; storage?: Storage; children: ReactNode; header?: boolean
-  floating?: ReactNode
 }) {
   const {color} = useTheme()
   const [width, setWidth] = useState(0)
@@ -62,7 +61,5 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
         </View>
       </>}
     </View>
-    {!auxiliary && floating && <View testID="auxiliary-toggle" style={{position: 'absolute', right: 12, top: 12,
-      zIndex: 5, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, boxShadow: `0 2px 8px ${color.shadow}`}}>{floating}</View>}
   </View>
 }

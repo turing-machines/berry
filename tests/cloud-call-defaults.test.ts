@@ -62,7 +62,7 @@ async function fixture(t: TestContext, origin?: string) {
     client: (url: string, token: string) => new Api({url, token}, (input, init) => {
       assert.equal(new URL(String(input)).origin, url, 'Only this controlled machine receives client API requests')
       return originalFetch(input, init)
-    }, 'poll'),
+    }),
     account: () => channel('account'),
     components: () => channel('components').read(signal()) as Promise<any>,
     configuration: () => channel('configuration').read(signal()) as Promise<any>}

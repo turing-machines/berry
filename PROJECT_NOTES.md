@@ -3232,7 +3232,11 @@ a report to the observer that wrote it without saying what was missing; a live
 run looped 15 times on unchanged all-passed rows until the deadline. Only the
 observer continues an observation (its report `status: incomplete` routes to
 `verify` itself); missing evidence in a completed report returns to the builder
-as revise. The conversation calls `develop({goal})` with
+as revise. Page verification (2026-10-16) is one `browser.run_code` script run
+whole: a Playwright function of page, replayed in the machine's QuickJS guest
+runtime (no host capability, clock or randomness), whose page operations alone
+reach the browser on a page of its own. The builder lists its scripts in
+`candidate.verification`; the observer reruns them and checks what they omit. The conversation calls `develop({goal})` with
 the user's request word for word; the machine then passes goal, candidate and
 observation between positions through `next.input`, so no model paraphrases
 them. `install_agent` is offered to no model. Do not reintroduce JavaScript
@@ -3497,8 +3501,13 @@ connection handoff and local geometry, never execution. Independent agent window
 reuse InstanceView/WorkArea and contain no global sidebar. Resources can open an
 existing instance independently without changing the development conversation.
 Closing a view preserves work and its recoverable draft/delivery identity.
-Ordinary client observations use bounded polling so parallel windows cannot
-exhaust HTTP connection slots; browser frames retain their separate stream.
+Client observations follow changes, never a timer (correction 2026-10-16: a
+polling desktop sent about 15 requests per second while a builder worked and the
+runtime read History 74 times per second). Every client observes through the
+shared observation stream and port event streams. Held streams use the Api's
+stream transport: the desktop relays the local machine's event streams through
+its own process (`DesktopMachine.relay`), so parallel windows cannot exhaust a
+renderer's six connections per host.
 Native links and shortcuts contain no credentials and cannot silently select a
 different machine. Windows is the current delivery/testing target; the user
 deferred Android and web testing. Other platform adapters are not acceptance

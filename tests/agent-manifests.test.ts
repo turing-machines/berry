@@ -61,7 +61,7 @@ test('finite public agents start through the shared client only when their accep
   const required = await machine.prepare(bundle({required: {title: 'Needs input', description: 'Requires explicit input.', entry: 'required'}}, 'required'), [])
   await machine.selectInstallation('finite', 0, finite); await machine.selectInstallation('required', 0, required)
   const token = 'finite-client-controlled-token-32-characters', host = new Host(machine, {token, limits}, current)
-  const values = new Map<string, string>(), client = new Client(new Api({url: await host.listen(), token}, fetch, 'poll'), {
+  const values = new Map<string, string>(), client = new Client(new Api({url: await host.listen(), token}, fetch), {
     read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}, keys: async () => [...values.keys()],
   }, randomUUID)
   t.after(async () => {await client.close(); await host.close(); await machine.close()})

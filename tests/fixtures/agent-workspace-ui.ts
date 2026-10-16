@@ -30,7 +30,6 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await chip.click()
   const peerComposer = dock.getByRole('textbox', {name: 'Message', exact: true})
   await expect(dock.getByText('Building section 12.', {exact: true})).toBeVisible()
-  await expect(page.getByTestId('auxiliary-toggle')).toHaveCount(0)
   await expect(dock.getByRole('button',{name:'Close side panel',exact:true})).toHaveCount(1)
   await peerComposer.focus()
   await expect(page.getByTestId('window-title')).toHaveText('Site workshop')

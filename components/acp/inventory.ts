@@ -35,7 +35,7 @@ export function sessionCapabilities(capabilities: AgentCapabilities) {
 export async function readNativeHistory(process: ProcessHandle, signal: AbortSignal, native: NativeSessionReference,
   selected: Reference, capture: string, retain: (value: Json) => Promise<string>) {
   const transport = new ACPTransport(process, signal, {frameBytes: 4 * 1048576, outputBytes: 65536, totalBytes: 64 * 1048576, frames: 100000})
-  const writer = new TranscriptWriter(retain, selected, capture)
+  const writer = new TranscriptWriter(retain, selected, capture, native.cwd)
   let failure: unknown, loading = false, replay = Promise.resolve()
   const app = client({name: 'Berry history reader'})
     .onRequest('session/request_permission', () => ({outcome: {outcome: 'cancelled'}}))

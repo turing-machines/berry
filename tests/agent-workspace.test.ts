@@ -20,6 +20,7 @@ test('admitted delegation opens the original public workspace; settled output wa
   await until(async () => (await f.agents.instances()).items.length === 2 && (await f.communication.observations.list()).length === 1)
   const peer = (await api.instances(signal)).find(item => item.id !== f.home)!
   assert.equal(peer.title, 'Site workshop')
+  assert.equal(peer.opening, 'message', 'Work another conversation opened says so')
   assert.equal(peer.conversation, true)
   assert.equal(peer.preview, 'Create the cinematic website')
   assert.equal(peer.status, 'running')

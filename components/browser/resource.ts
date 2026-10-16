@@ -5,7 +5,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { chromium, type BrowserContext } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
-import { resolve, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { resolve, join, relative, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import { BrowserView } from './view.ts'
@@ -14,6 +15,7 @@ import { navigationGuidance, navigationURL, observationGuidance } from './naviga
 import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
+import { runScript } from './script.ts'
 
 export const browserOperations = Object.freeze(['navigate', 'navigate_back', 'snapshot', 'click', 'type',
   'press_key', 'select_option', 'file_upload', 'tabs', 'close', 'handle_dialog', 'take_screenshot',
@@ -21,6 +23,16 @@ export const browserOperations = Object.freeze(['navigate', 'navigate_back', 'sn
 
 export type BrowserConfiguration = Readonly<{ workspace: string; profile: string; headless: boolean;
   environment: Readonly<Record<string, string>>; executablePath?: string; cdpEndpoint?: string; embedded?: boolean }>
+
+// Playwright MCP names this operation browser_run_code_unsafe because it runs
+// code in its own process. Here the code runs in the machine's guest
+// JavaScript runtime, which has no host capability; only page operations
+// reach the browser, on a page of the script's own.
+const runCode = immutable({name: 'browser_run_code', description: 'Run a Playwright script whole, as one verification: a JavaScript function such as async page => { await page.goto(url); await page.getByRole("button", {name: "Add"}).click(); return await page.getByRole("status").textContent() }. It is invoked with page, a fresh page of the shared browser closed afterwards. Use the Playwright page and locator API: navigation, getByRole/getByLabel/getByText locators, click, fill, setInputFiles with workspace paths, textContent, inputValue, isVisible, evaluate in the page, screenshot. Dialogs are accepted. The script cannot read files, start processes, route requests or write files; return what it observed. Its returned value, any returned screenshots as images, and the page errors are the result; a thrown error stops it and is reported with the operation that failed. Write the script once in a file in the workspace and run it with filename to repeat the same check after a change.',
+  input: {type: 'object' as const, properties: {
+    code: {type: 'string' as const, description: 'A JavaScript function invoked with page, for example async page => { ... }.'},
+    filename: {type: 'string' as const, description: 'A workspace file containing that function. Relative paths resolve against the workspace root. Give code or filename.'}},
+    additionalProperties: false}, output: {type: 'object' as const}})
 
 const borrowedCloseGuidance = 'This connection borrows an external browser. browser_close releases the connection without requesting closure of external pages or the browser service. To close a particular tab, use browser_tabs with action close and its current index. A disconnected local view does not prove that an external page was closed.'
 
@@ -104,12 +116,13 @@ export class PlaywrightBrowserResource extends BrowserResource {
           validateDefinition(definition)
           return definition
         })
+        definitions.push(runCode)
         this.#version = address({implementation: 'playwright-mcp-0.0.82-v2', resource: this.identity, definitions})
         this.#tools = Object.freeze(definitions.map(definition => Object.freeze({definition: {...definition,
           name: `${this.component}.${definition.name.slice('browser_'.length)}`, title: definition.name.slice('browser_'.length).replaceAll('_', ' '),
           description: definition.description.replace(new RegExp(`\\bbrowser_(${browserOperations.join('|')})\\b`, 'g'),
             (_name, operation: string) => `${this.component}.${operation}`)},
-          execute: (args: unknown, call: Parameters<Tool['execute']>[1]) => this.#execute(definition, args, call)})))
+          execute: (args: unknown, call: Parameters<Tool['execute']>[1]) => definition === runCode ? this.#run_code(args, call) : this.#execute(definition, args, call)})))
         if (configuration.cdpEndpoint) await this.#open()
         if (this.#closed) throw new Error('Browser is closed')
         return this
@@ -242,7 +255,31 @@ export class PlaywrightBrowserResource extends BrowserResource {
     }, model, model ? call.id : undefined)
   }
 
-  async #operate<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model = true, callId?: string): Promise<T> {
+  async #run_code(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult> {
+    validateInput(runCode, args)
+    const {code, filename} = args as {code?: string; filename?: string}, workspace = this.#configuration.workspace
+    if ((code === undefined) === (filename === undefined)) return {isError: true, content: 'Give the script as code or as filename, not both.'}
+    let source = code
+    if (filename !== undefined) {
+      const path = resolve(workspace, filename), inside = relative(workspace, path)
+      if (inside.startsWith('..') || isAbsolute(inside)) return {isError: true, content: 'The script file must be inside the workspace.'}
+      try { source = await readFile(path, 'utf8') }
+      catch (error) { return {isError: true, content: `The script file could not be read: ${(error as Error).message}`} }
+    }
+    if (Buffer.byteLength(source!) > 262144) return {isError: true, content: 'A script is at most 256 KiB.'}
+    // A script stopping is its finding about the page, not an uncertain
+    // browser: it never resets the browser the agent's other pages live in.
+    return this.#operate(call.signal, async signal => {
+      const outcome = await runScript(await this.#open(), source!, workspace, signal)
+      const value = JSON.stringify(outcome.value) ?? 'null'
+      const text = outcome.completed
+        ? 'The script completed. Returned value (observed data): ' + (value.length <= 65536 ? value : value.slice(0, 65536) + ' [truncated; return less]')
+        : 'The script stopped: ' + (outcome.error!.length <= 4096 ? outcome.error : outcome.error!.slice(0, 4096) + ' [truncated]')
+      return {isError: false, content: {parts: [{text}, ...outcome.parts]}}
+    }, true, call.id, 300000, false)
+  }
+
+  async #operate<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model = true, callId?: string, allowance = 45000, uncertain = true): Promise<T> {
     caller = AbortSignal.any([caller, this.#lifetime.signal])
     caller.throwIfAborted()
     if (this.#closed || !model && this.#pending) throw new Error('Browser is busy or closed; this input did not act')
@@ -262,19 +299,19 @@ export class PlaywrightBrowserResource extends BrowserResource {
       })])
       caller.throwIfAborted()
       if (this.#closed) throw new Error('Browser is closed')
-      return await this.#run(caller, action, model, callId)
+      return await this.#run(caller, action, model, callId, allowance, uncertain)
     } finally {
       caller.removeEventListener('abort', abort)
       this.#pending--; release()
     }
   }
 
-  async #run<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model: boolean, callId?: string): Promise<T> {
+  async #run<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model: boolean, callId: string | undefined, allowance: number, uncertain: boolean): Promise<T> {
     this.view.busy(true, model, callId)
-    const signal = AbortSignal.any([caller, AbortSignal.timeout(45000)])
+    const signal = AbortSignal.any([caller, AbortSignal.timeout(allowance)])
     this.#signal = signal
     let stopping: Promise<void> | undefined
-    const stop = () => { stopping ??= this.#stop(); void stopping.catch(() => {}) }
+    const stop = () => { if (!uncertain) return; stopping ??= this.#stop(); void stopping.catch(() => {}) }
     signal.addEventListener('abort', stop, { once: true })
     try {
       const result = await action(signal)

@@ -167,7 +167,7 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
       assert.equal(agent.conversation, false)
       const instance = await f.api.startAgent(agent.id, 'standalone-audio', session.signal)
       await history(page)
-      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open instance of /}).click()
+      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open /}).click()
       await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveCount(0)
     } else {
       await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Open audio')

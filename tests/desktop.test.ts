@@ -275,6 +275,53 @@ test('background backend preparation preserves a readable desktop connection', a
   assert.deepEqual(await machine.ensure(), connection)
 })
 
+test('a window\'s event streams travel through the desktop process and close with the window\'s reader', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-relay-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, process.platform === 'win32' ? 'junction' : 'dir')
+  const seen: {url: string; authorization?: string}[] = [], closed = Promise.withResolvers<void>()
+  const upstream = createServer((request, response) => {
+    seen.push({url: request.url!, ...(request.headers.authorization ? {authorization: request.headers.authorization} : {})})
+    response.writeHead(200, {'content-type': 'text/event-stream'})
+    response.write('event: machine\ndata: {}\n\n')
+    request.once('close', () => closed.resolve())
+  })
+  await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(upstream.address() as {port: number}).port}`
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.on('message', message => {
+      if (message.type === 'stop') return process.disconnect()
+      if (message.type === 'boot') process.send({type:'ready',connection:{url:${JSON.stringify(url)},token:'x'.repeat(32),machineId:'relay',pid:process.pid}})
+    })
+  `)
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const origin = 'http://127.0.0.1:1'
+  const machine = new DesktopMachine({directory: profile, runtime, origin, environment: {}, credentials: async () => ({})})
+  t.after(async () => {await machine.stop(); upstream.closeAllConnections(); upstream.close(); rmSync(directory, {recursive: true, force: true})})
+  await machine.ensure()
+  const relayed = (path: string, init: RequestInit = {}) => machine.relay(new Request('berry-machine://local' + path,
+    {...init, headers: {origin, authorization: 'Bearer window', ...init.headers as Record<string, string>}}), origin)
+  const response: Response = await relayed('/observations?topics=machine')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('access-control-allow-origin'), origin)
+  const reader = response.body!.getReader()
+  assert.match(new TextDecoder().decode((await reader.read()).value), /event: machine/)
+  assert.deepEqual(seen, [{url: '/observations?topics=machine', authorization: 'Bearer window'}], 'The window\'s own credentials reach the machine unchanged')
+  await reader.cancel()
+  await closed.promise
+  // Chromium gives a protocol handler no Origin for the window's own fetch.
+  const own = await machine.relay(new Request('berry-machine://local/observations', {headers: {authorization: 'Bearer window'}}), origin)
+  assert.equal(own.status, 200)
+  await own.body!.cancel()
+  for (const refused of [relayed('/machine'), relayed('/ports/a/messages'), relayed('/observations', {method: 'POST', body: '{}'}),
+    machine.relay(new Request('berry-machine://local/observations', {headers: {origin: 'http://127.0.0.1:2'}}), origin)])
+    assert.equal((await refused).status, 404, 'Only event streams of the window\'s own origin pass')
+  assert.equal(seen.length, 2)
+})
+
 test('a stale endpoint whose recorded PID now belongs to another process does not block startup', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-stale-'))
   const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')

@@ -39,7 +39,7 @@ export default async function run(session: DesktopSession) {
   const limits = {calls: 32, steps: 96, concurrency: 2, timeout: 180000}
   const host = new Host(f.machine, {token, clientOrigin: new URL(page.url()).origin, entry: f.entry, executionId: home, limits}, f.clock,
     [ui, f.hosting.resource, account])
-  const api = new Api({url: await host.listen(), token}, fetch, 'poll')
+  const api = new Api({url: await host.listen(), token}, fetch)
   try {
     const graph = await f.machine.prepare(packageBundle(buildComposition([{path: 'board.md', content: `---
 name: board
@@ -126,7 +126,7 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
       const instance = await api.startAgent(agent.id, request, session.signal)
       await session.wait(() => api.status(instance, session.signal), value => value.outcome !== null)
       await history(page)
-      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open instance of /}).click()
+      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open /}).click()
       return instance
     }
     const board = await openFinite('board', 'board-once')

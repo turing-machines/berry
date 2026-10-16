@@ -44,7 +44,9 @@ export interface Environment {
   // The OS login item, where the system supports one; it is the only record.
   startAtLogin?(enabled?: boolean): Promise<boolean>
   local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
-    onStartup(listener: (state: Startup) => void): () => void}>
+    onStartup(listener: (state: Startup) => void): () => void
+    /** Carries the local machine's held event streams outside the request transport's per-host connections. */
+    stream?: typeof fetch}>
 }
 
 // Embedded presentations carry data and explicit callbacks across the platform

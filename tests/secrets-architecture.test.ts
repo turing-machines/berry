@@ -346,6 +346,28 @@ test('platform protection migrates the existing master key before removing plain
   await assert.rejects(protectedVault.read('key'), /closed/)
 })
 
+// An account observation re-read custody three times per second-tick, each time
+// unsealing the key through the desktop shell; during component activation every
+// such step waited behind module loading and sign-in stayed on screen for seconds.
+test('a vault authenticates each file version once and observes its own writes and removal at once', async t => {
+  const {directory} = await fixture(t)
+  let opened = 0
+  const protection = {id: 'controlled-platform', async seal(key: Uint8Array) {return Uint8Array.from(key)},
+    async open(value: Uint8Array) {opened++; return Uint8Array.from(value)}}
+  const vault = new SecretVault('vault', join(directory, 'counted'), protection)
+  await vault.write((await vault.inspect()).revision, {action: 'create', name: 'key', entry: {value: 'controlled-first', uses: ['process'], hint: ''}})
+  assert.equal((await vault.read('key'))!.value, 'controlled-first')
+  const authenticated = opened
+  for (let i = 0; i < 5; i++) {await vault.inspect(); assert.equal((await vault.read('key'))!.value, 'controlled-first')}
+  assert.equal(opened, authenticated, 'An unchanged file is not authenticated again')
+  await vault.write((await vault.inspect()).revision, {action: 'replace', name: 'key', entry: {value: 'controlled-second', uses: ['process'], hint: ''}})
+  assert.equal((await vault.read('key'))!.value, 'controlled-second')
+  await vault.write((await vault.inspect()).revision, {action: 'remove', name: 'key'})
+  assert.equal(await vault.read('key'), null)
+  await rm(join(vault.directory, 'vault'))
+  await assert.rejects(vault.inspect(), /ciphertext is missing/)
+})
+
 test('missing ciphertext with a retained key is refused instead of creating an empty replacement', async t => {
   const {store, directory} = await fixture(t)
   await store.write((await store.inspect()).revision, {action: 'create', name: 'key', entry: {value: 'controlled-preserved', uses: ['process'], hint: ''}})

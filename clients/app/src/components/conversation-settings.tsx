@@ -13,12 +13,13 @@ export function SessionSettings({conversation, state}: {conversation: Conversati
   const disabled = !settings?.revision || state.status !== 'connected' || state.sending || !!state.pending || conversation.hasNewer
     || !state.agent?.available || !state.execution?.waitingInput
   return <>
-    {!!settings?.options.length && <Button label="Session settings" icon="options-outline" compact disabled={disabled} onPress={() => setOpen(true)} />}
+    {/* Settings stay reachable while the agent works; the dialog says when they can change. */}
+    {!!settings?.options.length && <Button label="Session settings" icon="options-outline" compact onPress={() => setOpen(true)} />}
     {open && <Dialog title="Session settings" maxWidth={(settings?.options.length ?? 0) > 3 ? 900 : 520} close={() => setOpen(false)}>
       <View style={{gap: 4, paddingBottom: 8}}>
         <Text style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>Customize this conversation.</Text>
         <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 12, lineHeight: 18}}>
-          {state.sending || !!state.pending || !settings?.revision && !settings?.notice ? 'Updating settings…' : 'Changes apply immediately.'}
+          {state.sending || !!state.pending ? 'Updating settings…' : disabled ? 'You can change these when the conversation is ready for your next message.' : 'Changes apply immediately.'}
         </Text>
       </View>
       {!!settings?.notice && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 13}}>{settings.notice}</Text>}

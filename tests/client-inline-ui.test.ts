@@ -12,7 +12,7 @@ import {uiResponseFixture,inlineChunks} from './fixtures/ui-response.ts'
 test('a nested native UI publication remains visible and its replay cannot open it again', async t => {
   const fixture = await inlineUIFixture(), token = randomUUID() + randomUUID()
   const host = new Host(fixture.machine, {token, entry: fixture.entry, executionId: fixture.executionId, limits: fixture.limits}, fixture.clock, [fixture.ui.resource])
-  const api = new Api({url: await host.listen(), token}, fetch, 'poll')
+  const api = new Api({url: await host.listen(), token}, fetch)
   const values = new Map<string, string>()
   const storage = {read: async (key: string) => values.get(key) ?? null, write: async (key: string, value: string) => {values.set(key, value)}}
   const client = new Client(api, storage, randomUUID)
@@ -38,7 +38,7 @@ test('stream fragments and their completed replay keep one feed identity and sou
   const fixture=await uiResponseFixture({chunks:[prefix,inlineChunks[0]!.slice(prefix.length),inlineChunks[1]!],paused:true,answerOnly:true,conversation:true})
   const id=await fixture.start(),running=fixture.machine.run(id),token=randomUUID()+randomUUID()
   const host=new Host(fixture.machine,{token,entry:fixture.entry,executionId:id,limits:fixture.limits},fixture.clock,[fixture.ui.resource])
-  const client=new Client(new Api({url:await host.listen(),token},fetch,'poll'),{read:async()=>null,write:async()=>{}},randomUUID)
+  const client=new Client(new Api({url:await host.listen(),token},fetch),{read:async()=>null,write:async()=>{}},randomUUID)
   t.after(async()=>{client.close();fixture.advance();fixture.advance();fixture.resume();await fixture.machine.cancel(id);await running;await host.close();await fixture.close()})
   await fixture.ready;await client.connect()
   const conversation=client.conversation!

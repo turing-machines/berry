@@ -145,9 +145,12 @@ export default async function run(session: DesktopSession) {
   const routed = requested && await section('Routed work', async () => {
     await answer(turns[0], {working: 'See the work going on', early: 'Watch the home conversation for 30 seconds', later: 'Watch the home conversation for 2 minutes',
       ready: 'Wait until the answer is back', nudge: 'Ask the Assistant again', nudged: 'Wait for the answer after asking again', read: 'Read the answer'})
-    // A person opens the handed-over work from its reference in the conversation.
+    // A person opens the handed-over work from its reference in the conversation:
+    // until then it adds nothing to the taskbar, and the panel names its agent.
     await session.step('Open the work the Assistant handed over', async () => {
+      await expect(page.getByRole('button', {name: `Switch to ${title}`})).toHaveCount(0)
       await feed.frameLocator(`iframe[title="${title}"]`).getByTestId('catalog-reference').click()
+      await expect(dock.getByRole('heading', {name: title, exact: true})).toBeVisible({timeout: 30000})
       await expect(dock.getByText(fact(turns[0])).last()).toBeVisible({timeout: 30000})
       opened = true
     })
@@ -158,9 +161,13 @@ export default async function run(session: DesktopSession) {
     })
   })
   const followed = requested && await section('Follow-up', async () => {
+    // A reopened conversation shows its latest exchange at once, not after a scroll.
+    await session.step('See the earlier answer', () => expect(feed.getByText(fact(turns[0])).last()).toBeInViewport())
     await ask(turns[1], {type: 'Type the follow-up question', send: 'Send the follow-up question'})
     await answer(turns[1], {working: 'See the follow-up work going on', early: 'Watch the follow-up for 30 seconds', later: 'Watch the follow-up for 2 minutes', ready: 'Wait until the follow-up answer is back',
       nudge: 'Ask about the follow-up again', nudged: 'Wait for the follow-up answer after asking again', read: 'Read the follow-up answer'})
+    // Handed-over work stays behind its reference: nothing opens beside Home by itself.
+    await session.step('See that nothing opened beside Home', () => expect(dock).toHaveCount(0))
   })
   // The evidence comes from the machine's own records: the home conversation,
   // its routing calls and every conversation of the inventory agent.

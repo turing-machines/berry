@@ -108,7 +108,7 @@ export class HarnessDiscovery implements HostChannel {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
         const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
         const packaged = machinePackage(this.#machine, selected?.preparation)
-        return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
+        return {id, title: item.profile.title, icons: item.profile.icons, location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
               || packaged?.name === 'berry/harness-' + item.profile.id && previousConversationVersions.includes(packaged.version))} : {})}
@@ -228,12 +228,12 @@ export class HarnessDiscovery implements HostChannel {
       workspace: config.cwd, review: update.review, installation, permissions, access, tools: toolChoices, application}
     return {view, update, request, related, components: [component]}
   }
-  async #bundle({profile, source}: Observed, signal: AbortSignal) {
+  async #bundle({profile}: Observed, signal: AbortSignal) {
     const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...capabilities], signal)
     const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
     return this.#machine.admit(packageBundle(exportBundle(memory, packaged.content.$ref),
       {name: 'berry/harness-' + profile.id, version: conversationVersion},
-      {conversation: {title: profile.title, description: profile.title + ' on ' + source.location.label + ', with your existing sign-in.', entry: 'conversation'}}))
+      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, icons: profile.icons, entry: 'conversation'}}))
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()

@@ -259,7 +259,7 @@ export class Communication {
         const receipt = args.instance === true
           ? await machine.sendInstance(String(args.execution), message, caller.limits, call.signal)
           : {executionId: view.id, sequence: await machine.send(view.id, message)}
-        return {messageId: id, ...receipt, accepted: true}
+        return {messageId: id, ...receipt, accepted: true, title: await this.#title(receipt.executionId)}
       }, true),
       binding("machine.execution.subscribe", "Retain a bounded observation of one exact permitted execution. Returns immediately. Completion and optional output references arrive in the caller's own input port, correlated by subscriptionId. Does not create an application reply or follow future source instances. machine.execution.inspect reports blocked/expired deliveries.", {
         execution, after: integer(Number.MAX_SAFE_INTEGER), output: {type: 'boolean'},
@@ -294,9 +294,15 @@ export class Communication {
   }
 
   async #openingReceipt(id:string) {
-    const view=this.#machine.inspect(id),work=await describeExecution(this.#machine,view)
-    return {executionId:id,accepted:true,title:work.agent?.title??view.target.definition.title??view.target.definition.name,
-      request:executionEvidence(view.input===null?null:await this.#machine.value(view.input))}
+    const view=this.#machine.inspect(id)
+    return {executionId:id,accepted:true,title:await this.#title(id),
+      ...(view.input===null?{}:{request:executionEvidence(await this.#machine.value(view.input))})}
+  }
+
+  // A receipt names the conversation it reached by its public title.
+  async #title(id: string) {
+    const view = this.#machine.inspect(id), work = await describeExecution(this.#machine, view)
+    return work.agent?.title ?? view.target.definition.title ?? view.target.definition.name
   }
 
   #entries(grants: readonly string[]): readonly DelegatedEntry[] {

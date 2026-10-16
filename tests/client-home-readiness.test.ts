@@ -37,7 +37,7 @@ for (const mode of ['main', 'selected', 'launcher', 'independent-launcher', 'dif
     if (!ready && mode !== 'selected' && path === '/instances') return Response.json({...await response.json(), items: [], more: false})
     return response
   }
-  const values = new Map<string, string>(), client = new Client(new Api({url, token}, request, 'poll'),
+  const values = new Map<string, string>(), client = new Client(new Api({url, token}, request),
     {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}},
     () => 'unsubmitted-input', mode.startsWith('independent') ? 'independent' : 'main')
   t.after(async () => {client.close(); await server.close()})
@@ -79,4 +79,40 @@ for (const mode of ['main', 'selected', 'launcher', 'independent-launcher', 'dif
   assert.equal(writes, 0, 'Observing a ready Home must not start or replay work')
   assert.equal(machine.revision, revision)
   assert.deepEqual(machine.executions.map(item => item.id), executions)
+})
+
+// A fresh desktop signed in while it was still installing its agents: the view
+// connected with nothing to show and stayed on "Your Home agent is unavailable".
+test('a view that connected while its machine installed Home opens Home once the machine publishes it', async t => {
+  const chat: Binding = {id: 'chat', version: '1', definition: {name: 'chat', description: 'Installation witness'},
+    port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},
+    step: () => ({state: null, consume: [], calls: [], wait: true})}
+  const f = await setup([chat]), clock = new SystemClock()
+  const entry = {target: 'chat', permissions: [], conversation: true as const}
+  const limits = {calls: 4, steps: 32, concurrency: 2, timeout: 60000}
+  const machine = await hostAgentMachine(f, entry)
+  const token = 'home-installation-witness-token-0000', server = new Host(machine, {entry, limits, token}, clock)
+  const url = await server.listen()
+  let installed = false, writes = 0
+  const request: typeof fetch = async (input, init) => {
+    if (init?.method && init.method !== 'GET') writes++
+    const response = await fetch(input, init)
+    if (new URL(String(input)).pathname !== '/machine') return response
+    const value = await response.json()
+    return Response.json(installed ? {...value, home: {agentId: hostAgentId('chat')}}
+      : {...value, initializing: true, agents: [], entry: undefined, home: {installation: 'chat'}})
+  }
+  const values = new Map<string, string>(), client = new Client(new Api({url, token}, request),
+    {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}}, () => 'unsubmitted-input')
+  t.after(async () => {client.close(); await server.close()})
+  await client.connect()
+  assert.equal(client.snapshot().initializing, true)
+  assert.equal(client.conversation, undefined)
+  installed = true
+  await client.refreshAgents()
+  assert.equal(client.snapshot().initializing, false)
+  assert.equal(selectedHome(client.snapshot()), true, 'The published Home replaces the empty view')
+  assert.ok(client.conversation, 'Home shows its conversation launcher')
+  assert.equal(client.snapshot().instanceId, undefined)
+  assert.equal(writes, 0, 'Showing Home does not start work')
 })

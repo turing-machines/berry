@@ -104,8 +104,9 @@ export function Composer({ conversation, state, environment, onHeight, newConver
           }} placeholder="Message" placeholderTextColor={color.faint}
           style={[{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: 'transparent' },
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
-        {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.interrupt() }} />}
-        {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
+        {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.stop() }} />}
+        {/* Send appears with something to send, as in Messages. */}
+        {(!!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}

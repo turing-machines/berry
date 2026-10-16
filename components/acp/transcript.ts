@@ -55,8 +55,8 @@ export class TranscriptWriter {
   #updateBytes = 0
   #observed = 0
   #closed = false
-  constructor(retain: (value: Json) => Promise<string>, source: Json, capture: string) {
-    this.#retain = retain; this.#source = immutable(source); this.#capture = capture; this.reports = new ACPReports(capture, 100000)
+  constructor(retain: (value: Json) => Promise<string>, source: Json, capture: string, cwd: string) {
+    this.#retain = retain; this.#source = immutable(source); this.#capture = capture; this.reports = new ACPReports(capture, 100000, cwd)
   }
   async media(kind: 'image' | 'audio', mediaType: string, data: string) {
     if (new MediaType(mediaType).type !== kind) throw new Error('Native media type does not match its content')

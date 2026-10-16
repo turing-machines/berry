@@ -51,6 +51,7 @@ window.addEventListener('unhandledrejection', event => diagnostics.failure(event
 // A persisted document may return from the browser's back/forward cache.
 window.addEventListener('pagehide', event => {if (!event.persisted) void diagnostics.close()})
 let ready: Promise<void> | undefined
+const machineStreams = 'berry-machine://local'
 export const environment: Environment = {
   diagnostics,
   ...(!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN ? {browserAccount: {
@@ -67,7 +68,13 @@ export const environment: Environment = {
     void claim().catch(reject)
   }),
   ...(window.berry ? { local: { connection: () => window.berry!.connection(), reopen: (machineId: string) => window.berry!.reopen(machineId),
-    onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener) } } : {}),
+    onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener),
+    // The desktop process relays these with its own sockets: a window holding
+    // several streams cannot exhaust the six connections it has per host.
+    stream: (url: RequestInfo | URL, init?: RequestInit) => {
+      const target = new URL(String(url))
+      return fetch(machineStreams + target.pathname + target.search, init)
+    } } } : {}),
   request: (url, init) => fetch(url, init),
   ...(window.berry ? {notify: (notice: {title: string; text: string}) => window.berry!.notify(notice)} : {}),
   ...(window.berry?.startAtLogin ? {startAtLogin: (enabled?: boolean) => window.berry!.startAtLogin!(enabled)} : {}),

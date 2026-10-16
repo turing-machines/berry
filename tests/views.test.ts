@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Views, serviceHasView, serviceJoins} from '../clients/app/src/views.ts'
+import {Views, instanceJoins, serviceHasView, serviceJoins} from '../clients/app/src/views.ts'
 import type {Service} from '../machine/services.ts'
 import {resolveOffer} from '../clients/app/src/presentation.ts'
 
@@ -148,6 +148,11 @@ test('queued view discovery captures the requested instance IDs', async () => {
 
 // A failed build left its half-made site in the taskbar beside "Nothing was
 // installed": a site answering for an agent is that agent's work until it is installed.
+test('work another conversation handed over joins the taskbar only when the person opens it', () => {
+  assert.equal(instanceJoins({opening: 'message'}), false)
+  for (const opening of ['startup', 'conversation', 'instance', 'schedule'] as const) assert.equal(instanceJoins({opening}), true)
+})
+
 test('a site joins the taskbar by itself only once it is meant to stay and its agent is installed', () => {
   const site = (configuration: object, restore = true) => ({id: 'service:a', name: 'calorie-tracker', driver: 'process', desired: 'running' as const,
     status: 'running' as const, restore, configuration: configuration as never})

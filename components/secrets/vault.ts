@@ -7,14 +7,18 @@ import {SecretStore, type SecretStoreSnapshot, type SecretKeyProtection, type Se
 
 type Entry = SecretValue
 type Entries = Record<string, Entry>
+type Custody = Readonly<{entries: Entries; revision: string; key?: Buffer}>
 
 // This custody boundary is outside History and workspace. One authenticated
 // encrypted file owns values and their exact destination grants; no cache can
-// keep a revoked or rotated value alive for a later launch.
+// keep a revoked or rotated value alive for a later launch. Within a launch the
+// file is authenticated once per file version: every write replaces the file,
+// so an unchanged file identity is the same authenticated custody.
 export class SecretVault extends SecretStore {
   readonly directory: string
   readonly #protection: SecretKeyProtection | undefined
   #opening: Promise<void> | undefined
+  #authenticated: {file: string; custody: Custody} | undefined
   #closed = false
   constructor(component: string, directory: string, protection?: SecretKeyProtection) {
     // Preserve retained reference namespaces. A resolved directory identifies
@@ -78,11 +82,12 @@ export class SecretVault extends SecretStore {
       || new Set(value.uses).size !== value.uses.length || typeof value.hint !== 'string' || value.hint.length > 1024)
       throw new Error('A secret requires a nonempty value (at most 16384 characters), one to 32 exact destination grants, and a hint of at most 1024 characters')
   }
-  async #regular(path: string): Promise<void> {
-    const stat = await lstat(path)
-    if (!stat.isFile() || stat.isSymbolicLink() || process.platform !== 'win32' && (stat.mode & 0o077))
+  async #regular(path: string): Promise<string> {
+    const stat = await lstat(path, {bigint: true})
+    if (!stat.isFile() || stat.isSymbolicLink() || process.platform !== 'win32' && (stat.mode & 0o077n))
       throw new Error('Secret custody files must be regular private files (0600 on POSIX)')
-    if (stat.size > 1024 * 1024) throw new Error('Secret custody file exceeds 1 MiB')
+    if (stat.size > 1024n * 1024n) throw new Error('Secret custody file exceeds 1 MiB')
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`
   }
   async #regularDirectory(): Promise<void> {
     const root = await lstat(this.directory)
@@ -119,18 +124,20 @@ export class SecretVault extends SecretStore {
       try {await file.writeFile(key); await file.sync()} finally {await file.close()}
     }
   }
-  async #read(): Promise<{entries: Entries; revision: string; key?: Buffer}> {
+  async #read(): Promise<Custody> {
     try {await this.#regularDirectory()} catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       return {entries: Object.create(null), revision: 'absent'}
     }
     const path = join(this.directory, 'vault')
-    try { await this.#regular(path) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    let file: string
+    try { file = await this.#regular(path) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       for (const name of ['key', 'key.sealed']) {
         try {await this.#regular(join(this.directory, name))} catch (missing) {if ((missing as NodeJS.ErrnoException).code === 'ENOENT') continue; throw missing}
         throw new Error('Vault ciphertext is missing; restore the original custody instead of creating an empty replacement')
       }
       return {entries: Object.create(null), revision: 'absent'} }
+    if (this.#authenticated?.file === file) return this.#authenticated.custody
     try {
       const key = await this.#key(), sealed = await readFile(path)
       if (sealed.length < 29 || sealed[0] !== 1) throw new Error('Invalid envelope')
@@ -139,8 +146,10 @@ export class SecretVault extends SecretStore {
       decipher.setAuthTag(sealed.subarray(13, 29))
       const data: unknown = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(29)), decipher.final()]).toString('utf8'))
       if (!isObject(data) || Object.keys(data).length > 128) throw new Error('Invalid entries')
-      for (const [name, entry] of Object.entries(data)) {this.#name(name); this.#entry(entry)}
-      return {entries: Object.assign(Object.create(null), data) as Entries, revision: createHash('sha256').update(sealed).digest('hex'), key}
+      for (const [name, entry] of Object.entries(data)) {this.#name(name); this.#entry(entry); Object.freeze(entry.uses); Object.freeze(entry)}
+      const custody = {entries: Object.freeze(Object.assign(Object.create(null), data)) as Entries, revision: createHash('sha256').update(sealed).digest('hex'), key}
+      this.#authenticated = {file, custody}
+      return custody
     } catch { throw new Error('Secret custody could not be authenticated; restore its original key and vault together') }
   }
   async #write(revision: string, change: (entries: Entries) => void): Promise<void> {
@@ -152,7 +161,7 @@ export class SecretVault extends SecretStore {
     try {
       const current = await this.#read()
       if (current.revision !== revision) throw new Error('Secret version conflict; refresh before editing')
-      const entries = current.entries
+      const entries: Entries = Object.assign(Object.create(null), current.entries)
       change(entries)
       if (Object.keys(entries).length > 128) throw new Error('Secret count exceeds 128')
       staging = await mkdtemp(join(this.directory, '.write-'))

@@ -46,7 +46,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
         connecting = response.json().then(value => {
           assert.ok(accountId)
           connection = hostedConnection(value, {origin: apiOrigin, accountId, machineId: match[1]!})
-          api = new Api(connection, fetch, 'poll', context.log)
+          api = new Api(connection, fetch, context.log)
         })
         void connecting.catch(error => errors.push(error.message))
       }

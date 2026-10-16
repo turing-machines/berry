@@ -68,7 +68,7 @@ test('imported history shares the bounded conversation window, preserves every o
     consumeMessages: messages.map(message => message.id),
     ...(state === null ? {updates: [{kind: 'message', content: {type: 'conversation.history', transcript: {$ref: reference}}}]} : {})})}
   const clock = new TestClock(), f = await setup([importing], new MemoryStore(), clock)
-  const writer = new TranscriptWriter(f.history.retain.bind(f.history), {source: 'independent-ACP-peer'}, 'original-import')
+  const writer = new TranscriptWriter(f.history.retain.bind(f.history), {source: 'independent-ACP-peer'}, 'original-import', '/workspace')
   for (let index = 0; index < 1200; index++) await writer.append({role: index % 2 ? 'assistant' : 'user', text: 'Repeated exact message', nativeId: String(index)})
   reference = (await writer.finish('complete')).$ref
   const entry = {target: 'chat', permissions: [], conversation: true as const}, machine = await hostAgentMachine(f, entry)
@@ -126,7 +126,7 @@ test('native message identity joins exact text and media chunks while missing id
   const importing: Binding = {...chat, step: () => ({state: true, consume: [], calls: [], wait: true,
     updates: [{kind: 'message', content: {type: 'conversation.history', transcript: {$ref: reference}}}]})}
   const clock = new TestClock(), f = await setup([importing], new MemoryStore(), clock)
-  const writer = new TranscriptWriter(f.history.retain.bind(f.history), {source: 'any-peer'}, 'chunked-message')
+  const writer = new TranscriptWriter(f.history.retain.bind(f.history), {source: 'any-peer'}, 'chunked-message', '/workspace')
   await writer.append({role: 'assistant', nativeId: 'original', text: 'first '})
   await writer.append({role: 'assistant', nativeId: 'original', text: 'second'})
   const image = await writer.media('image', 'image/png', Buffer.from('exact native media').toString('base64'))

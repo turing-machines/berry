@@ -7,6 +7,7 @@ import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
 import {isIcons, type Icon} from '../machine/icon.ts'
 import type {PortRecord} from '../machine/ports/port.ts'
 import type {UpdateReview} from '../machine/updates.ts'
+import type {InstanceOpening} from '../machine/agents.ts'
 
 // Published HTTP values. Internal method return types do not define this wire
 // contract. The server projects these values; clients validate before observing.
@@ -25,6 +26,7 @@ export type Instance = Readonly<{id: string; target: string; name: string; title
   welcome?: AgentWelcome; icons?: readonly Icon[];
   agentId?: string; executionId: string; conversation: boolean; available: boolean; preparing?: true; reason?: string;
   startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
+  opening: InstanceOpening;
   status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
 export type Home = Readonly<{agentId?: string; installation?: string; instanceId?: string}>
 export type PendingInstallation = Readonly<{id: string; version: number; reason: string;

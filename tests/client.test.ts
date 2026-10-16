@@ -352,14 +352,15 @@ test('Stop response preserves background work, partial text and the draft throug
   await until(()=>signals.size===2&&client.conversation!.snapshot().preview==='Already visible skyline.')
   const original=f.machine.inspect(f.id).calls.find(call=>call.async)!
   await client.conversation!.edit({text:'Use a blue skyline',attachments:[]})
-  await client.conversation!.interrupt()
+  await client.conversation!.stop()
   await until(()=>client.conversation!.snapshot().messages.some(message=>message.content==='Already visible skyline.'))
   assert.equal(client.conversation!.snapshot().preview,'')
   assert.equal(client.conversation!.snapshot().draft.text,'Use a blue skyline')
   assert.equal(signals.get('foreground')!.aborted,true)
   assert.equal(signals.get('background')!.aborted,false)
   assert.equal(f.machine.inspect(f.id).calls.find(call=>call.id===original.id)!.outcome,null)
-  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  await until(()=>client.conversation!.snapshot().execution?.waitingInput===true)
+  assert.equal(conversationWorking(client.conversation!.snapshot()),true,'Work the conversation still awaits keeps it working, and Stop stays offered for it')
   foreground.resolve()
   client.close()
   const reopened=f.create();await reopened.connect()
@@ -559,6 +560,27 @@ test('same-execution idle observations clear working without another output mess
   client.close();const restored=f.create();await restored.connect()
   assert.equal(restored.conversation!.snapshot().messages.length,2)
   assert.equal(conversationWorking(restored.conversation!.snapshot()),false)
+})
+
+// Run 20261016-073244: after sending, the feed showed nothing until the agent
+// reported its turn, because the previous turn's "waiting" still described it.
+test('a delivered message is work until the conversation reports again, even after its last turn said it waits', async t => {
+  const gate=Promise.withResolvers<void>()
+  const worker:Binding={id:'worker',version:'1',tool:{definition:{name:'worker',description:'Controlled turn'},execute:async()=>{await gate.promise;return {isError:false,content:null}}}}
+  const waiting={kind:'progress' as const,content:{type:'conversation.activity',state:'waiting'}}
+  const program:Binding={...chat,step:({state,messages,results})=>{
+    if(!state)return {state:'waiting',consume:[],calls:[],wait:true,updates:[waiting]}
+    if(messages.length)return {state:'working',consume:[],calls:[{target:'worker'}],wait:true,consumeMessages:messages.map(message=>message.id)}
+    return {state:'waiting',consume:results.map(result=>result.id),calls:[],wait:true,updates:results.length?[waiting]:[]}
+  }}
+  const f=await fixture(t,fetch,program,[worker]),client=f.create();await client.connect()
+  await until(()=>client.conversation!.snapshot().activity==='waiting')
+  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  await client.conversation!.edit({text:'Work',attachments:[]});await client.conversation!.send()
+  await until(()=>client.conversation!.snapshot().messages.some(message=>message.role==='user'))
+  assert.equal(conversationWorking(client.conversation!.snapshot()),true,'The person sees their message being worked on before the agent reports')
+  gate.resolve()
+  await until(()=>client.conversation!.snapshot().activity==='waiting' && !conversationWorking(client.conversation!.snapshot()),4000)
 })
 
 for (const accepted of [false,true]) test(`explicit native restart survives ${accepted?'acknowledgement':'delivery'} loss, keeps the same instance and preserves the draft`, async t => {
@@ -916,6 +938,19 @@ test('scheduled input retains its recorded provenance and is never rendered as a
   await again.connect()
   await until(() => again.conversation!.snapshot().messages.length === messages.length)
   assert.deepEqual(again.conversation!.snapshot().messages, messages)
+})
+
+test('a message another conversation sent is shown as its sender\'s, never as the person\'s own', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  await f.machine.send(f.id, {id: 'handed-over', content: 'How many rolls are on shelf C2?',
+    source: {execution: 'home/call/1/execution', instance: 'home', call: 'home/call/1'}})
+  await f.machine.send(f.id, {id: 'person', content: 'And shelf C3?'})
+  await until(() => client.conversation!.snapshot().messages.filter(item => item.role === 'assistant').length === 2)
+  const messages = client.conversation!.snapshot().messages
+  const handed = messages.find(item => item.id === 'handed-over'), person = messages.find(item => item.id === 'person')
+  assert.ok(handed?.role === 'user' && handed.sender === 'home', 'The sending conversation is named')
+  assert.ok(person?.role === 'user' && person.sender === undefined)
 })
 
 test('advisory activity snapshots replace only their own source and replay without executing work', async t => {

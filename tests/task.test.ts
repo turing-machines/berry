@@ -17,7 +17,9 @@ import {compositionLoader} from '../composition/native.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine, parseSource} from '../native/parse.ts'
 import {setup, flush, limits, tool} from './helpers.ts'
-import {taskSources, taskDefinitions, taskCatalog} from './fixtures/task.ts'
+import {taskSources, taskDefinitions, taskCatalog, classified} from './fixtures/task.ts'
+import {models} from '../composition/models.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
 
 const code = new JavaScript()
 after(() => code.close())
@@ -86,6 +88,52 @@ test('general task performs real tool work, retains exact goals and observations
   assert.ok(JSON.stringify(feed.records).includes('Value saved; verification remains.'))
   assert.ok(JSON.stringify(feed.records).includes('Read back 42.'))
   assert.equal(machine.selections.length, 0, 'Tasks do not install themselves or create launcher entries')
+})
+
+// Original failure: the check of a long task received every raw call payload of
+// every stage; at 115,172 bytes a local estimate refused it and the task stopped.
+test('a long task whose observations grow past the old classifier limit still receives every completion check', async t => {
+  const page = 'Observed line of a large file.\n'.repeat(1300), stages = 6
+  let started = 0
+  const checks: {bytes: number; evidence: any[]}[] = []
+  const jev = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {
+    const body = JSON.parse(String(init?.body))
+    checks.push({bytes: Buffer.byteLength(String(init?.body)), evidence: body.state.input.progress.evidence})
+    const done = checks.length === stages
+    const {answers} = classified(body, {decision: done ? 'completed' : 'continue', reason: done ? 'goal_met' : 'missing_verification'}).content as any
+    return Response.json({model: 'typesafe/jev-1.13', answers, usage: {input_tokens: 100, output_tokens: 0}})
+  }, ['openrouter-jev']).resolve({select: {operation: 'classification'}}, {operation: 'classification'})
+  const model = generation(input => {
+    if (input.turns.length) return answer(JSON.stringify({summary: `Stage ${started} read three parts.`, deliverable: {parts: 3}, remaining: [], blockers: []}))
+    started++
+    return {...answer('Reading'), status: 'tool_calls', calls: [1, 2, 3].map(part => ({id: 'part-' + part, name: 'read', args: {part}}))}
+  })
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'}), jev.resource])
+  const grants = ['model', 'openrouter-jev', 'read', "machine.execution.observe"]
+  const machine = await compose(new MemoryStore(), machine => [...catalog.bindings, tool(async () => ({isError: false, content: page}), 'read'),
+    ...new Development(developmentAccess(machine), grants, {calls: 200, steps: 400, concurrency: 2, timeout: 30000}, new SystemClock()).bindings], 2,
+    {load: compositionLoader(catalog, grants, code)})
+  t.after(() => machine.close())
+  const sources = [...taskSources(), {path: 'task/execute.md', content: readFileSync('bundles/task/execute.md', 'utf8')},
+    {path: 'work.md', content: readFileSync('bundles/task/work.md', 'utf8')
+      .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - read\n---\n').replace('{{environment}}', '').replace('{{machine_environment}}', '')}]
+  const root = await machine.prepare(buildComposition(sources, 'task', [], ['read', "machine.execution.observe"]), grants)
+  const id = await machine.invoke(root, 'task', {goal: 'Read every part and verify it.'}, {calls: 200, steps: 400, concurrency: 2, deadline: Date.now() + 60000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome).slice(0, 500))
+  assert.equal((outcome.content as any).status, 'completed')
+  assert.equal((outcome.content as any).rounds, stages)
+  assert.ok(3 * Buffer.byteLength(page) > 115172, 'One stage alone observes more than the refused request')
+  assert.equal(checks.length, stages, 'Every stage reached the provider for its completion check')
+  for (const check of checks) assert.ok(JSON.stringify(check.evidence).length < 48000 + 200 * stages)
+  assert.ok(checks.at(-1)!.bytes < checks[0]!.bytes + 48000 + 1000 * stages, 'The check input does not grow with the work')
+  const last = checks.at(-1)!.evidence
+  assert.equal(last.length, stages)
+  const newest = last.at(-1).calls.filter((call: any) => call.name === 'read')
+  assert.equal(newest.length, 3)
+  for (const call of newest) assert.deepEqual({...call.outcome.content, head: call.outcome.content.head.length, tail: call.outcome.content.tail.length},
+    {head: 2000, omitted_characters: page.length - 4000, tail: 2000})
+  assert.ok(last[0].omitted > 0 && typeof last[0].executionId === 'string', 'Older calls become counts beside their execution reference')
 })
 
 test('shared task can exceed three stages, returns blockers and never promotes a rejected specialist review', async t => {

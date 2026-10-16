@@ -5,7 +5,6 @@ import { readContent, type Part } from '../ports/content.ts'
 import type { Context } from './context.ts'
 import { describeEvidenceText, textEvidence } from './evidence.ts'
 import type {CompactionPolicy} from './policy.ts'
-import {ModelConstraintError} from '../models/constraints.ts'
 
 export type CompactionOptions = Readonly<{ max_tokens: number; keep_turns: number; summary?: string }>
 export const compactionFields = Object.freeze(['max_tokens', 'keep_turns', 'summary'])
@@ -62,6 +61,8 @@ export class Compaction {
     const available = Math.max(1, contextLength - outputTokens)
     this.options = Object.freeze({max_tokens: Math.max(1, Math.min(Math.floor(available * policy.input_fraction), policy.max_input_tokens ?? Infinity)),
       keep_turns: policy.keep_turns})
+    // A token covers at least one byte, so this plans summary requests that
+    // certainly fit. It only plans; it never refuses an input.
     this.#bytes = available
   }
 
@@ -105,23 +106,4 @@ function textBytes(input: Json): number {
   const content = readContent(input)
   const text = content ? content.parts.flatMap(part => 'text' in part ? [part.text] : []).join('') : encode(input)
   return utf8Length(text)
-}
-
-// The operation adapter measures every candidate's full prepared representation.
-// This planner may partition text, never media or an already accepted request.
-export function prepareFragment(fragment: Json, offset: number, length: number,
-  prepare: (input: Json) => Json, exact = false): Readonly<{args: Json; length: number}> {
-  for (;;) {
-    if (typeof fragment === 'string') {
-      const last = fragment.charCodeAt(offset + length - 1)
-      if (last >= 0xd800 && last <= 0xdbff) length--
-    }
-    try {
-      return {args: prepare(typeof fragment === 'string' ? fragment.slice(offset, offset + length) : fragment), length}
-    } catch (error) {
-      if (exact || typeof fragment !== 'string' || length <= 2 || !(error instanceof ModelConstraintError)
-        || (error.content as {error?: {type?: string}})?.error?.type !== 'context_length_exceeded') throw error
-      length = Math.floor(length / 2)
-    }
-  }
 }

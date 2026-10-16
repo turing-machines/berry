@@ -14,7 +14,7 @@ export const activityCommand = "cd \"C:/fixture/workspace\" && cat > style.css <
 // and a native ID, with no structured report. The stored bytes stay unchanged.
 export async function activityPresentationFixture() {
   let transcript = ''
-  const reports = new ACPReports('controlled-acp', 4)
+  const reports = new ACPReports('controlled-acp', 4, '/workspace')
   reports.update({sessionUpdate: 'tool_call', toolCallId: 'write', title: activityCommand,
     kind: 'execute', status: 'in_progress', rawInput: {command: activityCommand}})
   const report = reports.update({sessionUpdate: 'tool_call_update', toolCallId: 'write', status: 'completed', title: null, content: null})!

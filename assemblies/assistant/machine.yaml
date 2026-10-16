@@ -135,6 +135,7 @@ permissions:
   - browser.console_messages
   - browser.network_requests
   - browser.network_request
+  - browser.run_code
   - machine.package.build
   - machine.package.import
   - machine.package.prepare
@@ -234,6 +235,7 @@ capabilities:
   - browser.console_messages
   - browser.network_requests
   - browser.network_request
+  - browser.run_code
   - machine.package.build
   - machine.package.import
   - machine.package.prepare

@@ -22,8 +22,7 @@ import { generationError, responseError } from './error.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../../adapters/models/dialect.ts'
 import { anthropicDialect } from '../anthropic/dialect.ts'
-import { ModelConstraintError } from '../../machine/models/constraints.ts'
-import { contextError, inputLimit } from '../../machine/models/input.ts'
+import { contextError } from '../../machine/models/input.ts'
 import {providerRouting} from './routing.ts'
 import {StreamTimeout, streamTimeouts, type StreamTimeouts} from './timeout.ts'
 import {outputGrammar} from './output.ts'
@@ -114,15 +113,7 @@ export class OpenRouterGeneration extends GenerationResource {
     const retry = readRetry(input.retry)
     const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }),
       ...(retry ? { retry } : {}), ...(timeout ? {stream_timeout: timeout} : {}) })
-    ModelConstraintError.check(this.#capacity(prepared))
     return prepared
-  }
-
-  #capacity(request: Prepared) {
-    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
-      value && typeof value === 'object' && ['image_url', 'video_url', 'input_audio', 'file'].includes(value.type)
-        ? {type: value.type} : value)) as Json
-    return inputLimit(textual, this.descriptor.context_length, request.body.max_tokens as number)
   }
 
   #routingSchema(): Schema | undefined { return this.descriptor.settings.properties?.extra_body?.properties?.provider }
@@ -169,10 +160,6 @@ export class OpenRouterGeneration extends GenerationResource {
     } catch {
       return {isError: true, content: 'Invalid prepared tool choice'}
     }
-    // Binary media size is not its model token cost. Capability admission has
-    // already checked it; only textual context participates in this estimate.
-    const overflow = this.#capacity(request)
-    if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal, call.port)
     const timeout = request.body.stream ? new StreamTimeout(streamTimeouts(request.stream_timeout), this.#clock, call.signal) : undefined
     let response

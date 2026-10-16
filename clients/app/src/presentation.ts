@@ -69,6 +69,7 @@ export function instanceStatus(item: Instance) {
   if (item.status === 'running') return 'Running'
   if (item.outcome && item.outcome.status !== 'completed')
     return {cancelled: 'Stopped', failed: 'Failed', deadline: 'Time limit reached', unknown: 'Result unconfirmed'}[item.outcome.status]
-  if (item.status === 'idle') return item.waitingInput ? 'Waiting for you' : 'Ready'
+  // A conversation always takes the next message; only other work waits on the person.
+  if (item.status === 'idle') return item.waitingInput && !item.conversation ? 'Waiting for you' : 'Ready'
   return 'Finished'
 }

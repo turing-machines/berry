@@ -85,7 +85,7 @@ export default scenario({
       limits: {calls: 1, steps: 1, concurrency: 1, timeout: 60000}}
     const host = new Host(new Machine(control), configuration, clock, [], () => reset.request(control.machineId, control.generation), undefined, context.log)
     context.defer('close host', () => host.close())
-    const connection = {url: await host.listen(), token: configuration.token}, api = new Api(connection, fetch, undefined, context.log)
+    const connection = {url: await host.listen(), token: configuration.token}, api = new Api(connection, fetch, context.log)
     assert.equal((await api.info(context.signal)).generation, 0)
     const resetTotalStart = performance.now()
     await api.reset(0, context.signal)

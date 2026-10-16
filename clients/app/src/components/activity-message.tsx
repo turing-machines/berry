@@ -38,7 +38,7 @@ function Step({entry, current, last}: {entry: ActivityEntry; current: boolean; l
   return <View style={{flexDirection: 'row', gap: 10, minWidth: 0}}>
     <View style={{width: 9, alignItems: 'center'}}>
       <View style={{marginTop: 8}}>{current ? <Pulse color={color.accent} />
-        : <View style={{width: 7, height: 7, borderRadius: 4, backgroundColor: report?.status === 'failed' ? color.danger : color.border}} />}</View>
+        : <View style={{width: 7, height: 7, borderRadius: 4, backgroundColor: color.border}} />}</View>
       {!last && <View style={{flex: 1, width: 1, marginTop: 4, backgroundColor: color.border}} />}
     </View>
     <View style={{flex: 1, minWidth: 0, paddingBottom: last ? 0 : 10}}>
@@ -65,7 +65,9 @@ function Operation({report, current}: {report: ActivityReport; current: boolean}
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0}}>
         <Text selectable={!details} numberOfLines={1} ellipsizeMode="tail" style={{flexShrink: 1, minWidth: 0, color: current ? color.ink : color.secondary,
           fontSize: 14, lineHeight: 22, ...(shortCommand ? {fontFamily: 'monospace', fontSize: 13} : {})}}>{title}</Text>
-        {report.status === 'failed' && <Text numberOfLines={1} style={{flexShrink: 0, color: color.danger, fontSize: 11}}>Failed</Text>}
+        {/* A step that did not work is part of the account, not an alarm: agents
+            try, read the result and go on; the reply says how the work ended. */}
+        {report.status === 'failed' && <Text numberOfLines={1} style={{flexShrink: 0, color: color.muted, fontSize: 11}}>Didn't work</Text>}
         {!!report.changes?.length && <Text numberOfLines={1} style={{flexShrink: 0, color: color.muted, fontSize: 11}}>{report.changes.length} {report.changes.length === 1 ? 'file' : 'files'}</Text>}
         {!!lines && lines > 1 && <Text numberOfLines={1} style={{flexShrink: 0, color: color.muted, fontSize: 11}}>{lines} lines</Text>}
         {details && <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={12} color={color.muted} />}
