@@ -57,7 +57,7 @@ RUN rm -rf clients scripts evals deploy .build-cache
 FROM sandbox-base AS sandbox
 WORKDIR /opt/berry
 COPY --from=build /opt/berry/ ./
-ENV NODE_ENV=production
+ENV NODE_ENV=production NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1
 USER 1000:1000
 CMD ["sleep", "infinity"]
 

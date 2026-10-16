@@ -9,6 +9,10 @@ assert.ok(getCompileCacheDir(), 'The hosted image build must enable its module c
 assert.equal(process.getuid(), 1000, 'Prepare the cache under the runtime UID')
 const {buildAssembly} = await import('../../composition/assembly.ts')
 await import('../../composition/host-pool-server.ts')
+// A hosted machine's sandbox starts its Computer worker, and the browser
+// library it locates, from these same files on first use.
+await import('../../components/computer/resource.ts')
+await import('playwright-core')
 // Use the same public bundle compiler as desktop packaging. The image owns
 // this generated file; machine identity, History and custody enter only at run time.
 await writeFile(new URL('../../assemblies/hosted/machine.bundle', import.meta.url),
