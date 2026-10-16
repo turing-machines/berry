@@ -11,7 +11,7 @@ const expectations: Readonly<Record<string, string>> = {
   noCards: 'no access or question card appeared',
 }
 
-export default scenario({id: 'consumer-routing', version: '1', boundary: 'desktop', modelMode: 'live', timeoutMs: 1800000, assessmentTimeoutMs: 600000, evidenceBytes: 536870912,
+export default scenario({id: 'consumer-routing', version: '2', boundary: 'desktop', modelMode: 'live', timeoutMs: 1800000, assessmentTimeoutMs: 600000, evidenceBytes: 536870912,
   description: 'A consumer asks the home Assistant how much stock is on a warehouse shelf, which only an installed inventory agent knows; the Assistant routes the question, that agent answers, and the answer comes back to the home conversation, as does the answer to a follow-up about another shelf, without nudges, setup or access cards.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)

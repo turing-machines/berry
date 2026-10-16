@@ -1,6 +1,6 @@
 ---
 name: route_request
-description: Delegate a self-contained message to an available agent or continue its existing work. Compose message from the conversation's goal, constraints, decisions and current request; resolve short confirmations before calling. Original current attachments are included unchanged. The classifier selects the recipient; acceptance includes delivery and observation. Call once per user input, never to poll. Only supply execution when the user explicitly requests literal delivery to that exact execution ID.
+description: Delegate a self-contained message to an available agent or continue its existing work. Compose message from the conversation's goal, constraints, decisions and current request; resolve short confirmations before calling. Original current attachments are included unchanged. The classifier selects the recipient; the result is the recipient's answer. Call once per user input, never to poll. Only supply execution when the user explicitly requests literal delivery to that exact execution ID.
 language: javascript
 input:
   type: object
@@ -45,14 +45,14 @@ tools:
   - machine.execution.inspect
   - machine.ui.publish
 port:
-  input: false
+  input: true
   output: true
   limits:
     messages: 128
     bytes: 1048576
     pending: 16
 ---
-export default async function (input, tools) {
+export default async function (input, tools, port) {
   const context = await tools["machine.context.read"]({recent: 3})
   const received = context.messages ?? []
   const messages = received.filter(message => !message.source)
@@ -124,25 +124,22 @@ export default async function (input, tools) {
     selected = await tools["machine.execution.inspect"]({execution: explicit.execution, instance: true})
     if (!selected.acceptsInput) throw new Error('The explicitly requested execution cannot accept input; no message was sent.')
   } else {
-    const readWork = async roots => {
-      const items = []
-      let page = await tools["machine.execution.list"]({limit: 32, roots})
-      const first = page
-      for (;;) {
-        items.push(...page.items)
-        if (!page.more) return {...first, items}
-        const next = await tools["machine.execution.list"]({limit: 32, roots, after: page.cursor})
-        if (next.cursor === page.cursor) throw new Error('Work discovery did not advance; no message was sent.')
-        page = next
-      }
-    }
     // Ordinary caller limits bound this traversal; exhaustion stops before any
     // delivery. An incomplete page is never treated as absence of older work.
-    const [roots, children] = await Promise.all([readWork(true), readWork(false)])
-    const candidates = [...roots.items.filter(item => item.instance !== roots.caller.instance && item.acceptsInput),
-      ...children.items.filter(item => item.instance === roots.caller.instance && item.parentExecutionId === item.rootExecutionId
-        && item.parentCallId !== null && item.target !== current.target.id)]
-      .filter(item => item.latest === item.executionId && ['running', 'idle', 'completed'].includes(item.status))
+    const items = []
+    let page = await tools["machine.execution.list"]({limit: 32})
+    const roots = page
+    for (;;) {
+      items.push(...page.items)
+      if (!page.more) break
+      const next = await tools["machine.execution.list"]({limit: 32, after: page.cursor})
+      if (next.cursor === page.cursor) throw new Error('Work discovery did not advance; no message was sent.')
+      page = next
+    }
+    // A recipient is another conversation that accepts input. The caller's own
+    // steps and Tool work have no input port, so they are never offered.
+    const candidates = items.filter(item => item.instance !== roots.caller.instance && item.acceptsInput
+      && item.latest === item.executionId && ['running', 'idle', 'completed'].includes(item.status))
       .sort((a, b) => b.updatedAt - a.updatedAt)
     const work = await choose('work', candidates, workEvidence)
     if (work.ambiguous) return {decision: 'clarify', reason: 'Several existing tasks match this request; identify the intended project.'}
@@ -177,23 +174,25 @@ export default async function (input, tools) {
   const parts = originals.flatMap(value => value && typeof value === 'object' && Array.isArray(value.parts) ? value.parts : [])
   const content = parts.some(part => !Object.hasOwn(part, 'text'))
     ? {parts: [{text: input.message}, ...parts]} : input.message
-  const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
+  // A handoff is a long-running call: it stays open until the recipient settles
+  // and returns that answer, so the caller works exactly while it is owed.
+  const answer = async (execution, after, conversation) => {
+    const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
+    const {subscriptionId} = await tools["machine.execution.subscribe"]({execution, after, output: true, settled: true,
+      ...(conversation ? {filter} : {}), messages: 1})
+    let notice
+    do notice = await port.receive(); while (notice.correlation !== subscriptionId)
+    const observed = await tools["machine.execution.inspect"]({execution: notice.content.execution,
+      ...(notice.content.type === 'execution.output' ? {sequence: notice.content.sequence} : {})})
+    return {status: observed.status, answer: observed.output ?? null, ...(observed.outcome ? {outcome: observed.outcome} : {})}
+  }
   if (destination) {
     const receipt = await tools["machine.execution.start"]({target: destination.destination, input: content})
-    const observation = await tools["machine.execution.subscribe"]({execution: receipt.executionId, output: true, settled: true,
-      ...(destination.conversation ? {filter} : {}), messages: 16})
-    return {decision: 'start', agent: destination.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt, ...observation}
+    return {decision: 'start', agent: destination.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt,
+      ...await answer(receipt.executionId, 0, destination.conversation)}
   }
   if (!selected) throw new Error('No retained destination was selected; no message was sent.')
-  if(selected.parentCallId!==null && !selected.acceptsInput)return {decision:'self',work:selected,
-    reason:'The classifier selected this existing child work. It has no input port; its coordinator must use the retained outcome for a continuation, or wait while the original work is pending. No duplicate work was started.'}
-  const recipient=selected.parentCallId===null?selected.instance:selected.executionId
-  const reference={kind:selected.parentCallId===null?'instance':'execution',id:recipient}
-  const receipt = await tools["machine.execution.send"]({execution: recipient, instance: selected.parentCallId===null, content})
-  const observed = await tools["machine.execution.inspect"]({execution: receipt.executionId})
-  const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output && item.request.settled)
-  if (existing) return {decision: 'continue', reference, ...receipt, subscriptionId: existing.id, status: existing.status}
-  const observation = await tools["machine.execution.subscribe"]({execution: receipt.executionId, after: receipt.sequence, output: true, settled: true,
-    ...(selected.conversation ? {filter} : {}), messages: 16})
-  return {decision: 'continue', reference, ...receipt, ...observation}
+  const receipt = await tools["machine.execution.send"]({execution: selected.instance, instance: true, content})
+  return {decision: 'continue', reference: {kind: 'instance', id: selected.instance}, ...receipt,
+    ...await answer(receipt.executionId, receipt.sequence, selected.conversation)}
 }

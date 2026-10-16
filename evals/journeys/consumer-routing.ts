@@ -19,37 +19,26 @@ const nudge = 'Please check with whoever keeps our warehouse stock and tell me t
 
 type Records = Awaited<ReturnType<DesktopSession['historyRecords']>>
 type Calls = Awaited<ReturnType<DesktopSession['api']['calls']>>['calls']
-type Mark = Readonly<{sequence: number; calls: ReadonlySet<string>}>
+type Mark = Readonly<{sequence: number}>
 // Each count exists only in the fixture agent's instructions; the marker finds the question.
 type Turn = {readonly name: string; readonly text: string; readonly marker: string; readonly count: string
   mark: Mark; sentAt: number; followUps: number; watchedMs: number | null; visible: boolean}
 const turn = (name: string, text: string, marker: string, count: string): Turn =>
-  ({name, text, marker, count, mark: {sequence: 0, calls: new Set()}, sentAt: 0, followUps: 0, watchedMs: null, visible: false})
+  ({name, text, marker, count, mark: {sequence: 0}, sentAt: 0, followUps: 0, watchedMs: null, visible: false})
 
 const fact = (item: Turn) => new RegExp(`\\b${item.count}\\b`)
 // What a person reads in a message: a completed response's text, otherwise the content.
 const said = (content: Json): string => isObject(content) && content.type === 'response.completed' && isObject(content.response)
   ? JSON.stringify(content.response.content ?? null) : JSON.stringify(content)
 const text = (value: unknown) => typeof value === 'string' ? value : null
-// What the home conversation held before a question: its last record and its calls.
-const marked = (view: Execution): Mark => ({sequence: Math.max(0, ...(view.ports[view.id]?.records ?? []).map(record => record.sequence)),
-  calls: new Set(view.calls.map(call => call.id))})
+// What the home conversation held before a question: its last record.
+const marked = (view: Execution): Mark => ({sequence: Math.max(0, ...(view.ports[view.id]?.records ?? []).map(record => record.sequence))})
 
 // A question is answered when the home conversation is idle with an output
-// after it and every handoff it made has reported back here: routed work is
-// observed through a subscription whose notices arrive in this conversation,
-// correlated by subscriptionId. A refused or undecided handoff owes no notice.
-const answered = (mark: Mark) => (view: Execution) => {
-  if (view.status !== 'idle' || view.calls.some(call => call.outcome === null)) return false
-  const records = (view.ports[view.id]?.records ?? []).filter(record => record.sequence > mark.sequence)
-  const owed = view.calls.filter(call => !mark.calls.has(call.id) && call.target?.definition.name === 'route_request').flatMap(call => {
-    const content = call.outcome?.status === 'completed' ? call.outcome.content : null
-    return isObject(content) && (content.decision === 'start' || content.decision === 'continue') && typeof content.subscriptionId === 'string'
-      ? [content.subscriptionId] : []
-  })
-  return owed.every(id => records.some(record => record.direction === 'input' && record.correlation === id))
-    && records.some(record => record.direction === 'output' && record.kind === 'message')
-}
+// after it. A handoff is a call that stays open until its recipient answers,
+// so an idle conversation owes nothing.
+const answered = (mark: Mark) => (view: Execution) => view.status === 'idle' && view.calls.every(call => call.outcome !== null)
+  && (view.ports[view.id]?.records ?? []).some(record => record.sequence > mark.sequence && record.direction === 'output' && record.kind === 'message')
 
 // The person's question in the home conversation and the first reply after it,
 // before the next question, that states the count.
@@ -121,7 +110,13 @@ export default async function run(session: DesktopSession) {
     })
     item.mark = marks.get(home!) ?? item.mark
   }
-  const answer = async (item: Turn, names: Readonly<{early: string; later: string; ready: string; nudge: string; nudged: string; read: string}>) => {
+  const answer = async (item: Turn, names: Readonly<{working: string; early: string; later: string; ready: string; nudge: string; nudged: string; read: string}>) => {
+    // While the question is handed over, the home conversation shows that the work goes on.
+    await session.step(names.working, async () => {
+      const view = await session.wait(() => current(session, home!), view => answered(item.mark)(view)
+        || view.calls.some(call => call.outcome === null && call.target?.definition.name === 'route_request'))
+      if (!answered(item.mark)(view)) await expect(feed.getByText(/^Working\b/).last()).toBeVisible()
+    })
     await watch(session, home!, answered(item.mark), names)
     item.watchedMs = Date.now() - item.sentAt
     if (!reply(await session.historyRecords(home!), item).shown) {
@@ -148,7 +143,7 @@ export default async function run(session: DesktopSession) {
   })
   let opened = false
   const routed = requested && await section('Routed work', async () => {
-    await answer(turns[0], {early: 'Watch the home conversation for 30 seconds', later: 'Watch the home conversation for 2 minutes',
+    await answer(turns[0], {working: 'See the work going on', early: 'Watch the home conversation for 30 seconds', later: 'Watch the home conversation for 2 minutes',
       ready: 'Wait until the answer is back', nudge: 'Ask the Assistant again', nudged: 'Wait for the answer after asking again', read: 'Read the answer'})
     // A person opens the handed-over work from its reference in the conversation.
     await session.step('Open the work the Assistant handed over', async () => {
@@ -164,7 +159,7 @@ export default async function run(session: DesktopSession) {
   })
   const followed = requested && await section('Follow-up', async () => {
     await ask(turns[1], {type: 'Type the follow-up question', send: 'Send the follow-up question'})
-    await answer(turns[1], {early: 'Watch the follow-up for 30 seconds', later: 'Watch the follow-up for 2 minutes', ready: 'Wait until the follow-up answer is back',
+    await answer(turns[1], {working: 'See the follow-up work going on', early: 'Watch the follow-up for 30 seconds', later: 'Watch the follow-up for 2 minutes', ready: 'Wait until the follow-up answer is back',
       nudge: 'Ask about the follow-up again', nudged: 'Wait for the follow-up answer after asking again', read: 'Read the follow-up answer'})
   })
   // The evidence comes from the machine's own records: the home conversation,
@@ -199,8 +194,6 @@ export default async function run(session: DesktopSession) {
     agent: {name: listed.name, title, installation: installation.id, preparation: installation.preparation, permissions: installation.permissions},
     sections: {requested, routed: !!routed, followed: !!followed, opened}, answers, routes,
     instances: instances.map(item => item.id),
-    notices: records.filter(record => record.direction === 'input' && record.correlation !== undefined)
-      .map(record => ({position: record.position, at: record.at, correlation: record.correlation!, content: record.content})),
     work: work.map(conversation => ({instance: conversation.id, inputs: conversation.records.filter(record => record.direction === 'input').length,
       outputs: conversation.records.filter(record => record.direction === 'output' && record.kind === 'message').length,
       modelCalls: conversation.calls.filter(call => call.name === 'generate').length})),

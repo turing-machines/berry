@@ -66,6 +66,9 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
         retryRefusal = true
         return {isError: false, content: {...answer('Route'), status: 'tool_calls', calls: [{id: 'original-refusal', name: 'route_request', args: {message}}]}}
       }
+      // The caller's own Tool work, whose request names the diary, precedes the diary follow-up.
+      if (message === 'Look up my diary notes')
+        return {isError: false, content: {...answer('Recall'), status: 'tool_calls', calls: [{id: 'recall', name: 'recall', args: {query: 'In the diary, add breakfast reminders'}}]}}
       if (retryRefusal) {
         retryRefusal = false
         return {isError: false, content: {...answer('Read the original failure'), status: 'tool_calls', calls: [{id: 'repeated-refusal', name: 'route_request', args: {message: 'Exercise original routing failure'}}]}}
@@ -92,6 +95,7 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
         throw new Error('Controlled classifier failure after valid routing admission')
       }
       const request = typeof evidence.request === 'string' ? evidence.request : (evidence.request as {parts: {text: string}[]}).parts[0]!.text
+      assert.ok(evidence.options.every(option => option.description !== 'Look up earlier notes'), 'Routing offers only conversations that accept input')
       let index = -1
       if (evidence.kind === 'work') {
         if (request.startsWith('Improve')) index = evidence.options.findIndex(item => item.recent.some((message: any) => message.preview.includes('public translation')))
@@ -117,10 +121,11 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
   const peer: Binding = {id: peerId, version: '1', definition: {name: peerName, description: 'Design and revise projects'},
     port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},
     step: ({state, input, messages}) => {
-      // No IO inside a Step: the returned state records exact input evidence.
-      if (state === null) return {state: [input ?? null], consume: [], calls: [], wait: true}
-      return {state: [...state as Json[], ...messages.map(message => message.content)], consume: [], calls: [],
-        consumeMessages: messages.map(message => message.id), wait: true}
+      // No IO inside a Step: the returned state records exact input evidence,
+      // and each input is answered so the handoff that delivered it settles.
+      const next = state === null ? [input ?? null] : [...state as Json[], ...messages.map(message => message.content)]
+      return {state: next, consume: [], calls: [], consumeMessages: messages.map(message => message.id), wait: true,
+        updates: [{kind: 'message', content: {type: 'project.received', count: next.length}}]}
     },
   }
   const translator: Binding = {...peer, id: translatorId, definition: {name: 'translator', description: 'Translate text into other languages'},
@@ -135,6 +140,7 @@ model:
   select:
     operation: generation
 tools:
+  - recall
   - route_request
 port:
   input: true
@@ -145,12 +151,18 @@ port:
     pending: 16
 ---
 Route user requests through the supplied composition.`
-  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'routing/choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, "machine.context.read", "machine.catalog.read", "machine.ui.publish"])
+  const recall = `---
+name: recall
+description: Look up earlier notes
+language: javascript
+---
+export default async function (input) { return {notes: [], query: input.query} }`
+  const bytes = buildComposition([{path: 'main.md', content: main}, {path: 'recall.md', content: recall}, ...['route', 'routing/choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, "machine.context.read", "machine.catalog.read", "machine.ui.publish"])
   const root = await machine.admit(bytes)
   const {importBundle} = await import('../machine/memory/bundle.ts')
   const graph = importBundle(bytes)
   const native = loadComposition(ref => graph.memory.get(ref), root, catalog, [...communication.bindings, context, metadata, ...ui.bindings.filter(binding=>'tool' in binding)],
-    [...communicationNames, "machine.context.read", "machine.catalog.read", "machine.ui.publish", 'generation', 'classification', 'route_request', 'route_choice'], script, false)
+    [...communicationNames, "machine.context.read", "machine.catalog.read", "machine.ui.publish", 'generation', 'classification', 'recall', 'route_request', 'route_choice'], script, false)
   const supplied = [...catalog.bindings, ...communication.bindings, context, metadata, peer, translator, ...ui.bindings]
   bindings.prepare([...supplied, ...native.bindings.filter(item => !supplied.some(binding => binding.id === item.id))])()
   if (installed) {
@@ -201,6 +213,7 @@ Route user requests through the supplied composition.`
       assert.ok(inputs.some(input => (input as any).query?.cursor), 'The chosen agent is beyond the first actual catalog page')
     }
     await send('Create a meeting organizer', 2)
+    await send('Look up my diary notes', 23)
     await send('In the diary, add breakfast reminders', 3)
     await send('Change the color there', 4)
     for (const [index, name] of ['invoices', 'hiking', 'gardening', 'vocabulary', 'maintenance', 'reading'].entries()) await send(`Create ${name}`, index + 5)
@@ -210,7 +223,7 @@ Route user requests through the supplied composition.`
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('diary'))!.value, ['Create a food diary', 'In the diary, add breakfast reminders', 'In the diary, add a chart'])
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('meeting'))!.value, ['Create a meeting organizer'])
     assert.ok(decisions.includes('ambiguous'))
-    assert.equal((await communication.observations.list()).length, 8, 'Follow-up reuses the existing observer instead of duplicating notifications')
+    assert.ok((await communication.observations.list()).every(entry => entry.status === 'exhausted'), 'Each handoff observes exactly its own answer')
     await send('Create a ninth project', 12)
     const older = evidencePages.length
     await send('Continue an older project outside the page', 13)
@@ -227,7 +240,9 @@ Route user requests through the supplied composition.`
     await send(`Send exactly "Keep the original tone" to execution ${explicitRecipient}.`, 16)
     assert.deepEqual(await machine.value(machine.inspect(explicitRecipient).state!),
       ['Translate this sentence', 'Improve the public translation', 'Keep the original tone'])
-    assert.match(JSON.stringify(await machine.read(id)), /execution.output/, 'A foreign agent public output is observable without a native response envelope')
+    const routes = await Promise.all(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'route_request' && call.outcome)
+      .map(call => machine.outcome(call.outcome!)))
+    assert.match(JSON.stringify(routes.at(-1)), /public translation/, 'The handoff returns the recipient public output without a native response envelope')
     if (installed) assert.equal((machine.executionOrigin(translated[0]!.id) as {agent: string}).agent, 'translator')
     const data = Buffer.from('Original attachment bytes: do not summarize or replace them')
     const retained = await retainFile(value => machine.retain(value), (async function* () {yield data})(),

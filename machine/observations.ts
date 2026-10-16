@@ -93,7 +93,7 @@ export class Observations {
       if (held.settled !== undefined && (typeof held.settled !== 'boolean' || !held.output))
         throw new Error('Settled observation requires output delivery')
       const target = this.#machine.inspect(held.execution), recipient = this.#machine.inspect(held.recipient)
-      if (recipient.parentCallId !== null || recipient.previousExecutionId || !recipient.target.port?.input) throw new Error('Observation recipient must be an initial root with an input port')
+      if (recipient.previousExecutionId || !recipient.target.port?.input) throw new Error('Observation recipient must be an initial execution with an input port')
       if (!Number.isSafeInteger(held.messages) || held.messages < 1 || held.messages > 128
         || !Number.isSafeInteger(held.after) || held.after < 0 || held.after > (target.ports[target.id]?.records.length ?? 0)
         || typeof held.output !== 'boolean' || held.output && !target.target.port?.output) throw new Error('Invalid observation range')
@@ -163,8 +163,10 @@ export class Observations {
       const item = (await this.#machine.state!.get(namespace, id)).value as Registration
       let entry = item
       const request = entry.request, view = this.#machine.inspect(request.execution)
+      // A stopped instance is never restarted, and finished child work has no
+      // continuation: either recipient can no longer take a notice.
       const recipient = this.#machine.inspect(this.#machine.queries.latest(request.recipient))
-      if (recipient.outcome?.status === 'cancelled' || recipient.outcome?.status === 'deadline') {
+      if (recipient.outcome && (recipient.parentCallId !== null || recipient.outcome.status === 'cancelled' || recipient.outcome.status === 'deadline')) {
         await this.#save({...entry, status: 'cancelled', error: 'Recipient was stopped; observation cannot restart it'})
         continue
       }
@@ -206,9 +208,9 @@ export class Observations {
         try {
           // The same ID/content finds an accepted input even after the cursor
           // commit was lost, after continuation, or after the deadline elapsed.
-          await this.#machine.sendInstance(request.recipient, {
-            id: `${entry.id}:${key}`, source: request.source, correlation: entry.id, content,
-          }, request.limits)
+          const notice = {id: `${entry.id}:${key}`, source: request.source, correlation: entry.id, content}
+          await (recipient.parentCallId === null ? this.#machine.sendInstance(request.recipient, notice, request.limits)
+            : this.#machine.send(request.recipient, notice))
         } catch (error) {
           if (!this.#machine.available) throw error
           entry = {...entry, status: this.#clock.now() >= request.limits.deadline ? 'expired' : 'blocked',

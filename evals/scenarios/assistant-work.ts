@@ -6,7 +6,7 @@ import {MachineDriver} from '../drivers/machine.ts'
 import {trajectory} from '../graders/trajectory.ts'
 import {writeFiles} from './workflows/support.ts'
 
-export default scenario({id: 'assistant-work', version: '2', boundary: 'api', modelMode: 'live', timeoutMs: 1800000, evidenceBytes: 536870912,
+export default scenario({id: 'assistant-work', version: '3', boundary: 'api', modelMode: 'live', timeoutMs: 1800000, evidenceBytes: 536870912,
   description: 'The ordinary Assistant delegates a multi-file data audit, preserves source bytes, writes checked artifacts, remembers the task across reopening and repairs only the requested dataset.',
   async run(context) {
     const seed = Number(context.input.seed ?? 1)
@@ -73,7 +73,7 @@ export default scenario({id: 'assistant-work', version: '2', boundary: 'api', mo
     await ask('correction', 'I corrected input/part-1.json. Recompute reports/audit.json from current inputs, retaining our project name from the earlier conversation. Keep reports/original.json byte-for-byte and preserve every source file. Verify the new total, then finish.')
     assert.deepEqual(await read(), {project: 'Cedar Operations', rows: rows.length, teams: expected()})
     const continuation=(await driver.api.calls(conversation,context.signal)).calls.slice(before)
-    assert.equal(continuation.filter(call=>call.name==='route_choice').length,1,'One classifier selects the retained child work')
+    assert.equal(continuation.filter(call=>call.name==='route_request').length,0,'The Assistant continues its own task work; routing offers only other conversations')
     assert.deepEqual(JSON.parse(await readFile(join(context.workspace,'secondary/result.json'),'utf8')),{project:'Birch Metrics',sum:seed+26})
     assert.equal(await readFile(join(context.workspace, 'reports/original.json'), 'utf8'), original)
     for (const [path, bytes] of Object.entries(files)) assert.equal(await readFile(join(context.workspace, path), 'utf8'), bytes)
