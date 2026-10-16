@@ -13,7 +13,7 @@ const connect = async (channel, ...args) => {
 const picture = async (channel, ...args) => {
   const result = await ipcRenderer.invoke(channel, ...args)
   if (result.error) throw new Error(result.error)
-  return result.png
+  return result.value
 }
 
 contextBridge.exposeInMainWorld('berry', Object.freeze({
@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
   openExternal: url => ipcRenderer.invoke('view:external', url),
   showFiles: () => ipcRenderer.invoke('view:files'),
   capture: area => picture('view:capture', area),
+  image: address => picture('view:image', address),
   shortcut: target => ipcRenderer.invoke('view:shortcut', target),
   close: () => ipcRenderer.invoke('view:close'),
   notify: notice => ipcRenderer.invoke('notifications:show', notice),

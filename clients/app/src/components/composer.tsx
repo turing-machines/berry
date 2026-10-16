@@ -5,6 +5,7 @@ import type { Environment, PickedFile } from '../platform/contracts.ts'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
+import {ReplyQuote} from './reply.tsx'
 import {Details} from '../ui/collection.tsx'
 import {attachmentAllowance, attachmentBytes, inlineAttachment, inlined} from '../attachment.ts'
 
@@ -82,6 +83,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={manage} />}
       </View>}
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
+      {state.draft.reply && <ReplyQuote reply={state.draft.reply} remove={() => {const {reply: _reply, ...draft} = conversation.snapshot().draft; void conversation.edit(draft)}} />}
       {!!commands.length && <ScrollView accessibilityLabel="Suggested commands" keyboardShouldPersistTaps="handled"
         style={{maxHeight: 220}} contentContainerStyle={{gap: 2, padding: 4}}>
         {commands.map(command => <Pressable key={command.name} accessibilityRole="button" accessibilityLabel={'Use /' + command.name}
@@ -103,7 +105,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
         {busy && <Button label="Stop response" icon="stop" compact primary onPress={() => { void conversation.stop() }} />}
         {/* Send appears with something to send, as in Messages. */}
-        {(!!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="send" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
+        {(!!state.draft.text.trim() || !!state.draft.attachments.length || !!state.draft.reply) && <Button label="Send" icon="send" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
       </View>
       {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}

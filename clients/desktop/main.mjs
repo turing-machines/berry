@@ -233,19 +233,30 @@ else {
       const failure = await shell.openPath(folder)
       if (failure) throw new Error(failure)
     })
-    // A capture answers with its picture or the reason it has none, which the
+    // A picture answers with its bytes or the reason it has none, which the
     // window shows as it is, without the IPC wrapper's own wording.
-    const picture = async (operation, capture) => {
+    const picture = async (operation, produce) => {
       const started = performance.now()
       try {
-        const png = await capture()
+        const value = await produce()
         log.emit('info', operation, {outcome: 'completed', durationMs: Math.round(performance.now() - started)})
-        return {png}
+        return {value}
       } catch (error) {
         log.emit('warn', operation, {outcome: 'failed', durationMs: Math.round(performance.now() - started), ...logError(error)})
         return {error: error instanceof Error ? error.message : 'The picture could not be taken'}
       }
     }
+    // An image dragged out of a page is read by its address through the
+    // desktop's browser, with its session, wherever the page showed it.
+    ipcMain.handle('view:image', (event, address) => {
+      presentations.trusted(event)
+      return picture('fetch.image', () => {
+        if (typeof address !== 'string' || address.length > 8192) throw new Error('Drop an image with a bounded web address')
+        const url = new URL(address)
+        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Only images from web pages can be dropped')
+        return browser.image(url.href)
+      })
+    })
     // An area of the window's own page, as the person sees it: CSS pixels in,
     // a PNG at the display's scale out. A minimized window still renders its
     // page for a capture, kept hidden from the page; a hidden window's capture

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {crc32, deflateSync} from 'node:zlib'
 import type {Locator, Page} from '../../clients/app/node_modules/@playwright/test/index.js'
 import type {DesktopSession} from '../windows/session.ts'
 import {Api} from '../../clients/shared/api.ts'
@@ -10,7 +11,22 @@ import {builderWorkbenchServer} from '../../tests/fixtures/builder-workbench-ser
 const swatch = [30, 144, 255] as const
 const page = '<!doctype html>\n<html lang="en">\n<head><title>Sample site</title>\n'
   + '<style>body{margin:0;padding:24px;font-family:sans-serif}#swatch{width:360px;height:240px;background:rgb(30 144 255)}</style></head>\n'
-  + '<body><h1>Sample site</h1>\n<div id="swatch"></div></body>\n</html>\n'
+  + '<body><h1>Sample site</h1>\n<div id="swatch"></div><img id="mark" src="mark.png" alt="Mark" width="96" height="64"></body>\n</html>\n'
+
+// The image the site serves beside its page: 96 by 64 pixels of one green, as a PNG.
+function solidPng(width: number, height: number, [red, green, blue]: readonly [number, number, number]) {
+  const chunk = (kind: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(kind, 'latin1'), data]), framed = Buffer.alloc(body.length + 8)
+    framed.writeUInt32BE(data.length, 0); body.copy(framed, 4); framed.writeUInt32BE(crc32(body), body.length + 4)
+    return framed
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({length: width}, () => [red, green, blue]).flat())])
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({length: height}, () => row)))), chunk('IEND', Buffer.alloc(0))])
+}
+const mark = solidPng(96, 64, [46, 160, 67])
 
 // The pointer drags as a person does, in steps.
 async function drag(target: Page, from: {x: number; y: number}, to: {x: number; y: number}) {
@@ -79,7 +95,7 @@ export default async function run(session: DesktopSession) {
   const runtime = new packaged.JavaScript()
   // Later messages, the comments, are answered briefly; the build is scripted as in the workbench.
   const f = await builderWorkbenchServer(new URL(session.page.url()).origin, runtime,
-    {page, conversation: text => text.startsWith('Create and install') ? undefined : {answer: 'Noted.'}})
+    {page, files: {'mark.png': {mimeType: 'image/png', bytes: mark}}, conversation: text => text.startsWith('Create and install') ? undefined : {answer: 'Noted.'}})
   const errors: string[] = []
   session.page.on('pageerror', error => errors.push(error.message))
   const shot = async (name: string) => session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')
@@ -293,7 +309,56 @@ export default async function run(session: DesktopSession) {
     assert.equal(Buffer.from(dropped.parts[2]!.raw!, 'base64').toString(), 'Notes from the system.')
     await expect(composer).toHaveValue('')
     await shot('drop-message.png')
-    const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: dropped.parts.map(part => part.text ?? part.filename), errors}
+
+    // Text and an image dragged out of the preview: the text becomes the draft's
+    // reply, shown above the field as messengers show one, and the image an attachment.
+    // Playwright's drag does not follow a drag that starts in the site's own
+    // cross-origin frame, so the browser's drag is dispatched with the data a
+    // drag out of that frame carries: the selection's text, or the image's markup.
+    await panel.getByRole('tab', {name: 'Sample site', exact: true}).click()
+    const heading = site.getByRole('heading', {name: 'Sample site', exact: true})
+    await heading.click({clickCount: 3})
+    const selection = await heading.evaluate(() => document.getSelection()!.toString())
+    const cdp = await session.app.context().newCDPSession(window)
+    const dropOn = async (target: Locator, items: {mimeType: string; data: string}[]) => {
+      const box = (await target.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2, data = {items, dragOperationsMask: 1}
+      for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', {type, x, y, data})
+    }
+    await dropOn(composer, [{mimeType: 'text/plain', data: selection}, {mimeType: 'text/html', data: `<h1>${selection}</h1>`}])
+    const chip = main.locator('[data-composer]').getByTestId('reply-quote')
+    await expect(chip).toContainText('Sample site')
+    await expect(chip.getByRole('button', {name: 'Remove reply', exact: true})).toBeVisible()
+    await expect(composer).toHaveValue('')
+    const image = await site.locator('#mark').evaluate((node: HTMLImageElement) => node.src)
+    await dropOn(composer, [{mimeType: 'text/uri-list', data: image}, {mimeType: 'text/html', data: `<img src="${image}" alt="Mark">`}])
+    await expect(main.getByRole('button', {name: 'Remove mark.png', exact: true})).toBeVisible()
+    await composer.fill('Like this heading')
+    await shot('reply-chip.png')
+    await composer.press('Enter')
+    const replied = (await session.wait(inputs, values => values.length === before + 4)).at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
+    assert.deepEqual(replied.parts.map(part => part.text ?? part.filename), ['> Sample site\n\nLike this heading', 'mark.png'])
+    assert.equal(replied.parts[1]!.mediaType, 'image/png')
+    assert.ok(Buffer.from(replied.parts[1]!.raw!, 'base64').equals(mark), 'The attached image is the bytes the site serves')
+    await expect(main.locator('[data-composer]').getByTestId('reply-quote')).toHaveCount(0)
+    // In the feed a reply shows its quote above the message, whether it was drafted,
+    // made by the comment dialog, or typed as a block quote before replies existed.
+    await composer.fill('> Older quote\n\nOlder reply')
+    await composer.press('Enter')
+    await session.wait(inputs, values => values.length === before + 5 && values.at(-1) === '> Older quote\n\nOlder reply')
+    const said = (text: string) => main.getByTestId('message-bubble').filter({hasText: text})
+    const quotes: Record<string, string> = {}
+    for (const [text, quote] of [['Like this heading', 'Sample site'], ['Use a larger heading', 'Sample site'], ['Older reply', 'Older quote']] as const) {
+      await expect(said(text)).toHaveCount(1)
+      await expect(said(text).getByTestId('reply-quote')).toHaveText(quote)
+      await expect(said(text)).not.toContainText('> ')
+      quotes[text] = (await said(text).getByTestId('reply-quote').textContent())!
+    }
+    const answered = said('Like this heading').locator('xpath=ancestor::*[@data-testid="conversation-message"][1]')
+    await expect(answered.getByTestId('attachment-gallery').locator('img')).toHaveCount(1)
+    await said('Older reply').scrollIntoViewIfNeeded()
+    await shot('reply-feed.png')
+    const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: dropped.parts.map(part => part.text ?? part.filename),
+      replied: replied.parts.map(part => part.text ?? part.filename), quotes, errors}
     await session.evidence.json('result', result)
     assert.deepEqual(errors, [])
   } finally {

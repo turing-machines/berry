@@ -24,7 +24,8 @@ export const Code = memo(function Code({text, language = '', title, embedded = f
     try {return hljs.highlight(part.text, {language: part.language, ignoreIllegals: true}).value} catch {return undefined}
   }), [parts, preview.length])
   const button = {minHeight: 36, padding: '0 10px', color: color.secondary, background: 'none', border: 0, cursor: 'pointer', font: 'inherit'}
-  return <figure data-code-block="" style={{margin: framed ? '10px 0' : 0, minWidth: 0, maxWidth: '100%', borderRadius: framed ? 12 : 0, overflow: 'hidden', border: framed ? `1px solid ${color.border}` : undefined, background: embedded ? undefined : color.panel, color: color.ink,
+  // A file's path names the source of text dragged or quoted from it.
+  return <figure data-code-block="" data-source={fill ? title : undefined} style={{margin: framed ? '10px 0' : 0, minWidth: 0, maxWidth: '100%', borderRadius: framed ? 12 : 0, overflow: 'hidden', border: framed ? `1px solid ${color.border}` : undefined, background: embedded ? undefined : color.panel, color: color.ink,
     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', ...(fill ? {display: 'flex', flexDirection: 'column', height: '100%'} : {})}}>
     <figcaption style={{display: 'flex', alignItems: 'center', justifyContent: embedded ? 'flex-end' : 'space-between', gap: 8, padding: embedded ? 0 : '2px 8px 2px 14px', color: color.secondary, fontSize: 12, borderBottom: embedded ? undefined : `1px solid ${color.border}`}}>
       {!embedded && <span style={{minWidth: 0, overflowWrap: 'anywhere'}}>{title || language || 'Plain text'}</span>}

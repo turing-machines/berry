@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState} from 'react'
 import {Text, View} from 'react-native'
-import type {FileDropProps, WorkspacePath} from './contracts.ts'
+import type {FileDropProps, PickedFile, WorkspacePath} from './contracts.ts'
 import {useTheme} from '../ui/theme.tsx'
 
 // The one format a workspace entry carries while it is dragged.
 const entryType = 'application/x-berry-workspace-entry'
+const fields = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 
 const entry = (value: unknown): WorkspacePath | undefined => {
   const item = value as Partial<WorkspacePath> | null
@@ -28,8 +29,35 @@ export function dragEntry(value: WorkspacePath): (node: unknown) => (() => void)
   }
 }
 
-/** The one drop target of a conversation: files from the system and entries
- * from a workspace's files, shown as a drop zone while they are dragged over. */
+// A dragged image is its page's markup holding one image and no text of its own.
+function imageAddress(html: string): string | undefined {
+  if (!html) return undefined
+  const document = new DOMParser().parseFromString(html, 'text/html'), images = document.querySelectorAll('img')
+  return images.length === 1 && !document.body.textContent?.trim() ? images[0]!.src || undefined : undefined
+}
+
+/** The bytes of an image dragged out of a page: read in place when the address
+ * holds them, through the desktop's browser for a web address, and directly
+ * where no desktop serves this client. */
+export async function imageFile(address: string): Promise<PickedFile> {
+  const url = new URL(address)
+  let image: Blob
+  if (url.protocol === 'data:' || url.protocol === 'blob:') image = await (await fetch(url)).blob()
+  else if (window.berry) {const {bytes, mediaType} = await window.berry.image(url.href); image = new Blob([bytes as Uint8Array<ArrayBuffer>], {type: mediaType})}
+  else {
+    const response = await fetch(url, {credentials: 'omit'})
+    if (!response.ok) throw new Error(`The image could not be read from ${url.host}`)
+    image = await response.blob()
+  }
+  if (!image.type.startsWith('image/')) throw new Error('The dropped item is not an image')
+  const name = url.protocol === 'data:' ? '' : decodeURIComponent(url.pathname.split('/').pop() ?? '')
+  return {file: image, filename: /\.[a-z0-9]{2,5}$/i.test(name) ? name : `image.${image.type.slice(6).split('+')[0] || 'png'}`}
+}
+
+/** The one drop target of a conversation: files from the system, entries from
+ * a workspace's files, images and selected text dragged out of a page, shown as
+ * a drop zone while they are dragged over. Text moved within a field stays the
+ * field's own. */
 export function FileDrop({onDrop, children}: FileDropProps) {
   const {color} = useTheme(), root = useRef<View>(null), [over, setOver] = useState(false)
   const latest = useRef(onDrop)
@@ -39,8 +67,12 @@ export function FileDrop({onDrop, children}: FileDropProps) {
     if (!enabled) return
     const element = root.current as unknown as HTMLElement
     // Entering and leaving nested elements pair up; the zone shows while any is entered.
-    let depth = 0
-    const carries = (event: DragEvent) => [...event.dataTransfer?.types ?? []].some(type => type === 'Files' || type === entryType)
+    let depth = 0, source: Element | undefined
+    // A drag that starts in this window names where it came from, such as a file's path.
+    const start = (event: DragEvent) => {source = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement ?? undefined : undefined}
+    const end = () => {source = undefined}
+    const carries = (event: DragEvent) => !source?.closest(fields)
+      && [...event.dataTransfer?.types ?? []].some(type => type === 'Files' || type === entryType || type === 'text/uri-list' || type === 'text/plain')
     const enter = (event: DragEvent) => {if (carries(event)) {event.preventDefault(); depth++; setOver(true)}}
     const hover = (event: DragEvent) => {if (carries(event)) {event.preventDefault(); event.dataTransfer!.dropEffect = 'copy'}}
     const leave = (event: DragEvent) => {if (carries(event) && --depth <= 0) {depth = 0; setOver(false)}}
@@ -50,8 +82,15 @@ export function FileDrop({onDrop, children}: FileDropProps) {
       const transfer = event.dataTransfer!, raw = transfer.getData(entryType)
       let entries: readonly WorkspacePath[] = []
       try {const value = raw ? entry(JSON.parse(raw)) : undefined; entries = value ? [value] : []} catch { /* not an entry */ }
-      latest.current?.({files: [...transfer.files].map(file => ({file, filename: file.name})), entries})
+      const files = [...transfer.files].map(file => ({file, filename: file.name}))
+      const image = files.length || entries.length ? undefined : imageAddress(transfer.getData('text/html'))
+      const quote = files.length || entries.length || image ? '' : transfer.getData('text/plain')
+      const label = source?.closest('[data-source]')?.getAttribute('data-source') ?? undefined
+      latest.current?.({files, entries, images: image ? [image] : [], ...(quote.trim() ? {reply: {quote, ...(label ? {source: label} : {})}} : {})})
+      source = undefined
     }
+    document.addEventListener('dragstart', start, true)
+    document.addEventListener('dragend', end, true)
     element.addEventListener('dragenter', enter)
     element.addEventListener('dragover', hover)
     element.addEventListener('dragleave', leave)
@@ -59,6 +98,7 @@ export function FileDrop({onDrop, children}: FileDropProps) {
     return () => {
       element.removeEventListener('dragenter', enter); element.removeEventListener('dragover', hover)
       element.removeEventListener('dragleave', leave); element.removeEventListener('drop', drop)
+      document.removeEventListener('dragstart', start, true); document.removeEventListener('dragend', end, true)
       setOver(false)
     }
   }, [enabled])
@@ -66,7 +106,7 @@ export function FileDrop({onDrop, children}: FileDropProps) {
     {children}
     {over && <View pointerEvents="none" testID="file-drop" style={{position: 'absolute', top: 8, right: 8, bottom: 8, left: 8, zIndex: 20, borderRadius: 16,
       borderWidth: 2, borderStyle: 'dashed', borderColor: color.accent, backgroundColor: color.surface + 'd9', alignItems: 'center', justifyContent: 'center'}}>
-      <Text style={{color: color.accent, fontSize: 14, fontWeight: '600'}}>Drop to attach to your message</Text>
+      <Text style={{color: color.accent, fontSize: 14, fontWeight: '600'}}>Drop to add to your message</Text>
     </View>}
   </View>
 }

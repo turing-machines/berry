@@ -10,7 +10,9 @@ export const sitePage = '<!doctype html>\n<html lang="en">\n<head><title>Sample 
 // The builder writes a page into the workspace through the real Computer and
 // serves the candidate attached to its conversation; only inference is scripted.
 // A journey may choose the page and answer the person's later messages.
-export type WorkbenchOptions = Readonly<{page?: string; conversation?: Script['conversation']}>
+export type WorkbenchOptions = Readonly<{page?: string; conversation?: Script['conversation']
+  // Further files the delivered site serves beside its page, by path.
+  files?: Readonly<Record<string, Readonly<{mimeType: string; bytes: Uint8Array}>>>}>
 export async function builderWorkbenchFixture(runtime?: CodeRuntime, options: WorkbenchOptions = {}) {
   const page = options.page ?? sitePage
   const cleanup: (() => unknown)[] = []
@@ -31,8 +33,11 @@ export async function builderWorkbenchFixture(runtime?: CodeRuntime, options: Wo
   }, runtime ? {runtime} : {})
   const source = join(f.directory, 'site')
   mkdirSync(source, {recursive: true})
+  const files = Object.entries(options.files ?? {})
   writeFileSync(join(source, 'package.yaml'), 'kind: agent\nname: test/delivered-sample\nversion: "1"\ntitle: Delivered sample\ndescription: Show the sample site.\nentry: delivered_sample\n'
-    + 'resources:\n  - uri: file:///index.html\n    mimeType: text/html\n    path: index.html\n')
+    + 'resources:\n  - uri: file:///index.html\n    mimeType: text/html\n    path: index.html\n'
+    + files.map(([path, file]) => `  - uri: file:///${path}\n    mimeType: ${file.mimeType}\n    path: ${path}\n`).join(''))
+  for (const [path, file] of files) writeFileSync(join(source, path), file.bytes)
   writeFileSync(join(source, 'delivered_sample.md'), '---\nname: delivered_sample\ndescription: Return the supplied text.\nlanguage: javascript\ninput:\n  type: string\n---\nexport default function(input) { return input }\n')
   writeFileSync(join(source, 'index.html'), page)
   root = await f.machine.prepare(await buildFile(join(source, 'package.yaml')), [])

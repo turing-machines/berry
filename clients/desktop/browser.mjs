@@ -115,6 +115,21 @@ export class BrowserHost {
     } finally {clearTimeout(timer)}
   }
 
+  // An image a page shows, read with this browser's session: its bytes and media type.
+  async image(url) {
+    if (this.#closed) throw new Error('The browser is closed')
+    const response = await this.#session.fetch(url, {signal: AbortSignal.timeout(15000)})
+    const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (!response.ok || !mediaType.startsWith('image/')) {
+      await response.body?.cancel()
+      throw new Error(response.ok ? 'The dropped address is not an image' : `The image could not be read (${response.status})`)
+    }
+    if (Number(response.headers.get('content-length')) > 16777216) {await response.body?.cancel(); throw new Error('The image is larger than 16 MiB')}
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length > 16777216) throw new Error('The image is larger than 16 MiB')
+    return {bytes, mediaType}
+  }
+
   #layout() {
     if (this.#closed) return
     for (const tab of this.#tabs.values()) {

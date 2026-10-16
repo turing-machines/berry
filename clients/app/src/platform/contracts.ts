@@ -7,6 +7,7 @@ import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {ReactNode} from 'react'
 import type {Conversation} from '../conversation.ts'
+import type {Reply} from '../reply.ts'
 
 export type PickedFile = Readonly<{file: Blob; filename: string; release?(): void}>
 export type MediaSource = Readonly<{part: Exclude<Part, {text: string} | RetainedPart>; release(): void}>
@@ -82,8 +83,10 @@ export type SelectionCommentProps = Readonly<{conversation: Conversation | undef
 export type AreaSelection = Readonly<{active: boolean; tool?: ReactNode; overlay?: ReactNode}>
 export type AreaCommentProps = Readonly<{children(area: AreaSelection): ReactNode}>
 
-// Files dropped on a conversation: from the system, or a file or folder dragged
-// from a workspace's files, named by the workspace view's resource and its path.
+// What is dropped on a conversation: files from the system, a file or folder
+// dragged from a workspace's files (named by the workspace view's resource and
+// its path), images dragged out of a page (named by their addresses), or
+// selected text, which the message replies to.
 export type WorkspacePath = Readonly<{resource: string; path: string; directory: boolean}>
-export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]}>
+export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]; images: readonly string[]; reply?: Reply}>
 export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; children: ReactNode}>

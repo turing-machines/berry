@@ -19,8 +19,10 @@ import {readNavigation, type Navigation} from '../../../machine/ui/navigation.ts
 import {isReference, type Reference} from '../../../machine/memory/reference.ts'
 import {transcriptPage, concatTranscriptContent, type TranscriptPage, type TranscriptPosition} from './transcript.ts'
 import {activityReportId} from './activity.ts'
+import {readReply, replyText, type Reply} from './reply.ts'
 
-export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
+// A draft may reply to quoted text; the message it becomes carries the quote first.
+export type Draft = Readonly<{ text: string; attachments: readonly Part[]; reply?: Reply }>
 type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
@@ -119,7 +121,7 @@ export function canSend(state: Snapshot, message: Draft): boolean {
   return !!state.machineId && state.status === 'connected' && !state.selecting && !!agent?.conversation && agent.available
     && !['new-conversation', 'restart-session', 'reconnect-session', 'blocked-session'].includes(recovery ?? '')
     && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupportedAttachments(state, message.attachments)
-    && !state.pending && !state.sending && (!!message.text.trim() || !!message.attachments.length)
+    && !state.pending && !state.sending && (!!message.text.trim() || !!message.attachments.length || !!message.reply)
 }
 
 const empty: Draft = immutable({ text: '', attachments: [] })
@@ -253,6 +255,7 @@ export class Conversation extends ObservableState<Snapshot> {
   #decode(text: string | null): Saved {
     const saved = text === null ? {draft: empty} : JSON.parse(text) as Saved
     if (!saved || !saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
+      || saved.draft.reply !== undefined && (typeof saved.draft.reply?.quote !== 'string' || saved.draft.reply.source !== undefined && typeof saved.draft.reply.source !== 'string')
       || saved.executionId !== undefined && typeof saved.executionId !== 'string'
       || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
       || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
@@ -513,7 +516,7 @@ export class Conversation extends ObservableState<Snapshot> {
     }
     if (!this.state.instanceId) {
       const sent = message ?? this.#saved.draft
-      if (!this.#saved.pending && !sent.text.trim() && !sent.attachments.length) return
+      if (!this.#saved.pending && !sent.text.trim() && !sent.attachments.length && !sent.reply) return
       // Opening selects the same instance-owned draft path used by every other
       // entry point before any message identity is persisted or dispatched.
       this.publish({selecting: true})
@@ -525,7 +528,7 @@ export class Conversation extends ObservableState<Snapshot> {
     try {
       let pending = this.#saved.pending
       if (!pending) {
-        const { text, attachments } = message ?? this.#saved.draft
+        const sent = message ?? this.#saved.draft, attachments = sent.attachments, text = replyText(sent.reply, sent.text)
         if (!change && !text.trim() && !attachments.length) return
         const content: Json = change ?? (attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text)
         pending = { id: this.#identity(), content, at: Date.now() }
@@ -648,10 +651,12 @@ export class Conversation extends ObservableState<Snapshot> {
       return
     }
     const parts = readContent(content)?.parts ?? [{text: typeof content === 'string' ? content : JSON.stringify(content)}]
-    const draft = this.#saved.draft
+    const draft = this.#saved.draft, restored = readReply(parts.filter(part => 'text' in part).map(part => part.text).join('\n'))
+    const reply = restored.quote !== undefined ? {quote: restored.quote} : draft.reply
     this.#saved = {...this.#saved, pending: undefined, draft: {
-      text: [...parts.filter(part => 'text' in part).map(part => part.text), draft.text].filter(Boolean).join('\n'),
+      text: [restored.text, draft.text].filter(Boolean).join('\n'),
       attachments: [...parts.filter(part => !('text' in part)), ...draft.attachments],
+      ...(reply ? {reply} : {}),
     }}
   }
 

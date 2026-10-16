@@ -11,7 +11,7 @@ import type {ConversationListHandle} from '../platform/conversation-list.types.t
 import {messageContent} from '../message-content.ts'
 import {Composer, useAttachments} from './composer.tsx'
 import {workspaceFiles} from './workspace-pane.tsx'
-import {FileDrop} from '../platform/file-drop'
+import {FileDrop, imageFile} from '../platform/file-drop'
 import type {Dropped} from '../platform/contracts.ts'
 import {Message} from './message.tsx'
 import {FeedEntry} from './feed-entry.tsx'
@@ -106,8 +106,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
   </View>
   // Files dropped anywhere on the conversation join the composer's draft; nothing is sent.
+  // Dropped text becomes the draft's reply; files and images join its attachments.
   const drop = !readOnly && agent?.conversation ? (dropped: Dropped) => {
-    void attachments.add(async allowance => [...dropped.files, ...await workspaceFiles(api, dropped.entries, allowance)])
+    if (dropped.reply) void conversation.edit({...conversation.snapshot().draft, reply: dropped.reply})
+    if (dropped.files.length || dropped.entries.length || dropped.images.length) void attachments.add(async allowance =>
+      [...dropped.files, ...await workspaceFiles(api, dropped.entries, allowance), ...await Promise.all(dropped.images.map(imageFile))])
   } : undefined
   return <FileDrop onDrop={drop}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     {hydrated.current === identity ? <ConversationList key={identity}

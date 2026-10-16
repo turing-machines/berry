@@ -339,6 +339,24 @@ test('a comment on a selection takes the draft path as one ordinary message and 
   assert.equal(canSend({...conversation.snapshot(), settings: {type: 'conversation.settings', revision: 'current', options: [], attachments: []}}, area), false)
 })
 
+test('a drafted reply is kept with the draft and sent as the message\'s leading quote', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  const reply = {quote: 'Sample site', source: 'sample/program/index.html'}
+  await client.conversation!.edit({text: 'Use a larger heading', attachments: [], reply})
+  client.close()
+  const reopened = f.create()
+  await reopened.connect()
+  const conversation = reopened.conversation!
+  assert.deepEqual(conversation.snapshot().draft, {text: 'Use a larger heading', attachments: [], reply})
+  // A reply alone is a message: the person answers with the quote itself.
+  assert.ok(canSend(conversation.snapshot(), {text: '', attachments: [], reply}))
+  await conversation.send()
+  await until(() => conversation.snapshot().messages.length === 2)
+  assert.equal(conversation.snapshot().messages[0]!.content, '> Sample site\n\nUse a larger heading')
+  assert.deepEqual(conversation.snapshot().draft, {text: '', attachments: []})
+})
+
 test('client replays media and complete answers after reconnect without duplicating streamed text or losing a draft', async t => {
   const f = await fixture(t)
   const client = f.create()

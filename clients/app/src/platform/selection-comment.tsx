@@ -135,7 +135,11 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
   }, [offer])
   useEffect(() => {
     const element = surface.current!
-    const away = (event: PointerEvent) => {if (!(event.target instanceof Node && element.contains(event.target))) close()}
+    // Pressing on the marked text may start dragging it into a message; the
+    // dialog then closes once the drag ends. Pressing anywhere else closes it.
+    const marked = (event: PointerEvent) => [...offer.range?.getClientRects() ?? []]
+      .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom)
+    const away = (event: PointerEvent) => {if (!(event.target instanceof Node && element.contains(event.target)) && !marked(event)) close()}
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {event.preventDefault(); close(); return}
       // A printable key typed outside any field starts the comment.
@@ -144,9 +148,10 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
         && !target?.closest(fields) && !element.contains(target ?? null)) input.current?.focus()
     }
     document.addEventListener('pointerdown', away, true)
+    document.addEventListener('dragend', close, true)
     window.addEventListener('keydown', key, true)
-    return () => {document.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', key, true)}
-  }, [close])
+    return () => {document.removeEventListener('pointerdown', away, true); document.removeEventListener('dragend', close, true); window.removeEventListener('keydown', key, true)}
+  }, [close, offer])
   const round = (one: Side, other: Side) => side === one || side === other ? 0 : metrics.radius.control
   return <div ref={surface} popover="manual" role="dialog" aria-label="Comment on selection" data-testid="selection-comment" data-side={side}
     style={{position: 'fixed', inset: 'auto', margin: 0, padding: 2, boxSizing: 'border-box', overflow: 'visible',
