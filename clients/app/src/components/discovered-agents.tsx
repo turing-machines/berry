@@ -18,6 +18,12 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [applying, setApplying] = useState(false)
   const current = useRef<AbortController | undefined>(undefined)
+  // A review opens where the person tapped Add, often below the fold; it comes
+  // fully into view with its action, never under the navigation bar.
+  const card = useRef<View>(null)
+  useEffect(() => {
+    if (review) (card.current as unknown as {scrollIntoView?: (options: object) => void} | null)?.scrollIntoView?.({block: 'nearest', behavior: 'smooth'})
+  }, [review?.candidate])
   useEffect(() => {
     setBusy(false); setApplying(false); setReview(undefined); setAdded(undefined); setError('')
     return () => {current.current?.abort(); current.current = undefined}
@@ -48,7 +54,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
       <Text accessibilityRole="header" style={{fontSize: 19, fontWeight: '600', color: color.ink}}>Available on your computer</Text>
       <Text style={{color: color.secondary, lineHeight: 21}}>Add agents you already use, with their existing sign-in.</Text>
     </View>
-    {review ? <View style={{padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+    {review ? <View ref={card} style={{padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={review.title} />
         <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : `${updating ? 'Update' : 'Add'} ${review.title}`}</Text>
           <Text style={{color: color.secondary}}>{review.location}</Text></View>
@@ -79,7 +85,6 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
       {!!apply && review.application === 'next-host-open' && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
         ? 'Applying this update reconnects the machine. Your existing conversations, history and drafts stay here; continue in the same chats when it finishes.'
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
-      <Details label="Connection details"><Text selectable style={{color: color.secondary}}>{review.path}</Text></Details>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="arrow-forward" disabled={busy || !connected} onPress={() => open(added)} />
           : apply ? <Button label={applying ? 'Applying update…' : updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await activate(updating ? undefined : added)})} />
