@@ -81,6 +81,20 @@ export default async function run(session: DesktopSession) {
   const errors: string[] = []
   session.page.on('pageerror', error => errors.push(error.message))
   const shot = async (name: string) => session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')
+  // Every change of the windows' shown, minimized and focused state, as evidence
+  // of the window a capture saw: [id, visible, minimized, focused].
+  const samples: unknown[] = []
+  let sampling = true
+  const sampler = (async () => {
+    let last = ''
+    while (sampling) {
+      try {
+        const value = JSON.stringify(await session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map((item: any) => [item.id, item.isVisible(), item.isMinimized(), item.isFocused()])))
+        if (value !== last) {samples.push({at: new Date().toISOString(), value}); last = value}
+      } catch (error) {samples.push({at: new Date().toISOString(), error: String(error)}); break}
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  })()
   try {
     await session.connectRemote(f.connection)
     const {page: window, expect} = session
@@ -213,6 +227,20 @@ export default async function run(session: DesktopSession) {
     await window.mouse.click(empty.x + 200, empty.y + empty.height - 40)
     await expect(dialog).toBeHidden()
     await shot('cancelled.png')
+    // A window minimized between the release and its capture still gives the
+    // picture: a selection is never dropped for the window's state.
+    await panel.getByRole('button', {name: 'Comment on an area', exact: true}).click()
+    const lower = (await code.boundingBox())!
+    await window.mouse.move(lower.x + 40, lower.y + 40); await window.mouse.down()
+    for (let step = 1; step <= 5; step++) await window.mouse.move(lower.x + 40 + 20 * step, lower.y + 40 + 12 * step)
+    await session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find((item: any) => item.isVisible())!.minimize())
+    await session.wait(() => session.app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().some((item: any) => item.isMinimized())), minimized => minimized)
+    await window.mouse.up()
+    await expect(dialog).toBeVisible()
+    await session.app.evaluate(({BrowserWindow}) => {for (const item of BrowserWindow.getAllWindows() as any[]) if (item.isMinimized()) item.showInactive()})
+    await window.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(layer).toHaveCount(0)
     await new Promise(resolve => setTimeout(resolve, 2000))
     assert.equal((await inputs()).length, before + 2)
     await expect(composer).toHaveValue('Unsent draft')
@@ -248,6 +276,9 @@ export default async function run(session: DesktopSession) {
     await session.evidence.json('result', result)
     assert.deepEqual(errors, [])
   } finally {
+    sampling = false
+    await sampler
+    await session.evidence.json('windows', samples as any)
     try {
       await session.evidence.save('selection-comment-history.bundle', await f.machine.export(), 'application/json')
       await session.capture()

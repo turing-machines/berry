@@ -233,25 +233,34 @@ else {
       const failure = await shell.openPath(folder)
       if (failure) throw new Error(failure)
     })
-    // An area of the window's own page, as the person sees it: CSS pixels in,
-    // a PNG at the display's scale out. A hidden window's capture can hang, so
-    // it is refused, and a capture that does not answer is bounded.
     // A capture answers with its picture or the reason it has none, which the
     // window shows as it is, without the IPC wrapper's own wording.
-    const picture = async capture => {
-      try {return {png: await capture()}}
-      catch (error) {return {error: error instanceof Error ? error.message : 'The picture could not be taken'}}
+    const picture = async (operation, capture) => {
+      const started = performance.now()
+      try {
+        const png = await capture()
+        log.emit('info', operation, {outcome: 'completed', durationMs: Math.round(performance.now() - started)})
+        return {png}
+      } catch (error) {
+        log.emit('warn', operation, {outcome: 'failed', durationMs: Math.round(performance.now() - started), ...logError(error)})
+        return {error: error instanceof Error ? error.message : 'The picture could not be taken'}
+      }
     }
+    // An area of the window's own page, as the person sees it: CSS pixels in,
+    // a PNG at the display's scale out. A minimized window still renders its
+    // page for a capture, kept hidden from the page; a hidden window's capture
+    // never answers, so it is refused at once. Every capture is bounded.
     ipcMain.handle('view:capture', (event, area) => {
       const view = presentations.trusted(event)
-      return picture(async () => {
+      return picture('capture.area', async () => {
         if (!area || Object.keys(area).sort().join(',') !== 'height,width,x,y'
           || Object.values(area).some(value => !Number.isFinite(value) || value < 0 || value > 16384) || area.width < 1 || area.height < 1) throw new Error('Select an area of the window')
-        if (!view.window.isVisible() || view.window.isMinimized()) throw new Error('Show the window to capture an area of it')
+        const minimized = view.window.isMinimized()
+        if (!minimized && !view.window.isVisible()) throw new Error('Show the window to capture an area of it')
         const zoom = event.sender.getZoomFactor(), scaled = value => Math.round(value * zoom)
         let timer
         try {
-          const image = await Promise.race([event.sender.capturePage({x: scaled(area.x), y: scaled(area.y), width: Math.max(1, scaled(area.width)), height: Math.max(1, scaled(area.height))}),
+          const image = await Promise.race([event.sender.capturePage({x: scaled(area.x), y: scaled(area.y), width: Math.max(1, scaled(area.width)), height: Math.max(1, scaled(area.height))}, {stayHidden: minimized}),
             new Promise((_resolve, reject) => {timer = setTimeout(() => reject(new Error('The area could not be captured in time')), 10000)})])
           if (image.isEmpty()) throw new Error('The area could not be captured')
           return image.toPNG()
@@ -310,7 +319,7 @@ else {
     ipcMain.handle('browser:still', event => {
       const view = presentations.trusted(event)
       if (!machine.owns(view.connection, view.identity?.machineId)) throw new Error('Embedded browser belongs to the local machine, not this connection')
-      return picture(() => browser.still(view.window))
+      return picture('capture.browser', () => browser.still(view.window))
     })
     ipcMain.handle('machine:reopen', (event, machineId) => {
       const view = presentations.trusted(event)

@@ -221,11 +221,13 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
       if (selected.width < 8 || selected.height < 8) {setArea(undefined); return}
       setArea(selected); setHeld(true)
       void capture(selected).then(bytes => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'})}, anchor: selected, framed: true, clear: done}),
-        error => {setHeld(false); setArea(undefined); setError(failure(error, 'The area could not be captured'))})
+        // A capture that fails keeps the selection and says why; dragging again or Escape goes on.
+        error => {setHeld(false); setError(failure(error, 'The area could not be captured'))})
     }}>
     {frame && box ? <div data-testid="selection-frame" style={{...frameStyle(color.accent), position: 'absolute', left: frame.x - box.left, top: frame.y - box.top, width: frame.width, height: frame.height,
       boxShadow: '0 0 0 1px rgb(255 255 255 / 80%), 0 0 0 100vmax rgb(0 0 0 / 28%)'}} />
-      : <div style={{position: 'absolute', inset: 0, background: 'rgb(0 0 0 / 12%)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 12, pointerEvents: 'none'}}>
+      : <div style={{position: 'absolute', inset: 0, background: 'rgb(0 0 0 / 12%)', pointerEvents: 'none'}} />}
+    {(!frame || !!error) && <div style={{position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 12, pointerEvents: 'none'}}>
         <span role={error ? 'alert' : undefined} style={{padding: '6px 12px', borderRadius: 999, background: color.surface, color: error ? color.danger : color.secondary, fontSize: 12, fontFamily: font,
           boxShadow: `0 4px 14px ${color.shadow}`}}>{error || 'Drag to select an area. Esc cancels.'}</span>
       </div>}
