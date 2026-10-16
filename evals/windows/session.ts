@@ -244,7 +244,13 @@ export class DesktopSession {
     const record = (value: unknown) => {if (seen) add(value)}
     page.on('pageerror', error => record({type: 'pageerror', at: Date.now(), message: error.message}))
     page.on('console', message => {if (['error', 'warning'].includes(message.type())) record({type: message.type(), at: Date.now(), message: message.text(), url: message.location().url})})
-    page.on('requestfailed', request => record({type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}))
+    // An event stream ends when its reader closes it. One that already
+    // answered and was then cancelled delivered what it held; it did not fail.
+    page.on('requestfailed', request => {
+      const failure = {type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}
+      void request.response().then(response => response?.headers()['content-type']?.startsWith('text/event-stream') && failure.error === 'net::ERR_ABORTED',
+        () => false).then(closed => {if (!closed) record(failure)})
+    })
     page.on('response', response => {if (response.status() >= 400) record({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
   async #agentBrowser(page: Page): Promise<boolean> {
@@ -283,7 +289,7 @@ export class DesktopSession {
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
     await this.page.getByRole('switch', {name: 'Machine runs on this device', exact: true}).setChecked(connection.sameHost === true)
     await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
-    this.#api = new Api(connection, this.#request, 'poll', this.log)
+    this.#api = new Api(connection, this.#request, this.log)
     if (!(await this.#api.info(this.signal)).resources?.includes('account')) throw new Error('Remote client journeys require an account channel and a verified fixture session')
     await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   }
@@ -311,7 +317,7 @@ export class DesktopSession {
       const connection = await this.page.evaluate(() => (window as unknown as {
         berry: {connection(): Promise<{url: string; token: string; sameHost: boolean}>}
       }).berry.connection())
-      api = new Api(connection, this.#request, 'poll', this.log)
+      api = new Api(connection, this.#request, this.log)
       try {info = await api.info(this.signal); break}
       catch (error) {
         // Account setup can reopen the original owner between IPC and this

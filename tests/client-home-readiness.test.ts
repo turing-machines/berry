@@ -37,7 +37,7 @@ for (const mode of ['main', 'selected', 'launcher', 'independent-launcher', 'dif
     if (!ready && mode !== 'selected' && path === '/instances') return Response.json({...await response.json(), items: [], more: false})
     return response
   }
-  const values = new Map<string, string>(), client = new Client(new Api({url, token}, request, 'poll'),
+  const values = new Map<string, string>(), client = new Client(new Api({url, token}, request),
     {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}},
     () => 'unsubmitted-input', mode.startsWith('independent') ? 'independent' : 'main')
   t.after(async () => {client.close(); await server.close()})

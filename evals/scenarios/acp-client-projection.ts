@@ -89,7 +89,7 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     context.defer('account', async () => {await account.close(); await vault.close()})
     const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, entry, executionId, limits, clientOrigin: assets.url}, clock, [ui.resource, account, resource.terminalChannel], undefined, undefined, context.log)
     context.defer('host', () => host.close())
-    const connection = {url: await host.listen(), token}, api = new Api(connection, fetch, undefined, context.log)
+    const connection = {url: await host.listen(), token}, api = new Api(connection, fetch, context.log)
     context.collect('history', async signal => {await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
     const trace = async () => (await readFile(join(home, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
     context.collect('native', async () => {await context.evidence.json('native-trace', await trace())})

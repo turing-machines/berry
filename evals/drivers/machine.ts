@@ -57,7 +57,7 @@ export class MachineDriver {
       const token = randomBytes(32).toString('hex')
       this.#host = new Host(machine, {entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token,
         ...(executionId ? {executionId} : {})}, new SystemClock(), resource.channels(machine), undefined, undefined, this.#context.log)
-      this.#api = new Api({url: await this.#host.listen(), token}, fetch, 'poll', this.#context.log)
+      this.#api = new Api({url: await this.#host.listen(), token}, fetch, this.#context.log)
       await this.#observeUsage(false)
       this.#usageObservation = new Observation(() => this.#observeUsage(false), error => {
         if (this.#usageErrors.length < 100) this.#usageErrors.push(String(error))

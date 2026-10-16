@@ -94,7 +94,7 @@ export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typ
   const channel = new RealtimeAudioChannel(services, [transport.resource], clock, machine)
   const token = randomUUID() + randomUUID()
   const host = new Host(machine, {token, entry, executionId, limits, ...(clientOrigin ? {clientOrigin} : {})}, clock, [channel, ...await extra(machine)])
-  const connection = {url: await host.listen(), token}, api = new Api(connection, fetch, 'poll')
+  const connection = {url: await host.listen(), token}, api = new Api(connection, fetch)
   return {machine, store, transport, channel, clock, services, executionId, root, grants, api, connection, get requests() {return requests},
     close: async () => {await host.close(); await services.close(); await transport.close(); await runtime.close()}}
 }

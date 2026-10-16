@@ -3497,8 +3497,13 @@ connection handoff and local geometry, never execution. Independent agent window
 reuse InstanceView/WorkArea and contain no global sidebar. Resources can open an
 existing instance independently without changing the development conversation.
 Closing a view preserves work and its recoverable draft/delivery identity.
-Ordinary client observations use bounded polling so parallel windows cannot
-exhaust HTTP connection slots; browser frames retain their separate stream.
+Client observations follow changes, never a timer (correction 2026-10-16: a
+polling desktop sent about 15 requests per second while a builder worked and the
+runtime read History 74 times per second). Every client observes through the
+shared observation stream and port event streams. Held streams use the Api's
+stream transport: the desktop relays the local machine's event streams through
+its own process (`DesktopMachine.relay`), so parallel windows cannot exhaust a
+renderer's six connections per host.
 Native links and shortcuts contain no credentials and cannot silently select a
 different machine. Windows is the current delivery/testing target; the user
 deferred Android and web testing. Other platform adapters are not acceptance

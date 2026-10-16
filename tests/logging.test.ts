@@ -308,7 +308,7 @@ test('client request observations correlate with the actual server without retai
   const token = 'private-client-token-12345678901234567890'
   const host = new Host(machine, {token, limits: {calls: 2, steps: 4, concurrency: 1, timeout: 5000}}, new SystemClock(), [], undefined, undefined, log)
   t.after(() => host.close())
-  const api = new Api({url: await host.listen(), token}, fetch, 'stream', log)
+  const api = new Api({url: await host.listen(), token}, fetch, log)
   await api.info(AbortSignal.timeout(5000))
   await assert.rejects(api.resource('private-component', AbortSignal.timeout(5000), {password: 'private-password'}))
   await host.close()
@@ -327,7 +327,7 @@ test('client observation failure logs bounded metadata and cancels the original 
   const api = new Api({url: 'http://localhost:1', token: 'private-stream-token-123456789012345'}, async () => new Response(new ReadableStream({
     start(controller) {controller.enqueue(new TextEncoder().encode('event: resources/private-resource\ndata: private-malformed-output\n\n'))},
     cancel() {cancelled = true},
-  }), {headers: {'content-type': 'text/event-stream'}}), 'stream', log)
+  }), {headers: {'content-type': 'text/event-stream'}}), log)
   await assert.rejects(Array.fromAsync(api.observe('private-resource', AbortSignal.timeout(5000))))
   assert.equal(cancelled, true)
   assert.ok(records.some(record => record.name === 'stream.closed' && Number(record.attributes.bytes) > 0))

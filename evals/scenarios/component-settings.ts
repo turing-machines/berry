@@ -58,7 +58,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
       const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code, undefined, undefined, undefined, context.log)
       const token = randomBytes(32).toString('hex')
       host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.channels(machine), undefined, undefined, context.log)
-      connection = {url: await host.listen(), token}; api = new Api(connection, fetch, 'poll', context.log)
+      connection = {url: await host.listen(), token}; api = new Api(connection, fetch, context.log)
     }
     context.collect('history', async signal => {if (api) await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
     const connect = async () => {

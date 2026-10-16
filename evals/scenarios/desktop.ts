@@ -12,13 +12,9 @@ export function unexpectedConversationDiagnostics(diagnostics: readonly Diagnost
   const duringClose = (item: Diagnostic, kind?: Closure['kind']) => typeof item.at === 'number' && typeof item.url === 'string'
     && closures.some(close => (!kind || close.kind === kind) && close.machineUrl && close.at <= item.at! && item.at! <= close.end
       && new URL(item.url!).origin === new URL(close.machineUrl).origin)
-  // The client replaces its one shared observation stream whenever the set of
-  // observed topics changes, cancelling the previous GET to that same machine.
-  const replaced = (item: Diagnostic) => typeof item.url === 'string' && new URL(item.url).pathname === '/observations'
-    && closures.some(close => close.machineUrl && new URL(item.url!).origin === new URL(close.machineUrl).origin)
   const expected = diagnostics.filter(item => item.type === 'requestfailed' && item.method === 'GET'
     && (item.error === 'net::ERR_CONNECTION_REFUSED' && duringClose(item)
-      || item.error === 'net::ERR_ABORTED' && (duringClose(item, 'disconnect') || replaced(item)
+      || item.error === 'net::ERR_ABORTED' && (duringClose(item, 'disconnect')
         || duringClose(item, 'selection') && ['/machine', '/instances'].includes(new URL(item.url!).pathname))))
   return diagnostics.filter(item => !expected.includes(item) && !(item.type === 'error'
     && item.message === 'Failed to load resource: net::ERR_CONNECTION_REFUSED' && duringClose(item)

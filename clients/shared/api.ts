@@ -63,14 +63,17 @@ export class Api {
   #deadline: number
   #renewing: Promise<Connection> | undefined
   readonly #fetch: typeof fetch
-  readonly #poll: boolean
+  readonly #stream: typeof fetch
   readonly #streams = new Set<AbortController>()
   readonly #watched = new Map<string, Watched>()
   #watchRevision = 0
   #watchStop: AbortController | undefined
   #watchTask: Promise<void> | undefined
 
-  constructor(connection: Connection, request: typeof fetch, observation: 'stream' | 'poll' = 'stream', log = Logger.silent()) {
+  // Event streams are held for as long as their observer lives. A transport
+  // that reserves a connection per request, such as a renderer's six per host,
+  // carries them through `stream` so held streams never starve ordinary requests.
+  constructor(connection: Connection, request: typeof fetch, log = Logger.silent(), stream: typeof fetch = request) {
     this.log = log.scope('client-http')
     const settings = readConnection(connection)
     this.url = settings.url
@@ -78,7 +81,7 @@ export class Api {
     this.#settings = settings
     this.#deadline = settings.hosted ? performance.now() + settings.hosted.expiresAt - Date.now() : Infinity
     this.#fetch = request
-    this.#poll = observation === 'poll'
+    this.#stream = stream
   }
 
   get connection(): Connection {return this.#settings}
@@ -163,7 +166,7 @@ export class Api {
       ...(text === undefined ? {} : {body: text}), ...(keepalive ? {keepalive: true} : {})})
   }
 
-  async #response(path: string, signal: AbortSignal, input: {method: string; headers: Readonly<Record<string, string>>; body?: BodyInit; keepalive?: boolean}): Promise<Response> {
+  async #response(path: string, signal: AbortSignal, input: {method: string; headers: Readonly<Record<string, string>>; body?: BodyInit; keepalive?: boolean}, transport = this.#fetch): Promise<Response> {
     signal.throwIfAborted()
     if (this.#settings.hosted && (performance.now() >= this.#deadline || Date.now() >= this.#settings.hosted.expiresAt)) {
       throw new ApiError(401, 'Hosted access expired. Reopen this machine from your account; inspect pending work before submitting it again.')
@@ -171,7 +174,7 @@ export class Api {
     const method = input.method
     const started = this.log.time(), route = logRoute(path)
     let response: Response
-    try { response = await this.#fetch(this.url + path, {
+    try { response = await transport(this.url + path, {
       ...input, signal, credentials: 'omit', redirect: 'error',
       headers: { ...input.headers, authorization: `Bearer ${this.#settings.token}` },
     }) } catch (error) {
@@ -332,7 +335,7 @@ export class Api {
       this.#streams.add(connection)
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, bytes = 0, rotated = false, outcome = 'disconnected'
       try {
-        reader = await eventStream(await this.#request(selected, lifetime), unavailable)
+        reader = await eventStream(await this.#response(selected, lifetime, {method: 'GET', headers: {}}, this.#stream), unavailable)
         // A transport may not end its body on abort; cancelling the reader
         // releases a pending read and the connection either way.
         const held = reader
@@ -374,9 +377,6 @@ export class Api {
   }
 
   async *observeInfo(signal: AbortSignal): AsyncGenerator<MachineInfo> {
-    if (this.#poll) {
-      for (;;) {yield await this.info(signal); await pause(signal, 1000)}
-    }
     for await (const value of this.#watch('machine', signal)) yield readMachineInfo(value)
   }
 
@@ -423,12 +423,6 @@ export class Api {
     return this.#json(`/resources/${encodeURIComponent(name)}`, signal, command, options.keepalive)
   }
   async *observe(name: string, signal: AbortSignal, transient = false): AsyncGenerator<unknown> {
-    if (this.#poll && !transient) {
-      for (;;) {
-        yield await this.resource(name, signal)
-        await pause(signal, 1000)
-      }
-    }
     try {
       if (!transient) {
         if (!/^[a-z][a-z0-9-]{0,63}$/.test(name)) throw new Error('Invalid observation resource')
@@ -601,17 +595,6 @@ export class Api {
   }
 
   async *subscribe(id: string, after: number, signal: AbortSignal): AsyncGenerator<Page> {
-    if (this.#poll) {
-      let cursor = after
-      for (;;) {
-        const page = await this.read(id, cursor, signal)
-        if (page.cursor < cursor || page.more && page.cursor === cursor) throw new Error('Conversation history did not advance')
-        cursor = page.cursor
-        yield page
-        if (page.outcome) return
-        if (!page.more) await pause(signal, 350)
-      }
-    }
     let cursor = after
     try {
       for await (const event of this.#events(() => `/ports/${encodeURIComponent(id)}/events?after=${cursor}&limit=64`, signal,

@@ -54,6 +54,39 @@ export class DesktopMachine {
   constructor(options) { this.#options = options }
   get status() { return this.#status }
   get startup() { return { status: this.#status, phase: this.#phase, startedAt: this.#startedAt, ...(this.#failure ? {error: this.#failure} : {}) } }
+
+  // A window's held event streams are carried by this process's own sockets.
+  // A renderer has six connections per host: a few open conversations held
+  // them all, and every ordinary request then waited. Only event streams pass;
+  // the window supplies its own credentials and the machine admits them.
+  // Chromium hands this handler no Origin for a window's own fetch, so only a
+  // foreign one is refused.
+  async relay(request, origin) {
+    const cors = {'access-control-allow-origin': origin, vary: 'Origin'}, url = new URL(request.url)
+    if (request.method === 'OPTIONS') return new Response(null, {status: 204, headers: {...cors,
+      'access-control-allow-methods': 'GET', 'access-control-allow-headers': 'Authorization, Last-Event-ID'}})
+    const endpoint = this.#status === 'Running' ? this.#connection?.url : undefined
+    const supplied = request.headers.get('origin')
+    if (request.method !== 'GET' || url.host !== 'local' || !endpoint || supplied !== null && supplied !== origin
+      || !/^\/(?:observations|machine\/events|resources\/[a-z][a-z0-9-]{0,63}\/events|ports\/[^/]+\/events)$/.test(url.pathname)) {
+      return new Response(null, {status: 404, headers: cors})
+    }
+    const upstream = new AbortController(), headers = {}
+    for (const name of ['authorization', 'last-event-id', 'accept']) if (request.headers.has(name)) headers[name] = request.headers.get(name)
+    let response
+    try { response = await fetch(endpoint + url.pathname + url.search, {headers, signal: upstream.signal}) }
+    catch { return new Response(null, {status: 502, headers: cors}) }
+    const reader = response.body?.getReader()
+    const body = reader && new ReadableStream({
+      async pull(controller) {
+        try { const chunk = await reader.read(); if (chunk.done) controller.close(); else controller.enqueue(chunk.value) }
+        catch (error) { controller.error(error) }
+      },
+      cancel(reason) { upstream.abort(reason); return reader.cancel(reason).catch(() => {}) },
+    })
+    return new Response(body ?? null, {status: response.status, headers: {...cors, 'cache-control': 'no-store',
+      'content-type': response.headers.get('content-type') ?? 'application/octet-stream'}})
+  }
   owns(connection, machineId) {
     return this.#status === 'Running' && !!this.#connection && this.#connection.machineId === machineId
       && this.#connection.url === connection?.url && this.#connection.token === connection?.token

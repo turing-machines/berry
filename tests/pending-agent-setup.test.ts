@@ -41,7 +41,7 @@ async function fixture(t: TestContext, options: {available?: boolean; allowed?: 
   const clock = new SystemClock(), agents = new Agents(machine, {limits}, clock)
   const server = new Server(machine, agents, {token, limits}, clock), url = await server.listen()
   t.after(async () => {await server.close(); await machine.close(); await code.close()})
-  return {machine, effects, selected, agents, url, api: new Api({url, token}, fetch, 'poll'),
+  return {machine, effects, selected, agents, url, api: new Api({url, token}, fetch),
     pending: {installation: selected.id, version: selected.version}}
 }
 
@@ -96,7 +96,7 @@ test('lost acknowledgement is reconciled from the exact selection with one write
       throw new TypeError('Controlled acknowledgement loss')
     }
     return response
-  }, 'poll')
+  })
   const proposal = await reviewPendingAgent(api, f.pending, signal())
   assert.ok(proposal.prepared && proposal.review)
   const preparations = f.machine.installations
@@ -118,7 +118,7 @@ test('unconfirmed dispatch does not infer success from the unchanged pending sel
       writes++; throw new TypeError('Controlled failure before admission')
     }
     return fetch(url, init)
-  }, 'poll')
+  })
   const proposal = await reviewPendingAgent(api, f.pending, signal())
   assert.ok(proposal.prepared && proposal.review)
   await assert.rejects(api.applyInstallation(f.pending.installation, f.pending.version, proposal.prepared.root, proposal.review.review, signal()))

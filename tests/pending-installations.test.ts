@@ -40,7 +40,7 @@ test('deferred preparation retains its reviewed connection through restart witho
   const change = {id: 'chosen', version: 0, root, permissions: ['chosen.external'], connections: {external: 'chosen.external'}}
   const clock = new SystemClock(), token = 'pending-connections-controlled-token'
   const host = new Server(machine, new Agents(machine, {limits}, clock), {token, limits}, clock)
-  const api = new Api({url: await host.listen(), token}, fetch, 'poll')
+  const api = new Api({url: await host.listen(), token}, fetch)
   try {
     const signal = new AbortController().signal
     const review = await api.reviewInstallation(change.id, 0, root, signal, change.permissions, change.connections)

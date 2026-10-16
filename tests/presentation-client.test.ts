@@ -19,7 +19,7 @@ test('ten independent views share work, keep separate drafts and navigate during
   const host = new Host(fixture.machine, {entry: fixture.entry, token,
     limits: {calls: 64, steps: 128, concurrency: 4, timeout: 60000}}, new SystemClock())
   const url = await host.listen(), signal = AbortSignal.timeout(20000)
-  const api = new Api({url, token}, fetch, 'poll')
+  const api = new Api({url, token}, fetch)
   const execution = await api.openAgent(fixture.tutor.id, signal)
   const instance = (await api.instances(signal)).find(item => item.executionId === execution)!
   const info = await api.info(signal)
@@ -29,15 +29,18 @@ test('ten independent views share work, keep separate drafts and navigate during
   let held = false
   let replaced = false
   const request: typeof fetch = async (input, init) => {
-    assert.ok(!String(input).includes('/events'), 'Ordinary observation cannot reserve HTTP connections')
+    assert.ok(!/\/(observations|events)\b/.test(new URL(String(input)).pathname), 'Held event streams never reserve a request connection')
     if (held && String(input).endsWith('/messages')) await delay(10000, undefined, {signal: init!.signal!})
     if (replaced && String(input) === url + '/machine') return Response.json({...info, machineId: 'replacement'})
     return fetch(input, init)
   }
-  const clients = Array.from({length: 10}, (_, index) => new Client(new Api({url, token}, request, 'poll'), storage, randomUUID, `view-${index}`, target))
+  let streams = 0
+  const stream: typeof fetch = (input, init) => {streams++; return fetch(input, init)}
+  const clients = Array.from({length: 10}, (_, index) => new Client(new Api({url, token}, request, undefined, stream), storage, randomUUID, `view-${index}`, target))
   t.after(async () => {for (const client of clients) client.close(); await host.close(); rmSync(directory, {recursive: true, force: true})})
   await Promise.all(clients.map(client => client.connect()))
   assert.equal(fixture.requests.length, 0, 'Opening exact instances cannot infer or invoke')
+  assert.ok(streams >= 10, 'Every view observes through the stream transport')
   await Promise.all(clients.map((client, index) => client.conversation!.edit({text: `Draft ${index}`, attachments: []})))
   await Promise.all(clients.map(client => client.conversation!.send()))
   // The machine's bounded input queue remains authoritative. Retry retained
@@ -68,7 +71,7 @@ test('ten independent views share work, keep separate drafts and navigate during
   const openingApi = new Api({url, token}, async (input, init) => {
     openingRequests.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
     return fetch(input, init)
-  }, 'poll')
+  })
   await assert.rejects(openDestination(openingApi, {...target, machineId: 'different'}, AbortSignal.timeout(20000)), /another machine/)
   assert.deepEqual(openingRequests, ['GET /machine'], 'A different machine destination cannot submit work')
   replaced = true
