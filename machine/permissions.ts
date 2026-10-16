@@ -35,12 +35,15 @@ export const admits = (optional: Optional | undefined, lent: readonly string[], 
 // Tools this machine authorizes now. A Tool supplied later reaches existing
 // preparations without State writes; a removed one is no longer granted.
 // Accepted executions keep the grant they were admitted with. lent names the
-// supplied non-model Tools within the preparation's grants. An agent started
-// under another execution's authority receives optional permissions only within
-// that authority's grants.
+// supplied non-model Tools within the preparation's grants; it is the explicit
+// grant that the authorized ceiling retains, so a host-only contextual Tool is
+// held only where the preparation was granted it. An agent started under
+// another execution's authority receives optional permissions only within that
+// authority's grants.
 export function grant(pinned: readonly string[], optional: Optional | undefined, lent: readonly string[], targets: readonly Target[],
   within?: readonly string[]): readonly string[] {
-  return [...new Set([...pinned, ...optional === undefined ? [] : authorized([], targets).filter(id =>
+  const supplied = new Set(targets.map(target => target.id))
+  return [...new Set([...pinned, ...optional === undefined ? [] : authorized(lent.filter(id => supplied.has(id)), targets).filter(id =>
     admits(optional, lent, id) && (within === undefined || within.includes(id)))])].sort()
 }
 
