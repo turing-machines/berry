@@ -327,6 +327,8 @@ export class Server {
         response.end()
       } else if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
         json(this.#info())
+      } else if (resource === 'machine' && id === 'work' && path.length === 2 && request.method === 'GET') {
+        json(await this.#operation(() => this.#machine.work()))
       } else if (resource === 'machine' && id === 'events' && path.length === 2 && request.method === 'GET') {
         if (request.headers['last-event-id']) throw new HTTPError(400, 'Machine observations have no replay cursor')
         startEvents(response)

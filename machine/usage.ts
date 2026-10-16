@@ -365,3 +365,18 @@ export class Usage implements ModelAccounting {
     return result
   }
 }
+
+// Receipts still awaiting their cost, keyed by the address of the original call's
+// ID. The totals count them; these name them, so an owner can find each call.
+export async function outstandingReceipts(state: State): Promise<readonly Readonly<{key: string; version: number; connection: string}>[]> {
+  const receipts: {key: string; version: number; connection: string}[] = []
+  for (let after = '';;) {
+    const keys = state.keys(namespace, '', after, 64)
+    for (const key of keys) {
+      const held = await state.get(namespace, key), receipt = held.value as Receipt | ToolReceipt | Totals | null
+      if (receipt && 'cost' in receipt && receipt.cost === null) receipts.push({key, version: held.version, connection: receipt.connection})
+    }
+    if (keys.length < 64) return receipts
+    after = keys.at(-1)!
+  }
+}

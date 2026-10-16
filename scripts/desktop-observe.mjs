@@ -25,42 +25,11 @@ export async function snapshot(installation = 'C:/Berry', historyOutput) {
     data[path] = await request(path)
   assert.equal(data['/instances?limit=128'].more, false, 'Instance observation requires another page')
   data.executions = await Promise.all(data['/instances?limit=128'].items.map(item => request('/executions/' + encodeURIComponent(item.executionId))))
-  // Public instances are not all work: include detached and nonpublic Control
-  // executions by reading the ordinary exported History with its actual reader.
-  const load = name => import(pathToFileURL(join(installation, 'resources/runtime/host', name)).href)
-  const [{BundleStore}, {History}, {Control}, {Bindings}, {SystemClock}, {executionStatus}, {address}, {State}] = await Promise.all([
-    'adapters/stores/bundle.ts', 'machine/history/history.ts', 'machine/control/control.ts',
-    'machine/control/bindings.ts', 'adapters/clock/system.ts', 'machine/control/execution.ts', 'machine/memory/value.ts',
-    'machine/history/state.ts'].map(load))
-  const bytes = Buffer.from(JSON.stringify(await request('/bundles?bytes=134217728&values=200000')))
-  if (historyOutput) await writeFile(historyOutput, bytes, {flag: 'wx', mode: 0o600})
-  const store = await BundleStore.open((async function* () {yield bytes})(), {bytes: 134217728, values: 200000})
-  const history = await History.open(store, () => {throw Error('Expected existing History')})
-  const control = await Control.open(history, new Bindings([]), new SystemClock(), 1)
-  try {
-    const state = new State(history), receipts = []
-    const calls = new Map(control.executions.flatMap(execution => execution.calls.map(call =>
-      [address(call.id), {call, execution: execution.id}])))
-    let after = ''
-    for (;;) {
-      const keys = state.keys('model-usage', '', after, 64)
-      for (const key of keys) {
-        const held = await state.get('model-usage', key), receipt = held.value
-        if (!receipt || receipt.cost !== null) continue
-        const original = calls.get(key)
-        receipts.push({key, version: held.version, connection: receipt.connection,
-          call: original ? {id: original.call.id, execution: original.execution,
-            name: original.call.target?.definition.name, dispatched: original.call.dispatched,
-            outcome: original.call.outcome} : null})
-      }
-      if (keys.length < 64) break
-      after = keys.at(-1)
-    }
-    data.global = {revision: history.revision, head: address(history.at(history.revision - 1)), executions: control.executions.filter(item => !item.outcome)
-      .map(item => ({id: item.id, status: executionStatus(item), waitingInput: item.waitingInput,
-        unresolved: item.calls.filter(call => !call.outcome).length})), unresolvedCalls: control.unresolvedCalls.length,
-      outstandingUsageReceipts: receipts}
-  } finally {await control.close()}
+  // Public instances are not all work: the running machine names its detached
+  // and nonpublic executions too. A full History export is evidence only on
+  // request; it outgrew the export allowance on a user's 286 MB History.
+  if (historyOutput) await writeFile(historyOutput, Buffer.from(JSON.stringify(await request('/bundles?bytes=134217728&values=200000'))), {flag: 'wx', mode: 0o600})
+  data.global = await request('/machine/work')
   data.current = await request('/machine')
   return data
 }
@@ -80,7 +49,7 @@ export function requireQuiescent(data) {
   // it to make the runtime appear idle. Missing evidence still refuses delivery.
   assert.ok(receipts.every(item => item.version >= usage.since && item.call?.dispatched === true
     && item.call.outcome?.status === 'cancelled'), 'Usage has work without an original terminal cancellation')
-  assert.equal(data.global.unresolvedCalls, 0, 'Exported Control has unresolved calls')
+  assert.equal(data.global.unresolvedCalls, 0, 'The machine work has unresolved calls')
   assert.ok(data.global.executions.every(item => item.status === 'idle' && item.waitingInput && item.unresolved === 0),
     'Control contains active or non-input waiting work')
   assert.equal(data.current.machineId, data['/machine'].machineId)

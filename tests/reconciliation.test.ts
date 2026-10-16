@@ -5,6 +5,8 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
+import { State } from '../machine/history/state.ts'
+import { address } from '../machine/memory/value.ts'
 import { Host } from '../composition/host.ts'
 import type { StepHandler } from '../machine/control/step.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
@@ -135,4 +137,30 @@ test('authenticated owner HTTP can inspect and reconcile an unresolved attempt w
   assert.deepEqual(await accepted.json(), { unresolvedCalls: [] })
   assert.equal(machine.inspect(id).outcome!.status, 'cancelled')
   assert.deepEqual(machine.targets.map(target => target.id), ['main', 'echo'])
+})
+
+test('owner HTTP names the running machine work: unfinished executions, unresolved calls and costless Usage receipts with their calls', async t => {
+  const store = new FaultStore(), bindings = [program(once), tool(() => new Promise(() => {}))]
+  const first = await setup(bindings, store)
+  const id = await first.control.start('main', undefined, ['echo'], limits)
+  await first.control.pump()
+  await first.control.cancel(id)
+  await first.control.close()
+  const restored = await setup(bindings, new MemoryStore(await Array.fromAsync(store.read())))
+  const state = new State(restored.history), call = restored.control.view(id).calls[0]!
+  await state.set('model-usage', 'total', 0, {usd: '0', completed: 0, unpriced: 0, outstanding: 1, since: 0})
+  const receipt = await state.set('model-usage', address(call.id), 0, {connection: 'model', cost: null})
+  const machine = new Machine(restored.control, undefined, state), token = 'owner-token-with-at-least-32-characters'
+  const server = new Host(machine, { token, entry: { target: 'main', permissions: ['echo'] },
+    limits: { calls: 20, steps: 20, concurrency: 1, timeout: 10000 } }, restored.clock)
+  const url = await server.listen()
+  t.after(() => server.close())
+  const work = await (await fetch(url + '/machine/work', { headers: { authorization: `Bearer ${token}` } })).json()
+  assert.equal(work.revision, machine.revision)
+  assert.equal(work.unresolvedCalls, 1)
+  assert.deepEqual(work.executions, [], 'A cancelled execution is finished work')
+  assert.equal(work.outstandingUsageReceipts.length, 1, 'Totals are not a receipt')
+  assert.deepEqual({...work.outstandingUsageReceipts[0], call: {id: work.outstandingUsageReceipts[0].call.id, execution: work.outstandingUsageReceipts[0].call.execution}},
+    {key: address(call.id), version: receipt.version, connection: 'model', call: {id: call.id, execution: id}})
+  assert.equal((await fetch(url + '/machine/work')).status, 401)
 })
