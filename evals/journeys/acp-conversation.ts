@@ -246,7 +246,7 @@ export default async function run(session: DesktopSession) {
   await send('permission-large')
   // A large operation is the same plain question; its complete request stays in Activity.
   const large=page.getByTestId('input-request').filter({has:page.getByRole('button',{name:'Do not write',exact:true,disabled:false})})
-  await expect(large).toContainText('Allow Independent ACP peer to do this?')
+  await expect(large).toContainText('Allow Independent ACP peer to do this?', peer)
   await expect(page.getByTestId('interaction-request').filter({hasText:'Exact proposed content'})).toHaveCount(0)
   await session.evidence.save('large-permission.png',await page.screenshot(),'image/png')
   await large.getByRole('button',{name:'Do not write',exact:true}).click()
