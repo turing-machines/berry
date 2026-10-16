@@ -10,7 +10,7 @@ import {Details, StatusLabel} from '../ui/collection.tsx'
 import {AgentIcon} from './agent-icon.tsx'
 
 export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
-  api: Api; state: Snapshot; search: string; refresh(): Promise<void>; open(id: string): void; apply?(id?: string): Promise<void>
+  api: Api; state: Snapshot; search: string; refresh(): Promise<void>; open(id: string): Promise<void>; apply?(id?: string): Promise<void>
 }) {
   const {color} = useTheme(), supported = state.resources?.includes('harnesses') === true
   const snapshot = useResource(api, 'harnesses', supported, readHarnesses)
@@ -94,12 +94,14 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
               ...(review.access ? {access: review.access} : {})}) as {agent?: unknown; application?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
             signal.throwIfAborted()
-            // Berry opens a ready agent itself; the saved state appears only
-            // when the person has something left to do, never as a dead button.
+            // Berry opens a ready agent itself, still adding until it is open;
+            // the saved state appears only when the person has something left
+            // to do, or when opening it did not finish.
             const ready = receipt.application === 'new-instances'
-            try {if (ready) await refresh()} finally {setAdded(receipt.agent)}
-            if (ready) open(receipt.agent)
-            else if (apply) await activate(updating ? undefined : receipt.agent)
+            try {if (ready) {await refresh(); await open(receipt.agent)}}
+            finally {if (!signal.aborted) setAdded(receipt.agent)}
+            if (ready) return
+            if (apply) await activate(updating ? undefined : receipt.agent)
             else await refresh()
           })} />}
         <Button label={added ? 'Done' : 'Cancel'} disabled={busy} onPress={() => {setReview(undefined); setAdded(undefined); setError('')}} />

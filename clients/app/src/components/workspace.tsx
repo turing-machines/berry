@@ -263,7 +263,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         openAgents={showAgents} />
       : place === 'agents' && api && client ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
         services={services.value?.items ?? []} openService={showService}
-        open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}
+        open={id => showInstance(client.select(id))} launch={id => {void showInstance(client.launch(id))}}
         remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
         {...(reopen ? {apply: async (id?: string) => {
           if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
