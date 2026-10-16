@@ -25,7 +25,7 @@ port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 
 tools: []
 ---
 ${instructions}`}], 'main'), {name: 'test/source-update', version: '1', ...(welcome ? {description: 'A later release describes the package.'} : {})},
-{assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main',
+{assistant: {title: 'Assistant', description: welcome ? 'A later release describes the conversation.' : 'Retained conversation.', entry: 'main',
   ...(welcome ? {welcome: {text: 'What would you like to work on?', suggestions: ['Help me plan my day']}} : {})}})
 
 test('a reviewed resource update continues ordinary code agents without changing their source or replaying effects', async t => {

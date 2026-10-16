@@ -476,10 +476,10 @@ export class Agents {
     const entry = agent && after.installation.exports.find(item => item.name === agent.entry)
     if (!entry?.conversation) throw new Error('Preparation does not expose the original conversational agent')
     const target = after.installation.bindings.find(item => item.id === entry.target)!
-    // Welcome copy, icons and the package description are presentation, not
-    // the retained conversation's identity or callable contract.
+    // Welcome copy, icons and package and agent descriptions are presentation,
+    // not the retained conversation's identity or callable contract.
     const metadata = (item: typeof after) => item.package ? {...item.package, content: null, description: null,
-      agents: Object.fromEntries(Object.entries(item.agents).map(([id, {welcome, icons, ...declaration}]) => [id, declaration])),
+      agents: Object.fromEntries(Object.entries(item.agents).map(([id, {welcome, icons, description, ...declaration}]) => [id, declaration])),
     } : null
     if (!before || address(metadata(before.prepared)) !== address(metadata(after)))
       throw new Error('Conversation updates require the same package identity and public declarations')
