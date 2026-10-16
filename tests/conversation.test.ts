@@ -16,7 +16,7 @@ const reply = (text: string, call = false) => ({ choices: [{ finish_reason: call
   role: 'assistant', content: text, ...(call ? { tool_calls: [{ id: 'echo-call', type: 'function', function: { name: 'echo', arguments: '{}' } }] } : {}),
 } }], usage: { prompt_tokens: 30, completion_tokens: 5 } })
 
-function fixture(responses: Json[], extra = '') {
+function fixture(responses: Json[], extra = '', holdSecond = false) {
   const requests: any[] = []
   let effects = 0
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture' }, async (_url, init) => {
@@ -25,8 +25,10 @@ function fixture(responses: Json[], extra = '') {
     assert.ok(response, 'Unexpected model request')
     return Response.json(response)
   }, ['openrouter-haiku'])
-  const echo = tool(async () => {
-    effects++
+  const echo = tool(async (_args, call) => {
+    // A held second call stays in flight until cancellation aborts it.
+    if (++effects === 2 && holdSecond) await new Promise((_resolve, reject) =>
+      call.signal.addEventListener('abort', () => reject(new Error('Aborted by cancellation')), { once: true }))
     return { isError: false, content: 'Tool evidence' }
   })
   const definitions = [parseRoutine(source(extra))]
@@ -273,31 +275,33 @@ test('a stopped conversation continues with retained context, one successor and 
   } finally { await reopened.control.close() }
 })
 
-test('continuation preserves observed and cancelled queued calls without repeating an effect', async () => {
+test('continuation preserves observed and cancelled running calls without repeating an effect', async () => {
   const proposed = reply('Inspecting evidence', true)
   const calls = proposed.choices[0]!.message.tool_calls!
-  calls.push({ ...calls[0]!, id: 'queued-call' })
-  const f = fixture([proposed, reply('Continued after interruption')])
+  calls.push({ ...calls[0]!, id: 'running-call' })
+  // Calls of one step dispatch together even on a single machine slot
+  // (e5c5b3a5), so the second is still running when the conversation stops.
+  const f = fixture([proposed, reply('Continued after interruption')], '', true)
   const { control } = await setup(f.bindings, undefined, undefined, 1)
   const id = await control.start('main', undefined, f.main.permissions, limits)
   await control.send(id, { id: 'inspect', content: 'Inspect twice' })
   try {
-    await until(control, () => control.view(id).calls[1]?.outcome?.status === 'completed')
+    await until(control, () => control.view(id).calls[1]?.outcome?.status === 'completed' && f.effects() === 2)
     await control.cancel(id)
     const next = await control.resume(id, limits)
     await control.pump()
-    assert.equal(f.effects(), 1)
+    assert.equal(f.effects(), 2)
     await control.send(next, { id: 'follow-up', content: 'Report what happened without more tools' })
     await until(control, async () => (await answers(control, next)).length === 1 || !!control.view(next).outcome)
     assert.equal(control.view(next).outcome, null, JSON.stringify(control.view(next).outcome))
     const request = JSON.stringify(f.requests[1])
     assert.match(request, /Tool evidence/)
-    assert.equal(control.view(id).calls[2]!.dispatched, false)
+    assert.equal(control.view(id).calls[2]!.dispatched, true)
     assert.equal(control.view(id).calls[2]!.outcome!.status, 'cancelled')
-    assert.match(request, /queued-call/)
+    assert.match(request, /running-call/)
     assert.match(request, /cancelled/)
     assert.match(request, /External effects may remain unresolved/)
-    assert.equal(f.effects(), 1)
+    assert.equal(f.effects(), 2)
     assert.equal(f.requests.length, 2)
   } finally { await control.close() }
 })
