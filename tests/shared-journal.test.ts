@@ -204,3 +204,28 @@ test('History Reset retains configured State in its shared namespace while the n
   assert.equal(restored.has(address('old private content')), false)
   assert.equal(await peer.value(address('neighbor content')), 'neighbor content')
 })
+
+test('a damaged value in a shared journal refuses only its own History, while the journal opens and its neighbor reads on', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-shared-damage-'))
+  let pool = new FileStorePool(1, root)
+  const histories: History[] = []
+  t.after(async () => {await Promise.allSettled(histories.map(h => h.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const values = ['damaged-'.repeat(2000), 'neighbor-'.repeat(2000)]
+  for (const [i, value] of values.entries()) {
+    const history = await History.open(new FileStore(join(root, i + '.sqlite'), {}, pool), () => 'machine-' + i)
+    await history.commit(history.revision, [{type: 'accepted', i}], [value])
+    await history.close()
+  }
+  await pool.close()
+  const journal = (await readdir(join(root, '.journals'))).find(name => name.endsWith('.sqlite'))!
+  const db = new DatabaseSync(join(root, '.journals', journal))
+  assert.ok(Number(db.prepare(`UPDATE blocks SET value = replace(value, 'damaged-', 'altered-') WHERE value LIKE '%damaged-%'`).run().changes) >= 1)
+  db.close()
+  pool = new FileStorePool(1, root)
+  const damaged = new FileStore(join(root, '0.sqlite'), {}, pool)
+  await assert.rejects(History.open(damaged, () => assert.fail('Must recover original History')), /Corrupt history record/)
+  await damaged.close()
+  const neighbor = await History.open(new FileStore(join(root, '1.sqlite'), {}, pool), () => assert.fail('Must recover original History'))
+  histories.push(neighbor)
+  assert.equal(await neighbor.value(address(values[1])), values[1])
+})
