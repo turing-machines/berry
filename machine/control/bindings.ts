@@ -133,6 +133,7 @@ export class Bindings {
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),
           ...(binding.interrupt ? {interrupt: binding.interrupt.bind(binding)} : {}),
           ...(binding.describeState ? { describeState: binding.describeState.bind(binding) } : {}),
+          ...(binding.tools ? {tools: immutable(binding.tools)} : {}),
           ...(binding.resume ? { resume: binding.resume.bind(binding), ...(binding.sourceUpdates ? {sourceUpdates: binding.sourceUpdates} : {}) } : {}) })
       added.set(key, previous ?? added.get(key) ?? Object.freeze({ target, implementation }))
     }

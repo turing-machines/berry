@@ -16,6 +16,8 @@ model:
 permissions:
   - openrouter-nano-banana-pro
   - openrouter-seedance-2.5
+  - gemini-media.image
+  - gemini-media.clip
 tools:
   - machine.catalog.read
   - load

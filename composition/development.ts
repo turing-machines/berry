@@ -206,10 +206,10 @@ export class Development {
         const requestId = `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`
         // A lost acknowledgement can read its already accepted invocation after
         // the caller ends. Creating new work still requires an active call.
-        const authority = await access.authorize(root, args.entry as string, {kind: 'delegation', call: call.id},
-          machine.queries.request(requestId) === undefined)
+        const source = {kind: 'delegation', call: call.id} as const, active = machine.queries.request(requestId) === undefined
+        const authority = await access.authorize(root, args.entry as string, source, active)
         const executionId = await machine.invoke(root, args.entry as string, args.input,
-          { ...budget, deadline: clock.now() + timeout }, requestId, origin)
+          { ...budget, deadline: clock.now() + timeout }, requestId, origin, undefined, await access.grants(source, active))
         return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, authority,
           ...(args.open === true ? {instanceId: executionId} : {}) }
       }),

@@ -63,7 +63,10 @@ export type Binding = Readonly<{ id: string; version: string; selection?: string
       sourceUpdates?: true | 'fresh';
       // Public projection may read the state's captured content closure. No
       // external IO, execution, private continuation or new authority is added.
-      describeState?: (state: Json, memory: ContentReader) => Json | Promise<Json> }>
+      describeState?: (state: Json, memory: ContentReader) => Json | Promise<Json>
+      // The Tool IDs this Step can ever offer its model, when it declares them.
+      // Absent when it may call any Tool it is granted. Grants nothing.
+      tools?: readonly string[] }>
 )
 
 export function targetOf(binding: Binding): Target {

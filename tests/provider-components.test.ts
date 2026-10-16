@@ -130,8 +130,12 @@ export default class LocalModels extends ModelProviderComponent {
   let record = (await admin().read(signal()) as ComponentSnapshot).selections.find(item => item.id === 'local')!
   await admin().send({id: 'local', version: record.version, selection: {package: second.package.id, revision: second.package.revision, enabled: true, trusted: true}}, signal())
   await reopen()
-  assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
+  // A model connection is bound by its ID: the replaced provider serves the same
+  // preparations, and accepted work keeps its original outcome.
+  assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available))
   for (const id of executions) assert.deepEqual(await owner.machine.outcome(owner.machine.inspect(id).outcome!), {status: 'completed', content: 'Reply one'})
+  const renewed = await owner.machine.invoke(roots[0]!, 'first_agent', 'Controlled request', invocation())
+  assert.deepEqual(await owner.machine.run(renewed), {status: 'completed', content: 'Reply two'})
   record = (await admin().read(signal()) as ComponentSnapshot).selections.find(item => item.id === 'local')!
   await admin().send({id: 'local', version: record.version, selection: null}, signal())
   await reopen()

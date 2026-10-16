@@ -109,8 +109,10 @@ function lists(groups: readonly (readonly Json[])[], allowance: number, rowLimit
   return result
 }
 
-async function describe(machine: Machine, sources: Sources, scope: WorkScope, signal: AbortSignal, workContext: boolean, details: boolean) {
-  const {grants} = scope
+// Tool rows tell the reader what it can call: its grant, narrowed to the Tools
+// its own routine can offer its model when it declares them. Work visibility
+// still follows the reader's whole grant.
+async function describe(machine: Machine, sources: Sources, scope: WorkScope, callable: readonly string[], signal: AbortSignal, workContext: boolean, details: boolean) {
   const records = await sources.components(), harnesses = await sources.harnesses(signal)
   signal.throwIfAborted()
   const at = sources.now(), observations = await sources.observations(signal, details)
@@ -172,7 +174,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
       resources[group]!.push(row)
     }
   }
-  const granted = new Set(grants)
+  const granted = new Set(callable)
   const models = new Map(observations.flatMap(owner => (owner.resources ?? []).flatMap(resource => 'model' in resource ? [[resource.model.connection, resource.model] as const] : [])))
   const tools: Json[] = [...machine.targets].sort((a, b) => compare(a.id, b.id)).map(target => ({id: target.id,
     ...preparedCallablePresentation(target, machine.installations), ...(models.has(target.id) ? {category: 'models', group: `${models.get(target.id)!.operation} · ${models.get(target.id)!.provider} · ${target.id}`} : {}),
@@ -189,7 +191,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
     ...Object.keys(resources).map(key => ['resources', key]), ['work'], ['work','children'], ['tools']]
   const env = sources.environment
   const observation = {contract: 'machine-description-v4', at, generation: machine.generation, revision: machine.revision,
-    scope: 'public metadata of this machine; permission names belong to the reading execution',
+    scope: 'public metadata of this machine. permission granted-name marks a Tool you can call. You cannot call or delegate any other Tool listed here: tell the person once that it is not available to you instead of promising it',
     consistency: 'one projection of independently observed sources; not an atomic external snapshot',
     projectionComplete: true, bytesLimit: limit, rowBytesLimit: 0,
     authority: 'metadata grants no operations; current Tool targets do not replace captured Targets; ordinary admission is required'}
@@ -230,7 +232,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
     work: {observed: work.items.filter(item => item.latest === item.executionId).length,
       running: work.items.filter(item => item.latest === item.executionId && item.status === 'running').length,
       more: work.more, details: '$.machine.work'},
-    scope: 'Cached observations, not an exhaustive inventory. Operation counts use caller-granted names, not exact admission. Tool schemas define callable operations.',
+    scope: 'Cached observations, not an exhaustive inventory. operations counts the Tools you can call per component; a component without an entry there does nothing for you. Tool schemas define callable operations.',
     details: '$.machine'}
   const populated = lists(hintGroups, Math.min(2048, Math.max(0, 4096 - bytes(summary))), 512)
   hints.forEach((hint, index) => Object.assign(hint, populated[index]))
@@ -278,13 +280,15 @@ export function machineTool(machine: Machine, sources: Sources): Binding {
         catch {throw new DescriptionError('Machine selections require singular JSONPaths')}
       })
       if (paths.some(path => path.keys[0] !== 'machine')) throw new DescriptionError('Machine selections must begin with $.machine')
-      const caller = await machine.queries.atCall(call.id)
+      const caller = await machine.queries.atCall(call.id), grants = executionPermissions(caller)
+      const offered = machine.tools(caller.position?.target ?? caller.target)
+      const callable = offered ? grants.filter(id => offered.includes(id)) : grants
       const details = (query ? query.path === '$.machine.software.components' && query.details === true
         : paths.some(path => path.keys.length === 1 || path.keys[1] === 'software' && (path.keys.length === 2 || path.keys[2] === 'components')))
-      const snapshot = await describe(machine, sources, {caller, grants: executionPermissions(caller), configured: sources.configured?.()}, call.signal,
+      const snapshot = await describe(machine, sources, {caller, grants, configured: sources.configured?.()}, callable, call.signal,
         paths.some(path => path.keys.length === 1 || path.keys[1] === 'work'), details)
       if (query) {
-        const values = {[query.path]: page(machine, snapshot.groups, snapshot.groupPaths, query, executionPermissions(caller))}
+        const values = {[query.path]: page(machine, snapshot.groups, snapshot.groupPaths, query, callable)}
         const content = immutable({snapshot: address({observation: snapshot.observation, values}), values})
         if (bytes(content) > limit) throw new DescriptionError('Machine query exceeds 64 KiB; request fewer rows or omit details')
         call.signal.throwIfAborted()

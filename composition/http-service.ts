@@ -76,7 +76,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
       call: async (name, input, requestId) => {
         const permission = authority.find(entry => entry.entry === name)
         if (!permission || !this.#installed(root).exports.some(entry => entry.name === name)) throw new Error('Site export is not granted')
-        await this.#access.verify(root, name, permission.authority)
+        const within = await this.#access.verify(root, name, permission.authority)
         let active = 0, after = 0
         for (;;) {
           const page = this.#machine.queries.list({active: true, roots: true, after, limit: 128})
@@ -89,7 +89,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
         admitting++
         try {
           const executionId = await this.#machine.invoke(root, name, input,
-            {calls: 64, steps: 192, concurrency: 2, deadline: this.#clock.now() + 300000}, receipt)
+            {calls: 64, steps: 192, concurrency: 2, deadline: this.#clock.now() + 300000}, receipt, undefined, undefined, within)
           return {executionId}
         } finally { admitting-- }
       },

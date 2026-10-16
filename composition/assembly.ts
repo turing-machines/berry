@@ -8,7 +8,7 @@ import { Memory, reference, isReference, type Reference } from '../machine/memor
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import { Bindings, UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
-import {MachinePermissions, authorized} from '../machine/permissions.ts'
+import {MachinePermissions, admits, authorized, joinOptional} from '../machine/permissions.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
@@ -16,7 +16,7 @@ import {startupExecution, type Configuration as AgentConfiguration} from '../mac
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ModelOperationResource} from '../machine/models/resource.ts'
 import { compositionLoader } from './native.ts'
-import type { CompositionLoader } from '../machine/installations.ts'
+import {exportGrant, type CompositionLoader} from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
 import { models, describeModels, type ModelKeys } from './models.ts'
@@ -510,7 +510,8 @@ async function initializeAssembly(machine: Machine, assembly: Assembly, source: 
   const agent = name !== undefined && prepared && Object.hasOwn(prepared.agents, name) ? prepared.agents[name] : undefined
   const callable = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
   const entry = assembly.entrySelection === undefined ? assembly.entry
-    : prepared?.available && callable ? {...callable, origin: {preparation: reference(prepared.root), agent: name!, selection: selected!.id}} : undefined
+    : prepared?.available && callable ? {...callable, permissions: exportGrant(prepared, callable, machine.targets),
+      origin: {preparation: reference(prepared.root), agent: name!, selection: selected!.id}} : undefined
   if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
   if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
   return Object.freeze({...assembly, entry})
@@ -568,18 +569,23 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
     if (machine.installations.some(item => !item.available && item.installation.bindings.some(target =>
       target.id === root.target.id && address(target) === address(root.target)))) continue
     check(execution.target)
-    const installed = machine.installations.find(item => item.installation.bindings.some(target =>
-      target.id === execution.target.id && address(target) === address(execution.target)))?.installation
+    const prepared = machine.installations.find(item => item.installation.bindings.some(target =>
+      target.id === execution.target.id && address(target) === address(execution.target))), installed = prepared?.installation
     // Captured dependencies pin implementations; accepted dynamic grants do not.
     // A missing optional Tool refuses its call without blocking unrelated work.
     const permitted = installed ? new Set([...installed.permissions, ...installed.bindings.map(target => target.id)]) : granted
-    checkPermissions(execution.permissions, permitted, installed ? undefined : targets)
-    for (const call of execution.calls) if (!call.outcome && call.target) check(call.target)
+    checkPermissions(execution.permissions, permitted, installed ? undefined : targets,
+      prepared && (id => admits(prepared.optional && joinOptional(Object.values(prepared.optional)), prepared.installation.permissions, id)))
+    // A Tool call recorded against an earlier version of a still supplied Tool,
+    // such as a model connection whose description changed, is refused by
+    // Control before dispatch; it must not keep the installed agent from opening.
+    for (const call of execution.calls) if (!call.outcome && call.target && !(installed && call.target.kind === 'tool'
+      && address(machine.targets.find(target => target.id === call.target!.id)?.definition ?? null) === address(call.target.definition))) check(call.target)
   }
 }
 
-function checkPermissions(permissions: readonly string[], permitted: ReadonlySet<string>, targets?: ReadonlyMap<string, string>): void {
-  for (const id of permissions) if (!permitted.has(id) || targets && !targets.has(id))
+function checkPermissions(permissions: readonly string[], permitted: ReadonlySet<string>, targets?: ReadonlyMap<string, string>, optional?: (id: string) => boolean): void {
+  for (const id of permissions) if (!permitted.has(id) && !optional?.(id) || targets && !targets.has(id))
     throw Object.assign(new Error(`Active execution permission is no longer granted: ${id}`), {code: 'BERRY_PERMISSION_REVOKED'})
 }
 

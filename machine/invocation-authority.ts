@@ -36,16 +36,22 @@ export class InvocationAccess {
     return immutable(permissions)
   }
 
-  async authorize(root: string, name: string, source: InvocationSource, active = true): Promise<InvocationAuthority> {
-    source = immutable(source)
-    const grants = source.kind === 'host' ? source.permissions : (await this.caller(source, active)).permissions
-    return immutable({source, permissions: this.check(root, name, grants)})
+  // The grants a source carries. A recipient it starts never exceeds them.
+  async grants(source: InvocationSource, active = true): Promise<readonly string[]> {
+    return source.kind === 'host' ? source.permissions : (await this.caller(source, active)).permissions
   }
 
-  async verify(root: string, name: string, authority: InvocationAuthority | undefined): Promise<void> {
+  async authorize(root: string, name: string, source: InvocationSource, active = true): Promise<InvocationAuthority> {
+    source = immutable(source)
+    return immutable({source, permissions: this.check(root, name, await this.grants(source, active))})
+  }
+
+  // Returns the grants that bound the work this retained authority starts.
+  async verify(root: string, name: string, authority: InvocationAuthority | undefined): Promise<readonly string[]> {
     if (!authority) throw new InvocationRefusal('This recipient has no retained invocation authority. Explicitly authorize it before admitting new work; accepted executions are retained.')
     const checked = await this.authorize(root, name, authority.source, false)
     if (address(checked) !== address(authority)) throw new InvocationRefusal('Retained invocation authority does not match the exact prepared export')
+    return this.grants(authority.source, false)
   }
 }
 
