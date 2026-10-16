@@ -24,7 +24,6 @@ import {Details, displayName} from '../ui/collection.tsx'
 import {useWindowTitle} from './window-frame.tsx'
 import {FocusRegion} from '../platform/focus-region'
 import {Dialog} from '../platform/dialog'
-import {ActionMenu} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
@@ -311,14 +310,12 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     ],
   ]
   // The taskbar already shows the agent's icon and name; the window names it
-  // once and keeps its options behind one ordinary menu button.
+  // once, and its options open from that name.
   useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
-    // Each entry names what it opens and appears only while it has something to show.
-    actions: <>
-      {conversation && (!!interfaceCount || !!choice || !!error) && <Button label={interfaceTitle} icon="albums-outline" selected={panel?.type === 'interface'}
-        onPress={() => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})} />}
-      <ActionMenu key={instanceId ?? state.agentId} label="Agent menu" title="Agent options" groups={menu} />
-    </>}, active && focused && !(panelFocused && panel?.type === 'agent'))
+    // An entry names what it opens and appears only while it has something to show.
+    actions: conversation && (!!interfaceCount || !!choice || !!error) ? <Button label={interfaceTitle} icon="albums-outline" selected={panel?.type === 'interface'}
+      onPress={() => setPanel(panel?.type === 'interface' ? undefined : {type: 'interface'})} /> : undefined,
+    menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active && focused && !(panelFocused && panel?.type === 'agent'))
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>

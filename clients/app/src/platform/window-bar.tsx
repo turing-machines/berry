@@ -1,9 +1,10 @@
 import type {WindowBarProps} from '../ui/contracts.ts'
 import {useEffect, type CSSProperties} from 'react'
 import {useTheme} from '../ui/theme.tsx'
+import {ActionMenu} from './action-menu'
 
 
-export function WindowBar({title, status, problem, actions}: WindowBarProps) {
+export function WindowBar({title, status, problem, actions, menu}: WindowBarProps) {
   const {color} = useTheme(), chrome = window.berry?.chrome
   useEffect(() => {
     void chrome?.colors({background: color.ground, foreground: color.ink}).catch(error => console.error('Window appearance:', error))
@@ -17,7 +18,11 @@ export function WindowBar({title, status, problem, actions}: WindowBarProps) {
     <div style={{display: 'flex', alignItems: 'center', height: '100%', gap: 8, boxSizing: 'border-box', paddingInline: 6,
       marginLeft: inset, maxWidth: `calc(100% - ${inset})`, minWidth: 0,
       width: native ? `env(titlebar-area-width, calc(100% - ${chrome.platform === 'darwin' ? '78px' : '140px'}))` : '100%'}}>
-      <span data-testid="window-title" style={{paddingInlineStart: 10, fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{title}</span>
+      {/* A window's own options open from its title, as in a title menu. */}
+      {(() => {
+        const name = <span data-testid="window-title" style={{paddingInlineStart: menu ? 2 : 10, fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{title}</span>
+        return menu ? <div style={{minWidth: 0, WebkitAppRegion: 'no-drag'} as CSSProperties}><ActionMenu {...menu} trigger={name} /></div> : name
+      })()}
       {!!status && <span role="status" style={{fontSize: 12, color: problem ? color.danger : color.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{status}</span>}
       <div style={{flex: 1, minWidth: 24}} />
       {/* The app's own menu keeps clear of the system's window buttons. */}

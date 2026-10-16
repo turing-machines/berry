@@ -5,7 +5,7 @@ import {Ionicons} from '@expo/vector-icons'
 import {useTheme} from '../ui/theme.tsx'
 import type {ActionMenuProps} from '../ui/contracts.ts'
 
-export function ActionMenu({label, title, groups}: ActionMenuProps) {
+export function ActionMenu({label, title, groups, trigger: shown}: ActionMenuProps) {
   const {color} = useTheme(), [open, setOpen] = useState(false), trigger = useRef<View>(null)
   const close = () => {
     setOpen(false)
@@ -14,8 +14,9 @@ export function ActionMenu({label, title, groups}: ActionMenuProps) {
   }
   return <>
     <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: open}} onPress={() => setOpen(true)}
-      style={({pressed}) => ({width: 48, height: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? color.fill : 'transparent'})}>
-      <Ionicons name="ellipsis-horizontal" size={21} color={color.secondary} />
+      style={({pressed}) => ({minWidth: 48, height: 48, paddingHorizontal: shown ? 8 : 0, borderRadius: 10, flexDirection: 'row', gap: 4,
+        alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? color.fill : 'transparent'})}>
+      {shown ? <>{shown}<Ionicons name="chevron-down" size={14} color={color.secondary} /></> : <Ionicons name="ellipsis-horizontal" size={21} color={color.secondary} />}
     </Pressable>
     <Modal visible={open} transparent animationType="none" onRequestClose={close}>
       <SafeAreaView style={{flex: 1, justifyContent: 'flex-end', padding: 12, backgroundColor: 'rgba(0,0,0,0.2)'}}>
