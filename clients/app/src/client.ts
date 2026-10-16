@@ -101,8 +101,7 @@ export class Client extends ObservableState<Snapshot> {
   }
 
   async connect(open = false): Promise<void> {
-    // A side panel and a window each own a client; the log tells them apart.
-    const log = this.#api.log.scope('client').with({view: this.#viewId.endsWith(':dock') ? 'dock' : 'window'}), started = log.time()
+    const log = this.#api.log.scope('client'), started = log.time()
     log.emit('info', 'connection.started')
     this.#lifetime.abort()
     const lifetime = this.#lifetime = new AbortController()

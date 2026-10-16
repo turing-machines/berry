@@ -128,7 +128,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     savedView.current = instanceId ? viewState.interfaces?.[instanceId] : undefined
     setChoice(savedView.current?.choice)
     if (!openAgent && savedView.current?.companion) {
-      api.log.scope('client').emit('info', 'client.panel', {panel: 'agent', reason: 'restore'})
+      api.log.scope('client').emit('info', 'client.panel', {reason: 'restore'})
       setPanel({type: 'agent', id: savedView.current.companion,kind:savedView.current.companionKind??'instance'})
     }
     else if (conversation && savedView.current?.open) setPanel({type: 'interface'})
@@ -238,7 +238,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setPanel({type: 'interface'})}}
   }
   const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {
-    api.log.scope('client').emit('info', 'client.panel', {panel: 'agent', reason: 'open'})
+    api.log.scope('client').emit('info', 'client.panel', {reason: 'open'})
     if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
