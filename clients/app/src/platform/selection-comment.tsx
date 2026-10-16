@@ -30,6 +30,7 @@ const fields = 'input, textarea, select, [contenteditable]:not([contenteditable=
 const sameRange = (a: Range, b: Range) => a.startContainer === b.startContainer && a.startOffset === b.startOffset
   && a.endContainer === b.endContainer && a.endOffset === b.endOffset
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
+const font = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
 
 /** The one owner of commenting on a selection. Text marked anywhere inside it,
  * outside fields and nested hosts, and areas chosen with its area tool become
@@ -225,7 +226,7 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
     {frame && box ? <div data-testid="selection-frame" style={{...frameStyle(color.accent), position: 'absolute', left: frame.x - box.left, top: frame.y - box.top, width: frame.width, height: frame.height,
       boxShadow: '0 0 0 1px rgb(255 255 255 / 80%), 0 0 0 100vmax rgb(0 0 0 / 28%)'}} />
       : <div style={{position: 'absolute', inset: 0, background: 'rgb(0 0 0 / 12%)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 12, pointerEvents: 'none'}}>
-        <span role={error ? 'alert' : undefined} style={{padding: '6px 12px', borderRadius: 999, background: color.surface, color: error ? color.danger : color.secondary, fontSize: 12,
+        <span role={error ? 'alert' : undefined} style={{padding: '6px 12px', borderRadius: 999, background: color.surface, color: error ? color.danger : color.secondary, fontSize: 12, fontFamily: font,
           boxShadow: `0 4px 14px ${color.shadow}`}}>{error || 'Drag to select an area. Esc cancels.'}</span>
       </div>}
   </div>

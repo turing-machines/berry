@@ -10,6 +10,11 @@ const connect = async (channel, ...args) => {
   if (result.error) throw new Error(result.error)
   return result.connection
 }
+const picture = async (channel, ...args) => {
+  const result = await ipcRenderer.invoke(channel, ...args)
+  if (result.error) throw new Error(result.error)
+  return result.png
+}
 
 contextBridge.exposeInMainWorld('berry', Object.freeze({
   loggingLevel: process.argv.find(value => value.startsWith('--berry-log-level='))?.slice('--berry-log-level='.length) ?? 'info',
@@ -21,7 +26,7 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
   open: target => ipcRenderer.invoke('view:open', target),
   openExternal: url => ipcRenderer.invoke('view:external', url),
   showFiles: () => ipcRenderer.invoke('view:files'),
-  capture: area => ipcRenderer.invoke('view:capture', area),
+  capture: area => picture('view:capture', area),
   shortcut: target => ipcRenderer.invoke('view:shortcut', target),
   close: () => ipcRenderer.invoke('view:close'),
   notify: notice => ipcRenderer.invoke('notifications:show', notice),
@@ -48,5 +53,5 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
     ipcRenderer.on('app:resume', resume)
     return () => ipcRenderer.removeListener('app:resume', resume)
   },
-  browser: Object.freeze({ present: bounds => ipcRenderer.invoke('browser:present', bounds), still: () => ipcRenderer.invoke('browser:still') }),
+  browser: Object.freeze({ present: bounds => ipcRenderer.invoke('browser:present', bounds), still: () => picture('browser:still') }),
 }))
