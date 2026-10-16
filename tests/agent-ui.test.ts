@@ -463,8 +463,9 @@ test('a failed instance draft migration preserves its original source and pendin
   let client = create()
   t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
   await client.connect()
-  assert.equal(client.snapshot().status, 'offline')
-  assert.match(client.snapshot().error!, /Controlled draft storage failure/)
+  // The machine connection stays usable; the conversation reports its draft failure.
+  assert.equal(client.snapshot().status, 'connected')
+  assert.match(client.conversation!.snapshot().error!, /Controlled draft storage failure/)
   assert.equal(saved.get(scope), original)
   assert.equal(saved.has(key), false)
   client.close(); client = create(); await client.connect()
@@ -519,7 +520,9 @@ test('switching work retains a draft owner when its storage write failed', async
   fail = true
   await original.edit({text: 'Retain this unsaved draft', attachments: []})
   await client.select(fixture.tutor.id)
-  assert.equal(client.snapshot().status, 'offline')
+  // The refused switch keeps the connection and the original draft owner.
+  assert.equal(client.snapshot().status, 'connected')
+  assert.match(client.snapshot().error!, /Controlled draft storage failure/)
   assert.equal(client.snapshot().instanceId, instance)
   assert.equal(client.conversation, original)
   assert.equal(original.snapshot().draft.text, 'Retain this unsaved draft')

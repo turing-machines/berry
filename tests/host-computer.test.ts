@@ -94,7 +94,9 @@ test('host callbacks retain workspace CAS and ordered process output through the
   t.after(async()=>{await Promise.allSettled(bridges.map(bridge=>bridge.close()));await rm(directory,{recursive:true,force:true})})
   const signal=()=>AbortSignal.timeout(10000),configure={action:'configure',component:'foreign-computer',directory:owners,workspace}
   const bridge=open(),path=join(workspace,'note.txt')
-  await bridge.request(configure,signal())
+  // A cold Windows runner can spend more than ten seconds loading the worker's
+  // process graph; configuration has the helper's own operation allowance.
+  await bridge.request(configure,AbortSignal.timeout(35000),35000)
   const saved=await bridge.request<{version:string}>({action:'write-text',path,content:'First\r\nSecond 🍓\r\nThird\r\n'},signal())
   assert.deepEqual(await bridge.request({action:'read-text',path,line:2,limit:1},signal()),{content:'Second 🍓\r\n',version:saved.version})
   assert.deepEqual(await bridge.request({action:'write-text',path,content:'Unsafe replacement'},signal()),{refused:true})
@@ -114,7 +116,7 @@ test('host callbacks retain workspace CAS and ordered process output through the
   assert.equal(output,'onetwo🍓')
   await bridge.request({action:'stop',call:'ordered'},signal())
   await bridge.close()
-  const restored=open();await restored.request(configure,signal());await restored.request({action:'attach',call:'ordered'},signal())
+  const restored=open();await restored.request(configure,AbortSignal.timeout(35000),35000);await restored.request({action:'attach',call:'ordered'},signal())
   const last=await restored.request<{observation:{output:string}}>({action:'read',call:'ordered',after:cursor},signal())
   assert.equal(last.observation.output,'','A retained terminal cursor must not repeat the last output page')
   await ProcessOwners.erase(owners)
