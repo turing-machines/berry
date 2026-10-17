@@ -17,11 +17,11 @@ const inputRetention = Object.freeze({frames: 100, segments: 8, milliseconds: 10
 import type {ComponentContent} from '../contracts.ts'
 import type {AudioFrame, CapturedAudio} from '../../machine/audio-attachment.ts'
 
-const request: ToolDefinition = {name: 'open_model_session',
+const request: ToolDefinition = immutable({name: 'open_model_session',
   description: 'Open one bounded Gemini Live context. Admitted text starts a turn; blocking function calls yield to the caller and exact admitted results continue that turn. Speech is retained as PCM with its provider transcript, never played automatically. No microphone, reconnect or replay is opened. Close joins the SDK worker.',
   input: {type: 'object', properties: {instructions: {type: 'string'}, tools: {type: 'array', maxItems: 16, items: {type: 'object'}},
     max_output_tokens: {type: 'integer', minimum: 1, maximum: 2048}, voice: {type: 'string', enum: ['Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir']}},
-    required: ['instructions', 'tools', 'max_output_tokens', 'voice'], additionalProperties: false}}
+    required: ['instructions', 'tools', 'max_output_tokens', 'voice'], additionalProperties: false}})
 type Prepared = Readonly<{instructions: string; tools: readonly ToolDefinition[]; max_output_tokens: number; voice: string}>
 
 export class GeminiLiveResource extends SessionResource {

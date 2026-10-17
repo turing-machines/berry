@@ -5,6 +5,7 @@ import {validateInput, type ToolDefinition} from '../machine/control/tool-defini
 import {address, type Json} from '../machine/memory/value.ts'
 import {stateTools} from '../machine/state.ts'
 import {retainedExports} from '../machine/installations.ts'
+import { immutable } from '../machine/memory/value.ts'
 
 // A trusted adapter may bind an accepted action to another explicit instance.
 // Its version pins that authority policy; Tool arguments never select a scope.
@@ -14,8 +15,8 @@ export type InstanceScope = Readonly<{
     Readonly<{instanceId: string; source?: Json}> | Readonly<{error: string}> | undefined>
 }>
 
-const context: ToolDefinition = {name: "machine.instance.read", description: 'Read the stable root instance identity of this accepted call and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
-  input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
+const context: ToolDefinition = immutable({name: "machine.instance.read", description: 'Read the stable root instance identity of this accepted call and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
+  input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}})
 
 export async function resolveInstance(machine: Machine, callId: string, target: string, access: 'context' | 'state', scope?: InstanceScope) {
   const accepted = await machine.queries.atCall(callId), caller = machine.inspect(accepted.id)

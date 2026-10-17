@@ -95,7 +95,27 @@ export function readCompositionDefinition(value: Json): CompositionDefinition {
   return definition
 }
 
+// A composition is a pure function of the content its root addresses, and
+// History admits a value only with its complete content closure. One process
+// reads each root once for every machine that holds it: a hit tells a caller
+// only that it holds exactly this content, which it already does.
+const compositions = new Map<string, Composition>()
+const compositionCacheSize = 64
+
 export function readComposition(read: (ref: string) => Json, root: string): Composition {
+  const known = compositions.get(root)
+  if (known) {
+    read(root)
+    compositions.delete(root); compositions.set(root, known)
+    return known
+  }
+  const composition = composeAt(read, root)
+  compositions.set(root, composition)
+  if (compositions.size > compositionCacheSize) compositions.delete(compositions.keys().next().value!)
+  return composition
+}
+
+function composeAt(read: (ref: string) => Json, root: string): Composition {
   const definition = readCompositionDefinition(read(root))
   const routines = definition.routines.map(ref => {
     const source = readCompiledSource(read(ref.$ref)).source
@@ -158,5 +178,5 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
       }
     }
   }
-  return Object.freeze({ definition, routines, exports, sources })
+  return Object.freeze({ definition, routines: Object.freeze(routines), exports: Object.freeze(exports), sources })
 }

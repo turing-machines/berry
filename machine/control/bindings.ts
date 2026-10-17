@@ -7,11 +7,15 @@ import {validateDelegation} from './tool.ts'
 
 type Configured = Readonly<{ target: Target; implementation: Binding }>
 
+// Validation is a pure function of an immutable snapshot: a definition every
+// activation shares, such as a module's declared Tool, is validated once.
+const validated = new WeakSet<object>()
+
 function contract(value: Target): Target {
   const target = immutable(value)
   if (!target.id || !target.version || !['tool', 'step'].includes(target.kind)) throw new Error('Invalid binding contract')
   if (target.selection !== undefined && (target.kind !== 'tool' || typeof target.selection !== 'string' || !target.selection || target.selection.length > 4096)) throw new Error('Invalid Tool selection')
-  validateDefinition(target.definition)
+  if (!validated.has(target.definition)) {validateDefinition(target.definition); validated.add(target.definition)}
   if (target.delegation !== undefined) {
     if (target.kind !== 'tool') throw new Error('Only a Tool can hold delegation authority')
     validateDelegation(target.delegation)
