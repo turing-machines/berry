@@ -109,13 +109,15 @@ test('host callbacks retain workspace CAS and ordered process output through the
   await bridge.request({action:'own',call:'ordered',launch:{command:process.execPath,
     args:['-e',"process.stdout.write('one');setTimeout(()=>process.stderr.write('two'),50);setTimeout(()=>process.stdout.write('🍓'),100)"],
     cwd:workspace,timeout:10000,bytes:65536,orderedOutput:true},environment:[]},AbortSignal.timeout(35000),35000)
-  let output='',cursor=0
-  for(let i=0;i<50;i++){
-    const {observation}=await bridge.request<{observation:{cursor:number;output:string;state:string;more:boolean}}>({action:'observe',call:'ordered',after:cursor,milliseconds:100},signal())
-    output+=observation.output;cursor=observation.cursor
-    if(observation.state==='exited' && !observation.more)break
+  // Its owner starts it and its own timeout ends it. The wait follows that
+  // lifetime, not a count of polls: on a cold runner the owner and node can
+  // take seconds to start before the first byte.
+  let output='',cursor=0,state='starting',more=true
+  for(const until=Date.now()+30000;Date.now()<until && (!['exited','unknown'].includes(state) || more);){
+    const {observation}=await bridge.request<{observation:{cursor:number;output:string;state:string;more:boolean}}>({action:'observe',call:'ordered',after:cursor,milliseconds:1000},signal())
+    output+=observation.output;cursor=observation.cursor;state=observation.state;more=observation.more
   }
-  assert.equal(output,'onetwo🍓')
+  assert.equal(output,'onetwo🍓',`The ordered output of a process observed as ${state}`)
   await bridge.request({action:'stop',call:'ordered'},signal())
   await bridge.close()
   const restored=open();await restored.request(configure,AbortSignal.timeout(35000),35000);await restored.request({action:'attach',call:'ordered'},AbortSignal.timeout(35000),35000)
