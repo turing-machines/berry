@@ -50,9 +50,10 @@ output:
           description: |
             Packaged interface offers and application entry points. Select this when the main task
             is associating an interface with an agent, exposing it as a declared offer, opening it
-            from the launcher, or distributing its resources and action bindings in a bundle. The
-            defining question is how an existing interface is delivered and opened, rather than how
-            its visual document is drawn. Prefer instance actions for draft persistence and revision
+            from the launcher, or declaring an interface in a bundle so that it stays available beside
+            its agent after a chat response, with its resources and action bindings. The defining
+            question is how an existing interface is delivered and opened, rather than how its
+            visual document is drawn. Prefer instance actions for draft persistence and revision
             behavior.
         - const: !ref ui.actions
           description: |
@@ -60,8 +61,9 @@ output:
             must address the correct retained agent instance, preserve drafts or edits, update a
             document revision, or avoid losing state when a view is closed and reopened. The guide
             covers identity, action authority and publication lifecycle. A request for a static
-            visual layout alone belongs to a rendering guide; a request to expose a packaged
-            launcher offer belongs to packaging.
+            visual layout alone belongs to a rendering guide; a request to declare an interface in a
+            bundle or expose a packaged launcher offer belongs to packaging, even when it should
+            stay on the same instance.
         - const: !ref ui.mcp_app
           description: |
             MCP Apps integration. Select this when the request explicitly requires an MCP App, the

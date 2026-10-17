@@ -178,7 +178,7 @@ Reuse [runner.ts](../runner.ts), [scenario.ts](../scenario.ts),
 [MachineDriver](../drivers/machine.ts), [DesktopDriver](../drivers/desktop.ts),
 [evidence.ts](../evidence.ts), [report.ts](../report.ts) and the trajectory grader.
 The five [workflow scenarios](../scenarios/workflows/README.md), create/revise
-Builder scenario, presentations, model feedback, runtime templates and controlled
+Builder scenario, presentations, delivery decisions, UI guide choice, runtime templates and controlled
 desktop journeys are the initial inventory. Existing standalone `scripts/*-live.ts`
 and UI scripts need explicit migration; listing them does not bring them into the
 shared lifecycle. [Terminal-Bench](../../bench/terminal-bench/README.md) retains
@@ -224,7 +224,7 @@ test sources, not a verified result from this review.
 | Preparation, explicit grants, bundle installation, revision, removal and retained instances | `machine/installations.ts`; `agent-builder.ts`; `preinstalled.ts` | N04, N21, N22 |
 | Builder development, independent observation and acceptance | `bundles/agent-builder/`; create/revise and workflow scenarios | N03–N10, N16 |
 | Exact checkpoints, resume, handoff and backlog | Builder continuation routines; `long-horizon.ts`; `unattended.ts` | N23, N32 |
-| Assistant thread routing and Builder delegation | `bundles/assistant/`; `bundles/threads/`; model feedback | N01, N10, N20 |
+| Assistant thread routing and Builder delegation | `bundles/assistant/`; `bundles/threads/`; thread-routing eval | N01, N10, N20 |
 | Generation, classification, request/stream modes, provider dialects and schema correction | `machine/models/`; model capabilities/feedback/reception | N08, N16, N26 |
 | Dynamic request configuration, model selection and supported Tool masking | `machine/models/configuration.ts`; configuration/tool-choice scripts and tests | N16, N26 |
 | Media through native content and supported provider adapters | media/model input tests; capability and photo scenarios | N06, N14, N15 |
@@ -522,7 +522,7 @@ and a new frozen experiment remain separate steps.
 | --- | --- | --- |
 | 1 Preserve evaluator boundaries | Preflight source/submodule handling; explicit time/threshold forwarding; status projection; measured evidence finalization; sealed subject/evaluator split. | Controlled positives and negatives for timeout, unknown cost, failed acceptance, secret/gold access, source changes and incomplete export. Ordinary subject execution remains unchanged. |
 | 2 Add suite operation | Extend the evaluator CLI/runner with a typed suite input, one snapshot per night, bounded concurrent trial allocation, aggregate admission and local report. Reuse leases and cleanup. | Mixed API and Windows trials overlap with separate state and disjoint spending thresholds; supervisor failure preserves status/evidence, does not duplicate a subject, and does not steal a lease. Regrading runs no subject. No new machine scheduler. |
-| 3 Establish live baseline | Existing create/revise, five workflows, constrained continuation, model feedback/templates and presentation/photo product journeys. | All attempts retained on one source/build; baseline costs and completeness known; native path preflight tested. Report failures, not just the successful subset. |
+| 3 Establish live baseline | Existing create/revise, five workflows, constrained continuation, delivery decisions, UI guide choice, thread routing and templates and presentation/photo product journeys. | All attempts retained on one source/build; baseline costs and completeness known; native path preflight tested. Report failures, not just the successful subset. |
 | 4 Broaden useful products | Add N01 research, N03 workbook, N05 diagrams, N12 operations, N14 audio minutes and N21 package reuse, with hidden data and independent graders. | Every case has public requirements, fixtures, a passing reference and negative grader witnesses; delivered products are independently exercised. |
 | 5 Prove an actual night | Add N23 real schedules and N24 failure variants; external OS launcher, dedicated runtime environment and deadline/budget accounting. | One controlled infrastructure night and repeated live endurance trials need no evaluator rescue, preserve work and end within configured bounds. A blocker remains an explicit outcome. |
 | 6 Close coverage gaps | N13/N17/N18/N19/N22/N25/N26/N28–N31 and remaining catalog extensions; migrate valuable standalone witnesses. | Every supported public family has assertions and recent evidence at its claimed boundary; remaining exclusions are explicit. |

@@ -2569,7 +2569,11 @@ Agents still requires accepted preparation. Both projections use the same public
 identity rule. Home and All agents show pending entries with Needs setup and the
 original diagnostic, and explicit bundle removal uses the existing installation
 CAS/tombstone. Do not substitute current distribution defaults for retained source
-or recreate removed selections. The user's OpenRouter secret existed in Berry
+or recreate removed selections. (Superseded 2026-10-17 by the user for bundled
+agents: a selection of a distribution package follows the installed app's bundled
+package at each opening, keeping its grants; removal stays. Manual desktop-select
+and its whole-machine quiescence gate were deleted. New packages are still not
+added to an existing machine.) The user's OpenRouter secret existed in Berry
 Vault but its component had no selected secret reference; an explicit reviewed
 selection restored that reference without copying or replacing the key.
 The isolated configured-agents Windows witness uses no provider credentials and

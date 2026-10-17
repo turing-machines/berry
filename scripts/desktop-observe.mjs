@@ -34,31 +34,6 @@ export async function snapshot(installation = 'C:/Berry', historyOutput) {
   return data
 }
 
-// Live preparation changes still use this assertion; replacing the application
-// is explicitly authorized to interrupt work and does not call it.
-export function requireQuiescent(data) {
-  assert.equal(data['/calls'].length, 0, 'Global Control has unresolved calls')
-  const usage = data['/resources/usage']
-  assert.equal(usage.pending, 0, 'Usage still owns an active operation')
-  const receipts = data.global.outstandingUsageReceipts ?? []
-  assert.equal(receipts.length, usage.outstanding, 'Every outstanding Usage receipt needs original Control evidence')
-  assert.equal(new Set(receipts.map(item => item.key)).size, receipts.length, 'Usage observations must be distinct')
-  assert.equal(new Set(receipts.map(item => item.call?.id)).size, receipts.length, 'Each receipt needs its own original call')
-  // An original call that ended without a reported charge, cancelled or left
-  // unknown by a stop, cannot be interrupted again. Its external charge remains
-  // outstanding across delivery; never settle or erase it to make the runtime
-  // appear idle. Missing evidence still refuses delivery.
-  assert.ok(receipts.every(item => item.version >= usage.since && item.call?.dispatched === true
-    && ['cancelled', 'unknown'].includes(item.call.outcome?.status)), 'Usage has work without an original terminal outcome')
-  assert.equal(data.global.unresolvedCalls, 0, 'The machine work has unresolved calls')
-  assert.ok(data.global.executions.every(item => item.status === 'idle' && item.waitingInput && item.unresolved === 0),
-    'Control contains active or non-input waiting work')
-  assert.equal(data.current.machineId, data['/machine'].machineId)
-  assert.equal(data.current.generation, data['/machine'].generation)
-  assert.equal(data['/machine'].revision, data.global.revision, 'The machine changed while its resources were read')
-  assert.equal(data.global.revision, data.current.revision, 'The machine changed during observation')
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [output, historyOutput, ...extra] = process.argv.slice(2)
   if (!output || extra.length) throw Error('Usage: desktop-observe.mjs <new-private-receipt.json> [<new-private-history.bundle>]')

@@ -8,7 +8,6 @@ input:
     target:
       type: string
       enum:
-        - route_choice
         - gen_ui
     value: {}
   required:
@@ -16,7 +15,6 @@ input:
     - value
   additionalProperties: false
 tools:
-  - route_choice
   - gen_ui
 ---
 export default async function(input, tools) {

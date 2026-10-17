@@ -430,6 +430,17 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     const started = lifecycle.time()
     assembly = await initializeAssembly(machine, assembly, content, managed)
     lifecycle.emit('info', 'assembly.initialized', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started), count: machine.selections.length})
+    if (managed) {
+      // Off the opening path: conversations move to an updated agent at their
+      // next idle boundary, so nothing waits for this.
+      const following = lifecycle.time(), targets = machine.targets.map(target => target.id)
+      void followDistribution(machine, content.data.packages, assembly.grants, selector => {
+        const manifest = distribution.manifest(selector)
+        return manifest ? buildFile(manifest, targets) : Promise.resolve(undefined)
+      }).then(count => lifecycle.emit('info', 'assembly.distribution', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(following), count}),
+        error => {if (machine.available) lifecycle.emit('warn', 'assembly.distribution', {machineId: machine.id, outcome: 'failed', durationMs: lifecycle.elapsed(following),
+          errorType: error instanceof Error ? error.name : 'Error'})})
+    }
     return { machine, assembly }
   } catch (error) {
     if (!handedOff) try {await machine.close(undefined, async () => {await release(machine)})}
@@ -482,6 +493,32 @@ function bindAssembly(source: AssemblyDeclaration, installed: readonly Binding[]
     ...(selected ? {entrySelection: selected} : {}),
     entry: entry === undefined ? undefined : immutable({target: entry.id, permissions: ceiling}),
     permissions: ceiling, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
+}
+
+// A bundled agent follows the installed app, as platforms do: the host decides
+// its version when it opens, the person's grants are kept, and its open
+// conversations move at their next idle boundary. A removal is the person's
+// own choice and stays; a slot holds one package name by construction.
+// Returns how many selections it moved.
+export async function followDistribution(machine: Machine, packages: readonly Readonly<{id: string; package?: string}>[],
+  grants: readonly string[], build: (selector: string) => Promise<Uint8Array | undefined>): Promise<number> {
+  let moved = 0
+  for (const item of packages) {
+    const current = machine.selections.find(selection => selection.id === item.id)
+    if (!item.package || !current?.root) continue
+    const bytes = await build(item.package)
+    if (!bytes) continue
+    const root = await machine.admit(bytes)
+    if (root === current.root) continue
+    const after = await machine.inspectBundle(root)
+    const prepared = current.preparation ? machine.installations.find(entry => entry.root === current.preparation) : undefined
+    const required = after.permissions.filter(choice => !choice.optional && grants.includes(choice.id)).map(choice => choice.id)
+    const preparation = await machine.prepare(bytes, [...new Set([...prepared?.installation.permissions ?? grants, ...required])],
+      prepared?.installation.connections)
+    await machine.selectInstallation(item.id, current.version, preparation)
+    moved++
+  }
+  return moved
 }
 
 async function initializeAssembly(machine: Machine, assembly: Assembly, source: AssemblyDeclaration, managed = false): Promise<Assembly> {

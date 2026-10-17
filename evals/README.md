@@ -745,8 +745,8 @@ tests; it does not evaluate summary quality or live append throughput.
 compositions selecting caller inputs, completed plan outputs and instance State
 before inference, then reopens their retained results. It uses the ordinary API
 and isolated assembly. `evals/scenarios/agent-builder.ts` exercises creation and
-revision through the shipped builder; `model-feedback.ts` independently checks
-its Jev decisions. `agent-builder-workflow.ts` and the five applied scenarios in
+revision through the shipped builder; `agent-builder/delivery-decisions.ts`
+independently checks its delivery classifier. `agent-builder-workflow.ts` and the five applied scenarios in
 `evals/scenarios/workflows/` ask the builder for a workflow and judge the
 installed result on inputs it never saw; see their
 [README](scenarios/workflows/README.md). These API witnesses do not establish
@@ -995,24 +995,21 @@ changed variant. Do not combine different revisions into five consecutive passes
 
 ## Add a scenario
 
-The model-feedback scenario exercises the unchanged shipped routing, task review,
-builder delivery classifier and UI selection routines with 26 complete
-contrastive inputs:
+Each shipped classifier has its own live eval, next to its owner:
+`thread-routing.ts` for message routing, `agent-builder/delivery-decisions.ts`
+for the Builder's delivery classifier and `ui-guide-choice.ts` for the UI guide
+selector. The delivery cases compile the exact shipped `evaluate` source with
+inference-free terminals in place of the builder, observer and report
+positions, and run it against a real prepared sample: accepted cases must
+return an installation receipt, and the final selection list must contain
+exactly those installations. Fixture observations test interpretation, not a
+generated application. See [the guidance audit](scenarios/guidance-audit.md)
+for coverage and evidence boundaries.
 
 ```sh
-npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
+npm run eval -- run evals/scenarios/agent-builder/delivery-decisions.ts --resource eval-laptop
+npm run eval -- run evals/scenarios/ui-guide-choice.ts --resource eval-laptop
 ```
-
-It uses live Jev in an isolated machine and retains every decision and full
-History. The fixture observations test interpretation of missing evidence,
-stale candidates, uncertain effects and actual defects; they are not observations
-of a generated application. Delivery cases compile the exact shipped `evaluate`
-source with inference-free terminals in place of the builder, observer and
-report positions, and run it against a real prepared sample. Each case records
-the decision and the route the machine took. Accepted cases must return an
-installation receipt, and the final selection list must contain exactly those
-installations: a refused case that leaves a selection fails the scenario. See [the guidance audit](scenarios/model-feedback.md)
-for coverage and evidence boundaries.
 
 The composition-pattern selector has a focused live API evaluation:
 

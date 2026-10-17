@@ -11,7 +11,7 @@ const obligations: readonly (readonly [string, readonly string[], string?])[] = 
   ['Builder development and acceptance', ['agent-builder', 'office-spreadsheet', 'office-knowledge', 'office-planning', 'workflows-operations', 'workflows-reconciliation', 'presentations']],
   ['checkpoints, resume and handoff', ['workflows-long-horizon', 'workflows-unattended']],
   ['Assistant routing and delegation', ['conversation', 'assistant-work', 'thread-routing'], 'Fifty routing decisions in seven conversations with a live classifier and controlled agents; Assistant answers are graded separately.'],
-  ['generation, classification and streaming', ['model-capabilities', 'model-feedback', 'runtime-templates']],
+  ['generation, classification and streaming', ['model-capabilities', 'agent-builder-delivery-decisions', 'ui-guide-choice', 'runtime-templates']],
   ['dynamic model configuration and Tool masking', ['model-configuration']],
   ['native media and provider transport', ['model-capabilities', 'development-desktop']],
   ['context selection, compaction and templates', ['context-retention', 'runtime-templates', 'trajectory-stress'], 'Live automatic compaction quality remains a separate gap.'],

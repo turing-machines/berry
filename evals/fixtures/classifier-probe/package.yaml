@@ -1,14 +1,11 @@
 kind: agent
-name: eval/model-feedback
+name: eval/classifier-probe
 version: "1"
-title: Feedback Probe
+title: Classifier Probe
 description: Invoke an unchanged shipped classifier with the complete supplied
   evaluation case.
 entry: feedback_probe
 imports:
-  - name: route_choice
-    manifest: ../../../bundles/threads/package.yaml
-    export: route_choice
   - name: gen_ui
     manifest: ../../../bundles/ui/package.yaml
     export: gen_ui

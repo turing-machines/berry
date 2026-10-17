@@ -64,10 +64,12 @@ observations, stale revisions, stopped pagination, unavailable review and capaci
 refusal without rebuilding successful work. Schema diagnostics still reject the
 same invalid values and avoid exposing submitted secret payloads.
 
-Run the live decision witness with:
+Run the live decision witnesses with (the former combined model-feedback probe
+was split by owner on 2026-10-17; routing moved to `thread-routing.ts`):
 
 ```sh
-npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
+npm run eval -- run evals/scenarios/agent-builder/delivery-decisions.ts --resource eval-laptop
+npm run eval -- run evals/scenarios/ui-guide-choice.ts --resource eval-laptop
 ```
 
 It runs the shipped routines through an isolated native machine with Jev.
