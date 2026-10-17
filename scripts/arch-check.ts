@@ -87,7 +87,6 @@ function allowed(from: string, to: string): boolean {
     if (from === 'clients/app/src/platform/mcp-styles.ts') return to === '@modelcontextprotocol/ext-apps/app-bridge'
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
     if (from === 'clients/app/src/platform/code.tsx' && to === 'highlight.js/lib/common') return true
-    if (from === 'clients/app/src/platform/conversation-list.tsx' && to === 'react-virtuoso') return true
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }

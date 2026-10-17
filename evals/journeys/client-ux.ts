@@ -58,7 +58,7 @@ export default async function run(session: DesktopSession) {
       let stable = 0
       const samples: {at: number; gap: number}[] = [], started = performance.now()
       try {await expect.poll(async () => {
-        const gap = await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)
+        const gap = await list.evaluate(node => -node.scrollTop)
         samples.push({at: performance.now() - started, gap})
         stable = Math.abs(gap) <= 3 ? stable + 1 : 0
         return stable
@@ -194,7 +194,8 @@ export default async function run(session: DesktopSession) {
       })
       const rendered = await page.locator('[data-testid="conversation-message"]:visible').count()
       rows = rendered
-      assert.ok(rendered < 150, `Expected virtualization, rendered ${rendered} rows`)
+      // The conversation holds at most 240 messages and trims to its latest 180.
+      assert.ok(rendered <= 240, `Expected a bounded window, rendered ${rendered} rows`)
       const previousFirst = Number(await page.locator('[data-testid="conversation-message"]:visible').first().getAttribute('data-position'))
       await session.step('Scroll back through earlier messages', async () => {
         await list.hover(); await page.mouse.wheel(0, -100000); await settleReading()
@@ -272,18 +273,20 @@ export default async function run(session: DesktopSession) {
         await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
         await settleReading()
       })
-      const readingTop = await list.evaluate(node => node.scrollTop)
+      // The message being read stays where it is on screen, whatever the scroll offset does.
+      const reading = await readAnchor()
       const tail = await api.history(f.long, session.signal)
       await api.send(tail.execution.id, {id: 'external-input', content: 'An update while reading'}, session.signal)
       await expect.poll(async () => (await api.history(f.long, session.signal)).total).toBeGreaterThan(tail.total + 1)
-      assert.ok(Math.abs(await list.evaluate(node => node.scrollTop) - readingTop) < 10, 'Incoming output preserves deliberate reading')
+      const still = await readAnchor()
+      assert.ok(still.id === reading.id && Math.abs(still.offset - reading.offset) < 10, 'Incoming output preserves deliberate reading')
       await session.step('Jump to the latest messages', async () => {
         await page.getByRole('button', {name: 'Latest messages', exact: true}).click()
         await bottom()
       })
       await session.evidence.json('history-window', await api.history(f.long, session.signal))
       await session.evidence.json('scroll', {sendFromBookmark: true, keyboardSend: true, retainedReading: true,
-        latestGap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
+        latestGap: await list.evaluate(node => -node.scrollTop)})
     })
     const diagramsPassed = await section('Diagrams', async () => {
       await openLong()
@@ -342,13 +345,13 @@ export default async function run(session: DesktopSession) {
         await bottom()
       })
       // Asynchronous diagram sizing must not pull a following feed away from its end.
-      await session.evidence.json('diagram-scroll', {gap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
+      await session.evidence.json('diagram-scroll', {gap: await list.evaluate(node => -node.scrollTop)})
       await session.step('Scroll over a diagram that could not render', async () => {
         await diagrams.nth(3).frameLocator('iframe').getByRole('status').hover()
         await page.mouse.wheel(0, -300)
         await expect(jump).toBeVisible()
       })
-      await session.evidence.json('ready-diagram-wheel', {gap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
+      await session.evidence.json('ready-diagram-wheel', {gap: await list.evaluate(node => -node.scrollTop)})
       await session.step('Show and copy the diagram source', async () => {
         await list.hover({position: {x: 5, y: 100}}); await page.mouse.wheel(0, -700)
         await first.scrollIntoViewIfNeeded()

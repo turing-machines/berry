@@ -10,6 +10,7 @@ import { SiteView } from '../platform/site'
 import {Preview} from '../platform/preview'
 import {onDocumentClose} from '../platform/document-lifetime'
 import { useStyle } from '../ui/style.tsx'
+import {useEmbeddedHeight} from '../embedded-height.ts'
 import { Button } from '../ui/button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
 import { uiStorage } from '../platform/ui-storage'
@@ -37,7 +38,7 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
   // The machine knows a surface by its reference alone; a presented format only places it.
   const source = useMemo<SurfaceReference>(() => ({surface: presented.surface, revision: presented.revision}), [presented.surface, presented.revision])
   const [opened, setOpened] = useState(false)
-  const [height, setHeight] = useState(180)
+  const [height, setHeight] = useEmbeddedHeight('surface:' + source.surface + '/' + source.revision, 180)
   useEffect(() => {if (autoOpen?.()) setOpened(true)}, [autoOpen])
   const [value, setValue] = useState<ResolvedSurface>()
   const inputResponse=value?.inputResponse ?? value?.interactionResponse

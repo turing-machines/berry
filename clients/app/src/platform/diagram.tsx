@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {diagramDocument} from '../diagram.ts'
 import {useStyle} from '../ui/style.tsx'
+import {useEmbeddedHeight} from '../embedded-height.ts'
 import {setStringAsync} from './clipboard.ts'
 import {Dialog} from './dialog'
 import {diagramScript} from '../generated/diagram-assets.ts'
@@ -11,7 +12,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   const channel = useMemo(() => crypto.randomUUID(), [source])
   const appearance = useRef({theme,color});appearance.current={theme,color}
   const present = useCallback(() => frame.current?.contentWindow?.postMessage({protocol:'berry.diagram.appearance/1',channel,dark:theme==='dark',color},'*'),[channel,theme,color])
-  const [document, setDocument] = useState(''), [height, setHeight] = useState(280), [width, setWidth] = useState(640), [error, setError] = useState('')
+  const [document, setDocument] = useState(''), [height, setHeight] = useEmbeddedHeight('diagram:' + source, 280), [width, setWidth] = useState(640), [error, setError] = useState('')
   const [documentReady, setDocumentReady] = useState(false)
   useEffect(() => {
     if (visible) return

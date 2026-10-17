@@ -60,7 +60,7 @@ export default async function run(session: DesktopSession) {
       if (first === 0 && sample.top <= 1) break
       assert.ok(step < 1999, 'Scrolling must reach the original first message')
       await feed.dispatchEvent('wheel', {deltaY: -400})
-      await feed.evaluate(node => {node.scrollTop = Math.max(0, node.scrollTop - Math.max(100, node.clientHeight * .6))})
+      await feed.evaluate(node => {node.scrollBy(0, -Math.max(100, node.clientHeight * .6))})
       await page.waitForTimeout(35)
     }
     assert.equal(seen.size, 1203, 'Every original native message must be presented without a paging button')
@@ -68,7 +68,7 @@ export default async function run(session: DesktopSession) {
     await session.evidence.json('scroll-samples', samples)
     await session.evidence.save('first-message.png', await page.screenshot(), 'image/png')
     await feed.dispatchEvent('wheel', {deltaY: 450})
-    await feed.evaluate(node => {node.scrollTop += 450})
+    await feed.evaluate(node => {node.scrollBy(0, 450)})
     await page.waitForTimeout(500)
     const anchor = await feed.evaluate(node => {
       const view = node.getBoundingClientRect()

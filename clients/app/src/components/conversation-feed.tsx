@@ -27,7 +27,18 @@ import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx
 import {WorkNavigation} from './work-navigation.tsx'
 import {displayName} from '../ui/collection.tsx'
 
-const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
+// Days are told apart by their calendar date and named by one shared format:
+// a new format per message made every redraw of a long window slow.
+const dayLabel = new Intl.DateTimeFormat(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
+const dayOf = (at: number) => {const date = new Date(at); return date.getFullYear() * 10000 + date.getMonth() * 100 + date.getDate()}
+// The UI surfaces an answer presents, read once per message.
+const presented = new WeakMap<MessageView, readonly string[]>()
+const surfacesOf = (message: MessageView) => {
+  let surfaces = presented.get(message)
+  if (!surfaces) presented.set(message, surfaces = message.role === 'assistant'
+    ? (messageContent(message.content, false).presentation?.presentation ?? []).flatMap(item => 'surface' in item ? [item.surface] : []) : [])
+  return surfaces
+}
 
 export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onInstance, newConversation, manage, readOnly=false, sender, served}: {
   conversation: Conversation; api: Api; environment: Environment
@@ -99,10 +110,11 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   // neighbour by identity, never by index arithmetic against another array.
   const previous = new Map(messages.map((message, index) => [message.id, messages[index - 1]]))
   const revisions = new Map<string, number>()
-  for (const message of state.messages) if (message.role === 'assistant') {
+  for (const message of state.messages) if (message.role === 'assistant' && surfacesOf(message).length) {
     for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
       if ('surface' in item) revisions.set(item.surface, Math.max(revisions.get(item.surface) ?? 0, item.revision))
   }
+  const dayBreak = (message: MessageView) => !!message.at && (!previous.get(message.id) || dayOf(previous.get(message.id)!.at) !== dayOf(message.at))
   const failure = !!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: radius(16), padding: scaled(14), gap: scaled(8)}}>
     <Text selectable style={{color: color.noticeInk, fontSize: scaled(13)}}>{state.error}</Text>
     {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
@@ -118,11 +130,16 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   return <FileDrop onDrop={drop} served={served}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     {hydrated.current === identity ? <ConversationList key={identity}
       ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
+      revision={message => JSON.stringify([state.machineId, state.generation, !!onPresent,
+        dayBreak(message), names.get(message.id),
+        message.id === pending?.id ? state.sending : null, states.get(message.id), spans.get(message.id),
+        surfacesOf(message).map(surface => revisions.get(surface)),
+        message.role === 'assistant' && message.source && audioInvitation(message.content) ? audioState : null])}
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
       renderItem={message => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: scaled(8), minWidth: 0}}>
-        {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: scaled(12), marginVertical: scaled(16)}}>{day(message.at)}</Text>}
+        {dayBreak(message) && <Text style={{textAlign: 'center', color: color.muted, fontSize: scaled(12), marginVertical: scaled(16)}}>{dayLabel.format(message.at)}</Text>}
         {!!names.get(message.id) && <Text style={{color: color.secondary, fontSize: scaled(12), fontWeight: font.weight.semibold, marginBottom: scaled(4)}}>{names.get(message.id)}</Text>}
         <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)}

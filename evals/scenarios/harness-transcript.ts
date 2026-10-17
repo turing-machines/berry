@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'harness-transcript', version: '1', boundary: 'desktop', modelMode: 'controlled',
+export default scenario({id: 'harness-transcript', version: '2', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 300000, evidenceBytes: 134217728,
   description: 'Actual packaged feed presents 1203 original ACP messages in the shared style, pages automatically in both directions and continues the same native session once. No native model inference.',
   async run(context) {

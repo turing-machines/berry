@@ -11,5 +11,8 @@ export type ConversationListProps = {
   footer: ReactElement
   empty: ReactElement
   renderItem(message: MessageView): ReactElement
+  // Everything besides the message itself that decides its row: a row draws
+  // again only when its message or this revision changes.
+  revision(message: MessageView): string
   onAtBottom(value: boolean): void
 }
