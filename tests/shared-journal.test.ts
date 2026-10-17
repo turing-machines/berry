@@ -8,6 +8,8 @@ import {Worker} from 'node:worker_threads'
 import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
 import {SqliteShard} from '../adapters/stores/sqlite-shard.ts'
+import {journalLayout} from '../adapters/stores/layout.ts'
+import {repackJournals} from '../composition/journal-repack.ts'
 import {History} from '../machine/history/history.ts'
 import {State, stateUpdates} from '../machine/history/state.ts'
 import {address, encode, EncodedValue} from '../machine/memory/value.ts'
@@ -242,4 +244,41 @@ test('a damaged value in a shared journal refuses only its own reads, while the 
   const neighbor = await History.open(new FileStore(join(root, '1.sqlite'), {}, pool), () => assert.fail('Must recover original History'))
   histories.push(neighbor)
   assert.equal(await neighbor.value(address(values[1])), values[1])
+})
+
+test('a layout 2 shared journal converts offline and every machine reopens its History from it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-shared-repack-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const layout = journalLayout(root, 1), values = new Map<string, string>()
+  const path = layout(join(root, 'a.sqlite')).path, db = new DatabaseSync(path)
+  db.exec(`CREATE TABLE commits (namespace TEXT NOT NULL, sequence INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY(namespace, sequence)) STRICT, WITHOUT ROWID;
+    CREATE TABLE blocks (namespace TEXT NOT NULL, ref TEXT NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY(namespace, ref), FOREIGN KEY(namespace, sequence) REFERENCES commits(namespace, sequence)) STRICT, WITHOUT ROWID;
+    CREATE INDEX blocks_sequence ON blocks(namespace, sequence);
+    CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL, head TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(namespace, key)) STRICT, WITHOUT ROWID;
+    PRAGMA application_id=${0x42455253}; PRAGMA user_version=2`)
+  for (const machine of ['a', 'b']) {
+    const namespace = layout(join(root, machine + '.sqlite')).namespace, text = `${machine} retained source\n`.repeat(3000), ref = address(text)
+    const origin: Commit = {version: 1, machineId: 'layout-two-' + machine, sequence: 0, previous: null, values: [], events: []}
+    const next: Commit = {...origin, sequence: 1, previous: reference(address(origin)), values: [reference(ref)], events: [{type: 'kept'}]}
+    for (const record of [createRecord(origin, {}, () => false), createRecord(next, {[ref]: new EncodedValue(text)}, () => false)]) {
+      const {blocks, ...envelope} = record
+      db.prepare('INSERT INTO commits VALUES (?, ?, ?)').run(namespace, record.commit.sequence, encode({...envelope, checksum: address(record)}))
+      for (const [page, body] of Object.entries(blocks)) db.prepare('INSERT INTO blocks VALUES (?, ?, ?, ?)').run(namespace, page, record.commit.sequence, encode(body))
+    }
+    values.set(machine, text)
+  }
+  db.close()
+  const report = repackJournals(root)
+  assert.deepEqual(report.map(item => [item.namespaces, item.commits]), [[2, 4]])
+  const reopened = new FileStorePool(1, root)
+  try {
+    for (const [machine, text] of values) {
+      const history = await History.open(new FileStore(join(root, machine + '.sqlite'), {}, reopened), () => assert.fail('Must keep the original machine'))
+      try {
+        assert.equal(history.machineId, 'layout-two-' + machine)
+        assert.equal(await history.value(address(text)), text)
+      } finally {await history.close()}
+    }
+  } finally {await reopened.close()}
 })
