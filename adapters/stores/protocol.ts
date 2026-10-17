@@ -5,7 +5,7 @@ import type {Json} from '../../machine/memory/value.ts'
 
 export type StoreEndpoint = Readonly<{url: string; token: string}>
 export type Operation = Readonly<
-  | {operation: 'read'; after: number}
+  | {operation: 'read' | 'entries'; after: number}
   | {operation: 'get'; locations: readonly ContentLocation[]}
   | {operation: 'append'; sequence: number; record: string}
   | {operation: 'reset'; sequence: number; record: string; retained: readonly Readonly<{sequence: number; record: string}>[]}

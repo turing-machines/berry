@@ -64,7 +64,7 @@ test('failed and uncertain persistence cannot publish new shared pages or their 
   }
 })
 
-test('storage-page corruption refuses reopening and reset releases only the old generation', async t => {
+test('storage-page corruption is refused and reset releases only the old generation', async t => {
   const store = new MemoryStore(), history = await History.open(store, () => 'page-integrity', {cacheBytes: 0})
   t.after(() => history.close())
   const value = {text: 'exact source'.repeat(4000)}, ref = await history.retain(value)
@@ -72,7 +72,7 @@ test('storage-page corruption refuses reopening and reset releases only the old 
   const corrupted = JSON.parse(records[1]!) as {blocks: Record<string, Json>}
   const key = Object.keys(corrupted.blocks)[0]!
   corrupted.blocks[key] = {text: 'tampered'}
-  await assert.rejects(History.open(new MemoryStore([records[0]!, encode(corrupted)]), () => 'must-not-open'), /Corrupt/)
+  await assert.rejects(History.open(new MemoryStore([records[0]!, encode(corrupted)]), () => 'must-not-open'), /Invalid retained content block/)
   await history.reset(history.generation)
   assert.equal(history.has(ref), false)
   const same = await history.retain(value)

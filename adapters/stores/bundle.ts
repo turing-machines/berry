@@ -3,11 +3,11 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {BundleReader, bundleLimits, type BundleLimits} from '../../machine/memory/bundle.ts'
 import {validateReadBatch, type Store, type Commit, type ContentLocation} from '../../machine/history/store.ts'
-import {encode, EncodedValue, type Json} from '../../machine/memory/value.ts'
+import {address, encode, EncodedValue, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {readDocument, documentLinks, type StoredValue} from '../../machine/memory/document.ts'
 import {closure} from '../../machine/memory/closure.ts'
-import {packedRecord} from '../../machine/history/record.ts'
+import {journalEntry, pageLinks, packedRecord} from '../../machine/history/record.ts'
 import {ValueCache} from '../../machine/memory/cache.ts'
 
 // A read-only History source over a validated ordinary bundle. The spool is
@@ -68,10 +68,24 @@ export class BundleStore implements Store {
   }
 
   async *read(): AsyncIterable<string> {
+    for await (const {commit, values, pages} of this.#records()) {
+      const blocks: Record<string, Json> = {}
+      for (const {ref, text} of pages) blocks[ref] = JSON.parse(text) as Json
+      yield encode(packedRecord(commit, values, blocks))
+    }
+  }
+
+  async *entries(): AsyncIterable<string> {
+    for await (const {commit, values, pages} of this.#records())
+      yield journalEntry(encode({commit, hash: address(commit), values}), pages.map(({ref, text}) =>
+        ({ref, links: pageLinks({...documentLinks(JSON.parse(text) as Json), bytes: Buffer.byteLength(text)})})).sort((a, b) => a.ref < b.ref ? -1 : 1))
+  }
+
+  async *#records() {
     const emitted = new Set<string>(), committed = new Set<string>()
     for (const {commit} of this.#chain) {
       this.#signal?.throwIfAborted()
-      const values: Record<string, StoredValue> = {}, blocks: Record<string, Json> = {}
+      const values: Record<string, StoredValue> = {}, pages: {ref: string; text: string}[] = []
       for (const value of commit.values) {
         if (committed.has(value.$ref)) throw new Error('History repeats a committed value')
         committed.add(value.$ref)
@@ -79,12 +93,12 @@ export class BundleStore implements Store {
         if (!stored) throw new Error('Bundle is missing a history value')
         values[value.$ref] = stored
         for (const ref of closure(stored.root.$ref, ref => emitted.has(ref) ? [] : this.#links.get(ref)!)) if (!emitted.has(ref)) {
-          blocks[ref] = JSON.parse(await this.#load(ref)) as Json
+          pages.push({ref, text: await this.#load(ref)})
           emitted.add(ref)
           this.#index.get(ref)!.sequence = commit.sequence
         }
       }
-      yield encode(packedRecord(commit, values, blocks))
+      yield {commit, values, pages}
     }
   }
 

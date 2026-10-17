@@ -26,7 +26,7 @@ function fixture(t: TestContext) {
   const operations = {async copy(from: string, to: string) {cpSync(from, to, {recursive: true})}, async verify(_app: string) {}}
   const history = () => {
     const database = new DatabaseSync(state, {readOnly: true, allowExtension: false})
-    try {return database.prepare('SELECT sequence, record FROM commits ORDER BY sequence').all()} finally {database.close()}
+    try {return database.prepare('SELECT sequence, envelope FROM commits ORDER BY sequence').all()} finally {database.close()}
   }
   return {root, data, state, original, candidate, destination, operations, history, before: history()}
 }

@@ -42,6 +42,15 @@ function reference(): Store {
         after = records.at(-1)!.sequence
       }
     },
+    async *entries() {
+      let after = -1
+      for (;;) {
+        const records = sqlite.entries(after)
+        if (!records.length) return
+        for (const item of records) yield item.record
+        after = records.at(-1)!.sequence
+      }
+    },
     async initialize(records) { sqlite.initialize(records) },
     async append(sequence, record) { sqlite.append(sequence, record) },
     async reset(sequence, record) { sqlite.reset(sequence, record) },
@@ -87,7 +96,7 @@ try {
   const inner = mainThread ? reference() : new FileStore(path)
   const store: Store = {
     get: locations => inner.get(locations),
-    read: () => inner.read(), initialize: records => inner.initialize(records),
+    read: () => inner.read(), entries: () => inner.entries(), initialize: records => inner.initialize(records),
     reset: (sequence, record) => inner.reset(sequence, record), close: () => inner.close(),
     async append(sequence, record) {
       const started = performance.now()

@@ -27,7 +27,7 @@ test('macOS enables full device-cache sync before writing each History generatio
   } finally {store.close()}
 })
 
-test('SQLite has one indexed payload owner and rolls back metadata with rejected pages', async t => {
+test('SQLite keeps one indexed payload copy and rolls back metadata with a rejected record', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-indexed-pages-')), path = join(directory, 'history.sqlite')
   t.after(() => rm(directory, {recursive: true, force: true}))
   const store = new SqliteStore(path)
@@ -36,7 +36,7 @@ test('SQLite has one indexed payload owner and rolls back metadata with rejected
   const first: Commit = {version: 1, machineId: 'indexed-pages', sequence: 0, previous: null, values: [reference(ref)], events: []}
   const record = createRecord(first, {[ref]: new EncodedValue(data)}, () => false)
   const repeated = createRecord({...first, sequence: 1, previous: reference(address(first))}, {[ref]: new EncodedValue(data)}, () => false)
-  assert.throws(() => store.initialize([{sequence: 0, record: encode(record)}, {sequence: 1, record: encode(repeated)}]), /UNIQUE/)
+  assert.throws(() => store.initialize([{sequence: 0, record: encode(record)}, {sequence: 1, record: encode({...repeated, commit: {...repeated.commit, sequence: 2}})}]), /Invalid journal sequence/)
   assert.deepEqual(store.page(-1), [], 'A page insertion failure must roll back earlier metadata and pages')
   store.initialize([{sequence: 0, record: encode(record)}])
   for (const [ref, block] of Object.entries(record.blocks)) assert.deepEqual(store.get([{sequence: 0, ref}]), [encode(block)])
@@ -44,11 +44,12 @@ test('SQLite has one indexed payload owner and rolls back metadata with rejected
   store.close()
   const database = new DatabaseSync(path, {readOnly: true})
   try {
-    const metadata = String(database.prepare('SELECT record FROM commits').get()!.record)
+    const metadata = String(database.prepare('SELECT envelope FROM commits').get()!.envelope)
     assert.equal(Object.hasOwn(JSON.parse(metadata), 'blocks'), false)
     assert.equal(metadata.includes('original source'), false, 'Commit metadata must not hold another payload copy')
     assert.equal(database.prepare('SELECT count(*) AS n FROM blocks').get()!.n, Object.keys(record.blocks).length)
-    const plan = database.prepare('EXPLAIN QUERY PLAN SELECT value FROM blocks WHERE ref = ? AND sequence = ?').all(ref, 0)
+    const plan = database.prepare('EXPLAIN QUERY PLAN SELECT body FROM blocks WHERE ref = ? AND sequence = ?').all(Buffer.from(ref.slice(7), 'hex'), 0)
     assert.ok(plan.some(row => /SEARCH blocks USING INDEX/.test(String(row.detail))), 'Selected reads require an indexed lookup')
   } finally {database.close()}
 })
+

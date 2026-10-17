@@ -1,8 +1,43 @@
 import {type DatabaseSync, type StatementSync, type SQLInputValue} from 'node:sqlite'
 import {validateReadBatch, type ContentLocation, type StoreBoundary, type StoreRecord} from '../../machine/history/store.ts'
-import {readRecord} from '../../machine/history/record.ts'
+import {journalParts, journalEntry, type PageLinks} from '../../machine/history/record.ts'
 import {address, encode, parse, type Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+
+// Journal layout 3. A commit row holds its envelope; a page row holds the
+// page's canonical body, size and links (NULL when it links nothing). Opening
+// reads envelopes and links only. Rowid tables keep kilobyte rows out of
+// index-tree overflow chains (WITHOUT ROWID stored 1–2 KiB records at 2.9x
+// their size). Pages are found by their commit's sequence: History never
+// repeats a page, and every read names the sequence that introduced it.
+export const journalVersion = 3
+export function journalSchema(scoped: boolean): string {
+  const machine = scoped ? 'namespace TEXT NOT NULL, ' : '', key = scoped ? 'namespace, ' : ''
+  return `CREATE TABLE commits (${machine}sequence INTEGER NOT NULL, envelope TEXT NOT NULL) STRICT;
+    CREATE UNIQUE INDEX commits_sequence ON commits(${key}sequence);
+    CREATE TABLE blocks (${machine}sequence INTEGER NOT NULL, ref BLOB NOT NULL, bytes INTEGER NOT NULL,
+      linked_blocks TEXT, linked_values TEXT, body TEXT NOT NULL,
+      FOREIGN KEY(${key}sequence) REFERENCES commits(${key}sequence)) STRICT;
+    CREATE INDEX blocks_sequence ON blocks(${key}sequence);` + (scoped ? `
+    CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL, head TEXT NOT NULL, value TEXT NOT NULL) STRICT;
+    CREATE UNIQUE INDEX checkpoints_key ON checkpoints(namespace, key);` : '')
+}
+
+const pageColumns = (links: PageLinks): [number, string | null, string | null] =>
+  [links.bytes, links.blocks.length ? encode(links.blocks) : null, links.values.length ? encode(links.values) : null]
+const pageText = (row: Record<string, SQLInputValue>): string => {
+  if (typeof row.bytes !== 'number' || row.linked_blocks !== null && typeof row.linked_blocks !== 'string'
+    || row.linked_values !== null && typeof row.linked_values !== 'string') throw new Error('Invalid stored page links')
+  return '{"blocks":' + (row.linked_blocks ?? '[]') + ',"bytes":' + row.bytes + ',"values":' + (row.linked_values ?? '[]') + '}'
+}
+const refBytes = (ref: string): Uint8Array => {
+  if (!/^sha256:[0-9a-f]{64}$/.test(ref)) throw new Error('Invalid content reference')
+  return Buffer.from(ref.slice(7), 'hex')
+}
+const refText = (bytes: unknown): string => {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 32) throw new Error('Invalid stored content reference')
+  return 'sha256:' + Buffer.from(bytes).toString('hex')
+}
 
 // One query set per physical database, whether private or shared. Namespace
 // parameters belong to the storage adapter; History records remain unchanged.
@@ -27,39 +62,45 @@ export class SqliteRecords {
 
   get(namespace: string, locations: readonly ContentLocation[]): readonly (string | undefined)[] {
     validateReadBatch(locations)
-    const query = this.#statement('SELECT value FROM blocks ' + this.#where('ref = ? AND sequence = ?'))
+    const query = this.#statement('SELECT body FROM blocks ' + this.#where('sequence = ? AND ref = ?'))
     return locations.map(({ref, sequence}) => {
-      const row = query.get(...this.#args(namespace, ref, sequence))
+      const row = query.get(...this.#args(namespace, sequence, refBytes(ref)))
       if (!row) return undefined
-      if (typeof row.value !== 'string') throw new Error('Invalid stored value')
-      return row.value
+      if (typeof row.body !== 'string') throw new Error('Invalid stored value')
+      return row.body
     })
   }
 
+  // Complete records, page bodies included: what copying or exporting a journal reads.
   page(namespace: string, after: number): readonly StoreRecord[] {
+    return this.#page(namespace, after, 'body')
+  }
+
+  // Journal entries: envelopes with their pages' links, without bodies. Opening
+  // a History reads these; a body is read and verified only with its value.
+  entries(namespace: string, after: number): readonly StoreRecord[] {
+    return this.#page(namespace, after, 'links')
+  }
+
+  #page(namespace: string, after: number, part: 'body' | 'links'): readonly StoreRecord[] {
+    const rows = this.#statement('SELECT sequence, envelope FROM commits ' + this.#where('sequence > ?') + ' ORDER BY sequence LIMIT 512')
+      .all(...this.#args(namespace, after))
+    if (!rows.length) return []
+    const pages = new Map<number, {ref: string; links: string}[]>()
+    const columns = part === 'body' ? 'body' : 'bytes, linked_blocks, linked_values'
+    const blocks = this.#statement(`SELECT sequence, ref, ${columns} FROM blocks ` + this.#where('sequence > ? AND sequence <= ?') + ' ORDER BY sequence, ref')
+    for (const block of blocks.iterate(...this.#args(namespace, after, rows.at(-1)!.sequence as number))) {
+      if (typeof block.sequence !== 'number' || part === 'body' && typeof block.body !== 'string') throw new Error('Invalid stored content block')
+      const page = {ref: refText(block.ref), links: part === 'body' ? block.body as string : pageText(block)}, list = pages.get(block.sequence)
+      if (list) list.push(page); else pages.set(block.sequence, [page])
+    }
     const result: StoreRecord[] = []
     let bytes = 0
-    const rows = this.#statement("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits "
-      + this.#where('sequence > ?') + ' ORDER BY sequence LIMIT 128').all(...this.#args(namespace, after))
-    if (!rows.length) return result
-    // One range read for the page's content: a query per record cost about
-    // two thirds of reopening a History of a few hundred records.
-    const pages = new Map<number, string[]>()
-    const blocks = this.#statement('SELECT sequence, ref, value FROM blocks ' + this.#where('sequence > ? AND sequence <= ?') + ' ORDER BY sequence, ref')
-    for (const block of blocks.iterate(...this.#args(namespace, after, rows.at(-1)!.sequence as number))) {
-      if (typeof block.sequence !== 'number' || typeof block.ref !== 'string' || typeof block.value !== 'string') throw new Error('Invalid stored content block')
-      const list = pages.get(block.sequence)
-      if (list) list.push(JSON.stringify(block.ref) + ':' + block.value)
-      else pages.set(block.sequence, [JSON.stringify(block.ref) + ':' + block.value])
-    }
     for (const row of rows) {
-      if (typeof row.sequence !== 'number' || typeof row.record !== 'string' || row.recorded_sequence !== row.sequence)
-        throw new Error('Invalid journal sequence')
-      if (!row.record.startsWith('{"checksum":')) throw new Error('Invalid journal record')
-      // insert stores each record and page as its canonical encoding, and
-      // "blocks" orders before "checksum": the complete canonical record is
-      // their concatenation. History verifies that text and its checksum.
-      const record = '{"blocks":{' + (pages.get(row.sequence) ?? []).join(',') + '},' + row.record.slice(1), size = Buffer.byteLength(record)
+      if (typeof row.sequence !== 'number' || typeof row.envelope !== 'string') throw new Error('Invalid journal sequence')
+      // Rows hold canonical encodings ordered by reference, so either form is
+      // the concatenation of the stored parts.
+      const record = journalEntry(row.envelope, pages.get(row.sequence) ?? []), size = Buffer.byteLength(record)
       if (result.length && bytes + size > 1_048_576) break
       result.push({sequence: row.sequence, record}); bytes += size
     }
@@ -68,7 +109,7 @@ export class SqliteRecords {
 
   boundaries(namespace: string): readonly StoreBoundary[] {
     const where = this.#where()
-    return this.#statement(`SELECT sequence, record -> '$.commit' AS commit_json, record ->> '$.hash' AS hash FROM commits ${where}
+    return this.#statement(`SELECT sequence, envelope -> '$.commit' AS commit_json, envelope ->> '$.hash' AS hash FROM commits ${where}
       ${where ? 'AND' : 'WHERE'} (sequence = (SELECT MIN(sequence) FROM commits ${where}) OR sequence = (SELECT MAX(sequence) FROM commits ${where}))
       ORDER BY sequence`).all(...this.#args(namespace), ...this.#args(namespace), ...this.#args(namespace)).map(row => {
         if (typeof row.sequence !== 'number' || typeof row.commit_json !== 'string' || typeof row.hash !== 'string')
@@ -78,12 +119,12 @@ export class SqliteRecords {
   }
 
   insert(namespace: string, sequence: number, record: string): void {
-    const {blocks, ...value} = readRecord(record)
+    const {commit, envelope, pages} = journalParts(record)
+    if (commit.sequence !== sequence) throw new Error('Invalid journal sequence')
     const columns = this.#scoped ? 'namespace, ' : '', parameter = this.#scoped ? '?, ' : ''
-    this.#statement(`INSERT INTO commits(${columns}sequence, record) VALUES (${parameter}?, ?)`)
-      .run(...this.#args(namespace, sequence, encode(value)))
-    const block = this.#statement(`INSERT INTO blocks(${columns}ref, sequence, value) VALUES (${parameter}?, ?, ?)`)
-    for (const [ref, value] of Object.entries(blocks)) block.run(...this.#args(namespace, ref, sequence, encode(value)))
+    this.#statement(`INSERT INTO commits(${columns}sequence, envelope) VALUES (${parameter}?, ?)`).run(...this.#args(namespace, sequence, envelope))
+    const block = this.#statement(`INSERT INTO blocks(${columns}sequence, ref, bytes, linked_blocks, linked_values, body) VALUES (${parameter}?, ?, ?, ?, ?, ?)`)
+    for (const page of pages) block.run(...this.#args(namespace, sequence, refBytes(page.ref), ...pageColumns(page.links), page.body))
   }
 
   next(namespace: string): number {
@@ -104,9 +145,9 @@ export class SqliteRecords {
       this.#statement(`INSERT INTO checkpoints(namespace, key, head, value) VALUES (?, ?, ?, ?)
         ON CONFLICT(namespace, key) DO UPDATE SET head=excluded.head, value=excluded.value`).run(namespace, key, head, text)
     })
-    const row = this.#statement(`SELECT c.head, c.value, h.record -> '$.commit' AS commit_json FROM checkpoints c JOIN commits h
+    const row = this.#statement(`SELECT c.head, c.value, h.envelope -> '$.commit' AS commit_json FROM checkpoints c JOIN commits h
       ON h.namespace=c.namespace AND h.sequence=(SELECT MAX(sequence) FROM commits WHERE namespace=c.namespace)
-      AND h.record ->> '$.hash'=c.head WHERE c.namespace=? AND c.key=?`).get(namespace, key)
+      AND h.envelope ->> '$.hash'=c.head WHERE c.namespace=? AND c.key=?`).get(namespace, key)
     if (!row || typeof row.head !== 'string' || typeof row.value !== 'string' || typeof row.commit_json !== 'string') return
     let document: Json, commit: Json
     try {document = parse(row.value); commit = parse(row.commit_json)} catch {return}

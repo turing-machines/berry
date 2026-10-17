@@ -184,7 +184,7 @@ test('future formats, malformed records and foreign files are refused without re
         const db = new DatabaseSync(path)
         try {
           if (kind === 'future') db.exec('PRAGMA user_version=999')
-          else if (kind === 'record') db.exec("UPDATE commits SET record='{}'")
+          else if (kind === 'record') db.exec("UPDATE commits SET envelope='{}'")
         } finally {db.close()}
       }
       const bytes = readFileSync(path), names = readdirSync(directory)

@@ -1,5 +1,6 @@
 import {validateReadBatch, type Store, type ContentLocation} from '../../machine/history/store.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
+import {journalEntry, journalParts, pageLinks} from '../../machine/history/record.ts'
 
 export class MemoryStore implements Store {
   readonly #records: string[]
@@ -11,6 +12,12 @@ export class MemoryStore implements Store {
     this.#next = records.length ? (JSON.parse(records.at(-1)!) as { commit: { sequence: number } }).commit.sequence + 1 : 0
   }
   async *read(): AsyncIterable<string> { yield* this.#records.slice() }
+  async *entries(): AsyncIterable<string> {
+    for (const record of this.#records.slice()) {
+      const {envelope, pages} = journalParts(record)
+      yield journalEntry(envelope, pages.map(({ref, links}) => ({ref, links: pageLinks(links)})))
+    }
+  }
   async get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]> {
     if (this.#closed) throw new Error('Store is closed')
     validateReadBatch(locations)

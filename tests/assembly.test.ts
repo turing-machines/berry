@@ -50,7 +50,7 @@ function fixture(t: TestContext) {
 }
 async function records(path: string) {
   const db = new DatabaseSync(path, { readOnly: true })
-  try { return db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => row.record) }
+  try { return db.prepare('SELECT envelope FROM commits ORDER BY sequence').all().map(row => row.envelope) }
   finally { db.close() }
 }
 

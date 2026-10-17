@@ -19,6 +19,15 @@ const history = await History.open({
       after = records.at(-1)!.sequence
     }
   },
+  async *entries() {
+    let after = -1
+    for (;;) {
+      const records = sqlite.entries(after)
+      if (!records.length) return
+      for (const item of records) yield item.record
+      after = records.at(-1)!.sequence
+    }
+  },
   async initialize(records) { sqlite.initialize(records) },
   async append(sequence, record) { sqlite.append(sequence, record) },
   async reset(sequence, record) { sqlite.reset(sequence, record) },
