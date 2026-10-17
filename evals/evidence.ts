@@ -53,7 +53,13 @@ export class Redactor {
     }
     return visit(value)
   }
-  error(error: unknown): string { return this.text(error instanceof Error ? `${error.name}: ${error.message}` : String(error)) }
+  // An aggregate keeps its causes: "cleanup is unconfirmed" alone names no owner.
+  error(error: unknown): string {
+    const format = (value: unknown, depth: number): string => !(value instanceof Error) ? String(value)
+      : `${value.name}: ${value.message}` + (value instanceof AggregateError && depth < 3 && value.errors.length
+        ? ` [${value.errors.slice(0, 8).map(item => format(item, depth + 1)).join('; ')}]` : '')
+    return this.text(format(error, 0))
+  }
   // Binary evidence such as a History bundle cannot be rewritten without changing
   // what it records. It is searched instead, in its plain and JSON-escaped spelling,
   // across chunk boundaries. Short values are skipped: they match unrelated bytes.

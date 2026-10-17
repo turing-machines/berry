@@ -103,6 +103,14 @@ test('binary evidence that contains a host secret is retained unchanged and prev
   await reader.verify()
 })
 
+test('an aggregate error keeps its redacted causes, so an unconfirmed cleanup names its owner', () => {
+  const redactor = new Redactor(['private-value'])
+  const error = new AggregateError([new Error('Workspace file is busy'), new AggregateError([new Error('Process private-value still runs')], 'Component cleanup is unconfirmed')],
+    'Host component cleanup is unconfirmed')
+  assert.equal(redactor.error(error), 'AggregateError: Host component cleanup is unconfirmed [Error: Workspace file is busy; '
+    + 'AggregateError: Component cleanup is unconfirmed [Error: Process [REDACTED] still runs]]')
+})
+
 test('published Tool schemas retain credential parameter names while input values and known secrets stay redacted', async () => {
   const directory = join(root, 'evidence-public-schema'), evidence = new Evidence(directory, 10000, new Redactor(['known-private-value']))
   const schema = {type: 'object', properties: {secret: {type: 'string', description: 'Bearer token reference'}, password: {type: 'string'}}}
