@@ -166,6 +166,8 @@ Answer the person.`
     assert.equal(agents.length, 1)
     const thread = named('thread')[0]!
     assert.equal(thread.outcome, null, 'The thread is owed while its work runs')
+    assert.ok((await machine.read(id)).records.some(record => (record.content as {type?: string; state?: string}).type === 'conversation.activity'
+      && (record.content as {state?: string}).state === 'waiting'), 'The conversation says it waits for the person while only its thread works')
     assert.equal(designers().length, 1)
     const site = designers()[0]!.id
     const kept = async () => machine.inspect(site).state === null ? [] : await machine.value(machine.inspect(site).state!) as {content: Json; source: {instance: string} | null}[]

@@ -14,7 +14,7 @@ import type {ContextManagement, ContextPolicy} from '../machine/context/policy.t
 import {configurationInput} from '../machine/context/configuration.ts'
 import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
 import {Compaction, compactUntil, summaryInput} from '../machine/context/compaction.ts'
-import type { Message } from '../machine/ports/port.ts'
+import type { Message, Update } from '../machine/ports/port.ts'
 import { contentTools, contentMessages, catalogTools, modelToolNames, modelTools, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
 import { generationFeedbackPolicy } from './retry.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
@@ -325,6 +325,14 @@ export class ModelRoutine {
           ...isObject(item.outcome.content) ? item.outcome.content : {answer: item.outcome.content}}
         : {notice: `A delivery to a thread ended without its answer (${item.outcome.status}). Tell the person, and do not redo the thread's work here.`,
           outcome: item.outcome.content}}))]}
+  }
+
+  // A conversation that waits for the person while only its threads work says
+  // so: it is free, and each thread shows its own state. Background work its
+  // model started keeps it working, so that it can still be stopped here.
+  #parked(state: State): readonly Update[] {
+    return this.#source.conversation && !state.outstanding?.length && state.delegations?.length
+      ? [{kind: 'message', content: {type: 'conversation.activity', state: 'waiting'}}] : []
   }
 
   #routes(messages: readonly Message[]): boolean {
@@ -641,7 +649,7 @@ export class ModelRoutine {
         messages: [...saved.messages, ...routed, {id: `thread:${call.id}`, content: {notice: `This message went to the thread ${routing!.title} (instance ${routing!.thread}), where the person follows its work. Its answer returns as the result of call ${call.id}. Do not do this work here.`}}]}
       if (messages.length || next.queued?.length) return this.#routes(messages) ? this.#route(next, consume, messages, runtime)
         : this.#request(next, consume, input, messages, runtime)
-      return {state: next, consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {})}
+      return {state: next, consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}), updates: this.#parked(next)}
     }
     if (saved.phase === 'tools') {
       const turn = await admittedTurn(saved.pending!, calls, memory!)
@@ -810,7 +818,7 @@ export class ModelRoutine {
           return { state: { ...accepted, phase: 'waiting', messages: [], notifications: [], context: context.state },
             consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}),
             ...(this.#source.port?.output && (this.#source.conversation || typeof value === 'string') ? {updates: [{ kind: 'message' as const,
-              content: { type: 'response.completed', response: { id: received.id, content: value } } }]} : {}) }
+              content: { type: 'response.completed', response: { id: received.id, content: value } } }, ...this.#parked(accepted)]} : {}) }
         }
         return {...finish({ status: 'completed', content: value }),
           ...(this.#source.port?.output && typeof value === 'string' ? {updates: [{kind: 'message',
