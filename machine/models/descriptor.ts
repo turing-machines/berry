@@ -61,8 +61,13 @@ export type MediaGenerationDescriptor = Descriptor & Readonly<{
 }>
 export type ModelDescriptor = GenerationDescriptor | ModelSessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor | EmbeddingDescriptor | MediaGenerationDescriptor
 
+// Validation is a pure function of an immutable snapshot, so a descriptor that
+// every activation shares is validated once per process.
+const validated = new WeakSet<object>()
+
 export function readModelDescriptor(value: unknown): ModelDescriptor {
   const d = immutable(value) as ModelDescriptor
+  if (validated.has(d)) return d
   if (!isObject(d)
     || !['generation', 'classification', 'transcription', 'embedding', 'image-generation', 'video-generation'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
@@ -161,6 +166,7 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   if (d.pricing && new Set(d.pricing.map(rate => JSON.stringify([rate.quantity, rate.unit, rate.currency, rate.min_prompt_tokens ?? 0]))).size !== d.pricing.length) {
     throw new Error('Duplicate model pricing tier')
   }
+  validated.add(d)
   return d
 }
 
