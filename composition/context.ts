@@ -6,6 +6,7 @@ import { validateInput } from '../machine/control/tool-definition.ts'
 import {readModelContext} from '../machine/models/state.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import {contextPage} from '../machine/context/projection.ts'
+import {portRecord} from '../machine/ports/port.ts'
 import {textEvidence} from '../machine/context/evidence.ts'
 import {ExecutionData, ExecutionDataError} from './execution-data.ts'
 
@@ -76,11 +77,11 @@ export function contextTool(access: ContextAccess): Binding {
         return {isError: false, content: {turn: selection.turn, call: selection.call, status: result.outcome.status, ...page}}
       }
       const port = caller.ports[caller.id]
-      const delivered = new Set(port?.records.filter(record => record.direction === 'input' && !port.pending.includes(record.id)).map(record => record.id))
+      const delivered = (id: string) => !!port && portRecord(port, 'input', id) !== undefined && !port.pending.includes(id)
       const turn = [context.pending, ...context.turns.toReversed()]
-        .find(turn => turn?.messages?.some(message => delivered.has(message.id)))
-      const current = context.messages?.filter(message => delivered.has(message.id))
-      const messages = current?.length ? current : (turn?.messages ?? []).filter(message => delivered.has(message.id))
+        .find(turn => turn?.messages?.some(message => delivered(message.id)))
+      const current = context.messages?.filter(message => delivered(message.id))
+      const messages = current?.length ? current : (turn?.messages ?? []).filter(message => delivered(message.id))
       const inputRef = caller.position ? caller.position.input : caller.input
       // A new Port input is the current request. The invocation's original
       // input remains selectable, but need not copy its old media into this view.

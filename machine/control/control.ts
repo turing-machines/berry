@@ -2,7 +2,7 @@ import { hasKeys, isObject } from '../../utils/object.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
-import { address, encode, immutable, type Json } from '../memory/value.ts'
+import { address, encode, immutable, parse, type Json } from '../memory/value.ts'
 import { utf8Length } from '../../utils/utf8.ts'
 import { Retained } from '../memory/retained.ts'
 import { prepareValues, UnresolvedContentReference } from '../memory/memory.ts'
@@ -18,7 +18,7 @@ import { executionObservation } from './observation.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult, RetryRequest } from './tool.ts'
 import {retryDelay} from './retry.ts'
-import { appendMessage, consumeMessages, validateMessage, messageProvenance, type Message, type Port, type PortRecord, type PortState, type Update } from '../ports/port.ts'
+import { appendMessage, consumeMessages, portRecord, validateMessage, messageProvenance, type Message, type Port, type PortRecord, type PortState, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
 import { Subscriptions } from '../ports/subscriptions.ts'
 import type { BundleLimits } from '../memory/bundle.ts'
@@ -63,12 +63,14 @@ export class Control {
   #closed = false
   #quiescing = false
   #fault: unknown = null
+  #published: number
 
   private constructor(history: History, bindings: Bindings, clock: Clock, capacity: number, log: Logger) {
     this.#log = log.scope('control').with({machineId: history.machineId})
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid machine concurrency')
     this.#history = history
     this.#clock = clock
+    this.#published = history.generation
     const queries = this.#executions = new Executions(history, clock, signal => this.#next(signal))
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
       first: queries.first.bind(queries), latest: queries.latest.bind(queries), thread: queries.thread.bind(queries),
@@ -80,18 +82,53 @@ export class Control {
     this.#unwatchBindings = bindings.watch(() => this.#progressed())
   }
 
-  static async open(history: History, bindings: Bindings, clock: Clock, capacity: number, log = Logger.silent()): Promise<Control> {
+  // What a checkpoint holds and how Control replays History after it. Change it
+  // with any change to the fold: the events it accepts, the projection it
+  // builds, or the encoding of a checkpoint.
+  static readonly fold = address({control: 1})
+
+  // A checkpoint is a cache of the fold at a revision, never a second record:
+  // one that does not apply is discarded and History is replayed in full.
+  static async open(history: History, bindings: Bindings, clock: Clock, capacity: number, log = Logger.silent(),
+    checkpoint?: Readonly<{revision: number; fold: string; bytes: Uint8Array}>): Promise<Control> {
+    if (checkpoint) {
+      if (checkpoint.fold === Control.fold && checkpoint.revision >= history.generation && checkpoint.revision <= history.revision) try {
+        return await Control.#open(history, bindings, clock, capacity, log, checkpoint)
+      } catch (error) {log.scope('control').emit('warn', 'control.checkpoint-discarded', logError(error))}
+      else log.scope('control').emit('info', 'control.checkpoint-discarded', {revision: checkpoint.revision, fold: checkpoint.fold === Control.fold})
+    }
+    return Control.#open(history, bindings, clock, capacity, log)
+  }
+
+  static async #open(history: History, bindings: Bindings, clock: Clock, capacity: number, log: Logger,
+    checkpoint?: Readonly<{revision: number; bytes: Uint8Array}>): Promise<Control> {
     const control = new Control(history, bindings, clock, capacity, log)
     const started = log.time()
-    try {await control.#restore()}
-    catch (error) {control.#log.emit('error', 'control.restore', {...logError(error), outcome: 'failed', durationMs: log.elapsed(started)}); throw error}
+    try {await control.#restore(checkpoint)}
+    catch (error) {
+      control.#unwatchBindings()
+      control.#log.emit('error', 'control.restore', {...logError(error), outcome: 'failed', durationMs: log.elapsed(started)}); throw error
+    }
     control.#log.emit('info', 'control.restore', {outcome: 'completed', durationMs: log.elapsed(started), revision: history.revision,
-      generation: history.generation, active: control.#executions.active.size, pending: control.#unresolved.size, capacity})
+      generation: history.generation, ...(checkpoint ? {checkpoint: checkpoint.revision} : {}), active: control.#executions.active.size, pending: control.#unresolved.size, capacity})
     return control
   }
 
-  async #restore(): Promise<void> {
+  // The fold as of the last revision Control published.
+  checkpoint(): Readonly<{revision: number; fold: string; bytes: Uint8Array}> {
+    return Object.freeze({revision: this.#published, fold: Control.fold,
+      bytes: new TextEncoder().encode(JSON.stringify({executions: this.#executions.snapshot(), usage: [...this.#usage], unresolved: [...this.#unresolved]}))})
+  }
+
+  async #restore(checkpoint?: Readonly<{revision: number; bytes: Uint8Array}>): Promise<void> {
     const history = this.#history
+    if (checkpoint) {
+      const {executions, usage, unresolved} = parse(new TextDecoder().decode(checkpoint.bytes)) as {executions: Json; usage: readonly [string, {calls: number; steps: number}][]; unresolved: readonly string[]}
+      this.#executions.restore(executions)
+      for (const [id, item] of usage) this.#usage.set(id, {...item})
+      for (const id of unresolved) this.#unresolved.add(id)
+      this.#published = checkpoint.revision
+    }
     // Read a group ahead of its ordered application. Storage round trips
     // overlap without changing event order, temporal references or effects;
     // at most 32 reads are in flight, well within History's read capacity.
@@ -103,7 +140,7 @@ export class Control {
       try {return await history.value(ref)}
       finally {reading--; waiting.shift()?.()}
     }
-    for (let first = history.generation; first < history.revision; first += 64) {
+    for (let first = this.#published; first < history.revision; first += 64) {
       const values = new Map<string, Promise<Json>>()
       const group = await Promise.all(Array.from({length: Math.min(64, history.revision - first)}, async (_, offset) => {
         const commit = history.at(first + offset)
@@ -248,7 +285,7 @@ export class Control {
       if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new ThreadInputRefusal('Thread input requires a thread with an input port')
       let id = threadId
       for (;;) {
-        const execution = this.view(id), records = batch.map(held => execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id))
+        const execution = this.view(id), records = batch.map(held => portRecord(execution.ports[id]!, 'input', held.id))
         if (records.some(Boolean)) {
           if (records.some((prior, index) => !prior || prior.content !== address(batch[index]!.content)
             || address(messageProvenance(prior)) !== address(messageProvenance(batch[index]!)))) throw new Error('Conflicting thread message identity')
@@ -1071,7 +1108,7 @@ export class Control {
       validateMessage(copy, direction === 'output')
       const kind = 'kind' in copy ? copy.kind : 'message'
       const ref = address(copy.content)
-      const prior = port.records.find(record => record.direction === direction && record.id === copy.id)
+      const prior = portRecord(port, direction, copy.id)
       if (prior) {
         if (prior.kind !== kind || prior.content !== ref || address(messageProvenance(prior)) !== address(messageProvenance(copy))) throw new Error('Conflicting port message identity')
         sequences.push(prior.sequence)
@@ -1131,7 +1168,7 @@ export class Control {
     if (!call?.dispatched) throw new Error('Input delivery requires a dispatched Tool')
     const next = port.pending[0]
     if (next === undefined) return null
-    const record = port.records.find(record => record.direction === 'input' && record.id === next)!
+    const record = portRecord(port, 'input', next)!
     const content = await this.value(record.content)
     await this.#commit(transaction, [{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
     await this.#portOpen(transaction, id)
@@ -1142,7 +1179,7 @@ export class Control {
   // content and the provenance its admitting host stated.
   async #pending(port: PortState, ids: readonly string[] = port.pending): Promise<Message[]> {
     return Promise.all(ids.map(async messageId => {
-      const record = port.records.find(record => record.direction === 'input' && record.id === messageId)!
+      const record = portRecord(port, 'input', messageId)!
       return {id: messageId, content: await this.value(record.content), ...messageProvenance(record)}
     }))
   }
@@ -1385,6 +1422,7 @@ export class Control {
 
   #publish(events: readonly Event[], changed: ReadonlyMap<string, Execution>, sequence = this.revision - 1): void {
     this.#executions.publish(events, changed, sequence)
+    this.#published = sequence + 1
     for (const event of events) {
       if (event.type === 'execution.started') {
         if ((event.allowance ?? event.rootId) === event.executionId) this.#usage.set(event.executionId, { calls: 0, steps: 0 })

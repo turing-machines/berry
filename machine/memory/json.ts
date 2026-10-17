@@ -89,6 +89,20 @@ export function jsonCodec() {
     return transform(value, true) as T
   }
 
+  // immutable([...array, item]) without walking a prefix this realm already
+  // validated and froze: a growing record stays proportional to what it adds.
+  function append<T>(array: readonly T[], item: T): readonly T[] {
+    const stamp = snapshots.get(array)
+    if (stamp === undefined || !Array.isArray(array)) return immutable([...array, item])
+    const element = transform(item, true)
+    const child = element !== null && typeof element === 'object' ? snapshots.get(element)! : 0
+    const height = Math.max(stamp >> 1, 1 + (child >> 1))
+    if (height > 128) throw new Error('JSON nesting exceeds 128 levels at $')
+    const next = Object.freeze(array.concat([element]))
+    snapshots.set(next, height * 2 + ((stamp | child) & 1))
+    return next as readonly T[]
+  }
+
   // JSON.parse creates exclusively owned plain data. Freeze that tree directly
   // instead of copying it through the arbitrary-caller snapshot boundary again.
   // Canonical byte validation remains the retaining owner's responsibility.
@@ -114,5 +128,5 @@ export function jsonCodec() {
     own(value, 0)
     return value as Json
   }
-  return {encode, immutable, parse}
+  return {encode, immutable, append, parse}
 }

@@ -57,13 +57,13 @@ export function executionStatus(view: ExecutionView) {
 
 export class Execution {
   #view: ExecutionView
-  #replay: Map<string, Set<string>> | undefined
+  #replay = false
   #replayCalls: Map<string, number> | undefined
   #replayOpen: Set<string> | undefined
   #replaySync: Set<string> | undefined
 
   constructor(start: Extract<Event, { type: 'execution.started' }> | ExecutionView, replay = false) {
-    if (replay) this.#replay = new Map()
+    this.#replay = replay
     if (start.target.port) validatePort(start.target.port)
     this.#view = this.#snapshot('type' in start ? {
       id: start.executionId, target: start.target, rootId: start.rootId, allowance: start.allowance ?? start.rootId, parentCallId: start.parentCallId,
@@ -87,7 +87,7 @@ export class Execution {
   // returned; ordinary admissions still prepare independent immutable views.
   seal(): void {
     this.#view = immutable(this.#view)
-    this.#replay = undefined
+    this.#replay = false
     this.#replayCalls = undefined
     this.#replayOpen = undefined
     this.#replaySync = undefined
@@ -152,13 +152,8 @@ export class Execution {
         || event.type === 'port.message' && call && event.message.direction === 'output' && !call.dispatched) {
         throw new Error('Tool port requires a dispatched call')
       }
-      let replay = this.#replay?.get(event.portId)
-      if (this.#replay && !replay) {
-        replay = new Set(port.records.map(record => `${record.direction}/${record.id}`))
-        this.#replay.set(event.portId, replay)
-      }
-      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, size(event.message.content), replay)
-        : consumeMessages(port, event.messages, this.#replay !== undefined)
+      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, size(event.message.content), this.#replay)
+        : consumeMessages(port, event.messages, this.#replay)
       this.#view = this.#snapshot({ ...current, ports: { ...current.ports, [event.portId]: next } })
       return
     }
@@ -176,7 +171,7 @@ export class Execution {
       if (event.consumeMessages !== undefined) {
         const port = ports[current.id]
         if (!port) throw new Error('Execution has no message port')
-        ports[current.id] = consumeMessages(port, event.consumeMessages, this.#replay !== undefined)
+        ports[current.id] = consumeMessages(port, event.consumeMessages, this.#replay)
       }
       for (const [slot, call] of event.calls.entries()) {
         if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined || call.recoveries !== undefined
