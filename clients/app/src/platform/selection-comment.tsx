@@ -86,9 +86,9 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
 
 // The comment dialog is the frame's own field: it adjoins the frame below it,
 // or above or beside it when there is no room, sharing its border, with square
-// corners where they meet. It sits there without taking a text selection, so
-// marked text can still be copied and typing starts the comment. An area was
-// chosen to be commented on, so its dialog takes the focus at once.
+// corners where they meet. Its field takes the focus at once, for text and areas
+// alike, so typing starts the comment; the marked text stays highlighted, and
+// copying with nothing marked in the field still copies it.
 function CommentDialog({offer, conversation, close}: {offer: Offer; conversation: Conversation; close(): void}) {
   const {color} = useTheme(), surface = useRef<HTMLDivElement>(null), input = useRef<TextInput>(null)
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
@@ -130,7 +130,7 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
     const observer = new ResizeObserver(place)
     observer.observe(element)
     window.addEventListener('resize', place)
-    if (selected.kind === 'image') input.current?.focus()
+    input.current?.focus()
     return () => {observer.disconnect(); window.removeEventListener('resize', place); if (element.isConnected) element.hidePopover()}
   }, [offer])
   useEffect(() => {
@@ -147,10 +147,20 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
       if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing
         && !target?.closest(fields) && !element.contains(target ?? null)) input.current?.focus()
     }
+    const copy = (event: ClipboardEvent) => {
+      const field = event.target
+      if (offer.selected.kind !== 'text' || !(field instanceof HTMLTextAreaElement) || field.selectionStart !== field.selectionEnd || !event.clipboardData) return
+      event.clipboardData.setData('text/plain', offer.selected.text)
+      event.preventDefault()
+    }
     document.addEventListener('pointerdown', away, true)
     document.addEventListener('dragend', close, true)
     window.addEventListener('keydown', key, true)
-    return () => {document.removeEventListener('pointerdown', away, true); document.removeEventListener('dragend', close, true); window.removeEventListener('keydown', key, true)}
+    element.addEventListener('copy', copy)
+    return () => {
+      document.removeEventListener('pointerdown', away, true); document.removeEventListener('dragend', close, true); window.removeEventListener('keydown', key, true)
+      element.removeEventListener('copy', copy)
+    }
   }, [close, offer])
   const round = (one: Side, other: Side) => side === one || side === other ? 0 : metrics.radius.control
   return <div ref={surface} popover="manual" role="dialog" aria-label="Comment on selection" data-testid="selection-comment" data-side={side}

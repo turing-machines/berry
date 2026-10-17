@@ -164,9 +164,10 @@ export default async function run(session: DesktopSession) {
     await shot('area-selection.png')
     await window.mouse.up()
     await expect(dialog).toBeVisible()
+    // The comment field holds the focus as soon as the dialog appears.
+    const focused = () => window.evaluate(() => document.activeElement?.closest('[data-testid="selection-comment"]') ? document.activeElement.getAttribute('aria-label') : null)
+    assert.equal(await focused(), 'Comment')
     await adjoins(window, 'top')
-    const field = dialog.getByRole('textbox', {name: 'Comment', exact: true})
-    await expect(field).toBeFocused()
     await window.keyboard.type('Darken this blue')
     await window.keyboard.press('Shift+Enter')
     await window.keyboard.type('and round its corners')
@@ -200,8 +201,9 @@ export default async function run(session: DesktopSession) {
     await expect(composer).toHaveValue('Unsent draft')
     await shot('area-message.png')
 
-    // Text of a workspace file: the dialog appears beside the selection without
-    // taking it, typing starts the comment, and the text is quoted above it.
+    // Text of a workspace file: the dialog appears beside the selection with its
+    // field focused, the text stays marked and can still be copied, and the
+    // message quotes it above the comment.
     await panel.getByRole('button', {name: 'Files', exact: true}).click()
     const files = panel.getByLabel('Workspace files', {exact: true})
     await files.getByRole('button', {name: 'sample', exact: true}).click()
@@ -211,9 +213,30 @@ export default async function run(session: DesktopSession) {
     await expect(code).toContainText('<h1>Sample site</h1>')
     await selectText(window, code, 'Sample site')
     await expect(dialog).toBeVisible()
-    assert.equal(await window.evaluate(() => document.getSelection()?.toString()), 'Sample site')
+    assert.equal(await focused(), 'Comment')
+    assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), true)
     await adjoins(window, 'top')
     await shot('text-dialog.png')
+    // With nothing marked in the comment, copying copies the selected text. The
+    // clipboard belongs to the person using this desktop: it is given back.
+    // Its contents are read out whole before the copy replaces them.
+    await session.app.evaluate(async ({clipboard, ClipboardItem}) => {
+      const items = await clipboard.read()
+      ;(globalThis as unknown as {kept: unknown}).kept = await Promise.all(items.map(async (item: any) =>
+        new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async (type: string) => [type, await item.getType(type)]))))))
+    })
+    try {
+      await session.app.evaluate(({clipboard}) => clipboard.writeText('Not copied'))
+      await window.keyboard.press('Control+C')
+      await expect.poll(() => session.app.evaluate(({clipboard}) => clipboard.readText())).toBe('Sample site')
+    } finally {
+      await session.app.evaluate(async ({clipboard}) => {
+        const kept = (globalThis as unknown as {kept: Parameters<typeof clipboard.write>[0]}).kept
+        if (kept.length) await clipboard.write(kept)
+        else clipboard.clear()
+      })
+    }
+    await expect(dialog).toBeVisible()
     await window.keyboard.type('Use a larger heading')
     await expect(dialog.getByRole('textbox', {name: 'Comment', exact: true})).toHaveValue('Use a larger heading')
     // The quoted text stays marked while the comment holds the focus.
@@ -230,6 +253,7 @@ export default async function run(session: DesktopSession) {
     // Cancel, Escape and clicking away each clear the selection and send nothing.
     await selectText(window, main, 'Create and install a sample site that shows its name.')
     await expect(dialog).toBeVisible()
+    assert.equal(await focused(), 'Comment')
     await dialog.getByRole('button', {name: 'Cancel', exact: true}).click()
     await expect(dialog).toBeHidden()
     assert.equal(await window.evaluate(() => document.getSelection()?.isCollapsed), true)
