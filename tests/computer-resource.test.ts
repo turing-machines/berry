@@ -43,7 +43,12 @@ test('explicit environment selection is captured before waits and applies to dir
   const values = {...environment, BERRY_PRIVATE_SENTINEL: 'must-not-inherit', BERRY_PUBLIC_VALUE: 'selected'}
   const resource = new LocalComputerResource('local', values, clock, undefined, undefined, join(directory, 'owners'))
   t.after(async () => {await resource.close(); await rm(directory, {recursive: true, force: true})})
-  assert.equal(resource.version, address({implementation: 'computer-v3', resource: address({component: 'local', environment: values,
+  assert.equal(resource.version, address({implementation: 'computer-v4', resource: address({component: 'local',
+    secrets: null, sandbox: null, owners: join(directory, 'owners'), workspace: null})}))
+  // The launch environment is not the binding: a changed search path keeps it,
+  // and the identity it once named is reproduced exactly for earlier records.
+  assert.equal(new LocalComputerResource('local', {...values, PATH: '/elsewhere'}, clock, undefined, undefined, join(directory, 'owners')).version, resource.version)
+  assert.equal(resource.predecessor, address({implementation: 'computer-v3', resource: address({component: 'local', environment: values,
     secrets: null, sandbox: null, owners: join(directory, 'owners'), workspace: null})}))
   for (const durable of [false, true]) {
     const names = ['BERRY_PUBLIC_VALUE']
@@ -59,7 +64,7 @@ test('explicit environment selection is captured before waits and applies to dir
   await assert.rejects(resource.start({command: process.execPath, cwd: directory, timeout: 1000, bytes: 1024, inheritEnvironment: ['A', 'A']}), /distinct variable/)
 })
 
-test('computer resources pin the supplying installation, execution environment, workspace and durable owner scope', async t => {
+test('computer resources pin the supplying installation, workspace and durable owner scope, never their launch environment', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-computer-resource-'))
   await mkdir(join(directory, 'other'))
   const workspace = new Workspace(directory), other = new Workspace(join(directory, 'other')), source = {...environment}
@@ -77,9 +82,12 @@ test('computer resources pin the supplying installation, execution environment, 
   const same = new LocalComputerResource('local', environment, clock, undefined, undefined, owner, workspace)
   assert.equal(same.identity, resource.identity); assert.equal(same.version, resource.version)
   await same.close()
+  const relaunched = new LocalComputerResource('local', source, clock, undefined, undefined, owner, workspace)
+  assert.equal(relaunched.identity, resource.identity); assert.equal(relaunched.version, resource.version)
+  assert.notEqual(relaunched.predecessor, resource.predecessor)
+  await relaunched.close()
   for (const replacement of [
     new LocalComputerResource('other-installation', environment, clock, undefined, undefined, owner, workspace),
-    new LocalComputerResource('local', source, clock, undefined, undefined, owner, workspace),
     new LocalComputerResource('local', environment, clock, undefined, undefined, join(directory, 'other-owners'), workspace),
     new LocalComputerResource('local', environment, clock, undefined, undefined, owner, other),
   ]) {

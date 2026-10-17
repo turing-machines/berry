@@ -1,4 +1,4 @@
-import {DockerClient} from '../../adapters/docker/client.ts'
+import {DockerClient, dockerSelection} from '../../adapters/docker/client.ts'
 import {randomUUID} from 'node:crypto'
 import {isAbsolute, relative, resolve, sep} from 'node:path'
 import {realpathSync} from 'node:fs'
@@ -21,6 +21,9 @@ export class DockerSandboxResource extends Resource {
   get interfaces(): readonly ResourceInterface[] {return interfaces}
 
   readonly version: string
+  // The version before the sandbox stopped naming its whole launch environment,
+  // reproduced from the current one for the processes accepted under it.
+  readonly predecessor: string
   readonly configuration: ReturnType<typeof sandboxConfiguration>
   readonly #workspace: string
   readonly #environment: Readonly<Record<string, string>>
@@ -34,13 +37,14 @@ export class DockerSandboxResource extends Resource {
     if (configuration.workspaceMB !== undefined && configuration.workspaceMB !== scope.workspaceMB)
       throw new Error('Sandbox workspace limit must match the host filesystem boundary')
     const workspace = realpathSync(scope.workspace), environment = Object.freeze({...scope.environment})
-    super(component, 'sandbox', address({component, configuration, workspace, environment}))
+    super(component, 'sandbox', address({component, configuration, workspace, docker: dockerSelection(environment)}))
     this.configuration = configuration
     this.#workspace = workspace
     this.#environment = environment
     this.#docker = new DockerClient(this.#environment, scope.endpoint)
     this.#disk = configuration.workspaceMB === undefined ? undefined : new WorkspaceDisk(this.#workspace, configuration.workspaceMB)
-    this.version = address({implementation: 'docker-sandbox-v2', resource: this.identity})
+    this.version = address({implementation: 'docker-sandbox-v3', resource: this.identity})
+    this.predecessor = address({implementation: 'docker-sandbox-v2', resource: address({component, configuration, workspace, environment})})
   }
 
   async open(): Promise<this> {

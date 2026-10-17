@@ -22,8 +22,13 @@ import type {ComponentContent, BoundComponent} from '../contracts.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {ResourceInterface} from '../../machine/resource.ts'
 
-function resourceIdentity(component: string, environment: Readonly<Record<string, string>>, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
-  return address({component, environment, secrets: secrets ?? null, sandbox: sandbox ?? null, owners: directory ? resolve(directory) : null, workspace: workspace ?? null})
+// A Computer is the scope that governs its processes: its component, secret
+// custody, sandbox, owners and workspace. The environment new programs start
+// with is not part of it: its search path changes as the account installs
+// software, with how the app was launched, and from one login shell to the
+// next, and naming it stranded the services and processes accepted under it.
+function resourceIdentity(component: string, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
+  return address({component, secrets: secrets ?? null, sandbox: sandbox ?? null, owners: directory ? resolve(directory) : null, workspace: workspace ?? null})
 }
 const workspacePolicy = (workspace: string | undefined, projects: readonly string[]) => projects.length ? address({workspace: workspace ?? null, projects}) : workspace
 
@@ -75,9 +80,12 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
   readonly #owned = new Map<string, Promise<ProcessHandle>>()
   readonly #reservations = new Map<string, () => void>()
   readonly #runtime: string
+  readonly predecessor: string
   constructor(component: string, environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandboxResource, directory?: string, workspace?: Workspace, projects: readonly string[] = [], remote?: RemoteSandbox) {
-    super(component, 'computer', resourceIdentity(component, environment, secrets?.version, sandbox?.version ?? remote?.version, directory, workspacePolicy(workspace?.version, projects)),
-      LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version ?? remote?.version, directory, workspacePolicy(workspace?.version, projects)))
+    super(component, 'computer', resourceIdentity(component, secrets?.version, sandbox?.version ?? remote?.version, directory, workspacePolicy(workspace?.version, projects)),
+      LocalComputerResource.bindingVersion(component, secrets?.version, sandbox?.version ?? remote?.version, directory, workspacePolicy(workspace?.version, projects)))
+    this.predecessor = address({implementation: 'computer-v3', resource: address({component, environment, secrets: secrets?.version ?? null,
+      sandbox: sandbox?.predecessor ?? remote?.version ?? null, owners: directory ? resolve(directory) : null, workspace: workspacePolicy(workspace?.version, projects) ?? null})})
     if (remote && (sandbox || directory || projects.length)) throw new Refusal('A remote sandbox owns process execution, durable owners and roots by itself')
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
@@ -87,7 +95,7 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
     this.#runtime = sandbox || remote ? 'node' : runtimeName(environment)
     /* binding identity is shared with the authenticated durable owner */
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspacePolicy(workspace.version, projects)!} : {}),
-      ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
+      ...(secrets ? {secretNamespace: secrets.version} : {})}, clock, this.predecessor)
     this.#workspace = workspace
     if (projects.length > 32 || projects.some(path => typeof path !== 'string' || !path) || sandbox && projects.length) throw new Refusal('Additional project roots require a reviewed native Computer')
     this.#projects = projects.map(root => new Workspace(root))
@@ -95,8 +103,8 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
       ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1}),Object.freeze({name:'berry.workspace.select',version:1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }
-  static bindingVersion(component: string, environment: Readonly<Record<string, string>>, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
-    return address({implementation: 'computer-v3', resource: resourceIdentity(component, environment, secrets, sandbox, directory, workspace)})
+  static bindingVersion(component: string, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
+    return address({implementation: 'computer-v4', resource: resourceIdentity(component, secrets, sandbox, directory, workspace)})
   }
   override get interfaces(): readonly ResourceInterface[] {return this.#interfaces}
   get bindings(): readonly Binding[] {

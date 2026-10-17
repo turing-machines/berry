@@ -155,10 +155,14 @@ export class ProcessOwners {
   readonly #directory: string
   readonly #configuration: Omit<OwnerConfiguration, 'sandbox'>
   readonly #clock: Clock
+  readonly #predecessor: string | undefined
   #boot: Promise<ProcessBoot | undefined> | undefined
-  constructor(directory: string, configuration: Omit<OwnerConfiguration, 'sandbox'>, clock: Clock) {
-    this.#directory = directory; this.#configuration = configuration; this.#clock = clock
+  // An owner started under the binding's predecessor identity, reproduced from
+  // the current inputs, is still this binding's; new owners carry the version.
+  constructor(directory: string, configuration: Omit<OwnerConfiguration, 'sandbox'>, clock: Clock, predecessor?: string) {
+    this.#directory = directory; this.#configuration = configuration; this.#clock = clock; this.#predecessor = predecessor
   }
+  #binds(version: string) {return version === this.#configuration.version || version === this.#predecessor}
   #currentBoot() {return this.#boot ??= processBoot(this.#configuration.environment)}
 
   async #termination(identity: OwnerIdentity) {
@@ -176,7 +180,7 @@ export class ProcessOwners {
   async termination(id: string) {
     const directory = await this.#path(id)
     const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
-    if (identity.version !== this.#configuration.version) throw new OwnerUnavailable('Retained process owner binding changed')
+    if (!this.#binds(identity.version)) throw new OwnerUnavailable('Retained process owner binding changed')
     const rebooted = await this.#termination(identity)
     if (rebooted || !await ownerGone(identity, this.#clock)) return rebooted
     // The owner is gone on this boot, but its subject may outlive it.
@@ -290,14 +294,14 @@ export class ProcessOwners {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ProcessAbsent('No process owner was started for this id; nothing was launched')
       throw new OwnerUnavailable('No retained process owner identity; the command was not relaunched')
     }
-    if (identity.version !== this.#configuration.version || !/^[a-f0-9]{64}$/.test(identity.token)) throw new OwnerUnavailable('Retained process owner binding changed')
+    if (!this.#binds(identity.version) || !/^[a-f0-9]{64}$/.test(identity.token)) throw new OwnerUnavailable('Retained process owner binding changed')
     const handle = new OwnedProcess(directory, identity, this.#clock, this.#currentBoot())
     await handle.ready
     return handle
   }
   async inspect(id: string) {
     const {identity, journal} = await ownerRecords(await this.#path(id))
-    if (identity.version !== this.#configuration.version) throw new OwnerUnavailable('Retained journal identity mismatch')
+    if (!this.#binds(identity.version)) throw new OwnerUnavailable('Retained journal identity mismatch')
     return journal
   }
   async active(): Promise<ReadonlyMap<string, 'command' | 'service' | 'unknown'>> {

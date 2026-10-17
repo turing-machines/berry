@@ -101,6 +101,10 @@ test('container resources pin their supplying component and refuse changed or hi
   assert.equal(await replacement.read(receipt.id), undefined)
   const unscopedVersion = address({implementation: 'docker-container-v1', custody: vault.version, docker: docker.version, owner: machine.id})
   assert.notEqual(resource.version, unscopedVersion)
+  // A service accepted while the Docker client was named by its whole launch
+  // environment keeps its driver; the receipts still pin the daemon endpoint.
+  assert.equal(resource.retained().version, address({implementation: 'docker-container-v1', component: resource.component, custody: vault.version, docker: docker.predecessor, owner: machine.id}))
+  assert.notEqual(docker.predecessor, docker.version)
   const legacy = new Services(machine.state!, [{name: 'container', version: unscopedVersion,
     validate: async () => {}, start: async () => {throw new ServiceUncertain('Controlled missing acknowledgement')}}], clock)
   const prior = await legacy.start('historical', 'container', configuration, 'historical-start')

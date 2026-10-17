@@ -9,16 +9,28 @@ export class DockerFailure extends Error {
   }
 }
 
+// What names a Docker client: the variables that select its daemon and the
+// home of its configuration, where the current context lives. The search path
+// that finds the executable is not, so installing software or launching the
+// app another way never re-identifies the containers and sandboxes it runs.
+export function dockerSelection(environment: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  return Object.fromEntries(Object.entries(environment).filter(([name]) => name.startsWith('DOCKER_') || name === 'HOME' || name === 'USERPROFILE'))
+}
+
 // The vendor CLI owns Docker wire compatibility. Callers choose lifecycle and
 // interpret only the fields they requested; arbitrary stderr is never public.
 export class DockerClient {
   readonly version: string
+  // The identity before it stopped naming the whole environment, reproduced
+  // from the current one; only records accepted under it carry it.
+  readonly predecessor: string
   readonly #environment: Readonly<Record<string, string>>
   #selected: Readonly<Record<string, string>> | undefined
   #opening: Promise<void> | undefined
   constructor(environment: Readonly<Record<string, string>>, endpoint?: string) {
     this.#environment = Object.freeze({...environment})
-    this.version = address({implementation: 'docker-cli-v1', environment})
+    this.version = address({implementation: 'docker-cli-v2', selection: dockerSelection(environment)})
+    this.predecessor = address({implementation: 'docker-cli-v1', environment})
     if (endpoint !== undefined) this.#select(endpoint)
   }
   // Preserve the selected route across commands, including an attached CLI in

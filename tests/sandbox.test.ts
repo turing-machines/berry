@@ -33,10 +33,12 @@ test('sandbox identity and host admission share normalization without changing a
   const host = {clock: new SystemClock(), environment: {}, sandbox: input}
   const boundary = new DockerSandboxComponent({...host, workspace: {root: workspace}}, {id: 'sandbox', version: 1,
     selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: expected}})
-  const identity = address({component: 'sandbox', configuration: expected, workspace: await realpath(workspace), environment: {}})
+  const identity = address({component: 'sandbox', configuration: expected, workspace: await realpath(workspace), docker: {}})
   assert.deepEqual(boundary.resource.configuration, expected)
   assert.equal(boundary.resource.identity, identity)
-  assert.equal(boundary.resource.version, address({implementation: 'docker-sandbox-v2', resource: identity}))
+  assert.equal(boundary.resource.version, address({implementation: 'docker-sandbox-v3', resource: identity}))
+  assert.equal(boundary.resource.predecessor, address({implementation: 'docker-sandbox-v2',
+    resource: address({component: 'sandbox', configuration: expected, workspace: await realpath(workspace), environment: {}})}))
   const installation = {id: 'computer', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}}
   const supplier = new TestComponent('sandbox', [], () => ({value: {resources: [boundary.resource]}}))
   const dependencies = new Map([['docker-process-sandbox-v1', supplier]])

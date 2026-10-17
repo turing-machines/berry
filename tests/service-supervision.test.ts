@@ -248,3 +248,26 @@ test('a service and an agent Target accepted under the predecessor contract text
   assert.ok('tool' in current && current.version !== target.version)
   assert.equal('restore' in (current.tool.definition.input!.properties as object), false)
 })
+
+test('a service accepted while its Computer was named by its launch environment keeps working', async t => {
+  const f = await fixture(t)
+  const first = await f.open()
+  // The very same execution fields; the Computer is named by the identity it
+  // had while its search path was part of it, as History retains it.
+  const descriptor = {implementation: 'process-service-v3', workspace: first.workspace.version, computer: first.computer.predecessor, durable: first.computer.durable,
+    grants: null, authority: 'admitted-recipient', bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true}
+  assert.notEqual(first.computer.predecessor, first.computer.version)
+  const memory = new Memory()
+  await first.machine.admit(exportBundle(memory, memory.put(descriptor)))
+  const version = address(descriptor), url = `http://127.0.0.1:${f.port}/`
+  await first.close()
+  const id = 'service:' + address('environment-named-site-call').slice(7)
+  const image = await retainedEntries(await first.image(), services => [...services, {id, name: 'Environment-named site', driver: 'process', binding: version,
+    configuration: {name: 'Environment-named site', command: 'node', args: ['serve.mjs', String(f.port)], cwd: 'site', url},
+    desired: 'running', status: 'stopped'}])
+  const next = await f.open(image)
+  const restored = await f.until(() => f.record(next, id), service => service.status === 'running', 'environment-named service running')
+  assert.deepEqual([restored.binding, restored.incarnation], [version, 1], 'The accepted identity runs the next incarnation')
+  assert.match(await f.serves() ?? '', /^up /)
+  await next.services.stop(id)
+})

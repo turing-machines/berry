@@ -67,6 +67,10 @@ test('only a different boot of the same local host proves termination; retained 
   await writeFile(join(directory, 'owner.json'), original)
   const foreign = new ProcessOwners(root, {version: 'another-driver', component: 'computer', directory: root, environment}, new SystemClock())
   await assert.rejects(foreign.termination('website'), /binding changed/)
+  // An owner started under the binding's predecessor identity is still its own.
+  const succeeded = new ProcessOwners(root, {version: 'succeeding-driver', component: 'computer', directory: root, environment}, new SystemClock(), 'driver')
+  assert.equal((await succeeded.termination('website'))?.reason, 'The original local operating system boot ended; prior process effects remain unconfirmed')
+  await assert.rejects(new ProcessOwners(root, {version: 'succeeding-driver', component: 'computer', directory: root, environment}, new SystemClock(), 'another-driver').termination('website'), /binding changed/)
 })
 
 test('copied process journals cannot send owner credentials or commands to a different boot localhost', async t => {

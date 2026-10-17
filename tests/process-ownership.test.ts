@@ -89,7 +89,9 @@ await c.own(${JSON.stringify(id)},${JSON.stringify(launch)},[{name:'KEY',secret:
   await handle.write('AFTER_RESTART\n', false, AbortSignal.timeout(5000))
   await until(() => handle!.read(), page => page.stdout.includes('AFTER_RESTART'))
   await handle.write('FINISH\n', false, AbortSignal.timeout(5000)); await handle.done
-  await assert.rejects(new LocalComputerResource('computer', {...environment, CHANGED: '1'}, clock, custody, undefined, owners).attach(id), /binding changed/)
+  // Software installed since, or another launch, changes the search path; the
+  // binding and its retained process stay the same.
+  assert.equal(new LocalComputerResource('computer', {...environment, PATH: '/installed:' + environment.PATH}, clock, custody, undefined, owners).version, replacement.version)
   const record = join(owners, address(id).slice(7), 'journal.json')
   const retained = await readFile(record, 'utf8')
   assert.equal(retained.includes('fixture-retained-secret'), false)

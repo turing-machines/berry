@@ -48,13 +48,18 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
   readonly #state: ComponentState
   readonly #secrets: SecretResolver
   readonly #owner: string
-  constructor(component: string, docker: DockerClient, state: ComponentState, secrets: SecretResolver, owner: string) {
-    super(component, 'container', address({implementation: 'docker-container-v1', component, custody: secrets.version, docker: docker.version, owner}))
+  constructor(component: string, docker: DockerClient, state: ComponentState, secrets: SecretResolver, owner: string, client = docker.version) {
+    super(component, 'container', address({implementation: 'docker-container-v1', component, custody: secrets.version, docker: client, owner}))
     this.#docker = docker; this.#state = state; this.#secrets = secrets
     this.#owner = owner
   }
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   get version(): string {return this.identity}
+  // A service accepted while its Docker client was named by the whole launch
+  // environment continues on the same receipts, which pin its daemon endpoint.
+  retained(): ContainerServiceDriver {
+    return new ContainerServiceDriver(this.component, this.#docker, this.#state, this.#secrets, this.#owner, this.#docker.predecessor)
+  }
   async validate(value: Json): Promise<void> {configuration(value)}
   async #receipt(id: string, value: Json) {
     const held = await this.#state.get('containers', id)

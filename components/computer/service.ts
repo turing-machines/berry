@@ -88,8 +88,10 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   }
   // The exact identity a retained service or Tool Target was accepted under,
   // reproduced from its retained constructor input within the current ceiling.
-  // The predecessor identity also hashed that day's Tool text; it is reproduced
-  // only when every execution field is unchanged, so this implementation runs it.
+  // Earlier identities of the same execution are reproduced only when every
+  // other execution field is unchanged, so this implementation runs it: the
+  // v2 identity also hashed that day's Tool text, and one accepted before the
+  // Computer stopped naming its launch environment holds its predecessor.
   retained(captured: Json | undefined, ceiling: readonly string[] | undefined): ProcessServiceDriver | undefined {
     if (!isObject(captured)) return
     const {grants} = captured
@@ -98,7 +100,9 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     const variant = grants === null ? this : this.delegated(grants as string[]).driver
     if (address(variant.#descriptor) === address(captured)) return variant
     const {definition: _, implementation, ...execution} = captured
-    if (implementation !== 'process-service-v2' || address({...execution, implementation: 'process-service-v3'}) !== variant.version) return
+    const computer = execution.computer === this.#computer.predecessor ? {computer: this.#computer.version} : {}
+    if (implementation !== 'process-service-v2' && implementation !== 'process-service-v3'
+      || address({...execution, ...computer, implementation: 'process-service-v3'}) !== variant.version) return
     return new ProcessServiceDriver(this.#content, this.#clock, this.#workspace, this.#computer, variant.#grants, captured)
   }
   #connection(): ServiceConnectionAccess {

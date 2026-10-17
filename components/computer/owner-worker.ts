@@ -123,7 +123,7 @@ process.once('message', async (message: OwnerStart) => {
         ...(c.sandbox.configuration.workspaceMB === undefined ? {} : {workspaceMB: c.sandbox.configuration.workspaceMB})}) : undefined
     await sandbox?.open()
     const computer = new LocalComputerResource(c.component, c.environment, new SystemClock(), undefined, sandbox)
-    if (LocalComputerResource.bindingVersion(c.component, c.environment, c.secretNamespace, sandbox?.version, c.directory, c.workspace) !== identity.version) throw new Error('Process owner implementation differs from its admitted binding')
+    if (LocalComputerResource.bindingVersion(c.component, c.secretNamespace, sandbox?.version, c.directory, c.workspace) !== identity.version) throw new Error('Process owner implementation differs from its admitted binding')
     subject = await computer.start({...message.launch, timeout: identity.context.deadline === null ? null : Math.max(0, identity.context.deadline - Date.now())}, message.added, undefined, undefined, message.redactions)
     await subject.ready
     identified = await subjectIdentity(subject, sandbox !== undefined)
