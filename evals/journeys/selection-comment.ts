@@ -340,10 +340,12 @@ export default async function run(session: DesktopSession) {
     // window was handed, where the pointer was released and whether the draft
     // took it. The desktop is shared with a person using it: a gesture whose
     // input did not reach its source, or whose pointer another hand moved away
-    // from the target, is given again; a drag released on its target and not
-    // taken fails.
-    const pull = async (label: string, host: Locator, source: Locator, target: Locator, done: Locator, x?: number) => {
+    // from the target, is given again, from its source prepared afresh, since a
+    // pointer that began no drag may have changed what is selected; a drag
+    // released on its target and not taken fails.
+    const pull = async (label: string, host: Locator, source: Locator, target: Locator, done: Locator, x?: number, prepare?: () => Promise<void>) => {
       for (let attempt = 1; attempt <= 3; attempt++) {
+        await prepare?.()
         await host.evaluate(() => {
           const record = globalThis as unknown as {dragStarts: number; counting?: boolean}
           record.dragStarts = 0
@@ -372,9 +374,9 @@ export default async function run(session: DesktopSession) {
     }
     await panel.getByRole('tab', {name: 'Sample site', exact: true}).click()
     const heading = site.getByRole('heading', {name: 'Sample site', exact: true})
-    await heading.click({clickCount: 3})
-    const chip = main.locator('[data-composer]').getByTestId('reply-quote')
-    await pull('preview text', site.locator('body'), heading, main.getByTestId('message-bubble').filter({hasText: 'Unsent draft'}), chip, (await heading.boundingBox())!.x + 14)
+    const chip = main.getByTestId('draft-reply')
+    await pull('preview text', site.locator('body'), heading, main.getByTestId('message-bubble').filter({hasText: 'Unsent draft'}), chip, (await heading.boundingBox())!.x + 14,
+      () => heading.click({clickCount: 3}))
     await expect(chip).toContainText('Sample site')
     await expect(chip.getByRole('button', {name: 'Remove reply', exact: true})).toBeVisible()
     await expect(composer).toHaveValue('')
@@ -387,6 +389,18 @@ export default async function run(session: DesktopSession) {
     await pull('file image', window.locator('body'), photo, main.getByTestId('message-bubble').filter({hasText: 'Unsent draft'}), main.getByRole('button', {name: 'Remove photo.png', exact: true}))
     await composer.fill('Like this heading')
     await shot('reply-chip.png')
+    // The same at a phone's width, with the side panel closed.
+    const width = async (wide: number) => {
+      await session.app.evaluate(({BrowserWindow}, wide) => {
+        const item = BrowserWindow.getAllWindows().find((window: any) => window.webContents.getURL().startsWith('http'))! as any
+        item.setContentBounds({x: 40, y: 40, width: wide, height: 900})
+      }, wide)
+      await expect.poll(() => window.evaluate(() => innerWidth)).toBe(wide)
+    }
+    await window.getByRole('button', {name: 'Close side panel', exact: true}).click()
+    await width(480)
+    await shot('reply-chip-narrow.png')
+    await width(1400)
     await composer.press('Enter')
     const replied = (await session.wait(inputs, values => values.length === before + 4)).at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
     assert.deepEqual(replied.parts.map(part => part.text ?? part.filename), ['> Sample site\n\nLike this heading', 'mark.png', 'photo.png'])
@@ -394,24 +408,92 @@ export default async function run(session: DesktopSession) {
       assert.equal(part.mediaType, 'image/png')
       assert.ok(Buffer.from(part.raw!, 'base64').equals(mark), 'An attached image is the bytes the site serves and the file holds')
     }
-    await expect(main.locator('[data-composer]').getByTestId('reply-quote')).toHaveCount(0)
+    await expect(chip).toHaveCount(0)
     // In the feed a reply shows its quote above the message, whether it was drafted,
     // made by the comment dialog, or typed as a block quote before replies existed.
-    await composer.fill('> Older quote\n\nOlder reply')
+    const older = ['Older quote', 'with a second line', 'a third line', 'a fourth line', 'and a fifth line'].join('\n')
+    const olderReply = older.split('\n').map(line => '> ' + line).join('\n') + '\n\nOlder reply'
+    await composer.fill(olderReply)
     await composer.press('Enter')
-    await session.wait(inputs, values => values.length === before + 5 && values.at(-1) === '> Older quote\n\nOlder reply')
+    await session.wait(inputs, values => values.length === before + 5 && values.at(-1) === olderReply)
+    // The quote is its own bubble right above the reply's, inside the same message.
     const said = (text: string) => main.getByTestId('message-bubble').filter({hasText: text})
+    const message = (text: string) => main.getByTestId('conversation-message').filter({has: window.getByTestId('message-bubble').filter({hasText: text})})
     const quotes: Record<string, string> = {}
-    for (const [text, quote] of [['Like this heading', 'Sample site'], ['Use a larger heading', 'Sample site'], ['Older reply', 'Older quote']] as const) {
+    for (const [text, quote] of [['Like this heading', 'Sample site'], ['Use a larger heading', 'Sample site'], ['Older reply', older]] as const) {
       await expect(said(text)).toHaveCount(1)
-      await expect(said(text).getByTestId('reply-quote')).toHaveText(quote)
-      await expect(said(text)).not.toContainText('> ')
-      quotes[text] = (await said(text).getByTestId('reply-quote').textContent())!
+      await expect.poll(() => message(text).getByTestId('reply-quote').textContent()).toBe(quote)
+      await expect(said(text)).toHaveText(text)
+      const [above, below] = [(await message(text).getByTestId('quote-bubble').boundingBox())!, (await said(text).boundingBox())!]
+      assert.ok(below.y > above.y && below.y < above.y + above.height, `The reply bubble overlaps the quote's lower edge: ${JSON.stringify({above, below})}`)
+      quotes[text] = (await message(text).getByTestId('reply-quote').textContent())!
     }
-    const answered = said('Like this heading').locator('xpath=ancestor::*[@data-testid="conversation-message"][1]')
+    // A short quote shows whole, with nothing to open. A long one is clamped to
+    // a few lines until it is opened, by its control or by pressing the quote,
+    // and closes again from the keyboard.
+    await expect(message('Like this heading').getByRole('button', {name: 'Show more', exact: true})).toHaveCount(0)
+    // The reply arrow sits beside the quote's last shown line, leading down into the reply.
+    const arrowAtEnd = async (scope: Locator) => {
+      const [arrow, quote] = [(await scope.getByTestId('reply-arrow').boundingBox())!, (await scope.getByTestId('reply-quote').boundingBox())!]
+      assert.ok(Math.abs(arrow.y + arrow.height - (quote.y + quote.height)) <= 2 && arrow.x < quote.x, `The reply arrow leads the quote's last shown line: ${JSON.stringify({arrow, quote})}`)
+    }
+    await arrowAtEnd(message('Like this heading'))
+    const long = message('Older reply'), longQuote = long.getByTestId('reply-quote')
+    const hidden = () => longQuote.evaluate(node => node.scrollHeight - node.clientHeight)
+    const tall = async () => (await longQuote.boundingBox())!.height
+    await long.scrollIntoViewIfNeeded()
+    await expect(long.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
+    assert.ok(await hidden() > 0, 'A long quote is clamped')
+    const clampedHeight = await tall()
+    await arrowAtEnd(long)
+    await shot('reply-long.png')
+    await long.getByRole('button', {name: 'Show more', exact: true}).click()
+    await expect(long.getByRole('button', {name: 'Show less', exact: true})).toBeVisible()
+    assert.equal(await hidden(), 0, 'An opened quote shows its whole text')
+    assert.ok(await tall() > clampedHeight, 'An opened quote is taller than the clamped one')
+    await arrowAtEnd(long)
+    await shot('reply-long-open.png')
+    await long.getByRole('button', {name: 'Show less', exact: true}).focus()
+    await window.keyboard.press('Enter')
+    await expect(long.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
+    assert.equal(await tall(), clampedHeight)
+    await longQuote.click()
+    await expect(long.getByRole('button', {name: 'Show less', exact: true})).toBeVisible()
+    await longQuote.click()
+    await expect(long.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
+    assert.equal(await tall(), clampedHeight)
+    const answered = message('Like this heading')
     await expect(answered.getByTestId('attachment-gallery').locator('img')).toHaveCount(2)
     await said('Older reply').scrollIntoViewIfNeeded()
     await shot('reply-feed.png')
+    await width(480)
+    await said('Older reply').scrollIntoViewIfNeeded()
+    await shot('reply-feed-narrow.png')
+    await width(1400)
+    // A long drafted quote opens within a few lines, scrolling inside its bubble,
+    // so the field writing the reply stays in view.
+    const longText = Array.from({length: 24}, (_, index) => `Line ${index + 1} of a long passage to reply to`).join('\n')
+    const passage = await window.evaluateHandle(text => {
+      const transfer = new DataTransfer()
+      transfer.setData('text/plain', text)
+      return transfer
+    }, longText)
+    const landing = main.getByTestId('conversation-message').first()
+    for (const type of ['dragenter', 'dragover', 'drop']) await landing.dispatchEvent(type, {dataTransfer: passage})
+    await expect(chip.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
+    await chip.getByRole('button', {name: 'Show more', exact: true}).click()
+    await expect(chip.getByRole('button', {name: 'Show less', exact: true})).toBeVisible()
+    await expect.poll(() => chip.getByTestId('reply-quote').textContent()).toBe(longText)
+    const [bubbleBox, quoteBox, fieldBox, viewport] = [(await chip.getByTestId('quote-bubble').boundingBox())!, (await chip.getByTestId('reply-quote').boundingBox())!,
+      (await composer.boundingBox())!, await window.evaluate(() => innerHeight)]
+    assert.ok(quoteBox.height > bubbleBox.height, `The opened quote scrolls inside its bubble: ${JSON.stringify({bubbleBox, quoteBox})}`)
+    assert.ok(fieldBox.y + fieldBox.height <= viewport, `The composer's field stays in view: ${JSON.stringify({fieldBox, viewport})}`)
+    await shot('reply-long-draft.png')
+    await chip.getByRole('button', {name: 'Show less', exact: true}).click()
+    await expect(chip.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
+    await chip.getByRole('button', {name: 'Remove reply', exact: true}).click()
+    await expect(chip).toHaveCount(0)
+    assert.equal((await inputs()).length, before + 5)
     const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: dropped.parts.map(part => part.text ?? part.filename),
       replied: replied.parts.map(part => part.text ?? part.filename), quotes, errors}
     await session.evidence.json('result', result)

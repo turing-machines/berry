@@ -5,7 +5,7 @@ import type { Environment, PickedFile } from '../platform/contracts.ts'
 import { useTheme } from '../ui/theme.tsx'
 import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
-import {ReplyQuote} from './reply.tsx'
+import {QuoteBubble} from './reply.tsx'
 import {Details} from '../ui/collection.tsx'
 import {attachmentAllowance, attachmentBytes, inlineAttachment, inlined} from '../attachment.ts'
 
@@ -69,8 +69,12 @@ export function Composer({ conversation, state, environment, attachments, onHeig
   const scrollbar = Platform.OS === 'web' ? 8 : 0
   return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: scrollbar, alignItems: 'center',
     paddingLeft: 16 + scrollbar, paddingRight: 16, paddingBottom: 14, backgroundColor: color.ground, pointerEvents: 'box-none' }}>
+    {/* A drafted reply shows the bubble it answers, which the composer overlaps. */}
+    {state.draft.reply && <View testID="draft-reply" style={{ width: '100%', maxWidth: 760, paddingHorizontal: 14 }}>
+      <QuoteBubble reply={state.draft.reply} align="flex-start" remove={() => {const {reply: _reply, ...draft} = conversation.snapshot().draft; void conversation.edit(draft)}} />
+    </View>}
     <View {...{dataSet: {composer: ''}}} style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
-      paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
+      paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}`, zIndex: 1 }}>
       {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
         <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>
         {state.settings.recovery === 'reconnect-session' && <Button label="Reconnect selected session" icon="refresh" disabled={state.sending || !!state.pending} onPress={() => {void conversation.reconnectSession()}} />}
@@ -83,7 +87,6 @@ export function Composer({ conversation, state, environment, attachments, onHeig
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={manage} />}
       </View>}
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
-      {state.draft.reply && <ReplyQuote reply={state.draft.reply} remove={() => {const {reply: _reply, ...draft} = conversation.snapshot().draft; void conversation.edit(draft)}} />}
       {!!commands.length && <ScrollView accessibilityLabel="Suggested commands" keyboardShouldPersistTaps="handled"
         style={{maxHeight: 220}} contentContainerStyle={{gap: 2, padding: 4}}>
         {commands.map(command => <Pressable key={command.name} accessibilityRole="button" accessibilityLabel={'Use /' + command.name}

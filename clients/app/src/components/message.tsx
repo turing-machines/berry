@@ -14,7 +14,7 @@ import {isObject} from '../../../../utils/object.ts'
 import {fencedCode} from '../../../../utils/markdown.ts'
 import {readContent} from '../../../../machine/ports/content.ts'
 import {readReply} from '../reply.ts'
-import {ReplyQuote} from './reply.tsx'
+import {QuoteBubble} from './reply.tsx'
 
 export function Message({ value, mine, provisional = false, inert = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; inert?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number, onReady?:()=>void): ReactNode }) {
   if (inert) return <MessageBody value={value} mine={mine} provisional={false} inert onOpen={onOpen} />
@@ -42,14 +42,13 @@ function MessageBody({value,mine,provisional,inert=false,onOpen}: {value:Json;mi
   const media = parts.filter((part): part is MediaPart => !('text' in part))
   // A person's message that opens with a quote replies to it, as in messengers.
   const reply: Readonly<{quote?: string; text: string}> = mine ? readReply(text) : {text}
+  const bubble = !!reply.text && <View testID="message-bubble" style={{ maxWidth: mine ? '80%' : '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
+      paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn, zIndex: 1 }}>
+      {mine ? <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{reply.text}</Text> : <Prose text={text} />}
+    </View>
   return <FeedContent>
-    {!!text && <View testID="message-bubble" style={{ maxWidth: mine ? '80%' : '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
-      paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn }}>
-      {mine ? <>
-        {reply.quote !== undefined && <ReplyQuote reply={{quote: reply.quote}} sent />}
-        {!!reply.text && <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{reply.text}</Text>}
-      </> : <Prose text={text} />}
-    </View>}
+    {/* The bubble a reply answers sits right above it, overlapped by the reply. */}
+    {reply.quote !== undefined ? <FeedContent gap={0}><QuoteBubble reply={{quote: reply.quote}} />{bubble}</FeedContent> : bubble}
     {!!media.length && <Gallery parts={media} onOpen={index => onOpen(media, index)} />}
   </FeedContent>
 }

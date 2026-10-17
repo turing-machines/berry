@@ -68,6 +68,7 @@ export const glyphs = {
   refresh: 'refresh-cw',
   reload: 'rotate-cw',
   removed: 'circle-minus',
+  reply: 'corner-left-down',
   sandbox: 'shield',
   schedule: 'calendar',
   search: 'search',
