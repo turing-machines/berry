@@ -45,6 +45,9 @@
       "scenario": "evals/scenarios/taskbar-attention.ts"
     },
     {
+      "scenario": "evals/scenarios/icon-centering.ts"
+    },
+    {
       "scenario": "evals/scenarios/agent-workspace.ts"
     },
     {

@@ -20,6 +20,11 @@ const app = fileURLToPath(new URL('..', import.meta.url))
 // The published font sets its Windows ascent above the em; one em everywhere
 // keeps the glyph centred in its box. Timestamps stay the source's, so the
 // same Lucide release regenerates the same bytes.
+// A TrueType rasterizer places an outline so that its left edge lies at the
+// glyph's left side bearing. The published font records every outline as
+// starting at 0 with a bearing of 0; saving measures the real outlines, so the
+// bearing is set from the same measurement. Without it each glyph was drawn
+// flush with the left of its box (a 14 px close cross 2.9 px left of centre).
 const subset = `
 import sys
 from fontTools import subset
@@ -32,6 +37,11 @@ options.hinting = False
 subsetter = subset.Subsetter(options)
 subsetter.populate(unicodes=[int(code) for code in codes])
 subsetter.subset(font)
+glyf, hmtx = font['glyf'], font['hmtx']
+for name in font.getGlyphOrder():
+    glyph = glyf[name]
+    glyph.recalcBounds(glyf)
+    hmtx[name] = hmtx[name][0], glyph.xMin if glyph.numberOfContours else 0
 em = font['head'].unitsPerEm
 font['hhea'].ascent, font['hhea'].descent, font['hhea'].lineGap = em, 0, 0
 metrics = font['OS/2']
