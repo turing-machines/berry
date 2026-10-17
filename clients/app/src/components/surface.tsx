@@ -204,7 +204,10 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
     {inputResponse?.outcome && inputResponse.outcome.status!=='completed' && <Notice>{inputResponse.outcome.status==='unknown'
       ? 'We could not confirm delivery to the agent. Your answer is saved. Check Activity before sending it again.'
       : 'Your answer was saved, but delivery to the agent failed. Open Activity for the failure details.'}</Notice>}
-    {!!error && <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
+    {/* A conversation is a record: an interface it cannot show again stays
+        quiet there, with its fallback; a workspace view offers a retry. */}
+    {!!error && (conversation ? !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>
+      : <><Notice>{error}</Notice><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>)}
     {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
     {value && inactive && <>
       {!value.url && value.snapshot ? <Preview api={api} spec={value.snapshot.spec} renderer={value.snapshot.renderer} />

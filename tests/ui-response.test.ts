@@ -116,19 +116,22 @@ test('Tool-owned message IDs cannot manufacture output connections',async t=>{
   assert.ok(result.source)
 })
 
-test('changed renderers and ungranted actions cannot acquire fresh authority from old responses',async t=>{
+test('an old response stays readable but acquires no fresh authority after renderers or actions change',async t=>{
   const f=await uiResponseFixture();t.after(f.close)
   const id=await f.start();await f.machine.run(id)
   const changed=new UIHost(f.machine,f.clock,[{...jsonRenderer,version:'different'}]);t.after(()=>changed.close())
-  const archived=await changed.resource.send(await output(f,id),signal()) as {unavailable:string;before:string;after:string;source?:unknown;spec?:unknown}
-  assert.match(archived.unavailable,/no longer installed/)
+  const archived=await changed.resource.send(await output(f,id),signal()) as {before:string;after:string;complete:boolean;source?:unknown;spec?:unknown}
   assert.equal(archived.before,'Here is your note.')
   assert.equal(archived.after,'Saved in the machine when you submit.')
-  assert.equal(archived.source,undefined);assert.equal(archived.spec,undefined)
+  assert.equal(archived.complete,true)
+  assert.equal(archived.source,undefined,'The record is shown as it was; nothing is published again')
+  assert.ok(archived.spec,'Its interface is shown read-only by the installed renderer')
   assert.equal((await changed.surfaces.list()).length,0)
   const denied=await uiResponseFixture({text:inlineText.replace("\"action\":\"machine.state.write\"","\"action\":\"computer.exec\"")});t.after(denied.close)
   const other=await denied.start();await denied.machine.run(other)
-  await assert.rejects(denied.ui.resource.send(await output(denied,other),signal()),/unavailable or changed/)
+  const shown=await denied.ui.resource.send(await output(denied,other),signal()) as {source?:unknown;spec?:unknown}
+  assert.equal(shown.source,undefined,'An action without its Tool admits no controls')
+  assert.ok(shown.spec)
   assert.equal((await denied.ui.surfaces.list()).length,0)
 })
 

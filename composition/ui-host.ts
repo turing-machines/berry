@@ -206,28 +206,33 @@ export class UIHost {
           && typeof value.executionId==='string' && typeof value.recordId==='string'){
           const response=await responses.read({executionId:value.executionId,recordId:value.recordId})
           const format=response.presentation?.format??value.format
-          const renderer=(this.#contracts.get(address(response.capability))??this.#renderers).get(format)
+          const captured=response.available?this.#contracts.get(address(response.capability))?.get(format):undefined
+          // A response is a record: what it showed stays readable after an update.
+          // A presentation is drawn by the catalog its document names, which is
+          // retained; one no catalog can draw shows nothing, never an error.
           if(response.presentation){
-            if(!response.available || !renderer)throw new UIRefusal('The captured presentation catalog is unavailable')
+            const document=response.presentation.document
+            const renderer=captured??(isObject(document) && typeof document.catalogVersion==='string'
+              ? this.#versions.get(format+':'+document.catalogVersion) : undefined)
+            if(!renderer)return {before:'',after:'',complete:true}
             const publication=await this.#publish(response.owner,response.inputExecutionId,response.id,response.presentation,response.permissions,signal,renderer)
             return {before:'',after:'',complete:true,source:{surface:publication.surface,revision:publication.revision}}
           }
-          if(!renderer?.response)throw new UIRefusal('Inline UI renderer is not installed')
-          const parsed=renderer.response.read(response.text,response.complete && response.available)
-          if(!parsed)throw new UIRefusal('Response has no explicit inline UI spec')
+          const renderer=captured??this.#renderers.get(format)
+          const parsed=renderer?.response?.read(response.text,response.complete && response.available)
+          if(!renderer || !parsed)return {before:response.text,after:'',complete:response.complete}
           const prose={before:parsed.before,after:parsed.after}
-          // Keep surrounding transcript text readable after a renderer upgrade.
-          // No preview, publication, action rebinding or allowance renewal occurs.
-          if(!response.available)return {...prose,complete:response.complete,
-            unavailable:'The renderer used by this response is no longer installed. Ask the agent to show the interface again.'}
-          if(!response.complete)return {...prose,complete:false,renderer:renderer.version,...(parsed.preview?{spec:parsed.preview}:{})}
-          const actions=(parsed.actions??[]).map(name=>{
+          // An inline interface that cannot run again, because its renderer or
+          // an action's Tool changed, is shown as it was, without controls.
+          const shown={...prose,complete:response.complete,renderer:renderer.version,...(parsed.preview?{spec:parsed.preview}:{})}
+          if(!response.available || !response.complete)return shown
+          const named=parsed.actions??[]
+          const actions=named.flatMap(name=>{
             const target=response.targets.find(item=>item.kind==='tool' && (item.id===name || item.definition.name===name))
-            if(!target || !machine.hasTarget(target))throw new UIRefusal('Inline UI action capability is unavailable or changed: '+name)
-            return {name,tool:target.id,uses:1,limits:{calls:1,steps:2,concurrency:1,timeout:30000},
-              ...(["machine.instance.state.read","machine.instance.state.write"].includes(name)?{access:{state:'instance' as const}}:name==="machine.instance.send"?{access:{input:'instance' as const}}:{})}
+            return target && machine.hasTarget(target) ? [{name,tool:target.id,uses:1,limits:{calls:1,steps:2,concurrency:1,timeout:30000},
+              ...(["machine.instance.state.read","machine.instance.state.write"].includes(name)?{access:{state:'instance' as const}}:name==="machine.instance.send"?{access:{input:'instance' as const}}:{})}] : []
           })
-          if(parsed.document===undefined)throw new UIRefusal('Inline UI response has no complete document')
+          if(parsed.document===undefined || actions.length!==named.length)return shown
           const publication=await this.#publish(response.owner,response.inputExecutionId,response.id,{format:value.format,document:parsed.document,
             title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal,renderer,response.targets)
           return {...prose,complete:true,source:{surface:publication.surface,revision:publication.revision}}
