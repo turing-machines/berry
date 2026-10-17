@@ -1,5 +1,5 @@
 {
-  "revision": 12,
+  "revision": 13,
   "cpu": {
     "initial": 2,
     "maximum": 8,
@@ -10,7 +10,7 @@
     "reductionFactor": 0.5,
     "resourceReductionSeconds": 4,
     "resourceFloor": 0.25,
-    "maximumWorkers": 8
+    "maximumWorkers": 4
   },
   "temperature": {
     "minimumC": 10,
