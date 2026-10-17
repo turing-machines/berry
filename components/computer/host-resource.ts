@@ -2,7 +2,7 @@ import {ProcessResource, type Launch, type ProcessHandle} from '../../machine/co
 import {HostProcess} from './host-process.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
-import type {HostBridge} from '../../adapters/discovery/bridge.ts'
+import {HostError, type HostBridge} from '../../adapters/discovery/bridge.ts'
 import {openHost, hostPath, type HostInformation} from './host-location.ts'
 import type {HostEndpoint} from '../../adapters/discovery/locations.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
@@ -13,6 +13,11 @@ import {ownerRead} from './owner.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import type {ComputerTextAccess, ComputerWorkspace} from './contract.ts'
+
+// A request the host channel refused before sending is a certain refusal.
+const refused = <T>(work: Promise<T>): Promise<T> => work.catch(error => {
+  throw error instanceof HostError && error.kind === 'refusal' ? new Refusal(error.message) : error
+})
 
 type OwnerRoute = Readonly<{endpoint: HostEndpoint; scope: string; directory: string}>
 async function routeDirectory(directory: string) {
@@ -101,24 +106,24 @@ export class HostComputerResource extends ProcessResource {
   async workspace(path: string, signal: AbortSignal): Promise<ComputerWorkspace> {
     const selected = await this.#bridge.request<{root: string; version: string}>({action: 'workspace', path}, signal)
     const request = async <T>(value: Json, signal: AbortSignal): Promise<T> => {
-      const result = await this.#bridge.request<T | {refused: true}>({...value as object, workspace: selected.root, workspaceVersion: selected.version} as Json, signal)
+      const result = await refused(this.#bridge.request<T | {refused: true}>({...value as object, workspace: selected.root, workspaceVersion: selected.version} as Json, signal))
       if (isObject(result) && result.refused === true) throw new Refusal('Selected native workspace operation was refused')
       return result as T
     }
     return { ...selected,
       directory: path => request({action: 'directory', path}, AbortSignal.timeout(10000)),
       importFile: (source, path, expected, signal) => request({action: 'import-file', source, path, expected}, signal),
-      readText: (path, line, limit, signal) => request({action: 'read-text', path, line, ...(limit === undefined ? {} : {limit})}, signal),
+      readText: (path, line, limit, maxBytes, signal) => request({action: 'read-text', path, line, ...(limit === undefined ? {} : {limit}), maxBytes}, signal),
       writeText: (path, content, version, signal) => request({action: 'write-text', path, content, ...(version === undefined ? {} : {version})}, signal),
     }
   }
-  readonly readText:ComputerTextAccess['readText']=async(path,line,limit,signal)=>{
-    const value=await this.#bridge.request<{refused:true}|{content:string;version:string}>({action:'read-text',path,line,...(limit===undefined ? {} : {limit})},signal)
+  readonly readText:ComputerTextAccess['readText']=async(path,line,limit,maxBytes,signal)=>{
+    const value=await refused(this.#bridge.request<{refused:true}|{content:string;version:string}>({action:'read-text',path,line,...(limit===undefined ? {} : {limit}),maxBytes},signal))
     if('refused' in value)throw new Refusal('Native workspace text read was refused')
     return value
   }
   readonly writeText:ComputerTextAccess['writeText']=async(path,content,version,signal)=>{
-    const value=await this.#bridge.request<{refused:true}|{version:string}>({action:'write-text',path,content,...(version===undefined ? {} : {version})},signal)
+    const value=await refused(this.#bridge.request<{refused:true}|{version:string}>({action:'write-text',path,content,...(version===undefined ? {} : {version})},signal))
     if('refused' in value)throw new Refusal('Native workspace write was refused; read its current version before replacing an existing file')
     return value
   }

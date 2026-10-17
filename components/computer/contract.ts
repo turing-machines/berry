@@ -32,9 +32,10 @@ export interface CommandComputer {
 }
 
 // Text access belongs to the same reviewed workspace and execution scope as
-// directory(). Replacement requires an observed whole-file version.
+// directory(). Replacement requires an observed whole-file version. maxBytes is
+// what the reader's reply can carry; a file's size limits nothing.
 export interface ComputerTextAccess {
-  readText(path:string, line:number, limit:number|undefined, signal:AbortSignal):Promise<Readonly<{content:string;version:string}>>
+  readText(path:string, line:number, limit:number|undefined, maxBytes:number, signal:AbortSignal):Promise<Readonly<{content:string;version:string}>>
   writeText(path:string, content:string, version:string|undefined, signal:AbortSignal):Promise<Readonly<{version:string}>>
 }
 export type ComputerWorkspace = ComputerTextAccess & Readonly<{root: string; version: string; directory(path: string): Promise<string>;

@@ -21,8 +21,9 @@ permissions: [files.retain, files.read, files.export]
   publication of a complete manifest.
 - `files.export({file, path, version?})` streams to an absent workspace path,
   creating its parents. Complete size and digest verification precede publication.
-  Replacing a file requires its exact current version and is limited to 1 MiB;
-  the version is checked before staging and again before publication.
+  Replacing a file of any size requires its exact current version, the sha256
+  a read, write or `files.retain` of that file reports; the version is streamed
+  before staging and the file must be unchanged at publication.
 - `files.read({file, encoding?, offset?, length?})` reads the same captured
   Content as strict UTF-8 (`utf8`, default), `hex` or `base64`, without exporting
   it or running a process. Length defaults to 4096 bytes and clips at EOF.

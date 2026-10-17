@@ -5,6 +5,8 @@ import type {ProcessHandle} from '../../machine/computer.ts'
 // this connection holds only its exclusive protocol IO and bounded byte budget.
 export class ACPTransport {
   readonly stream: Stream
+  // The largest frame this connection writes to the agent.
+  readonly outputBytes: number
   readonly #process: ProcessHandle
   readonly #lifetime = new AbortController()
   readonly #signal: AbortSignal
@@ -21,6 +23,7 @@ export class ACPTransport {
   notificationHandled(): void { this.#notification?.() }
   constructor(process: ProcessHandle, signal: AbortSignal, limits: {frameBytes: number; outputBytes: number; totalBytes: number; frames?: number} = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}, correlate = false) {
     this.#process = process
+    this.outputBytes = limits.outputBytes
     this.#signal = AbortSignal.any([signal, this.#lifetime.signal])
     const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true})
     const input = new ReadableStream<Uint8Array>({pull: async controller => {

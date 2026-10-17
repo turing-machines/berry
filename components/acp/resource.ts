@@ -831,7 +831,7 @@ export class ACPResource extends Resource {
       const textAccess=operating ? project ?? computerTextAccess(this.#computer) : undefined
       if(textAccess) {
         files=new ACPFiles(textAccess,this.#computer.platform,id=>!failed && !cancelling && !signal.aborted && phase==='turn' && id===native,
-          emit,()=>stop('workspace operation unconfirmed'))
+          emit,()=>stop('workspace operation unconfirmed'),transport!.outputBytes)
         app.onRequest('fs/read_text_file',({params,requestId,signal:requestSignal})=>files!.read(params,requestId,AbortSignal.any([signal,requestSignal])))
           .onRequest('fs/write_text_file',({params,requestId,signal:requestSignal})=>files!.write(params,requestId,AbortSignal.any([signal,requestSignal])))
       }

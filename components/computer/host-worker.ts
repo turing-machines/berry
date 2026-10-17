@@ -148,7 +148,14 @@ async function execute(input: Json): Promise<unknown> {
   if(input.action==='read-text' || input.action==='write-text') {
     if(typeof input.path!=='string')throw new Error('Workspace path is required')
     try {
-      if(input.action==='read-text')return await access.readText(input.path,Number(input.line),input.limit===undefined ? undefined : Number(input.limit),signal)
+      if(input.action==='read-text') {
+        // The lines travel back in one reply frame; what cannot fit is refused.
+        const read=await access.readText(input.path,Number(input.line),input.limit===undefined ? undefined : Number(input.limit),
+          input.maxBytes===undefined ? replyBytes : Math.min(Number(input.maxBytes),replyBytes),signal)
+        if(Buffer.byteLength(JSON.stringify({id:Number.MAX_SAFE_INTEGER,value:read}))+1>replyBytes)
+          throw new Refusal('The requested lines do not fit in one reply; request fewer lines')
+        return read
+      }
       if(typeof input.content!=='string' || input.version!==undefined && typeof input.version!=='string')throw new Error('Invalid workspace write')
       return await access.writeText(input.path,input.content,input.version as string|undefined,signal)
     } catch(error){if(error instanceof Refusal)return {refused:true};throw error}
@@ -225,11 +232,12 @@ function disconnect(code: number) {
     clearTimeout(deadline); process.exit(code)
   })
 }
+const replyBytes = 4 * 1048576
 function respond(value: unknown) {
   if (exiting) return
   const bytes = JSON.stringify(value) + '\n'
   const size = Buffer.byteLength(bytes)
-  if (size > 4 * 1048576 || queued + size > 8 * 1048576) {disconnect(1); return}
+  if (size > replyBytes || queued + size > 8 * 1048576) {disconnect(1); return}
   queued += size
   const timer = setTimeout(() => disconnect(1), 2000)
   output = output.then(() => new Promise<void>((resolve, reject) => process.stdout.write(bytes, error => error ? reject(error) : resolve())))

@@ -15,7 +15,12 @@ export const workspacePath: Schema = {type: 'string', description: 'Path relativ
 export class Refusal extends Error {}
 
 export type Edit = Readonly<{oldText: string; newText: string; replaceAll?: boolean}>
+type Observed = Readonly<{version: string; bytes: number; mode: number; dev: number; ino: number; mtimeMs: number; ctimeMs: number}>
 
+// A file's size refuses no operation here: a call bounds only what it carries,
+// the window it returns or the text it is given. Files stream. A version is the
+// digest of the bytes as they pass, a window holds only its own lines, an edit
+// is a streamed pass per replacement, and a replacement is staged and renamed.
 export class Workspace {
   readonly root: string
   readonly version: string
@@ -179,21 +184,15 @@ export class Workspace {
   restoreFile(path: string, source: AsyncIterable<Uint8Array>, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal, version?: string) {
     return this.#serialize(async () => {
       signal.throwIfAborted()
-      if (version !== undefined) {
-        this.#validateVersion(version)
-        if (expected.bytes > this.maxBytes) throw new Refusal('Versioned file replacement is limited to 1 MiB')
-      } else {
+      if (version !== undefined) this.#validateVersion(version)
+      else {
         const resolved = this.#resolve(path)
         if (resolved !== this.root) await this.#createDirectory(dirname(resolved), signal)
       }
       const target = await this.path(path, true)
-      const check = async () => {
-        if (version === undefined) return 0o600
-        const prior = await this.bytes(path, signal)
-        this.#checkVersion(version, prior.version)
-        return prior.mode
-      }
-      const mode = await check()
+      const prior = version === undefined ? undefined : await this.#observe(path, signal)
+      if (prior) this.#checkVersion(version!, prior.version)
+      const mode = prior?.mode ?? 0o600
       const staging = await mkdtemp(join(dirname(target), '.berry-file-'))
       try {
         const staged = join(staging, 'content'), hash = createHash('sha256')
@@ -212,7 +211,7 @@ export class Workspace {
           await handle.sync()
         } finally {await handle.close()}
         await this.path(path, true)
-        await check()
+        if (prior) await this.#confirm(path, version!, prior, signal)
         signal.throwIfAborted()
         try {if (version === undefined) await link(staged, target); else await rename(staged, target)}
         catch (error) {
@@ -275,21 +274,40 @@ export class Workspace {
     return { path, kind, ...(kind === 'directory' ? { entries } : {}) }
   }
 
-  async window(path: string, offset: number, limit: number, signal: AbortSignal) {
-    const { content, version, bytes } = await this.read(path, signal)
-    const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? []
-    let end = Math.min(offset, lines.length), size = 0
-    while (end < Math.min(offset + limit, lines.length)) {
-      const length = Buffer.byteLength(lines[end]!)
-      if (size + length > this.maxTextBytes) {
-        if (end === offset) throw new Refusal(`Text line ${offset} contains ${length} bytes; the read limit is ${this.maxTextBytes}. Process large data with code and return selected fields; use this workspace's media reader for media. Do not repeat this unchanged text read.`)
-        break
+  // A window of a UTF-8 file's lines, read as the file streams: only the
+  // window's lines are held, and the version and totals describe the whole file.
+  async window(path: string, offset: number, limit: number, signal: AbortSignal, maxBytes = this.maxTextBytes) {
+    const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}), taken: string[] = [], last = offset + limit
+    let index = 0, line = '', length = 0, size = 0, full = false, oversized: number | undefined
+    const finish = () => {
+      if (index >= offset && index < last && !full) {
+        if (size + length > maxBytes) {full = true; if (index === offset) oversized = length}
+        else {taken.push(line); size += length}
       }
-      size += length
-      end++
+      index++; line = ''; length = 0
     }
-    return { path, content: lines.slice(offset, end).join(''), version, bytes, total_lines: lines.length, offset,
-      ...(end < lines.length ? { next: end } : {}) }
+    const add = (text: string) => {
+      if (text.includes('\0')) throw new Refusal('Binary files are not supported')
+      for (let from = 0; from < text.length;) {
+        const at = text.indexOf('\n', from), piece = at < 0 ? text.slice(from) : text.slice(from, at + 1)
+        length += Buffer.byteLength(piece)
+        // A line is held only while it can still join the window.
+        if (index >= offset && index < last && !full && length <= maxBytes) line += piece
+        if (at < 0) return
+        finish(); from = at + 1
+      }
+    }
+    const decode = (chunk?: Buffer) => {
+      try {return chunk ? decoder.decode(chunk, {stream: true}) : decoder.decode()}
+      catch {throw new Refusal('File is not valid UTF-8')}
+    }
+    const observed = await this.#scan(path, signal, chunk => add(decode(chunk)))
+    add(decode())
+    if (length) finish()
+    if (oversized !== undefined) throw new Refusal(`Text line ${offset} contains ${oversized} bytes; the read limit is ${maxBytes}. Process large data with code and return selected fields; use this workspace's media reader for media. Do not repeat this unchanged text read.`)
+    const end = offset + taken.length
+    return { path, content: taken.join(''), version: observed.version, bytes: observed.bytes, total_lines: index, offset,
+      ...(end < index ? { next: end } : {}) }
   }
 
   write(path: string, content: string, version: string | undefined, signal: AbortSignal) {
@@ -306,17 +324,99 @@ export class Workspace {
       signal.throwIfAborted()
       this.#validateVersion(version)
       if (!edits.length || edits.length > 64) throw new Refusal('Supply 1–64 edits for one atomic file change')
-      const prior = await this.read(path, signal)
+      for (const {oldText, newText} of edits) for (const value of [oldText, newText])
+        if (typeof value !== 'string' || Buffer.from(value).toString('utf8') !== value || value.includes('\0')) throw new Refusal('Expected UTF-8 text')
+      const target = await this.path(path)
+      const prior = await this.#observe(path, signal)
       this.#checkVersion(version, prior.version)
-      let content = prior.content
-      for (const [index, {oldText, newText, replaceAll}] of edits.entries()) {
-        const at = content.indexOf(oldText)
-        if (!oldText || at < 0 || !replaceAll && content.indexOf(oldText, at + 1) >= 0) throw new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${!oldText ? 'it is empty' : at < 0 ? 'no match was found' : 'multiple matches were found; include enough surrounding text to identify one occurrence, or set replaceAll to replace every one'}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
-        content = replaceAll ? content.split(oldText).join(newText) : content.slice(0, at) + newText + content.slice(at + oldText.length)
-        if (Buffer.byteLength(content) > this.maxBytes) throw new Refusal('Edited file exceeds 1 MiB; no edits were written')
-      }
-      return this.#publish(path, content, version, signal)
+      const staging = await mkdtemp(join(dirname(target), '.berry-edit-'))
+      try {
+        // Each edit is one streamed pass over the previous result, so edits
+        // apply in order and nothing is written unless every edit applies.
+        let source = target, result = {bytes: prior.bytes, version: prior.version}
+        for (const [index, edit] of edits.entries()) {
+          const output = join(staging, String(index))
+          result = await this.#replace(source, output, edit, index, path, prior.mode, index === 0, signal)
+          source = output
+        }
+        await this.path(path)
+        await this.#confirm(path, version, prior, signal)
+        signal.throwIfAborted()
+        await rename(source, target)
+        return { path, version: result.version, bytes: result.bytes }
+      } finally { await rm(staging, { recursive: true, force: true }) }
     })
+  }
+
+  // One edit over a streamed file. Its occurrences are counted overlapping, as
+  // indexOf finds them, and replaced non-overlapping, as split and join do; a
+  // valid UTF-8 needle matches its bytes only on character boundaries.
+  async #replace(source: string, output: string, {oldText, newText, replaceAll}: Edit, index: number, path: string, mode: number,
+    text: boolean, signal: AbortSignal) {
+    const needle = Buffer.from(oldText), replacement = Buffer.from(newText), decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true})
+    const refuse = (reason: string) => new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${reason}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
+    if (!oldText) throw refuse('it is empty')
+    const read = async function* () {
+      const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW)
+      try {
+        const buffer = Buffer.alloc(1_048_576)
+        for (;;) {
+          signal.throwIfAborted()
+          const {bytesRead} = await handle.read(buffer, 0, buffer.length, null)
+          if (!bytesRead) return
+          yield buffer.subarray(0, bytesRead)
+        }
+      } finally { await handle.close() }
+    }
+    // A match can span two reads: keep the bytes that could still begin one.
+    const tail = needle.length - 1
+    let carry = Buffer.alloc(0), found = 0
+    for await (const chunk of read()) {
+      if (text) {
+        if (chunk.includes(0)) throw new Refusal('Binary files are not supported')
+        try { decoder.decode(chunk, {stream: true}) } catch { throw new Refusal('File is not valid UTF-8') }
+      }
+      const window = Buffer.concat([carry, chunk])
+      for (let at = window.indexOf(needle); at >= 0; at = window.indexOf(needle, at + 1)) {
+        if (++found > 1 && !replaceAll) throw refuse('multiple matches were found; include enough surrounding text to identify one occurrence, or set replaceAll to replace every one')
+      }
+      carry = Buffer.from(window.subarray(Math.max(0, window.length - tail)))
+    }
+    if (text) try { decoder.decode() } catch { throw new Refusal('File is not valid UTF-8') }
+    if (!found) throw refuse('no match was found')
+    const handle = await open(output, 'wx', mode), hash = createHash('sha256'), pending: Uint8Array[] = []
+    let bytes = 0, queued = 0
+    // Output leaves in whole chunks, however many replacements it holds.
+    const flush = async () => {
+      if (!queued) return
+      this.#disk?.observe()
+      await handle.write(Buffer.concat(pending, queued))
+      pending.length = 0; queued = 0
+    }
+    const write = async (part: Uint8Array) => {
+      if (!part.length) return
+      hash.update(part); bytes += part.length
+      pending.push(part); queued += part.length
+      if (queued >= 1_048_576) await flush()
+    }
+    try {
+      let rest = Buffer.alloc(0), replaced = false
+      for await (const chunk of read()) {
+        const window = Buffer.concat([rest, chunk])
+        let from = 0
+        for (let at = replaced && !replaceAll ? -1 : window.indexOf(needle); at >= 0; at = replaceAll ? window.indexOf(needle, from) : -1) {
+          await write(window.subarray(from, at)); await write(replacement)
+          from = at + needle.length; replaced = true
+        }
+        const keep = replaced && !replaceAll ? window.length : Math.max(from, window.length - tail)
+        await write(window.subarray(from, keep))
+        rest = Buffer.from(window.subarray(keep))
+      }
+      await write(rest)
+      await flush()
+      await handle.sync()
+    } finally { await handle.close() }
+    return { bytes, version: `sha256:${hash.digest('hex')}` }
   }
 
   capture(path: string, signal: AbortSignal, allowance: DirectoryAllowance = directoryAllowance): Promise<Uint8Array> {
@@ -406,6 +506,52 @@ export class Workspace {
 
   async close(): Promise<void> { await this.#writes }
 
+  // The requested lines whole, or a refusal before anything is sent: a reply
+  // that would not fit what the reader can carry asks for fewer lines.
+  async lines(path: string, line: number, limit: number | undefined, maxBytes: number, signal: AbortSignal) {
+    if (!Number.isSafeInteger(line) || line < 1 || limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)
+      || !Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Refusal('Invalid workspace text read')
+    const file = await this.window(path, line - 1, limit ?? Number.MAX_SAFE_INTEGER, signal, maxBytes)
+    if (file.next !== undefined && (limit === undefined || file.next < line - 1 + limit))
+      throw new Refusal('The requested lines do not fit in one reply; request fewer lines')
+    return {content: file.content, version: file.version}
+  }
+
+  // Streams a regular file to visit; a change during the read refuses.
+  async #scan(path: string, signal: AbortSignal, visit: (chunk: Buffer) => void): Promise<Observed> {
+    const target = await this.path(path)
+    signal.throwIfAborted()
+    const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const before = await handle.stat()
+      if (!before.isFile()) throw new Refusal('Expected a regular file')
+      const buffer = Buffer.alloc(1_048_576), hash = createHash('sha256')
+      let bytes = 0
+      for (;;) {
+        signal.throwIfAborted()
+        const {bytesRead} = await handle.read(buffer, 0, buffer.length, null)
+        if (!bytesRead) break
+        const chunk = buffer.subarray(0, bytesRead)
+        bytes += bytesRead; hash.update(chunk); visit(chunk)
+      }
+      const after = await handle.stat(), current = await lstat(target)
+      if (bytes !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+        || current.dev !== after.dev || current.ino !== after.ino) throw new Refusal('File changed during read')
+      return {version: `sha256:${hash.digest('hex')}`, bytes, mode: before.mode & 0o777, dev: after.dev, ino: after.ino, mtimeMs: after.mtimeMs, ctimeMs: after.ctimeMs}
+    } finally { await handle.close() }
+  }
+
+  #observe(path: string, signal: AbortSignal): Promise<Observed> {return this.#scan(path, signal, () => {})}
+
+  // The file a replacement read must still be the file it replaces. An
+  // untouched file is; a touched one is read again and must keep its version.
+  async #confirm(path: string, version: string, prior: Observed, signal: AbortSignal): Promise<void> {
+    const current = await lstat(await this.path(path))
+    if (current.isFile() && current.dev === prior.dev && current.ino === prior.ino && current.size === prior.bytes
+      && current.mtimeMs === prior.mtimeMs && current.ctimeMs === prior.ctimeMs) return
+    this.#checkVersion(version, (await this.#observe(path, signal)).version)
+  }
+
   #checkVersion(expected: string, actual: string): void {
     if (expected !== actual) throw new Refusal(`Version conflict; expected=${expected}, current=${actual}. The requested write or edit was not applied. Read the current file, reconcile your intended change with its actual contents, and pass that read version unchanged, including the "sha256:" prefix. The current hash alone is not a substitute for rereading changed content. Do not delete and recreate the file to bypass this check.`)
   }
@@ -420,27 +566,22 @@ export class Workspace {
     signal.throwIfAborted()
     if (version !== undefined) this.#validateVersion(version)
     const bytes = Buffer.from(content, 'utf8')
-    if (bytes.length > this.maxBytes) throw new Refusal(`Expected UTF-8 text of at most ${this.maxBytes / 1048576} MiB (${this.maxBytes} bytes); received ${bytes.length} bytes. No file was written. Use a bounded file or a granted process for larger data.`)
-    if (bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
+    if (bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text')
     const resolved = this.#resolve(path)
     // One queued mutation owns parent creation and file publication. A versioned
     // replacement must still find the observed file; it cannot create a new tree.
     if (version === undefined && resolved !== this.root) await this.#createDirectory(dirname(resolved), signal)
     const target = await this.path(path, true)
-    const check = async () => {
-      if (version !== undefined) {
-        const prior = await this.bytes(path, signal)
-        this.#checkVersion(version, prior.version)
-        return prior.mode
-      }
+    const absent = async () => {
       const exists = await lstat(target).then(() => true, error => {
         if (error.code === 'ENOENT') return false
         throw error
       })
       if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Pass the complete version from its last successful read, write or edit; read the current file if you no longer have it. Use this workspace's text editor for a small correction. Do not delete and recreate the file to bypass version checks.`)
-      return 0o600
     }
-    const mode = await check()
+    const prior = version === undefined ? undefined : await this.#observe(path, signal)
+    if (prior) this.#checkVersion(version!, prior.version); else await absent()
+    const mode = prior?.mode ?? 0o600
     const staging = await mkdtemp(join(dirname(target), '.berry-write-'))
     try {
       const staged = join(staging, 'content')
@@ -450,7 +591,7 @@ export class Workspace {
         await handle.sync()
       } finally { await handle.close() }
       await this.path(path, true)
-      await check()
+      if (prior) await this.#confirm(path, version!, prior, signal); else await absent()
       signal.throwIfAborted()
       if (version === undefined) {
         try { await link(staged, target) }

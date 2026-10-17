@@ -143,34 +143,29 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
         await workspace.restoreFile(path, createReadStream(file, {highWaterMark: 65536, signal}), expected, signal)
         return workspace.path(path)
       },
-      readText: async (path: string, line: number, limit: number | undefined, signal: AbortSignal) => {
+      readText: async (path: string, line: number, limit: number | undefined, maxBytes: number, signal: AbortSignal) => {
         this.#available()
-        if (!Number.isSafeInteger(line) || line < 1 || limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new Refusal('Invalid workspace text read')
-        const file = await workspace.read(path, signal), lines = file.content.match(/[^\n]*\n|[^\n]+$/g) ?? []
-        const content = lines.slice(line - 1, limit === undefined ? undefined : line - 1 + limit).join('')
-        if (Buffer.byteLength(content) > 131072) throw new Refusal('Requested text exceeds 128 KiB')
-        signal.throwIfAborted(); this.#available(); return {content, version: file.version}
+        const read = await workspace.lines(path, line, limit, maxBytes, signal)
+        signal.throwIfAborted(); this.#available(); return read
       },
       writeText: async (path: string, content: string, version: string | undefined, signal: AbortSignal) => {
         this.#available()
-        if (typeof content !== 'string' || Buffer.byteLength(content) > 131072) throw new Refusal('Workspace text writes require at most 128 KiB')
+        if (typeof content !== 'string') throw new Refusal('Workspace text writes require text')
         return workspace.write(path, content, version, signal)
       },
     })
   }
 
-  async readText(path:string, line:number, limit:number|undefined, signal:AbortSignal) {
+  async readText(path:string, line:number, limit:number|undefined, maxBytes:number, signal:AbortSignal) {
     this.#available()
-    if(!this.#workspace || !Number.isSafeInteger(line) || line<1 || limit!==undefined && (!Number.isSafeInteger(limit) || limit<1))throw new Refusal('Invalid workspace text read')
-    const file=await this.#workspace.read(path,signal), lines=file.content.match(/[^\n]*\n|[^\n]+$/g) ?? []
-    const content=lines.slice(line-1,limit===undefined ? undefined : line-1+limit).join('')
-    if(Buffer.byteLength(content)>131072)throw new Refusal('Requested text exceeds 128 KiB; request a smaller line window')
+    if(!this.#workspace)throw new Refusal('Invalid workspace text read')
+    const read=await this.#workspace.lines(path,line,limit,maxBytes,signal)
     signal.throwIfAborted();this.#available()
-    return {content,version:file.version}
+    return read
   }
   async writeText(path:string, content:string, version:string|undefined, signal:AbortSignal) {
     this.#available()
-    if(!this.#workspace || typeof content!=='string' || Buffer.byteLength(content)>131072)throw new Refusal('Workspace text writes require at most 128 KiB')
+    if(!this.#workspace || typeof content!=='string')throw new Refusal('Workspace text writes require text')
     return this.#workspace.write(path,content,version,signal)
   }
 

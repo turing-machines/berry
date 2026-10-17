@@ -84,7 +84,8 @@ export class HostBridge {
     if (this.#failure) throw this.#failure
     if (this.#pending.size >= 32) throw new Error('Host connection request capacity reached')
     const id = ++this.#sequence, frame = JSON.stringify({id, value}) + '\n'
-    if (Buffer.byteLength(frame) > 2 * 1048576) throw new Error('Host request exceeds its frame allowance')
+    // Nothing is sent, so the request is refused rather than left uncertain.
+    if (Buffer.byteLength(frame) > 2 * 1048576) throw new HostError('Host request exceeds its frame allowance; nothing was sent', 'refusal')
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(milliseconds)])
     let abort!: () => void
     const result = new Promise<Json>((resolve, reject) => {

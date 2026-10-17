@@ -120,8 +120,15 @@ test('retained export owns checked binary replacement and refuses stale, oversiz
     await writeFile(join(directory, 'nested/data'), 'external change')
   })(), stored.manifest, signal, digest(bytes)), /version|changed/i)
   assert.equal(await readFile(join(directory, 'nested/data'), 'utf8'), 'external change')
-  await assert.rejects(workspace.restoreFile('nested/data', (async function* () {throw Error('Must refuse before reading source')})(),
-    {...stored.manifest, bytes: 1048577}, signal, digest(Buffer.from('external change'))), /1 MiB/)
+  // A replacement's size refuses nothing: a large file replaces a large file.
+  const large = Buffer.alloc(3 * 1048576 + 17, 'video '), larger = Buffer.alloc(5 * 1048576 + 3, 'frame ')
+  await writeFile(join(directory, 'nested/data'), large)
+  const replacement = {bytes: larger.length, sha256: digest(larger)}
+  assert.deepEqual(await workspace.restoreFile('nested/data', (async function* () {yield larger})(), replacement, signal, digest(large)),
+    {path: 'nested/data', bytes: larger.length, version: digest(larger)})
+  assert.deepEqual(await readFile(join(directory, 'nested/data')), larger)
+  await assert.rejects(workspace.restoreFile('nested/data', (async function* () {yield large})(), {bytes: large.length, sha256: digest(large)},
+    signal, digest(large)), /Version conflict/)
   assert.equal((await publish({file: stored.file, path: '../escape'})).isError, true)
 })
 

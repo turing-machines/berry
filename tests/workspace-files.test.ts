@@ -183,7 +183,7 @@ test('automatic parents preserve boundary, replacement and pre-mutation validati
   }
   assert.equal(await readFile(join(f.root, 'regular'), 'utf8'), 'Keep')
   assert.deepEqual(await readdir(join(f.root, 'directory')), [])
-  for (const content of ['\ud800', 'x'.repeat(f.workspace.maxBytes + 1), 'text\0binary']) {
+  for (const content of ['\ud800', 'text\0binary']) {
     await assert.rejects(f.workspace.write('invalid/parent/file', content, undefined, signal), /UTF-8/)
   }
   await assert.rejects(f.workspace.write('cancelled/parent/file', 'x', undefined, AbortSignal.abort()), /abort/i)
@@ -212,6 +212,43 @@ test('text windows bound bytes as well as lines and never silently cut a line', 
   assert.match(String(refused.content), /line 0.*768509.*32768/)
   assert.ok(JSON.stringify(refused).length < 1000)
   assert.equal((await f.workspace.read('large-line.json', signal)).bytes, 768509)
+})
+
+test('a file larger than one read streams through windows, edits and versioned replacement', async t => {
+  const f = await fixture(t), chunk = 1048576
+  // Lines of varying width, so that line, edit and chunk boundaries fall apart.
+  const built: string[] = []
+  for (let line = 0, bytes = 0; bytes < 3 * chunk; line++) {
+    built.push(`line ${line} ${'é'.repeat(line % 97)} 🌍\n`); bytes += Buffer.byteLength(built.at(-1)!)
+  }
+  let text = built.join('')
+  // A unique marker straddles the first chunk boundary; repeated ones straddle others.
+  let at = 0
+  for (let bytes = 0; bytes < chunk - 3;) {const character = String.fromCodePoint(text.codePointAt(at)!); bytes += Buffer.byteLength(character); at += character.length}
+  const marker = 'UNIQUE-MARKER'
+  text = text.slice(0, at) + marker + text.slice(at)
+  await writeFile(join(f.root, 'big.txt'), text)
+  const digest = (value: string | Buffer) => `sha256:${createHash('sha256').update(value).digest('hex')}`
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g)!
+  const deep = await f.workspace.window('big.txt', lines.length - 5, 3, signal)
+  assert.equal(deep.content, lines.slice(-5, -2).join(''))
+  assert.deepEqual([deep.total_lines, deep.bytes, deep.version, deep.next], [lines.length, Buffer.byteLength(text), digest(text), lines.length - 2])
+  // Exactly one occurrence across a chunk boundary, then every 🌍 replaced.
+  const once = await f.workspace.editMany('big.txt', deep.version, [{oldText: marker, newText: 'ONE'},
+    {oldText: '🌍', newText: '🌕', replaceAll: true}], signal)
+  const expected = text.replace(marker, 'ONE').split('🌍').join('🌕')
+  assert.equal(await readFile(join(f.root, 'big.txt'), 'utf8'), expected)
+  assert.deepEqual([once.version, once.bytes], [digest(expected), Buffer.byteLength(expected)])
+  // Occurrences are counted overlapping, as indexOf finds them; nothing is written.
+  await assert.rejects(f.workspace.edit('big.txt', once.version, 'line 1', 'x', signal), /multiple matches/)
+  await assert.rejects(f.workspace.edit('big.txt', once.version, 'absent text', 'x', signal), /no match/)
+  assert.equal(await readFile(join(f.root, 'big.txt'), 'utf8'), expected)
+  const replaced = await f.workspace.write('big.txt', 'small', once.version, signal)
+  assert.equal(replaced.version, digest('small'))
+  await writeFile(join(f.root, 'big.txt'), expected)
+  await assert.rejects(f.workspace.write('big.txt', 'stale', replaced.version, signal), /Version conflict/)
+  assert.deepEqual(await f.workspace.lines('big.txt', 2, 2, 4096, signal), {content: expected.match(/[^\n]*\n|[^\n]+$/g)!.slice(1, 3).join(''), version: digest(expected)})
+  await assert.rejects(f.workspace.lines('big.txt', 1, undefined, 4096, signal), /fewer lines/)
 })
 
 test('absolute and relative paths address the same workspace files without widening authority', async t => {
@@ -285,7 +322,8 @@ test('file paths refuse escape, symlinks, root replacement and invalid or oversi
   }
   await assert.rejects(f.workspace.write('linked/missing/new', 'x', undefined, signal), /Links/)
   await assert.rejects(f.workspace.write('new', '\ud800', undefined, signal), /UTF-8/)
-  await assert.rejects(f.workspace.write('new', 'x'.repeat(f.workspace.maxBytes + 1), undefined, signal), /1 MiB/)
+  assert.equal((await f.workspace.write('new', 'x'.repeat(f.workspace.maxBytes + 1), undefined, signal)).bytes, f.workspace.maxBytes + 1,
+    'The size of the text a call is given refuses nothing')
   const original = f.workspace.version
   assert.equal(new Workspace(f.root).version, original)
   const moved = f.root + '-moved'
