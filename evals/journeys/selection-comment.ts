@@ -150,6 +150,16 @@ export default async function run(session: DesktopSession) {
     const main = window.locator('#workspace-main:visible'), panel = window.locator('#workspace-dock:visible')
     const composer = main.getByRole('textbox', {name: 'Message', exact: true})
     const dialog = window.getByRole('dialog', {name: 'Comment on selection', exact: true})
+    // The comment field holds the focus as soon as the dialog appears.
+    const focused = () => window.evaluate(() => document.activeElement?.closest('[data-testid="selection-comment"]') ? document.activeElement.getAttribute('aria-label') : null)
+    // A person types once the dialog is on screen. Keys sent within milliseconds
+    // of its focus once landed before the caret settled, the first one last:
+    // "hy noted?W". Typing waits for the dialog's painted frame.
+    const presented = async () => {
+      await expect(dialog).toBeVisible()
+      assert.equal(await focused(), 'Comment')
+      await window.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    }
     await expect(composer).toBeVisible()
     await composer.fill('Create and install a sample site that shows its name.')
     await composer.press('Enter')
@@ -184,10 +194,7 @@ export default async function run(session: DesktopSession) {
     for (let step = 1; step <= 10; step++) await window.mouse.move(from.x + 16 * step, from.y + 10 * step)
     await shot('area-selection.png')
     await window.mouse.up()
-    await expect(dialog).toBeVisible()
-    // The comment field holds the focus as soon as the dialog appears.
-    const focused = () => window.evaluate(() => document.activeElement?.closest('[data-testid="selection-comment"]') ? document.activeElement.getAttribute('aria-label') : null)
-    assert.equal(await focused(), 'Comment')
+    await presented()
     await adjoins(window, 'top')
     await window.keyboard.type('Darken this blue')
     await window.keyboard.press('Shift+Enter')
@@ -245,8 +252,7 @@ export default async function run(session: DesktopSession) {
     const code = panel.getByRole('region', {name: 'html code', exact: true})
     await expect(code).toContainText('<h1>Sample site</h1>')
     await selectText(window, code, 'Sample site')
-    await expect(dialog).toBeVisible()
-    assert.equal(await focused(), 'Comment')
+    await presented()
     assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), true)
     await adjoins(window, 'top')
     await shot('text-dialog.png')
@@ -289,8 +295,7 @@ export default async function run(session: DesktopSession) {
 
     // Cancel, Escape and clicking away each clear the selection and send nothing.
     await selectText(window, main, 'Create and install a sample site that shows its name.')
-    await expect(dialog).toBeVisible()
-    assert.equal(await focused(), 'Comment')
+    await presented()
     await dialog.getByRole('button', {name: 'Cancel', exact: true}).click()
     await expect(dialog).toBeHidden()
     assert.equal(await window.evaluate(() => document.getSelection()?.isCollapsed), true)
@@ -300,7 +305,7 @@ export default async function run(session: DesktopSession) {
     // grows over a few lines: the dialog moves above the frame.
     const view = (await code.boundingBox())!
     await drag(window, {x: view.x + 40, y: view.y + view.height - 90}, {x: view.x + 300, y: view.y + view.height - 2})
-    await expect(dialog).toBeVisible()
+    await presented()
     await window.keyboard.type('Never sent')
     for (const line of ['second line', 'third line', 'fourth line']) {await window.keyboard.press('Shift+Enter'); await window.keyboard.type(line)}
     await expect(dialog).toHaveAttribute('data-side', 'bottom')
@@ -574,7 +579,7 @@ export default async function run(session: DesktopSession) {
     const noted = main.getByTestId('message-bubble').filter({hasText: /^Noted\.$/}).last()
     const notedId = (await noted.locator('xpath=ancestor::*[@data-testid="conversation-message"][1]').getAttribute('data-message-id'))!
     await selectText(window, main, 'Noted.')
-    await expect(dialog).toBeVisible()
+    await presented()
     await window.keyboard.type('Why noted?')
     await window.keyboard.press('Enter')
     const chat = (await session.wait(inputs, values => values.length === before + 6)).at(-1) as {parts: {text?: string}[]}
