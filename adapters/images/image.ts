@@ -1,4 +1,11 @@
-import sharp from 'sharp'
+import type Sharp from 'sharp'
+
+// libvips loads with the first image that needs work, not with every process
+// that imports a model adapter; a host without its native build says so.
+let codec: Promise<typeof Sharp> | undefined
+const load = () => codec ??= import('sharp').then(module => module.default, error => {
+  throw new Error(`Image processing is unavailable on this host: ${error instanceof Error ? error.message : String(error)}`)
+})
 
 // One owner of raster image work: decode, orient, resize and encode in process
 // with libvips through sharp, on the desktop and in hosted runtimes alike.
@@ -14,6 +21,7 @@ export type EncodedImage = Readonly<{bytes: Buffer; mediaType: string; width: nu
 const maxInputPixels = 100_000_000
 
 export async function encodeImage(input: Uint8Array, encoding: ImageEncoding): Promise<EncodedImage> {
+  const sharp = await load()
   // The vendor's default failure level is the one it advises for untrusted input.
   let image = sharp(input, {limitInputPixels: maxInputPixels, autoOrient: true})
   if (encoding.rotate) image = image.rotate(encoding.rotate, {background: '#ffffff'})
@@ -40,6 +48,7 @@ export async function fitImage(input: Uint8Array, maxBytes: number, maxEdge = 20
 
 // Pixel size as displayed, after EXIF orientation; reads the header only.
 export async function imageDimensions(input: Uint8Array): Promise<Readonly<{width: number; height: number}>> {
+  const sharp = await load()
   const {width, height, orientation} = await sharp(input, {limitInputPixels: maxInputPixels}).metadata()
   if (!width || !height) throw new Error('The image has no pixel size')
   return orientation !== undefined && orientation >= 5 ? {width: height, height: width} : {width, height}
