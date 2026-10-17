@@ -5,6 +5,7 @@ import type {ResolvedSurface} from '../../../server/observations.ts'
 import type {MediaPart} from '../../../machine/ports/content.ts'
 import {hasKeys, isObject} from '../../../utils/object.ts'
 import {readUIReference} from './ui-reference.ts'
+import {referenceStatus} from './presentation.ts'
 
 type Identity = {machineId: string; generation: number}
 type CatalogContext = {api: Api; source: SurfaceReference; opened: boolean; value: ResolvedSurface | undefined;
@@ -20,17 +21,15 @@ export function catalogAction(command: unknown, context: CatalogContext): Promis
 }
 async function apply(command: unknown, context: CatalogContext): Promise<Json> {
   const {api, onInstance, onFile} = context
-  // A referenced instance's state as its card shows it: the work runs, has
-  // answered and waits for the person, or ended.
+  // A referenced instance as its card shows it: its state, when it last
+  // changed and its agent's icons, which are presentation metadata only.
   if (isObject(command) && command.operation === 'describe_reference') {
     if (!hasKeys(command, ['operation', 'reference']) || !context.opened || context.value?.format !== 'json-render' || !context.machine)
       throw new Error('Reference state requires an opened catalog interface')
     const reference = readUIReference(command.reference)
     if (reference.kind === 'file') return {status: null}
     const instance = await api.workspace(reference.id, AbortSignal.timeout(15000))
-    return {status: instance.status === 'running' ? 'working' : instance.status === 'idle' ? 'ready'
-      : instance.status === 'unknown' ? 'unknown' : instance.outcome?.status === 'completed' ? 'done'
-      : instance.outcome?.status === 'cancelled' ? 'stopped' : 'failed'}
+    return {status: referenceStatus(instance), updatedAt: instance.updatedAt, icons: instance.icons ?? null}
   }
   if (isObject(command) && command.operation === 'open_reference') {
     if (!hasKeys(command, ['operation', 'reference']) || !context.opened || context.value?.format !== 'json-render' || !context.machine)

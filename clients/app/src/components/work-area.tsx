@@ -29,10 +29,12 @@ export function usePaneSize(storage: Storage | undefined, key: string, min: numb
 }
 
 // The frame owns presentation geometry only. Closing a view, stopping work and
-// selecting an auxiliary panel remain explicit actions of its caller.
-export function WorkArea({title, status, problem = false, actions, close, auxiliary, wide = false, storage, children, header = true}: {
-  title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined;
-  auxiliary?: ((resizing: boolean) => ReactNode) | undefined; wide?: boolean; storage?: Storage; children: ReactNode; header?: boolean
+// selecting an auxiliary panel remain explicit actions of its caller. An
+// auxiliary that is a pane of its own (a WindowPane) reaches the window's top
+// edge on the main work's ground; any other starts below the window bar.
+export function WorkArea({title, status, problem = false, actions, close, auxiliary, pane = false, wide = false, storage, children, header = true}: {
+  title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined
+  auxiliary?: ((resizing: boolean, docked: boolean) => ReactNode) | undefined; pane?: boolean; wide?: boolean; storage?: Storage; children: ReactNode; header?: boolean
 }) {
   const {color, scaled, font} = useStyle(), under = useWindowInset(), barLift = useBarLift()
   const [width, setWidth] = useState(0)
@@ -63,15 +65,18 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
       {/* Below its own header, a work area is clear of the window bar. */}
       <View nativeID="workspace-main" style={{flex: 1, minWidth: 0, minHeight: 0}}><WindowInset.Provider value={header ? 0 : under}>{children}</WindowInset.Provider></View>
       {auxiliary && <>
-        {docked && <Splitter value={size} min={280} max={maximum} onChange={dock.setSize} onDrag={dock.setResizing}
-          label="Resize dock" controls="workspace-dock" pane="after" />}
+        {/* Beside a pane with a bar of its own the window bar ends at the
+            pane, so the splitter reaches the top edge with it. */}
+        {docked && <View style={{flexDirection: 'row', marginTop: pane ? -under : 0}}><Splitter value={size} min={280} max={maximum} onChange={dock.setSize} onDrag={dock.setResizing}
+          label="Resize dock" controls="workspace-dock" pane="after" /></View>}
         {/* Pointer capture owns DOM dragging. Toggling iframe hit testing here
             can strand a Windows wheel gesture outside the embedded document.
             Native browser guests manage their own visibility via resizing. */}
-        {/* The dock reaches the window's top edge; its panels start below the bar. */}
-        <View nativeID="workspace-dock" style={[{minHeight: 0, backgroundColor: color.surface, paddingTop: header ? 0 : under},
+        {/* The dock reaches the window's top edge; a panel that is not a pane
+            of its own starts below the bar. */}
+        <View nativeID="workspace-dock" style={[{minHeight: 0, backgroundColor: pane ? color.ground : color.surface, paddingTop: header || pane ? 0 : under},
           docked ? {width: size, marginTop: header ? 0 : -under, borderLeftWidth: 1, borderColor: color.border} : {position: 'absolute', inset: 0, top: header ? 0 : -under}]}>
-          <WindowInset.Provider value={0}>{auxiliary(resizing)}</WindowInset.Provider>
+          <WindowInset.Provider value={0}>{auxiliary(resizing, docked)}</WindowInset.Provider>
         </View>
       </>}
     </View>

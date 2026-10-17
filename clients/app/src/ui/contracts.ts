@@ -28,8 +28,14 @@ export type DialogProps = {title: string; close(): void; children: ReactNode; wi
 export type SplitterProps = {value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void
   label: string; controls: string; pane: 'before' | 'after'}
 // A window's own menu is its title, opening what the window shows.
-export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode
+export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean | undefined; actions?: ReactNode
   menu?: Omit<ActionMenuProps, 'trigger'> | undefined}
+// A pane beside the main work has a bar of its own, as the window has: it names
+// what the pane shows with its icon, and goes back or closes. Its place in the
+// window keeps its controls clear of the system's window buttons.
+export type BarControl = Readonly<{label: string; onPress(): void}>
+export type PaneBarProps = WindowBarProps & {icon?: ReactNode; back?: BarControl | undefined; close?: BarControl | undefined
+  place: Readonly<{left: number; width: number}> | undefined}
 export type ThemeStylesProps = {style: ResolvedStyle}
 export type TextFieldProps = Omit<TextInputProps, 'accessibilityLabel'> & {
   accessibilityLabel: string

@@ -32,11 +32,11 @@ function MenuSurface({id, title, groups, header, anchor, focus, close}: {
   useEffect(() => {
     const menu = ref.current!
     // Below its control unless only above has room, aligned with the control's
-    // nearer edge. The native window bar drags the window wherever it lies, so
-    // a menu never reaches under it.
+    // nearer edge. The native window bar, and a pane's own, drag the window
+    // wherever they lie, so a menu never reaches under them.
     const place = () => {
       const rect = anchor.getBoundingClientRect(), edge = 8, width = menu.offsetWidth, height = menu.offsetHeight
-      const top = window.berry?.chrome ? (document.getElementById('window-bar')?.getBoundingClientRect().bottom ?? 0) + 4 : edge
+      const top = window.berry?.chrome ? Math.max(0, ...[...document.querySelectorAll('[data-window-bar]')].map(bar => bar.getBoundingClientRect().bottom)) + 4 : edge
       const start = rect.left + width <= window.innerWidth - edge ? rect.left : rect.right - width
       menu.style.left = `${Math.max(edge, Math.min(window.innerWidth - width - edge, start))}px`
       const below = rect.bottom + 4, above = rect.top - 4 - height

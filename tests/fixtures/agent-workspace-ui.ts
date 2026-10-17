@@ -1,5 +1,5 @@
 import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
-import {history, options, startupView} from './client-navigation.ts'
+import {history, startupView} from './client-navigation.ts'
 import {readFileSync} from 'node:fs'
 
 // One behavioral journey for Chromium and the packaged Windows renderer.
@@ -31,18 +31,19 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   const peerComposer = dock.getByRole('textbox', {name: 'Message', exact: true})
   await expect(dock.getByText('Building section 12.', {exact: true})).toBeVisible()
   await expect(dock.getByRole('button',{name:'Close side panel',exact:true})).toHaveCount(1)
+  // The work names itself in its pane's own bar, its card says it is open, and
+  // the window bar keeps naming the conversation wherever the person types.
+  await expect(dock.getByTestId('pane-title')).toHaveText('Site workshop')
+  await expect(chip).toHaveAttribute('aria-current', 'true')
   await peerComposer.focus()
-  await expect(page.getByTestId('window-title')).toHaveText('Site workshop')
+  await expect(page.getByTestId('window-title')).toHaveText(primaryTitle)
   // A conversation reports its work in its own progress account, not as a header state.
   await expect(page.locator('#window-bar').getByText('Running', {exact: true})).toHaveCount(0)
+  await expect(dock.getByTestId('pane-bar').getByText('Running', {exact: true})).toHaveCount(0)
   await expect(dock.locator('#workspace-header')).toHaveCount(0)
   await composer.fill('Main draft remains here')
-  await expect(page.getByTestId('window-title')).not.toHaveText('Site workshop')
   await peerComposer.fill('Dock draft remains here')
-  await chip.focus()
   await expect(page.getByTestId('window-title')).toHaveText(primaryTitle)
-  await peerComposer.focus()
-  await expect(page.getByTestId('window-title')).toHaveText('Site workshop')
   await screenshot('working.png')
   const dockWidth = (await dock.boundingBox())!.width
   await page.evaluate(() => {
@@ -78,7 +79,9 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await expect(peerComposer).toHaveValue('Dock draft remains here')
   await page.setViewportSize({width: 640, height: 900})
   await expect(peerComposer).toBeVisible()
-  await dock.getByRole('button',{name:'Close side panel',exact:true}).click()
+  // A narrow window shows the thread over the conversation, which it goes back to.
+  await expect(dock.getByRole('button',{name:'Close side panel',exact:true})).toHaveCount(0)
+  await dock.getByRole('button',{name:'Back to conversation',exact:true}).click()
   await expect(dock).toHaveCount(0)
   await expect(composer).toHaveValue('Main draft remains here')
   await page.setViewportSize({width: 1180, height: 900})
@@ -188,14 +191,14 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await peerComposer.focus()
   await expect(page.locator('#window-bar').getByText('Running', {exact: true})).toHaveCount(0)
   await screenshot('finished.png')
-  await peerComposer.focus()
-  await options(page)
+  // The work's own options open from its name in the pane's bar.
+  await dock.getByRole('button', {name: 'Thread menu', exact: true}).click()
   await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
   await page.reload()
   await expect(dock).toHaveCount(0)
-  // A retained reading bookmark may reopen above the last reply. Wait for the
-  // actual list to paint before navigating, without imposing a different bookmark.
-  await expect(feed.getByTestId('virtuoso-item-list')).toHaveCSS('visibility','visible')
+  // A retained reading position may reopen above the last reply. Wait for the
+  // list's rows before navigating, without imposing a different position.
+  await expect(feed.getByTestId('conversation-message').first()).toBeVisible()
   await feed.press('Home')
   await expect.poll(async () => await chip.count() + await openSaved.count()).toBeGreaterThan(0)
   if (await openSaved.count()) await openSaved.click()

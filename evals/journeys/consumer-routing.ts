@@ -159,7 +159,7 @@ export default async function run(session: DesktopSession) {
       const card = feed.frameLocator(`iframe[title="${title}"]`).first()
       await expect(card.getByTestId('catalog-reference-status').first()).toHaveText('Ready', {timeout: 30000})
       await card.getByTestId('catalog-reference').first().click()
-      await expect(dock.getByRole('heading', {name: title, exact: true})).toBeVisible({timeout: 30000})
+      await expect(dock.getByTestId('pane-title')).toHaveText(title, {timeout: 30000})
       await expect(dock.getByText(fact(turns[0])).last()).toBeVisible({timeout: 30000})
       opened = true
     })

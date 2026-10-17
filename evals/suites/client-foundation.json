@@ -57,6 +57,9 @@
       "scenario": "evals/scenarios/agent-workspace.ts"
     },
     {
+      "scenario": "evals/scenarios/thread-pane.ts"
+    },
+    {
       "scenario": "evals/scenarios/consumer-presentation.ts"
     },
     {

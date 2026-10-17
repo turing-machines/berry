@@ -6,13 +6,33 @@ import {schema} from '@json-render/react/schema'
 import {shadcnComponents} from '@json-render/shadcn'
 import {componentDefinitions} from './catalog.mjs'
 import {ReferenceChip} from '../app/src/ui/reference-chip.tsx'
+import {AgentTile} from '../app/src/ui/agent-tile.tsx'
 
-// A referenced instance shows its current state, read again while it works.
-const states={working:'Working',ready:'Ready',done:'Done',failed:'Failed',stopped:'Stopped',unknown:'Interrupted'}
+// The host's presentation context on this document's root (berry.ui.context/1):
+// its color theme, and the references open beside the conversation.
+const readRoot=()=>{
+  const root=document.documentElement
+  let opened=[]
+  try{opened=JSON.parse(root.dataset.opened ?? '[]')}catch{}
+  return {dark:root.classList.contains('dark'),opened}
+}
+function useRoot(){
+  const [value,setValue]=React.useState(readRoot)
+  React.useEffect(()=>{
+    const observer=new MutationObserver(()=>setValue(readRoot()))
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-opened']})
+    return ()=>observer.disconnect()
+  },[])
+  return value
+}
+
+// A referenced instance shows its agent, its current state and when it last
+// changed, read again often while it works, and now and then otherwise, since
+// a later message may set it working again.
 function Reference({props}){
-  const [error,setError]=React.useState(''),[state,setState]=React.useState(null)
+  const [error,setError]=React.useState(''),[described,setDescribed]=React.useState(null)
   const {title,detail,reference}=props
-  const key=JSON.stringify(reference)
+  const key=JSON.stringify(reference),root=useRoot()
   React.useEffect(()=>{
     if(!reference || reference.kind==='file')return
     let active=true,timer
@@ -21,17 +41,19 @@ function Reference({props}){
       if(document.visibilityState!=='visible')return
       berryUI.describeReference(reference).then(value=>{
         if(!active)return
-        setState(value.status)
-        if(value.status==='working')timer=setTimeout(read,4000)
+        setDescribed(value)
+        timer=setTimeout(read,value.status==='working'?4000:20000)
       }).catch(()=>{})
     }
     read()
     document.addEventListener('visibilitychange',read)
     return ()=>{active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',read)}
   },[key])
-  return <div><ReferenceChip title={title} detail={detail} status={state?states[state]:undefined} testID="catalog-reference"
-    look={look}
-    hint="Open work workspace"
+  const selected=!!reference && reference.kind!=='file' && root.opened.some(item=>item?.kind===reference.kind && item.id===reference.id)
+  return <div><ReferenceChip title={title} detail={detail} status={described?.status ?? undefined} at={described?.updatedAt ?? undefined}
+    selected={selected} testID="catalog-reference" look={look} hint="Opens beside the conversation"
+    icon={reference && reference.kind!=='file' && <AgentTile name={title} icons={described?.icons ?? undefined} theme={root.dark?'dark':'light'} size={28}
+      ink="#fff" font={{family:'var(--berry-font-sans)',weight:look.font.weight.semibold}} />}
     onOpen={()=>{void berryUI.openReference(reference).then(()=>setError('')).catch(error=>setError(error.message))}} />
     {error && <p role="alert">{error}</p>}</div>
 }
@@ -39,7 +61,8 @@ function Reference({props}){
 // The host's style reaches this document as CSS variables (berry.ui.context/1).
 const look={scaled:value=>value,radius:value=>`calc(${value}px * var(--berry-radius, 1))`,
   font:{weight:Object.fromEntries([['normal',400],['medium',500],['semibold',600],['bold',700]].map(([weight,base])=>[weight,`var(--berry-font-weight-${weight}, ${base})`]))},
-  color:{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)'}}
+  color:{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)',
+    accent:'var(--berry-primary)',danger:'var(--berry-destructive)'}}
 
 // This code is installed by the host. The model supplies only a validated spec.
 const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference}})

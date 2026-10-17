@@ -19,8 +19,10 @@ export async function genUIWorkUI(page:Page,expect:typeof Expect,finish:()=>Prom
   await first.click()
   await expect(dock.getByText(/Cinema website/)).toBeVisible()
   await dock.getByText('Working on Cinema website',{exact:true}).click()
-  await expect(page.getByTestId('window-title')).not.toHaveText('Coordinator')
-  await expect(page.locator('#window-bar').getByText('Running',{exact:true})).toBeVisible()
+  // Observed work states itself in its pane's own bar, as its card does; the window bar keeps the coordinator.
+  await expect(page.getByTestId('window-title')).toHaveText('Coordinator')
+  await expect(dock.getByTestId('pane-bar').getByText('Working',{exact:true})).toBeVisible()
+  await expect(first).toHaveAttribute('aria-current','true')
   await expect(dock.locator('#workspace-header')).toHaveCount(0)
   await expect(dock.getByRole('textbox',{name:'Message',exact:true})).toHaveCount(0)
   const firstId=await dock.getByTestId('agent-workspace').getAttribute('data-instance-id')
@@ -37,6 +39,6 @@ export async function genUIWorkUI(page:Page,expect:typeof Expect,finish:()=>Prom
   await finish()
   await expect(dock.getByText('Completed Cafe website',{exact:true})).toBeVisible()
   await dock.getByText('Completed Cafe website',{exact:true}).click()
-  await expect(page.locator('#window-bar').getByText('Running',{exact:true})).toHaveCount(0)
+  await expect(dock.getByTestId('pane-bar').getByText('Working',{exact:true})).toHaveCount(0)
   await screenshot('parallel-work-complete.png')
 }

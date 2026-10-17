@@ -22,9 +22,9 @@ function allowed(from: string, to: string): boolean {
     || from === 'clients/desktop/main.mjs' && Object.values(desktopSources).some(source => source === to)
   if (from.startsWith('clients/ui-kit/')) return to.startsWith('clients/ui-kit/')
     || ['react', 'react-dom/client', '@json-render/react', '@json-render/react/schema', '@json-render/core', '@json-render/shadcn', '@json-render/shadcn/catalog', 'zod', 'mermaid'].includes(to)
-    // Installed catalog controls reuse the shared access observer and its
-    // read-only presenter; neither imports runtime owners or sends implicitly.
-    || from === 'clients/ui-kit/client.jsx' && to === 'clients/app/src/ui/reference-chip.tsx'
+    // Installed catalog cards draw with the app's own reference chip and agent
+    // tile; these visual leaves import no runtime owner and send nothing.
+    || from === 'clients/ui-kit/client.jsx' && ['clients/app/src/ui/reference-chip.tsx', 'clients/app/src/ui/agent-tile.tsx'].includes(to)
     || from === 'clients/ui-kit/build.mjs' && (to.startsWith('node:') || ['esbuild', 'scripts/build-cache.ts', 'scripts/workload.ts'].includes(to))
   // Visual primitives compose values and callbacks; feature and machine owners
   // cannot leak into this layer, including through type-only imports.

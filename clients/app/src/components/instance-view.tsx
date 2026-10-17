@@ -1,6 +1,6 @@
 import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
-import type {MenuAction} from '../ui/contracts.ts'
+import type {BarControl, MenuAction} from '../ui/contracts.ts'
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {ActivityIndicator, ScrollView, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
@@ -23,12 +23,14 @@ import {record} from '../../../../server/protocol.ts'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
 import {Details, displayName} from '../ui/collection.tsx'
-import {useWindowTitle} from './window-frame.tsx'
-import {FocusRegion} from '../platform/focus-region'
+import {WindowPane, useWindowTitle} from './window-frame.tsx'
+import {AgentIcon} from './agent-icon.tsx'
+import {referenceLabels} from '../ui/reference-status.ts'
+import {OpenedReferences, type OpenedReference} from '../ui-appearance.ts'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
-import {offerReference, offerUnavailable, resolveOffer, serviceUnavailable} from '../presentation.ts'
+import {offerReference, offerUnavailable, referenceStatus, resolveOffer, serviceUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {openExternalLink} from '../platform/external-link'
 import {LinkDestinations, serviceAt, servedFile, type LinkResolver} from '../links.ts'
@@ -66,8 +68,10 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
 // Presentation is resolved from the exact retained instance, independently of
 // installation membership and of which client or Tool created the execution.
 // Opening a view never starts replacement work or attaches undeclared authority.
+// A thread opened from a card in a thread is shown in its place; the pane goes
+// back along the threads it opened, the first one being the conversation's own.
 type Panel = {type: 'activity' | 'interface'}
-  | {type: 'agent'; id: string; kind?: 'instance' | 'execution'}
+  | {type: 'agent'; threads: readonly OpenedReference[]}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
   | {type: 'surface'; source: SurfaceReference; title: string}
 
@@ -92,13 +96,11 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: scaled(320)}}>{error}</Text>}</View>
 }
 
-export function AgentWorkspace({api, state, feed, active=true, focused=true, environment, views, services, componentViews, close, newConversation, manage, manageAgent, openAgent, focus}: {
+export function AgentWorkspace({api, state, feed, active=true, environment, views, services, componentViews, close, newConversation, manage, manageAgent, openAgent}: {
   api: Api; state: Snapshot; feed: Conversation | undefined; active?: boolean; environment: Environment; views: Views; close?: () => void;
   services: readonly ServiceView[]; componentViews: readonly InstalledComponentView[];
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   openAgent?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined
-  focus?: (() => void) | undefined
-  focused?: boolean
   manageAgent?: ((id: string) => void) | undefined
 }) {
   const {color, scaled}=useStyle(), under = useWindowInset()
@@ -124,24 +126,24 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   // The project panel's tabs are the pane's own; the conversation only asks it
   // to show the preview, as when a finished site or a linked one opens.
   const [projectFocus, setProjectFocus] = useState<{id: 'preview'}>()
-  const [panelFocused, setPanelFocused] = useState(false)
-  useEffect(() => {if (!active || panel?.type !== 'agent') setPanelFocused(false)}, [active, panel?.type])
   useEffect(() => {
     if (!viewState.ready || restored) return
     savedView.current = instanceId ? viewState.interfaces?.[instanceId] : undefined
     setChoice(savedView.current?.choice)
     if (!openAgent && savedView.current?.companion) {
       api.log.scope('client').emit('info', 'client.panel', {reason: 'restore'})
-      setPanel({type: 'agent', id: savedView.current.companion,kind:savedView.current.companionKind??'instance'})
+      setPanel({type: 'agent', threads: [{kind: savedView.current.companionKind ?? 'instance', id: savedView.current.companion}]})
     }
     else if (conversation && savedView.current?.open) setPanel({type: 'interface'})
     setRestored(true)
   }, [viewState.ready, restored, instanceId, conversation])
+  // The thread on view is the one a later visit shows again.
+  const thread = panel?.type === 'agent' ? panel.threads.at(-1) : undefined
   useEffect(() => {
     if (!restored || !instanceId) return
     void views.interface(instanceId, {open: panel?.type === 'interface', ...(choice === undefined ? {} : {choice}),
-      ...(panel?.type === 'agent' ? {companion: panel.id,...(panel.kind==='execution'?{companionKind:'execution' as const}:{})} : {})})
-  }, [views, instanceId, restored, choice, panel])
+      ...(thread ? {companion: thread.id, ...(thread.kind === 'execution' ? {companionKind: 'execution' as const} : {})} : {})})
+  }, [views, instanceId, restored, choice, panel?.type, thread?.id, thread?.kind])
   const [presentationError,setPresentationError]=useState('')
   const installed = state.agents?.find(item => item.id === state.instances?.find(item => item.id === instanceId)?.agentId)
   const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
@@ -237,10 +239,19 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setProjectFocus({id: 'preview'}); openProject()}}
   }
   // A look beside the conversation pins nothing: the taskbar holds what the
-  // person opened as its own view.
-  const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {
+  // person opened as its own view. A card in the conversation opens its thread
+  // in the pane; a card in that thread opens its own thread in its place, and
+  // one already on the way back returns there.
+  const showAgent = openAgent ?? ((id: string, kind: 'instance' | 'execution' = 'instance') => {
     api.log.scope('client').emit('info', 'client.panel', {reason: 'open'})
-    setPanel({type: 'agent', id,kind})})
+    setPanel({type: 'agent', threads: [{kind, id}]})})
+  const openThread = useCallback((id: string, kind: 'instance' | 'execution' = 'instance') => setPanel(current => {
+    const threads = current?.type === 'agent' ? current.threads : [], index = threads.findIndex(item => item.id === id && item.kind === kind)
+    return {type: 'agent', threads: index < 0 ? [...threads, {kind, id}] : threads.slice(0, index + 1)}
+  }), [])
+  const backThread = useCallback(() => setPanel(current => current?.type === 'agent' && current.threads.length > 1
+    ? {type: 'agent', threads: current.threads.slice(0, -1)} : undefined), [])
+  const opened = useMemo(() => panel?.type === 'agent' ? panel.threads : [], [panel])
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} revision={revision} />
@@ -268,11 +279,12 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} />}</>} : undefined
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} api={api} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
-  const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? () =>
-    panel.type === 'agent' && state.machineId && state.generation !== undefined ? <AgentPane key={panel.id} api={api} environment={environment}
-      destination={{kind: panel.kind??'instance', id: panel.id, machineId: state.machineId, generation: state.generation}}
-      services={services} componentViews={componentViews} close={closePanel} openAgent={showAgent}
-      active={active} focused={panelFocused} focus={() => {focus?.(); setPanelFocused(true)}} manageAgent={manageAgent} />
+  // A narrow window shows the thread over the conversation, which it goes back to.
+  const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (_resizing: boolean, docked: boolean) =>
+    panel.type === 'agent' && thread && state.machineId && state.generation !== undefined ? <ThreadPane key={thread.kind + ':' + thread.id} api={api} environment={environment}
+      destination={{kind: thread.kind, id: thread.id, machineId: state.machineId, generation: state.generation}}
+      services={services} componentViews={componentViews} openAgent={openThread} active={active} covers={!docked} manageAgent={manageAgent} close={closePanel}
+      back={panel.threads.length > 1 ? {label: 'Back to previous thread', onPress: backThread} : docked ? undefined : {label: 'Back to conversation', onPress: closePanel}} />
     : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
@@ -310,13 +322,13 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     // An entry names what it opens and appears only while it has something to show.
     actions: conversation ? previewable || code ? <Button label={previewable ? interfaceTitle : code!.title} icon={previewable ? 'interface' : 'code'}
       selected={panel?.type === 'interface'} onPress={toggleProject} /> : undefined : chooser,
-    menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active && focused && !(panelFocused && panel?.type === 'agent'))
+    menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active)
   // A comment on something selected here, in the conversation or its dock, is sent to this conversation.
   return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <SelectionComment conversation={state.work && !state.work.acceptsInput ? undefined : feed}>
-    <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'} auxiliary={auxiliary}>
+    <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'} pane={panel?.type === 'agent'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>
-    <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
+    <OpenedReferences.Provider value={opened}>
     {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{presentationError}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{viewState.error}</Text>}
@@ -335,7 +347,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}
-    </FocusRegion>
+    </OpenedReferences.Provider>
     </LinkDestinations.Provider>
   </WorkArea>
     </SelectionComment>
@@ -344,12 +356,14 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
 
 const unsubscribed = () => () => {}
 
-// A dock has its own presentation/draft lifetime over the same exact instance.
-// The existing Client verifies the destination; opening and closing only read.
-function AgentPane({api, environment, destination, services, componentViews, close, openAgent, active, focused, focus, manageAgent}: {
+// A thread beside the conversation, as in a chat app: the same workspace as the
+// main view over the exact instance, under a bar that names its agent and
+// state, with its own presentation and draft lifetime. The existing Client
+// verifies the destination; opening and closing only read.
+function ThreadPane({api, environment, destination, services, componentViews, back, close, openAgent, active, covers, manageAgent}: {
   api: Api; environment: Environment; destination: Destination; services: readonly ServiceView[];
-  componentViews: readonly InstalledComponentView[]; close(): void; openAgent(id: string,kind?:'instance'|'execution'): void
-  active: boolean; focused: boolean; focus(): void
+  componentViews: readonly InstalledComponentView[]; back: BarControl | undefined; close(): void; openAgent(id: string, kind?: 'instance' | 'execution'): void
+  active: boolean; covers: boolean
   manageAgent: ((id: string) => void) | undefined
 }) {
   const viewId = `${environment.presentation.viewId.slice(0, 120)}:dock`
@@ -360,14 +374,17 @@ function AgentPane({api, environment, destination, services, componentViews, clo
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const {color, scaled} = useStyle()
-  const agent = selectedAgent(state)
-  return <View style={{flex: 1, minHeight: 0}}><PanelHeader title={agent ? displayName(agent) : ''} close={close} />
-  {!state.instanceId ? <WorkArea title="" header={false}>
+  const agent = selectedAgent(state), work = state.work ?? state.instances?.find(item => item.id === state.instanceId)
+  const status = work && referenceStatus(work)
+  return <WindowPane active={active} covers={covers} back={back} close={covers ? undefined : {label: 'Close side panel', onPress: close}} menu="Thread menu"
+    icon={agent && <AgentIcon name={displayName(agent)} icons={agent.icons} size={20} />}
+    status={status && referenceLabels[status]} problem={status === 'failed'}>
+  {!state.instanceId ? <View style={{flex: 1}}>
     {state.error ? <View style={{padding: scaled(16), gap: scaled(12)}}><Notice>{state.error}</Notice>
       <Button label="Reconnect agent workspace" onPress={() => {void client.connect()}} /></View>
       : <ActivityIndicator accessibilityLabel="Opening agent workspace" color={color.accent} />}
-  </WorkArea> : <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}
+  </View> : <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}
     manage={manageAgent && state.agentId && state.agents?.some(agent => agent.id === state.agentId) ? () => manageAgent(state.agentId!) : undefined}
-    services={services} componentViews={componentViews} close={close} openAgent={openAgent} active={active} focused={focused} focus={focus} />}
-  </View>
+    services={services} componentViews={componentViews} close={close} openAgent={openAgent} active={active} />}
+  </WindowPane>
 }

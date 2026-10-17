@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import {ActivityIndicator, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
 import type {SiteViewProps} from './contracts.ts'
-import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
+import {uiHeight,useOpenedReferences,useUIAppearance} from '../ui-appearance.ts'
 import {Button} from '../ui/button.tsx'
 import {useStyle} from '../ui/style.tsx'
 import {formats} from './site-support.ts'
@@ -20,7 +20,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const frame = useRef<HTMLIFrameElement>(null), frameName = 'berry-site' + useId()
   const document = useRef({url, loaded: false})
   if (document.current.url !== url) document.current = {url, loaded: false}
-  const appearance=useUIAppearance(inline)
+  const appearance=useUIAppearance(inline),opened=useOpenedReferences()
   const latest=useRef(appearance);latest.current=appearance
   const ready=useRef(onReady);ready.current=onReady
   const delivery=useRef({bridge,onResize,initial});delivery.current={bridge,onResize,initial}
@@ -28,8 +28,8 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const mcp=useRef<Awaited<ReturnType<typeof connectMcpApp>> | undefined>(undefined)
   const present=useCallback(()=>{
     if(format==='mcp-app')mcp.current?.present(appearance)
-    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance,inert},new URL(url).origin)
-  },[url,appearance,format,inert])
+    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance,inert,opened},new URL(url).origin)
+  },[url,appearance,format,inert,opened])
   useLayoutEffect(present,[present])
   useEffect(() => {
     setLoadError('')

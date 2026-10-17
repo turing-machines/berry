@@ -4,7 +4,7 @@ import {Text} from '../ui/text.tsx'
 import {WebView} from 'react-native-webview'
 import {randomUUID} from 'expo-crypto'
 import type {SiteViewProps} from './contracts.ts'
-import {uiHeight, useUIAppearance} from '../ui-appearance.ts'
+import {uiHeight, useOpenedReferences, useUIAppearance} from '../ui-appearance.ts'
 import {nativeDocument} from './native-document.ts'
 import {scriptValue} from '../../../../utils/html.ts'
 import {formats} from './site-support.native.ts'
@@ -17,11 +17,11 @@ export function SiteView({url, name, format, inline=false, onResize, onReady, in
   const document = useMemo(() => nativeDocument(url, nonce), [url, nonce])
   const frame = useRef<WebView>(null), alive = useRef<string | undefined>(nonce)
   const [error, setError] = useState('')
-  const appearance = useUIAppearance(inline)
+  const appearance = useUIAppearance(inline), opened = useOpenedReferences()
   const dispatch = (value: unknown) => frame.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('berry-native',{detail:${scriptValue(value)}}));true;`)
-  const present = () => dispatch({nonce, type: 'appearance', appearance, inert})
+  const present = () => dispatch({nonce, type: 'appearance', appearance, inert, opened})
   useEffect(() => {alive.current = nonce; setError(''); return () => {alive.current = undefined}}, [nonce])
-  useEffect(present, [appearance, nonce, inert])
+  useEffect(present, [appearance, nonce, inert, opened])
   const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
   if (unsupported) return <Text accessibilityRole="alert">{unsupported}</Text>
   return <View style={{flex: 1}} pointerEvents={inert ? 'none' : 'auto'} accessibilityElementsHidden={inert} importantForAccessibility={inert ? 'no-hide-descendants' : 'auto'}>

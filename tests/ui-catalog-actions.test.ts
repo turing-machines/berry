@@ -19,22 +19,24 @@ test('catalog actions only open existing work; agent access is not a catalog ope
   assert.deepEqual(opened, ['original-conversation'])
 })
 
-test('a referenced thread reports whether it works, has answered or ended', async () => {
+test('a referenced thread reports whether it works, has answered or ended, when it last changed and its agent', async () => {
   const source = {surface: 'surface:' + 'b'.repeat(64), revision: 1}
   const machine = {machineId: 'machine', generation: 7}
   const value: ResolvedSurface = {...source, title: 'Thread', fallback: '', active: true, current: true,
     format: 'json-render', instanceId: 'home'}
-  let instance: object = {status: 'running', outcome: null}
+  const icons = [{src: 'data:image/png;base64,iVBORw0KGgo=', theme: 'dark'}]
+  let instance: object = {status: 'running', outcome: null, waitingInput: true, updatedAt: 5, icons}
   const api = {workspace: async () => instance} as unknown as Api
   const context = {api, source, opened: true, value, machine, current: () => machine, onInstance: undefined, onFile: undefined}
   const describe = () => catalogAction({operation: 'describe_reference', reference: {kind: 'instance', id: 'thread'}}, context)
-  assert.deepEqual(await describe(), {status: 'working'})
-  instance = {status: 'idle', outcome: null}
-  assert.deepEqual(await describe(), {status: 'ready'})
-  instance = {status: 'terminated', outcome: {status: 'cancelled'}}
-  assert.deepEqual(await describe(), {status: 'stopped'})
-  instance = {status: 'terminated', outcome: {status: 'failed'}}
-  assert.deepEqual(await describe(), {status: 'failed'})
+  // Waiting for input beside its own outstanding work is still work under way.
+  assert.deepEqual(await describe(), {status: 'working', updatedAt: 5, icons})
+  instance = {status: 'idle', outcome: null, waitingInput: true, updatedAt: 9}
+  assert.deepEqual(await describe(), {status: 'ready', updatedAt: 9, icons: null})
+  instance = {status: 'terminated', outcome: {status: 'cancelled'}, updatedAt: 9}
+  assert.equal((await describe() as {status: string}).status, 'stopped')
+  instance = {status: 'terminated', outcome: {status: 'failed'}, updatedAt: 9}
+  assert.equal((await describe() as {status: string}).status, 'failed')
   await assert.rejects(catalogAction({operation: 'describe_reference', reference: {kind: 'instance', id: 'thread'}}, {...context, opened: false})!,
     /opened catalog interface/)
 })

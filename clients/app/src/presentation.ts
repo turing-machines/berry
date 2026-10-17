@@ -1,6 +1,7 @@
 import type {Instance} from '../../shared/api.ts'
 import type {InterfaceOffer, ServiceView} from '../../../server/presentation.ts'
 import type {InstalledComponentView} from '../../../machine/ui/components.ts'
+import type {ReferenceStatus} from './ui/reference-status.ts'
 
 // Selections retain identity and admitted semantics, never mutable availability
 // or display metadata. A replacement with the same name cannot inherit a view.
@@ -82,4 +83,16 @@ export function instanceStatus(item: Instance) {
   // A conversation always takes the next message; only other work waits on the person.
   if (item.status === 'idle') return item.waitingInput && !item.conversation ? 'Waiting for you' : 'Ready'
   return 'Finished'
+}
+
+// Referenced work, such as a thread, as its card and its pane name it. A
+// conversation that asked the person finishes its turn as one that answered
+// does, and waiting for input coexists with work still under way, so neither
+// tells that a question is open: both read as their execution state.
+export function referenceStatus(item: Pick<Instance, 'status' | 'outcome'>): ReferenceStatus {
+  if (item.status === 'running') return 'working'
+  if (item.status === 'idle') return 'ready'
+  if (item.status === 'unknown') return 'unknown'
+  const outcome = item.outcome?.status
+  return outcome === 'completed' ? 'done' : outcome === 'cancelled' ? 'stopped' : 'failed'
 }
