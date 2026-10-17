@@ -179,7 +179,7 @@ export class UIHost {
     })
     this.bindings=[catalogBindings[0]!,...([inspect,unpublish,update,sendInstance].map(definition=>bind(definition))),this.#actions.binding,...this.#inputs.bindings]
     this.retainedBindings=catalogBindings.slice(1)
-    const responses=new UIResponses(machine,catalogBindings.map(targetOf))
+    const responses=new UIResponses(machine,catalogBindings.map(targetOf),(owner,requestId)=>this.surfaces.published(owner,requestId))
     let pending: readonly {id: string; error: string}[] = []
     this.resource = {name: 'ui', open: async () => { pending = await this.surfaces.recover() }, close: () => this.close(),
       read: async () => ({items: (await this.surfaces.list()).map(publicationSummary), offers: await this.offers(),
@@ -205,6 +205,7 @@ export class UIHost {
         if(isObject(value) && value.operation==='response' && hasKeys(value,['operation','format','executionId','recordId']) && typeof value.format==='string'
           && typeof value.executionId==='string' && typeof value.recordId==='string'){
           const response=await responses.read({executionId:value.executionId,recordId:value.recordId})
+          if('shown' in response)return {before:'',after:'',complete:true,source:response.shown}
           const format=response.presentation?.format??value.format
           const captured=response.available?this.#contracts.get(address(response.capability))?.get(format):undefined
           // A response is a record: what it showed stays readable after an update.

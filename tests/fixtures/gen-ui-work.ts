@@ -2,6 +2,7 @@ import {compose} from '../../composition/compose.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer} from '../../composition/ui-renderers.ts'
+import type {UIRenderer} from '../../composition/ui-renderers.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {JavaScript} from '../../adapters/code/javascript.ts'
@@ -39,13 +40,13 @@ const port={input:true,output:true,limits:{messages:256,bytes:1048576,pending:8}
 const source=(name:string,fields:Record<string,unknown>,body:string)=>({path:name+'.md',content:`---\n${JSON.stringify({name,description:name+' work witness',language:'javascript',...fields})}\n---\n${body}`})
 
 export async function genUIWorkFixture(timeout=30000, completed=false, store=new MemoryStore(), presentation:Json=workPresentation,
-  code:CodeRuntime & {close():Promise<void>}=new JavaScript()) {
+  code:CodeRuntime & {close():Promise<void>}=new JavaScript(), renderers:readonly UIRenderer[]=[jsonRenderer], retained:readonly (readonly UIRenderer[])[]=[]) {
   const clock=new SystemClock(),catalog=new ModelCatalog([])
   const held=Promise.withResolvers<void>(),ready=Promise.withResolvers<void>()
   let starts=0,ui!:UIHost
   const grants=['hold',"machine.ui.publish"]
   const machine=await compose(store,machine=>{
-    ui=new UIHost(machine,clock,[jsonRenderer])
+    ui=new UIHost(machine,clock,renderers,retained)
     return [...ui.bindings,{id:'hold',version:'1',tool:{definition:{name:'hold',description:'Hold original work',input:{}},
       async execute(input:Json|undefined,call:{signal:AbortSignal}){
         starts++;if(starts===2)ready.resolve()

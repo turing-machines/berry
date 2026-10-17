@@ -2,7 +2,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {Target} from '../machine/control/call.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {readGeneration} from '../machine/models/generation.ts'
-import {UIRefusal} from '../machine/ui/surfaces.ts'
+import {UIRefusal, type Publication} from '../machine/ui/surfaces.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {readModelGeneration} from '../machine/models/state.ts'
 import {recordedOutput, outputRecords} from './recorded-output.ts'
@@ -16,7 +16,10 @@ export type ResponseSource=Readonly<{executionId:string;recordId:string}>
 export class UIResponses {
   readonly machine:Machine
   readonly capabilities:readonly Target[]
-  constructor(machine:Machine,capabilities:Target|readonly Target[]){this.machine=machine;this.capabilities=Array.isArray(capabilities)?capabilities:[capabilities as Target]}
+  readonly #published:(owner:string,requestId:string)=>Promise<Publication|undefined>
+  constructor(machine:Machine,capabilities:Target|readonly Target[],published:(owner:string,requestId:string)=>Promise<Publication|undefined>=async()=>undefined){
+    this.machine=machine;this.capabilities=Array.isArray(capabilities)?capabilities:[capabilities as Target];this.#published=published
+  }
 
   async read(source:ResponseSource) {
     const {executionId,record}=await recordedOutput(this.machine, source, message => new UIRefusal(message))
@@ -59,6 +62,10 @@ export class UIResponses {
     if(accepted.id!==executionId)throw new UIRefusal('Presentation is outside its recorded caller')
     const call=this.machine.inspect(executionId).calls.find(item=>item.id===callId)
     if(!call?.target || call.rejected)throw new UIRefusal('Presentation requires an admitted call')
+    // Its first publication passed the checks below and is the record of what
+    // it showed. A later program cannot describe the original state again.
+    const shown=await this.#published(this.machine.queries.first(accepted.rootId),`presentation:${callId}`)
+    if(shown)return {shown:{surface:shown.surface,revision:shown.revision}}
     const state=await this.machine.describeState(accepted)
     const ui=isObject(state) && isObject(state.ui)?state.ui:undefined
     if(!ui || !Array.isArray(ui.targets) || !ui.targets.some(target=>address(target)===address(call.target))

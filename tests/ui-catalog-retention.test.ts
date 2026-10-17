@@ -149,6 +149,28 @@ test('distribution resource carry is repeatable and captures survive the next pa
 })
 
 
+// Incident 2026-10-17: after an app update every thread card in History was
+// refused, because reading it published it again through the current catalog
+// instead of the one its document names, and the publication request then
+// carried different content than the one already retained.
+test('a presentation recorded before a catalog update reopens as it was published',{timeout:15000},async t=>{
+  const {genUIWorkFixture}=await import('./fixtures/gen-ui-work.ts'),{MemoryStore}=await import('../adapters/stores/memory.ts')
+  const first=await genUIWorkFixture()
+  first.release()
+  assert.equal((await first.machine.run(first.id)).status,'completed')
+  const records=(await first.machine.read(first.id)).records.filter(record=>typeof record.content==='object' && record.content!==null
+    && 'type' in record.content && record.content.type==='ui.presentation')
+  assert.equal(records.length,2)
+  const requests=records.map(record=>({operation:'response',format:'json-render',executionId:first.id,recordId:record.id}))
+  const sources=await Promise.all(requests.map(request=>first.ui.resource.send(request,signal())))
+  const retained=await Array.fromAsync(first.store.read())
+  await first.close()
+  const second=await genUIWorkFixture(30000,false,new MemoryStore(retained),undefined,undefined,
+    [createJsonRenderer(createCatalog(changed()))],[[jsonRenderer]])
+  t.after(second.close)
+  assert.deepEqual(await Promise.all(requests.map(request=>second.ui.resource.send(request,signal()))),sources)
+})
+
 test('a retained Native preparation publishes through its exact catalog after runtime reopening',async t=>{
   const [{buildAssembly,openAssembly},{MemoryStore},{JavaScript},{buildComposition},{SystemClock}]=await Promise.all([
     import('../composition/assembly.ts'),import('../adapters/stores/memory.ts'),import('../adapters/code/javascript.ts'),
