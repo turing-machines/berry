@@ -211,8 +211,9 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 export async function openAssembly(path: string | Store, source: Uint8Array | AssemblySource, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent(),
   restored?: (machine: Machine, configuration: AgentConfiguration & Readonly<{distribution?: Distribution}>) => void | Promise<void>) {
-  // A retained machine never needs the distribution's declaration. Validate
-  // those bytes only when this opening actually initializes from them.
+  // A retained machine restores its own declaration. The distribution is
+  // validated only when this opening initializes from it or when the host
+  // ceiling has not yet followed the permissions it declares.
   const distributed = () => source instanceof AssemblySource ? source : source = new AssemblySource(source)
   let content!: AssemblyDeclaration, data!: AssemblyDefinition
   const lifecycle = log.scope('assembly')

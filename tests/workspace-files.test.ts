@@ -351,8 +351,9 @@ test('host composition requires workspace separation from storage and pins physi
   const second = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } }, undefined, {packages: [{package: 'berry/local-computer@3'}], capabilities: ["computer.exec", "computer.read_text"]}).open()
   t.after(async () => { await first.close(); await second.close() })
   const firstBindings = await bind(first), secondBindings = await bind(second)
-  assert.notEqual(firstBindings.find(b => b.id === "computer.exec")!.version, secondBindings.find(b => b.id === "computer.exec")!.version)
-  assert.equal(firstBindings.find(b => b.id === "computer.read_text")!.version, secondBindings.find(b => b.id === "computer.read_text")!.version)
+  // A Computer is named by its scope, never by the environment it launches with.
+  for (const id of ["computer.exec", "computer.read_text"])
+    assert.equal(firstBindings.find(b => b.id === id)!.version, secondBindings.find(b => b.id === id)!.version, id)
 })
 
 test('deletion is a recorded workspace operation bounded like every other', async t => {

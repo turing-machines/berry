@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {stringify} from 'yaml'
+import {parse, stringify} from 'yaml'
 import {Component, type ComponentContext} from '../machine/component.ts'
 import type {ComponentContribution} from '../components/contracts.ts'
 import type {ComponentHost} from '../components/host.ts'
@@ -21,6 +21,8 @@ import {packageBundle} from '../machine/package.ts'
 import {Agents, agentId} from '../machine/agents.ts'
 import {targetOf, type Binding} from '../machine/control/step.ts'
 import {TestComponent} from './fixtures/component.ts'
+import {bundleRoot} from '../machine/memory/bundle.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
 
 const token = 'readiness-test-original-owner-token'
 const noInference: typeof fetch = async () => {throw Error('Loading must not dispatch inference')}
@@ -66,6 +68,11 @@ async function fixture(t: TestContext, {resettable = false, working = false, ent
     capabilities: [...entry ? [entry.id] : [], ...hosting ? ['machine.service.inspect', 'machine.schedule.inspect'] : []],
     entry: entry?.id ?? null, permissions, limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
+  // A newer app declares another permission and other limits for a retained machine.
+  const newer = join(directory, 'newer.yaml')
+  await writeFile(newer, stringify({...parse(await readFile(declaration, 'utf8')), permissions: [...permissions, 'machine.user.profile.read'],
+    limits: {calls: 5, steps: 256, concurrency: 1, timeout: 10000}}))
+  const distribution = retainedOnly ? await buildAssembly(newer) : bytes
   const components = () => new HostComponents(undefined, undefined, undefined, entry ? [{targets: [entry.id], steps: [entry.id], contributes: {},
     component: new TestComponent<ComponentContribution, []>('host-entry', [], () => ({value: {bindings: [entry]}}))}] : [], [],
     [loading ? {package: Slow.package, contributes: Slow.contributes, load: async () => {
@@ -102,7 +109,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
   let host: Host | undefined
   const reset = new Reset(directory, retainMachineSetup)
   let settled = false
-  const opening = openAssembly(new MemoryStore(records), retainedOnly ? new Uint8Array([0]) : bytes, owner, keys, send, owner.code, undefined, undefined,
+  const opening = openAssembly(new MemoryStore(records), distribution, owner, keys, send, owner.code, undefined, undefined,
     undefined, Logger.silent(), async (machine, configuration) => {
       host = new Host(machine, {...configuration, token}, new SystemClock(), () => owner.channels(machine),
         resettable ? () => reset.request(machine.id, machine.generation) : undefined,
@@ -121,7 +128,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
     assert.equal(response.status, status, path + ': ' + await response.clone().text())
     return response.json()
   }
-  return {bytes, execution, instance, preparation, requests, opening, hostingTargets, entered: entered.promise, cancelled: cancelled.promise,
+  return {bytes, distribution, execution, instance, preparation, requests, opening, hostingTargets, entered: entered.promise, cancelled: cancelled.promise,
     request, url, source, capture: async () => JSON.parse(await readFile(join(directory, 'reset-pending.json'), 'utf8')),
     closed: () => host!.closed, settled: () => settled, release: () => gate!.resolve(), close: () => host!.close()}
 }
@@ -146,7 +153,7 @@ test('restored chat and account/UI observations remain readable while a selected
   assert.deepEqual((await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')).records, history.records)
 })
 
-test('a retained assembly restores its own source without loading the distribution bundle', {timeout: 20000}, async t => {
+test('a retained assembly restores its own source and takes only the permissions a newer app declares', {timeout: 20000}, async t => {
   const f = await fixture(t, {retainedOnly: true})
   await f.entered
   const history = await f.request('/executions/' + encodeURIComponent(f.execution) + '/history?after=0&limit=128')
@@ -155,7 +162,10 @@ test('a retained assembly restores its own source without loading the distributi
   f.release()
   const {machine, assembly} = await f.opening
   assert.deepEqual({$ref: assembly.source.root}, f.source)
+  assert.notDeepEqual({$ref: bundleRoot(f.distribution)}, f.source)
   assert.equal((await machine.value(assembly.source.root) as {implementation: string}).implementation, 'assembly-v1')
+  assert.equal(assembly.limits.calls, 4, 'The retained declaration keeps its own limits')
+  assert.ok((await new MachinePermissions(machine.state!).read()).permissions.includes('machine.user.profile.read'), 'The ceiling follows the newer app')
 })
 
 test('service and schedule observations are available while an unrelated component is still loading', {timeout: 20000}, async t => {
