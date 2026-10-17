@@ -6,7 +6,7 @@ import type {HostBridge} from '../../adapters/discovery/bridge.ts'
 import {openHost, hostPath, type HostInformation} from './host-location.ts'
 import type {HostEndpoint} from '../../adapters/discovery/locations.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
-import type {ExecutableReview} from '../../adapters/discovery/locations.ts'
+import type {ExecutableInventory, ExecutableReview} from '../../adapters/discovery/locations.ts'
 import {lstat, mkdir, readdir, rm, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {ownerRead} from './owner.ts'
@@ -91,6 +91,9 @@ export class HostComputerResource extends ProcessResource {
   }
   physicalPath(path: string, signal: AbortSignal): Promise<string> {return this.#bridge.request({action: 'realpath', path}, signal)}
   hostFile(path: string, signal: AbortSignal): Promise<string> {return hostPath(this.#endpoint, path, signal)}
+  scanRuntimes(profiles: readonly RuntimeProfile[], workspace: string, signal: AbortSignal): Promise<ExecutableInventory> {
+    return this.#bridge.request({action: 'scan', workspace, profiles} as Json, signal)
+  }
   inspectRuntime(candidate: RuntimeCandidate, profiles: readonly RuntimeProfile[], workspace: string, signal: AbortSignal): Promise<ExecutableReview> {
     return this.#bridge.request({action: 'review', workspace, candidate, profiles} as Json, signal)
   }

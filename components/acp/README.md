@@ -32,6 +32,18 @@ review, physical `cwd` and `home` paths, and all five booleans in
 There are no implied defaults. Changing this profile changes the exact Resource
 and Tool binding. The caller cannot turn capabilities on in operation arguments.
 Discovery Add and a reviewed source update select the profile explicitly.
+
+`berry/harness@2` treats the reviewed runtime as an approved installation (user
+decision, 2026-10-17). When its command was updated in place or switched to a
+versioned file in the same directory, with the same entrypoint form, the next
+use starts the new executable and records `{approved, candidate, integrity, at}`
+in the component's `runtime` State; running processes are never replaced and
+the binding keeps the reviewed configuration. A command that now starts another
+installation is refused until its update is reviewed in Agents. The shipped
+connector (`bridges/`) is Berry's own code: a configuration keeps the identity
+it was reviewed with, and every use runs the connector of this distribution.
+Discovery adopts a newer conversation setup that adds no access by itself;
+one that adds Tools or session capabilities is reviewed.
 The old `.interact`, `.connect`, `.operate`, `.delegate` and `.converse` execution
 facades are removed. Original Targets, grants, preparations and History remain
 exact; an unavailable predecessor is not silently mapped to `.session`.

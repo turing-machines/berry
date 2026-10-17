@@ -21,23 +21,23 @@ export const claudeAuthCorrection: BridgeCorrection = Object.freeze({
 const root = fileURLToPath(new URL('.', import.meta.url))
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 
-export function bridgeIdentity(profile: Profile, original = false): string {
+// The connector this distribution ships for the profile. A configuration keeps
+// the identity it was reviewed with as its record; the connector itself is
+// Berry's own code, updated with Berry and granting no further access.
+export function bridgeIdentity(profile: Profile): string {
   const lock = readFileSync(join(root, 'package-lock.json'))
   return address({profile: profile.id, args: profile.args, bridge: profile.bridge ?? null,
-    dependencies: 'sha256:' + digest(lock),
-    ...(!original && profile.bridgeCorrection ? {correction: profile.bridgeCorrection} : {})})
+    dependencies: 'sha256:' + digest(lock), ...(profile.bridgeCorrection ? {correction: profile.bridgeCorrection} : {})})
 }
 
-export function bridgeEntry(profile: Profile, identity: string): string | undefined {
-  const original = identity === bridgeIdentity(profile, true)
-  if (!original && identity !== bridgeIdentity(profile)) throw new Error('The selected harness bridge is unavailable; review this installation before new work')
+export function bridgeEntry(profile: Profile): string | undefined {
   if (!profile.bridge) return undefined
-  const directory = original ? 'dist' : profile.bridgeCorrection!.directory
-  const path = join(root, 'node_modules', profile.bridge.package, directory)
-  if (!original) {
+  const correction = profile.bridgeCorrection
+  const path = join(root, 'node_modules', profile.bridge.package, correction ? correction.directory : 'dist')
+  if (correction) {
     const parent = join(root, 'node_modules', profile.bridge.package, 'dist/acp-agent.js')
-    const expected = correctedSource(readFileSync(parent, 'utf8'), profile.bridgeCorrection!)
-    if (digest(readFileSync(join(path, 'acp-agent.js'))) !== digest(expected)) throw new Error('The reviewed harness correction is missing or changed')
+    if (digest(readFileSync(join(path, 'acp-agent.js'))) !== digest(correctedSource(readFileSync(parent, 'utf8'), correction)))
+      throw new Error('The reviewed harness correction is missing or changed')
   }
   return join(path, 'index.js')
 }
@@ -48,9 +48,8 @@ export function correctedSource(source: string, correction = claudeAuthCorrectio
   return source.replaceAll(correction.remove, correction.replacement)
 }
 
-// A build action, never called by discovery, Add, or an agent turn. Preserve the
-// original dist for exact retained installations; new reviews select the fixed
-// artifact by a different identity, without aliasing predecessor Targets.
+// A build action, never called by discovery, Add, or an agent turn. The original
+// dist stays beside the corrected copy as its exact reviewed upstream source.
 export function buildBridgeCorrections(directory = root): void {
   const packageRoot = join(directory, 'node_modules/@agentclientprotocol/claude-agent-acp')
   const source = correctedSource(readFileSync(join(packageRoot, 'dist/acp-agent.js'), 'utf8'))

@@ -24,7 +24,7 @@ import {ACPToolBridge,delegatedTools} from './mcp.ts'
 import {ACPFiles} from './files.ts'
 import {ACPTerminals} from './terminals.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
-import {verifyACPRuntime, acpTimeout, acpReuseAllowance, acpProcessLifetime, type ACPConfiguration} from './configuration.ts'
+import {verifyACPRuntime, acpTimeout, acpReuseAllowance, acpProcessLifetime, type ACPConfiguration, type ACPRuntime} from './configuration.ts'
 import {ACPDeadline} from './deadline.ts'
 import {ACPTransport} from './transport.ts'
 import {ACPConnection} from './connection.ts'
@@ -54,8 +54,10 @@ export type ACPExecution = Readonly<{
   embeddedResources?: readonly ('text' | 'blob')[]
   file?(path: string, signal: AbortSignal): Promise<string>
   home(path: string, signal: AbortSignal): Promise<string>
-  verify(configuration: ACPConfiguration, signal: AbortSignal): Promise<void>
-  launch(configuration: ACPConfiguration, cwd: string, signal: AbortSignal, limits?: Readonly<{inputBytes: number; bytes: number}>): Promise<Readonly<{launch: Launch; environment: Environment}>>
+  // The reviewed runtime this use starts: the configured one, or what its
+  // owner accepted in its place. Launch starts exactly that runtime.
+  verify(configuration: ACPConfiguration, signal: AbortSignal): Promise<ACPRuntime>
+  launch(configuration: ACPConfiguration, runtime: ACPRuntime, cwd: string, signal: AbortSignal, limits?: Readonly<{inputBytes: number; bytes: number}>): Promise<Readonly<{launch: Launch; environment: Environment}>>
 }>
 
 function acceptsComputer(resource: ProcessResource): resource is ACPComputer {
@@ -168,9 +170,9 @@ export class ACPResource extends Resource {
             const cwd = await this.#computer.directory(config.cwd)
             const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
             if (cwd !== config.cwd || home !== config.home) throw new Error('ACP directory changed')
-            if (this.#execution) await this.#execution.verify(config, signal); else await verifyACPRuntime(config, this.#workspace, signal)
+            const runtime = await this.#verify(config, signal)
             const limits = {inputBytes: 65536, bytes: 8 * 1048576}
-            const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, limits)
+            const selected = this.#execution ? await this.#execution.launch(config, runtime, cwd, signal, limits)
               : {launch: {command: config.runtime.candidate.path, args: config.runtime.candidate.args, cwd, timeout: 60000, ...limits, inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
             const process = await this.#computer.own(call.id, {...selected.launch, timeout: 300000}, selected.environment, signal)
             scan = this.#scan = {id: randomUUID(), connection: new NativeSessionScan(process,
@@ -185,6 +187,9 @@ export class ACPResource extends Resource {
           if (owned && scan) {clearTimeout(scan.timer); await scan.connection.close(); if (this.#scan === scan) this.#scan = undefined}
           throw error
         } finally {this.#discovery = undefined; discovery.resolve()}
+  }
+  #verify(config: ACPConfiguration, signal: AbortSignal): Promise<ACPRuntime> {
+    return this.#execution ? this.#execution.verify(config, signal) : verifyACPRuntime(config, this.#workspace, signal)
   }
   get historyBinding(): Binding {
     const name = this.component + '.history'
@@ -228,9 +233,9 @@ export class ACPResource extends Resource {
       const cwd = await (project ?? this.#computer).directory(directory)
       const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
       if (cwd !== directory || home !== config.home) throw new Error('ACP directory changed')
-      if (this.#execution) await this.#execution.verify(config, signal); else await verifyACPRuntime(config, this.#workspace, signal)
+      const runtime = await this.#verify(config, signal)
       const limits = {inputBytes: 65536, bytes}
-      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, limits)
+      const selected = this.#execution ? await this.#execution.launch(config, runtime, cwd, signal, limits)
         : {launch: {command: config.runtime.candidate.path, args: config.runtime.candidate.args, cwd, timeout: 60000, ...limits, inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
       await call.beforeLaunch?.()
       const process = await this.#computer.own(call.id, {...selected.launch, timeout: 60000}, selected.environment, signal)
@@ -632,7 +637,7 @@ export class ACPResource extends Resource {
         observed = await this.#state.get('sessions', session)
       }
       let association: Association
-      let candidate: ACPConnection | undefined, oldProcesses: string[] = []
+      let candidate: ACPConnection | undefined, oldProcesses: string[] = [], runtime: ACPRuntime
       if (previous) {
         const value = observed.value
         const originalInstance = isObject(value) && typeof value.instance === 'string' ? value.instance : (await this.#origin?.(previous))?.instance
@@ -672,8 +677,7 @@ export class ACPResource extends Resource {
         const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
         if (directory !== cwd || home !== config.home) throw new Error('ACP directory changed')
         operation = 'verify runtime'
-        if (this.#execution) await this.#execution.verify(config, signal)
-        else await verifyACPRuntime(config, this.#workspace, signal)
+        runtime = await this.#verify(config, signal)
       }
       const inputBytes = request ? sessionInputBytes : 1048576
       const processBytes = (association.native || attachments ? 16 : request ? 8 : 1) * 1048576
@@ -681,7 +685,7 @@ export class ACPResource extends Resource {
       // the same allowance as a restored session's replay and turn.
       const transportLimits = request ? {frameBytes: attachments ? 16 * 1048576 : sessionInputBytes,
         outputBytes: sessionInputBytes, totalBytes: 96 * 1048576, frames: 100256} : undefined
-      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
+      const selected = this.#execution ? await this.#execution.launch(config, runtime, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
         args: config.runtime.candidate.args, cwd, timeout: acpTimeout(config), bytes: processBytes, inputBytes,
         inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
       // Read-only preflight cannot poison an otherwise confirmed session.
@@ -989,8 +993,8 @@ export class ACPResource extends Resource {
               return await refuseAuthentication('Sign-in did not finish successfully. Your message was not sent. Send it again when you are ready to sign in.')
             association={...association,processes:[...association.processes!,call.id+':authenticated']}
             held=await this.#state.set('sessions',session,held.version,association,signal)
-            if(this.#execution)await this.#execution.verify(config,signal)
-            else await verifyACPRuntime(config,this.#workspace,signal)
+            // The relaunch reuses the reviewed launch; its runtime must not change meanwhile.
+            if(address(await this.#verify(config,signal))!==address(runtime))throw new Error('The native runtime changed during sign-in; send your message again')
             operation='reinitialize after native sign-in'
             const authenticated=await this.#computer.own(call.id+':authenticated',selected.launch,selected.environment,signal)
             transport=new ACPTransport(authenticated,this.#lifetime.signal,transportLimits,true)

@@ -7,8 +7,8 @@ import type {ComponentContribution} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import {computerResource, hostComputerAccess} from '../computer/contract.ts'
 import type {HostEndpoint} from '../../adapters/discovery/locations.ts'
-import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
-import {entrypointLaunch} from '../../adapters/discovery/executables.ts'
+import {LocalExecutableSource, type ExecutableReview} from '../../adapters/discovery/locations.ts'
+import {entrypointLaunch, sameInstallation, type RuntimeCandidate} from '../../adapters/discovery/executables.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
@@ -28,7 +28,7 @@ export const harnessConfiguration: Schema = {...acpConfiguration, properties: {.
 function configuration(input: Json): HarnessConfiguration {
   validateValue(input, harnessConfiguration)
   const value = immutable(input) as HarnessConfiguration
-  const {location, bridge, ...acp} = value
+  const {location, bridge: _bridge, ...acp} = value
   readACPConfiguration(acp)
   if (!isObject(location) || (location.kind !== 'local' && (!location.principal || typeof location.principal !== 'string'))
     || location.kind === 'wsl' && !/^[a-zA-Z0-9._-]{1,128}$/.test(location.distribution)
@@ -37,7 +37,7 @@ function configuration(input: Json): HarnessConfiguration {
     throw new Error('Harness execution scope is invalid')
   const profile = harnessProfiles.find(profile => profile.id === value.runtime.candidate.profile)
   if (!profile) throw new Error('The selected harness profile is unavailable')
-  bridgeEntry(profile, bridge)
+  bridgeEntry(profile)
   if (value.runtime.candidate.platform === 'win32' && /["%!^\r\n]/.test(value.runtime.candidate.path))
     throw new Error('The native adapter cannot safely launch this Windows path')
   return value
@@ -69,7 +69,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
         if ((config.location.kind !== 'local') !== !!remote) throw new Error('The selected Computer does not match the reviewed execution scope')
         if (remote && address(remote.location) !== address(config.location)) throw new Error('The selected native execution location changed')
         const localSource = new LocalExecutableSource(host.workspace!.root, host.environment, config.home)
-        const bridge = bridgeEntry(profile, config.bridge)
+        const bridge = bridgeEntry(profile)
         const executable = remote ? remote.runtime : process.execPath
         const entry = bridge ? remote ? await remote.hostFile(bridge, signal) : bridge : undefined
         const execution: ACPExecution = {
@@ -77,21 +77,46 @@ export class HarnessComponent extends Component<ComponentContribution> {
           embeddedResources: profile.embeddedResources,
           file: async (value, signal) => remote ? remote.physicalPath(await remote.hostFile(value, signal), signal) : realpath(value),
           home: (value, signal) => remote ? remote.physicalPath(value, signal) : realpath(value),
+          // The person approved this installation. When its command updated
+          // itself in place (sameInstallation), the next use starts the new
+          // executable and this component's State records the acceptance.
+          // A command that now starts another installation is refused here
+          // and needs review in Agents; running processes are never replaced.
           verify: async (configuration, signal) => {
-            const profiles = [profile.discovery]
-            const reviewed = remote ? await remote.inspectRuntime(configuration.runtime.candidate, profiles, config.cwd, signal)
-              : await localSource.review(configuration.runtime.candidate, profiles, signal)
-            bridgeEntry(profile, config.bridge)
-            if (reviewed.integrity !== configuration.runtime.integrity)
-              throw new Error('The selected harness or bridge changed; no native prompt was sent')
+            bridgeEntry(profile)
+            const approved = configuration.runtime, profiles = [profile.discovery]
+            const review = (candidate: RuntimeCandidate): Promise<ExecutableReview> => remote
+              ? remote.inspectRuntime(candidate, profiles, config.cwd, signal) : localSource.review(candidate, profiles, signal)
+            let reviewed: ExecutableReview
+            try {reviewed = await review(approved.candidate)}
+            catch (error) {
+              const inventory = await (remote ? remote.scanRuntimes(profiles, config.cwd, signal) : localSource.scan(profiles, signal)).catch(() => {throw error})
+              const current = inventory.candidates.find(item => item.path === approved.candidate.path)
+              if (!current || current.id === approved.candidate.id) throw error
+              if (!sameInstallation(approved.candidate, current))
+                throw new Error(`${profile.title} now starts a different installation; review it in Agents`)
+              reviewed = await review(current)
+            }
+            if (reviewed.candidate.id === approved.candidate.id) {
+              if (reviewed.integrity !== approved.integrity) throw new Error('The selected harness changed; no native prompt was sent')
+              return approved
+            }
+            const accepted = {approved: approved.integrity, candidate: reviewed.candidate, integrity: reviewed.integrity}
+            for (let attempt = 0; ; attempt++) {
+              const held = await state.get('runtime', 'accepted'), recorded = held.value as {approved?: unknown; integrity?: unknown} | null
+              if (recorded?.approved === accepted.approved && recorded.integrity === accepted.integrity) break
+              try {await state.set('runtime', 'accepted', held.version, {...accepted, at: host.clock.now()}, signal); break}
+              catch (error) {if (attempt) throw error}
+            }
+            return {candidate: reviewed.candidate, integrity: reviewed.integrity}
           },
           // A bridge, like a Node script entrypoint, runs on the shipped Node runtime.
-          launch: async (configuration, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {
-            ...entry ? {command: executable, args: [entry]} : entrypointLaunch(configuration.runtime.candidate, executable),
+          launch: async (configuration, runtime, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {
+            ...entry ? {command: executable, args: [entry]} : entrypointLaunch(runtime.candidate, executable),
             cwd, timeout: acpTimeout(configuration),
             ...limits, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
           }, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home},
-            ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: config.runtime.candidate.path}] : []),
+            ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: runtime.candidate.path}] : []),
             // Both native adapters may start Node children. Select this exact
             // shipped runtime, retaining the host's ordinary system search path.
             ...(remote ? [] : [{name: 'PATH', value: dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (host.environment.PATH ?? host.environment.Path ?? '')}]),

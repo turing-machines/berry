@@ -40,6 +40,17 @@ export function entrypointLaunch(candidate: RuntimeCandidate, node: string): Rea
   return candidate.interpreter === 'node' ? {command: node, args: [candidate.resolved, ...candidate.args]} : {command: candidate.path, args: candidate.args}
 }
 
+// Whether an observed entrypoint is the approved installation updated in place:
+// the same command still starts the same kind of entrypoint from the same
+// installation directory. Self-updating installers rewrite the file there or
+// switch the command to a versioned file beside it. Anything else, including
+// a command that now leads into another directory, is a different installation.
+export function sameInstallation(approved: RuntimeCandidate, current: RuntimeCandidate): boolean {
+  const path = approved.platform === 'win32' ? win32 : posix
+  return approved.profile === current.profile && approved.platform === current.platform && approved.path === current.path
+    && approved.interpreter === current.interpreter && path.dirname(approved.resolved) === path.dirname(current.resolved)
+}
+
 export function validateProfiles(profiles: readonly RuntimeProfile[], platform: string): void {
   const path = platform === 'win32' ? win32 : posix
   if (profiles.length > 64 || new Set(profiles.map(profile => profile.id)).size !== profiles.length)

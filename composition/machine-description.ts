@@ -184,7 +184,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, ca
     components: observations.filter(owner => owner.capabilities?.includes(target.id)).map(owner => owner.id).sort(compare)}))
   const candidates: Json[] = [...harnesses?.candidates ?? []].sort((a, b) => compare(a.id, b.id)).map(candidate => ({
     id: candidate.id, title: candidate.title, location: candidate.location, path: candidate.path,
-    installed: candidate.installed ?? null, pending: candidate.pending === true, changed: candidate.changed === true,
+    installed: candidate.installed ?? null, pending: candidate.pending === true, changed: candidate.changes?.some(change => change.review) === true,
   }))
   const groups = [components, agents, candidates, ...Object.values(resources), work.items, children.items, tools].map(items => ({items: items as Json[], total: items.length, complete: true}))
   const groupPaths = [['software', 'components'], ['agents'], ['software', 'harnesses'],

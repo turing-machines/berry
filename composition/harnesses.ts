@@ -4,7 +4,7 @@ import {componentCapabilities} from '../machine/component-capabilities.ts'
 import {authorized, type MachinePermissions} from '../machine/permissions.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {HostChannel} from '../server/channel.ts'
-import type {HarnessSnapshot, HarnessReview} from '../server/harnesses.ts'
+import type {HarnessSnapshot, HarnessReview, HarnessChange} from '../server/harnesses.ts'
 import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {reviewUpdate, requireUpdateReview} from '../machine/updates.ts'
 import {isObject, hasKeys} from '../utils/object.ts'
@@ -12,7 +12,8 @@ import {agentId} from '../machine/agents.ts'
 import {packageBundle, readPackage} from '../machine/package.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import type {ExecutableSource} from '../adapters/discovery/locations.ts'
-import type {RuntimeCandidate} from '../adapters/discovery/executables.ts'
+import {sameInstallation, type RuntimeCandidate} from '../adapters/discovery/executables.ts'
+import type {Installation} from '../machine/installations.ts'
 import type {StateWrite} from '../machine/history/state.ts'
 import {executableSources} from '../components/computer/host-location.ts'
 import {HostComputerComponent} from '../components/computer/host-component.ts'
@@ -28,12 +29,17 @@ const capabilities = [...communication, ...conversationTools]
 const conversationVersion = '13'
 const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']
 const sessionCapabilities = {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}
+const capabilityTitles: Readonly<Record<keyof typeof sessionCapabilities, string>> = {interaction: 'Ask you questions in forms',
+  authentication: 'Sign in through Berry', workspace: 'Work with files and terminals in your folder', tools: 'Use the Berry tools you allow',
+  attachments: 'Receive files you attach'}
 type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
 type Sources = Awaited<ReturnType<typeof executableSources>>
 
 // Disposable host observations and review orchestration only. Components,
 // Permissions and Installations retain one atomic Add through existing State.
-// Opening a found item, subscribing or refreshing never runs the native agent.
+// Opening a found item, subscribing or refreshing never runs the native agent;
+// a refresh may only select Berry's newer conversation setup within the access
+// an added agent already has (#upgrade).
 export class HarnessDiscovery implements HostChannel {
   readonly name = 'harnesses'
   readonly #machine: Machine
@@ -49,6 +55,8 @@ export class HarnessDiscovery implements HostChannel {
   #scanning: Promise<void> | undefined
   #observedAt: number | null = null
   #attemptedAt: number | null = null
+  // Automatic setup updates that failed, by installation; the person decides.
+  readonly #refused = new Map<string, string>()
   constructor(machine: Machine, components: ComponentManager, authority: MachinePermissions, clock: Clock,
     workspace: string, environment: Readonly<Record<string, string>>, sources?: (signal: AbortSignal) => Promise<Sources>,
     activate?: (ids: readonly string[], signal: AbortSignal) => Promise<void>) {
@@ -89,6 +97,8 @@ export class HarnessDiscovery implements HostChannel {
       const previous = new Set([...this.#observed.values()].map(item => item.source))
       this.#observed = next; this.#unavailable = failures; this.#incomplete = incomplete; this.#observedAt = this.#clock.now()
       await Promise.allSettled([...previous].map(source => source.close()))
+      for (const item of next.values()) if (!this.#refused.has(item.installation))
+        await this.#upgrade(item, signal).catch(error => {this.#refused.set(item.installation, error instanceof Error ? error.message : String(error))})
     })().catch(error => {this.#unavailable = ['Discovery did not complete']; this.#incomplete = true; throw error})
       .finally(() => {this.#attemptedAt = this.#clock.now(); if (this.#scanning === work) this.#scanning = undefined})
     this.#scanning = work
@@ -114,14 +124,50 @@ export class HarnessDiscovery implements HostChannel {
     return {contract: 'harnesses-v1', observedAt: this.#observedAt, attemptedAt: this.#attemptedAt, scanning: !!this.#scanning, incomplete: this.#incomplete, unavailable: this.#unavailable,
       candidates: await Promise.all(offered.map(async ([id, item]) => {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
-        const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
-        const packaged = machinePackage(this.#machine, selected?.preparation)
         const icons = item.profile.icons
         return {id, title: item.profile.title, description: item.profile.description, ...(icons ? {icons} : {}), location: item.source.location.label, path: item.runtime.path,
-          ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
-            changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
-              || packaged?.name === 'berry/harness-' + item.profile.id && previousConversationVersions.includes(packaged.version))} : {})}
+          ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation, changes: await this.#changes(item)} : {})}
       }))}
+  }
+  // The one account of what differs between an added agent's reviewed setup
+  // and this computer now, and which differences need the person.
+  async #changes(item: Observed): Promise<readonly HarnessChange[]> {
+    const saved = (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined
+    if (!saved) return []
+    const changes: HarnessChange[] = [], approved = saved.runtime.candidate, current = item.runtime
+    if (approved.id !== current.id) changes.push(sameInstallation(approved, current)
+      ? {kind: 'updated', review: false, at: Number(BigInt(current.observation.changed) / 1000000n)}
+      : {kind: 'moved', review: true, from: approved.resolved, to: current.resolved})
+    if (saved.bridge !== bridgeIdentity(item.profile)) changes.push({kind: 'connection', review: false})
+    const upgrade = await this.#setup(item, saved)
+    if (upgrade) {
+      const titles = new Map([...this.#machine.targets.map(target => [target.id, target.definition.title ?? target.definition.name] as const),
+        ...Object.entries(capabilityTitles).map(([key, title]) => ['session.' + key, title] as const)])
+      changes.push({kind: 'setup', review: upgrade.added.length > 0 || this.#refused.has(item.installation),
+        access: upgrade.added.map(id => ({id, title: titles.get(id) ?? id}))})
+    }
+    return changes
+  }
+  // Berry's newer conversation setup for an added agent, when it has one.
+  async #setup(item: Observed, saved: HarnessConfiguration) {
+    const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
+    const prepared = this.#machine.installations.find(entry => entry.root === selected?.preparation)
+    if (!selected || prepared?.package?.name !== 'berry/harness-' + item.profile.id || !previousConversationVersions.includes(prepared.package.version)) return undefined
+    return setupUpgrade(prepared.installation, item.component, saved, (await this.#authority.read()).permissions)
+  }
+  // A newer conversation setup within the access the agent already has needs
+  // no decision: it is prepared now and selected for new conversations, while
+  // existing ones keep their own preparation. The component is not changed.
+  async #upgrade(item: Observed, signal: AbortSignal): Promise<void> {
+    const machine = this.#machine, conditions = ['machine.components', 'machine.component-packages', 'machine.permissions', 'selected.installations']
+      .map(namespace => ({namespace, version: machine.state!.version(namespace)}))
+    const saved = (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined
+    const upgrade = saved && await this.#setup(item, saved)
+    const selected = machine.selections.find(selection => selection.id === item.installation && selection.root)
+    if (!upgrade || upgrade.added.length || !selected) return
+    const preparation = await machine.prepare(await this.#bundle(item, signal), upgrade.permissions, upgrade.connections)
+    signal.throwIfAborted()
+    await machine.selectInstallation(selected.id, selected.version, preparation, undefined, undefined, {conditions, related: []})
   }
   async #review(id: string, signal: AbortSignal, operation: 'add' | 'update' = 'add', requestedAccess?: readonly string[]) {
     const held = this.#observed.get(id)
@@ -148,7 +194,7 @@ export class HarnessDiscovery implements HostChannel {
     if (selected?.root && operation === 'add') throw new Error('This agent has already been added; open its existing entry')
     const packaged = machinePackage(machine, selected?.preparation)
     const upgrade = operation === 'update' && packaged?.name === 'berry/harness-' + profile.id && previousConversationVersions.includes(packaged.version)
-    const content = operation === 'update' && selected?.root && !upgrade ? selected.root : await this.#bundle(held, signal)
+    const content = operation === 'update' && selected?.root && !upgrade ? selected.root : await machine.admit(await this.#bundle(held, signal))
     // Use the preparation loader's own eligibility projection. Raw machine
     // Targets also include model connections and unavailable implementations.
     const inspection = await machine.inspectBundle(content, {'acp.session': component + '.session'})
@@ -179,8 +225,8 @@ export class HarnessDiscovery implements HostChannel {
       if (prepared.permissions.some(permission => !granted.has(permission)
         && (requestedAccess === undefined || capabilities.includes(permission) || requestedAccess.includes(permission))))
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
-      const connection = component + '.session'
-      const originalPermissions = upgrade ? [...new Set([...prepared.permissions.map(id => id === connections['acp.session'] ? connection : id), ...conversationTools])] : prepared.permissions
+      const setup = upgrade ? setupUpgrade(prepared, component, saved, ceiling.permissions) : undefined
+      const originalPermissions = setup?.permissions ?? prepared.permissions
       const access = requestedAccess ?? originalPermissions.filter(id => !capabilities.includes(id) && !id.startsWith(component + '.'))
       const permissions = requestedAccess === undefined ? originalPermissions : [...new Set([
         ...originalPermissions.filter(id => capabilities.includes(id) || id.startsWith(component + '.')), ...access])]
@@ -189,13 +235,14 @@ export class HarnessDiscovery implements HostChannel {
         revision: HarnessComponent.package.revision, package: HarnessComponent.package.id, configuration: config})]
       if (upgrade) related.push(this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions, component + '.sessions'])]))
       const request = {id: installation, version: selected.version, root: content,
-        permissions, connections: upgrade ? {...connections, 'acp.session': connection} : connections}
+        permissions, connections: setup?.connections ?? connections}
       if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
         throw new Error('Machine setup changed during review; review this agent again')
       const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation,
         activation: 'next-host-open', conditions}, request, {operation, runtime: runtimeReview, configuration: config, related})
       const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
-        workspace: config.cwd, review: update.review, installation, permissions, access, tools: toolChoices, operation, application: 'next-host-open'}
+        workspace: config.cwd, review: update.review, installation, permissions, access, tools: toolChoices, operation, application: 'next-host-open',
+        changes: await this.#changes(held)}
       return {view, update, request, related, components: [component]}
     }
     const related: StateWrite[] = []
@@ -237,12 +284,12 @@ export class HarnessDiscovery implements HostChannel {
       workspace: config.cwd, review: update.review, installation, permissions, access, tools: toolChoices, application}
     return {view, update, request, related, components: [component]}
   }
-  async #bundle({profile}: Observed, signal: AbortSignal) {
+  async #bundle({profile}: Observed, signal: AbortSignal): Promise<Uint8Array> {
     const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...capabilities], signal)
     const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
-    return this.#machine.admit(packageBundle(exportBundle(memory, packaged.content.$ref),
+    return packageBundle(exportBundle(memory, packaged.content.$ref),
       {name: 'berry/harness-' + profile.id, version: conversationVersion},
-      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, ...(profile.icons ? {icons: profile.icons} : {}), entry: 'conversation'}}))
+      {conversation: {title: profile.title, description: profile.description, welcome: profile.welcome, ...(profile.icons ? {icons: profile.icons} : {}), entry: 'conversation'}})
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
@@ -275,6 +322,18 @@ export class HarnessDiscovery implements HostChannel {
     await Promise.allSettled([...new Set([...this.#observed.values()].map(item => item.source))].map(source => source.close()))
     this.#observed.clear()
   }
+}
+
+// Berry's newer conversation setup: the agent's own grants with the
+// connection's current Tool and the conversation Tools. `added` is the access
+// it would gain, including a session capability the agent was not given.
+function setupUpgrade(prepared: Installation, component: string, saved: HarnessConfiguration, ceiling: readonly string[]) {
+  const connections = prepared.connections ?? {}, connection = component + '.session'
+  const permissions = [...new Set([...prepared.permissions.map(id => id === connections['acp.session'] ? connection : id), ...conversationTools])]
+  const capabilities = Object.entries(sessionCapabilities).filter(([key, value]) => value && !saved.session[key as keyof typeof sessionCapabilities])
+  const added = [...new Set([...permissions.filter(id => !prepared.permissions.includes(id)),
+    ...[...permissions, component + '.sessions'].filter(id => !ceiling.includes(id)), ...capabilities.map(([key]) => 'session.' + key)])]
+  return {permissions, connections: {...connections, 'acp.session': connection}, added}
 }
 
 function machinePackage(machine: Machine, preparation?: string) {

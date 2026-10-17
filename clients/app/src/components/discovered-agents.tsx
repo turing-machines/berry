@@ -2,12 +2,35 @@ import {useEffect, useRef, useState} from 'react'
 import {ActivityIndicator, Text, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
-import {readHarnesses, readHarnessReview, type HarnessCandidateView, type HarnessReview} from '../../../../server/harnesses.ts'
+import {readHarnesses, readHarnessReview, type HarnessCandidateView, type HarnessChange, type HarnessReview} from '../../../../server/harnesses.ts'
 import {useResource} from '../resource.ts'
 import {useTheme} from '../ui/theme.tsx'
 import {Button} from '../ui/button.tsx'
+import {Icon} from '../ui/icon.tsx'
 import {Details, StatusLabel} from '../ui/collection.tsx'
 import {AgentIcon} from './agent-icon.tsx'
+
+// Plain words for each change the machine reports. A change that needs the
+// person is explained with what stays as it is until they confirm; the others
+// are already in effect and appear only as a quiet line on the agent.
+const when = (at: number) => new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})
+function changeSummary(change: HarnessChange, title: string): string {
+  return change.kind === 'moved' ? `${title} now starts from a different installation`
+    : change.kind === 'setup' ? `Berry has a newer setup for ${title}`
+    : change.kind === 'updated' ? `Updated on this computer · ${when(change.at)}` : `Berry updated how it connects to ${title}`
+}
+function changeText(change: HarnessChange, title: string): string {
+  if (change.kind === 'moved') return `The ${title} command now starts a different installation: ${change.from} → ${change.to}.`
+  if (change.kind === 'updated') return `${title} was updated on this computer on ${when(change.at)}. Berry uses the new version automatically.`
+  if (change.kind === 'connection') return `Berry updated how it connects to ${title}.`
+  return change.access.length ? `Berry has a newer conversation setup for ${title}. It also needs: ${change.access.map(item => item.title).join(', ')}.`
+    : `Berry has a newer conversation setup for ${title}.`
+}
+function untilConfirmed(change: HarnessChange, title: string): string | undefined {
+  return change.kind === 'moved' ? `Until you confirm, Berry does not start ${title} from the new installation.`
+    : change.kind === 'setup' ? `Until you confirm, ${title} keeps its current setup.` : undefined
+}
+const reviewed = (changes: readonly HarnessChange[] | undefined) => changes?.filter(change => change.review) ?? []
 
 // Agents found on this computer. Without `agent`, the ones the person can still
 // add or update; with it, the one installed as that agent, managed from its page.
@@ -42,10 +65,10 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
   }
   if (!supported) return null
   const connected = snapshot.connected && state.status === 'connected' && !state.resetting && !state.launching
-  const candidates = snapshot.value?.candidates.filter(item => !item.pending && (agent ? item.installed === agent : !item.installed || item.changed)
+  const candidates = snapshot.value?.candidates.filter(item => !item.pending && (agent ? item.installed === agent : !item.installed || reviewed(item.changes).length > 0)
     && (item.title + ' ' + item.location).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []
   const pending = snapshot.value?.candidates.filter(item => item.installed && item.pending && (!agent || item.installed === agent)) ?? []
-  const updating = review?.operation === 'update'
+  const updating = review?.operation === 'update', reasons = reviewed(review?.changes)
   const activate = async (id?: string) => {setApplying(true); await apply?.(id)}
   // One tap adds a found agent with its standard access and opens it; Berry
   // keeps adding until the conversation is open. The saved state appears only
@@ -71,12 +94,17 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
     </View>}
     {review ? <View ref={card} style={{padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={review.title} icons={snapshot.value?.candidates.find(item => item.id === review.candidate)?.icons} />
-        <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : `Update ${review.title}`}</Text></View>
+        <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : reasons.length ? `Update ${review.title}` : `${review.title} access`}</Text></View>
       </View>
-      <Text style={{color: color.secondary, lineHeight: 22}}>{added
+      {added || reasons.length !== 1 ? <Text style={{color: color.secondary, lineHeight: 22}}>{added
         ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
           : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
-        : 'This update changes how Berry works with this agent. Your conversations and history stay as they are.'}</Text>
+        : reasons.length ? 'This update has several parts:' : 'Choose which Berry tools this agent can use. Your conversations and history stay as they are.'}</Text>
+        : <Text testID="agent-update-reason" style={{color: color.ink, lineHeight: 22}}>{changeText(reasons[0]!, review.title)}</Text>}
+      {!added && reasons.length > 1 && <View testID="agent-update-reasons" style={{gap: 6}}>{reasons.map(change => <View key={change.kind} style={{flexDirection: 'row', gap: 8}}>
+        <Text style={{color: color.secondary, lineHeight: 22}}>•</Text><Text style={{flex: 1, color: color.ink, lineHeight: 22}}>{changeText(change, review.title)}</Text>
+      </View>)}</View>}
+      {!added && reasons.flatMap(change => untilConfirmed(change, review.title) ?? []).map(text => <Text key={text} style={{color: color.secondary, lineHeight: 21}}>{text}</Text>)}
       {!added && review.tools && <Details label={`Berry tools${review.access?.length ? ' · ' + review.access.length + ' selected' : ''}`}>
         <View style={{gap: 10}}>
           <Text style={{color: color.secondary, lineHeight: 21}}>Choose which tools this agent can use, including services already connected to Berry. Each service keeps its own sign-in. Access is saved when you confirm below.</Text>
@@ -92,13 +120,14 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         </View>
       </Details>}
       {!!apply && review.application === 'next-host-open' && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
-        ? 'Applying this update reconnects the machine. Your existing conversations, history and drafts stay here; continue in the same chats when it finishes.'
+        ? `${reasons.length ? 'Confirming saves this update and reconnects' : 'Saving reconnects'} the machine, which interrupts work in progress. Your conversations, history and drafts stay here; continue in the same chats when it finishes.`
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="forward" disabled={!!busy || !connected} onPress={() => {void open(added)}} />
           : apply ? <Button label={applying ? 'Applying update…' : 'Apply and open'} primary icon="forward" disabled={!!busy || !connected} onPress={() => run(review.candidate, async () => {await activate(added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
-          : <Button label={busy ? 'Saving update…' : `Update connection for ${review.title}`} primary icon="refresh" disabled={!!busy || !connected} onPress={() => run(review.candidate, async signal => {
+          : <Button label={busy ? 'Saving update…' : !reasons.length ? 'Save access' : reasons.some(change => change.kind === 'moved') ? 'Use the new version' : 'Use the new setup'}
+            accessibilityLabel={`${reasons.length ? 'Update' : 'Save access for'} ${review.title}`} primary icon="refresh" disabled={!!busy || !connected} onPress={() => run(review.candidate, async signal => {
             const receipt = await api.resource('harnesses', signal, {action: 'update', candidate: review.candidate, review: review.review,
               ...(review.access ? {access: review.access} : {})}) as {agent?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
@@ -112,22 +141,30 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         <ActivityIndicator color={color.muted} size="small" /><Text style={{color: color.secondary}}>Applying your update and reconnecting. Your conversations are saved.</Text>
       </View>}
     </View> : <>
-      {candidates.map(item => <View key={item.id} testID={`discovered-agent-${item.id}`} style={{padding: 18, gap: 12, borderRadius: 16,
+      {candidates.map(item => {
+        const needed = reviewed(item.changes), quiet = agent ? item.changes?.filter(change => !change.review) ?? [] : []
+        return <View key={item.id} testID={`discovered-agent-${item.id}`} style={{padding: 18, gap: 12, borderRadius: 16,
         borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center'}}>
         <AgentIcon name={item.title} icons={item.icons} /><View style={{flex: 1, gap: 5}}>
           <Text style={{color: color.ink, fontSize: 17, fontWeight: '600'}}>{item.title}</Text>
           <Text style={{color: color.secondary, lineHeight: 20}}>{item.description}</Text>
-          {!!item.installed && item.changed && <StatusLabel label="Update available" attention />}
+          {!!item.installed && needed.length > 0 && <View style={{gap: 3}}>
+            <StatusLabel label="Update available" attention />
+            <Text testID={`agent-update-summary-${item.id}`} style={{color: color.ink, fontSize: 13, lineHeight: 19}}>{changeSummary(needed[0]!, item.title)}{needed.length > 1 ? ` · ${needed.length - 1} more` : ''}</Text>
+          </View>}
+          {quiet.map(change => <View key={change.kind} testID={`agent-change-${change.kind}`} style={{flexDirection: 'row', alignItems: 'center', gap: 6}}>
+            <Icon name="history" size={13} color={color.muted} /><Text style={{flex: 1, color: color.secondary, fontSize: 13, lineHeight: 19}}>{changeSummary(change, item.title)}</Text>
+          </View>)}
         </View>
         {busy === item.id && !item.installed && <ActivityIndicator color={color.muted} size="small" />}
-        <Button label={item.installed ? item.changed ? 'Review update' : 'Manage access' : busy === item.id ? 'Adding…' : 'Add'}
-          accessibilityLabel={`${item.installed ? item.changed ? 'Review update for' : 'Manage access for' : 'Add'} ${item.title} from ${item.location}`}
-          icon={item.installed ? 'settings' : 'add'} disabled={!!busy || !connected}
+        <Button label={item.installed ? needed.length ? 'Review and use the new version' : 'Manage access' : busy === item.id ? 'Adding…' : 'Add'}
+          accessibilityLabel={`${item.installed ? needed.length ? 'Review update for' : 'Manage access for' : 'Add'} ${item.title} from ${item.location}`}
+          icon={item.installed ? needed.length ? 'refresh' : 'settings' : 'add'} disabled={!!busy || !connected}
           onPress={() => item.installed ? run(item.id, async signal => {
             const value = readHarnessReview(await api.resource('harnesses', signal, {action: 'review-update', candidate: item.id}))
             signal.throwIfAborted(); setReview(value); setAdded(undefined)
           }) : add(item)} />
-      </View>)}
+      </View>})}
       {pending.map(item => <View key={item.id} style={{gap: 8, padding: 18, borderRadius: 16, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.title}</Text>
         <StatusLabel label="Saved · ready to apply" attention />

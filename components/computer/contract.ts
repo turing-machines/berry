@@ -3,7 +3,7 @@ import {ProcessResource, type ProcessHandle, type Launch} from '../../machine/co
 import type {Environment} from '../../machine/secrets.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
-import type {ExecutableReview, HostEndpoint} from '../../adapters/discovery/locations.ts'
+import type {ExecutableInventory, ExecutableReview, HostEndpoint} from '../../adapters/discovery/locations.ts'
 
 // The Computer dependency supplies one process scope during activation. The
 // dependency scope owns its lifetime; a consumer neither constructs nor closes
@@ -58,6 +58,7 @@ export interface HostComputerAccess extends CommandComputer {
   readonly location: HostEndpoint
   physicalPath(path: string, signal: AbortSignal): Promise<string>
   hostFile(path: string, signal: AbortSignal): Promise<string>
+  scanRuntimes(profiles: readonly RuntimeProfile[], workspace: string, signal: AbortSignal): Promise<ExecutableInventory>
   inspectRuntime(candidate: RuntimeCandidate, profiles: readonly RuntimeProfile[], workspace: string, signal: AbortSignal): Promise<ExecutableReview>
 }
 
@@ -65,6 +66,7 @@ export function hostComputerAccess(resource: ProcessResource): (ProcessResource 
   if (resource.interfaces.some(item => item.name === 'berry.host-filesystem' && item.version === 1)
     && 'physicalPath' in resource && typeof resource.physicalPath === 'function'
     && 'hostFile' in resource && typeof resource.hostFile === 'function'
+    && 'scanRuntimes' in resource && typeof resource.scanRuntimes === 'function'
     && 'inspectRuntime' in resource && typeof resource.inspectRuntime === 'function') return resource as ProcessResource & HostComputerAccess
   return undefined
 }

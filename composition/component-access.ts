@@ -5,6 +5,14 @@ import {address, immutable} from '../machine/memory/value.ts'
 import type {BindingContext, ComponentContent, ComponentState, ComponentInputs, ComponentOrigin} from '../components/contracts.ts'
 import {RecipientAccess} from './recipient.ts'
 
+// The State namespace of one component's collection.
+export function componentStateNamespace(id: string, collection: string): string {
+  if (!/^[a-zA-Z0-9_-]{1,48}$/.test(collection)) throw new Error('Invalid component state collection')
+  // Mail's original cursor namespaces are already accepted History. Other
+  // owners use an unambiguous tuple, including namespaced package instances.
+  return id === 'mail' ? 'mail.' + collection : 'component:' + address([id, collection]).slice(7)
+}
+
 // This is the authority boundary between the host and a bound component.
 // Closures expose only scoped operations; no hidden Machine object is attached.
 export class ComponentAccess implements BindingContext {
@@ -23,12 +31,7 @@ export class ComponentAccess implements BindingContext {
     }
     this.content = Object.freeze({admit: machine.admit.bind(machine), retain: machine.retain.bind(machine),
       export: machine.export.bind(machine), value: machine.value.bind(machine)})
-    const namespace = (collection: string) => {
-      if (!/^[a-zA-Z0-9_-]{1,48}$/.test(collection)) throw new Error('Invalid component state collection')
-      // Mail's original cursor namespaces are already accepted History. Other
-      // owners use an unambiguous tuple, including namespaced package instances.
-      return id === 'mail' ? 'mail.' + collection : 'component:' + address([id, collection]).slice(7)
-    }
+    const namespace = (collection: string) => componentStateNamespace(id, collection)
     this.state = Object.freeze({
       get: (collection, key) => machine.state!.get(namespace(collection), key),
       set: (collection, key, version, value, signal) => machine.state!.set(namespace(collection), key, version, value, signal),

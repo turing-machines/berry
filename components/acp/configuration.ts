@@ -65,10 +65,13 @@ export function readACPConfiguration(input: Json): ACPConfiguration {
   return config
 }
 
-export async function verifyACPRuntime(configuration: ACPConfiguration, workspace: string, signal: AbortSignal): Promise<void> {
+export type ACPRuntime = ACPConfiguration['runtime']
+
+export async function verifyACPRuntime(configuration: ACPConfiguration, workspace: string, signal: AbortSignal): Promise<ACPRuntime> {
   const {candidate, integrity} = configuration.runtime
   if (candidate.platform !== process.platform) throw new Error('Runtime verification requires its original execution host')
   const observed = await inspectRuntime(candidate, {platform: candidate.platform, paths: [dirname(candidate.path)], workspace},
     [{id: candidate.profile, title: candidate.title, commands: {[candidate.platform]: [basename(candidate.path)]}, args: candidate.args}], signal)
   if (observed.integrity !== integrity) throw new Error('ACP runtime bytes changed; review the selected installation before new work')
+  return configuration.runtime
 }

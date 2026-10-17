@@ -9,17 +9,15 @@ import {promisify} from 'node:util'
 import {bridgeIdentity, bridgeEntry, correctedSource} from '../components/acp/bridges/release.ts'
 import {ClaudeCodeProfile, CodexProfile} from '../components/acp/profiles.ts'
 
-test('the corrected Claude release has its own exact identity while original Claude and Codex remain available', async () => {
+test("each profile has one shipped connector: Claude's is the exact reviewed correction of its upstream release", async () => {
   const claude = new ClaudeCodeProfile(), codex = new CodexProfile()
-  assert.notEqual(bridgeIdentity(claude), bridgeIdentity(claude, true))
-  assert.equal(bridgeIdentity(codex), bridgeIdentity(codex, true))
-  const original = bridgeEntry(claude, bridgeIdentity(claude, true))!
-  const fixed = bridgeEntry(claude, bridgeIdentity(claude))!
-  assert.notEqual(original, fixed)
-  const source = await readFile(join(dirname(original), 'acp-agent.js'), 'utf8')
+  assert.notEqual(bridgeIdentity(claude), bridgeIdentity(codex))
+  const fixed = bridgeEntry(claude)!, upstream = join(dirname(dirname(fixed)), 'dist', 'index.js')
+  assert.notEqual(upstream, fixed)
+  assert.equal(bridgeEntry(codex), join(dirname(dirname(bridgeEntry(codex)!)), 'dist', 'index.js'))
+  const source = await readFile(join(dirname(upstream), 'acp-agent.js'), 'utf8')
   assert.equal(await readFile(join(dirname(fixed), 'acp-agent.js'), 'utf8'), correctedSource(source))
   assert.throws(() => correctedSource(source + '\n'), /exact reviewed upstream/)
-  assert.throws(() => bridgeEntry(claude, bridgeIdentity(codex)), /unavailable/)
 })
 
 test('Claude initialization and rejected prompt do not spawn short-lived auth probes; unchanged upstream is a positive control', {skip: process.platform === 'win32', timeout: 30000}, async t => {
@@ -40,7 +38,8 @@ test('Claude initialization and rejected prompt do not spawn short-lived auth pr
   const profile = new ClaudeCodeProfile()
   for (const original of [true, false]) {
     await writeFile(record, '')
-    const entry = bridgeEntry(profile, bridgeIdentity(profile, original))!
+    // The unchanged upstream release is the positive control for the correction.
+    const fixed = bridgeEntry(profile)!, entry = original ? join(dirname(dirname(fixed)), 'dist', 'index.js') : fixed
     await promisify(execFile)(process.execPath, [script, pathToFileURL(join(dirname(entry), 'acp-agent.js')).href], {
       env: {PATH: dirname(process.execPath), HOME: directory, CLAUDE_CONFIG_DIR: directory, CLAUDE_CODE_EXECUTABLE: executable}, timeout: 10000,
     })

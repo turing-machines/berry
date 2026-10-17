@@ -5,7 +5,7 @@ import {setTimeout} from 'node:timers/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createHash} from 'node:crypto'
-import {discoverRuntimes, inspectRuntime, type RuntimeProfile} from '../adapters/discovery/executables.ts'
+import {discoverRuntimes, inspectRuntime, sameInstallation, type RuntimeCandidate, type RuntimeProfile} from '../adapters/discovery/executables.ts'
 
 const profile: RuntimeProfile = {id: 'controlled', title: 'Controlled runtime', commands: {[process.platform]: ['controlled']}, args: ['acp']}
 async function fixture(t: TestContext) {
@@ -138,4 +138,26 @@ test('restoring file size and modification time does not restore a reviewed obse
   assert.notEqual(after.ctimeNs, before.ctimeNs)
   await assert.rejects(inspectRuntime(candidates[0]!, f.scope, [profile], f.signal), /changed/)
   await assert.rejects(readFile(f.sentinel), {code: 'ENOENT'})
+})
+
+// Only the observation and the installer's versioned file may differ for the
+// approved installation's own update; each other difference is another one.
+test('an approved installation updated in place or to a versioned sibling is the same installation; anything else is not', () => {
+  const approved: RuntimeCandidate = {id: 'a', profile: 'claude', title: 'Claude Code', platform: 'linux', path: '/home/p/.local/bin/claude',
+    resolved: '/home/p/.local/share/claude/versions/2.1.0', link: '/home/p/.local/share/claude/versions/2.1.0', args: [],
+    observation: {device: '1', inode: '10', bytes: '100', modified: '1', changed: '1'}}
+  const observed = {device: '1', inode: '11', bytes: '120', modified: '2', changed: '2'}
+  const same = (change: Partial<RuntimeCandidate>) => sameInstallation(approved, {...approved, id: 'b', observation: observed, ...change})
+  assert.equal(same({}), true, 'rewritten in place')
+  assert.equal(same({resolved: '/home/p/.local/share/claude/versions/2.2.0', link: '/home/p/.local/share/claude/versions/2.2.0'}), true, 'versioned sibling')
+  assert.equal(same({title: 'Renamed', args: ['--acp']}), true, "Berry's own profile fields are not the installation")
+  assert.equal(same({resolved: '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'}), false, 'another directory')
+  assert.equal(same({interpreter: 'node'}), false, 'another entrypoint form')
+  assert.equal(same({path: '/usr/local/bin/claude'}), false, 'another command')
+  assert.equal(same({profile: 'codex'}), false, 'another agent')
+  assert.equal(same({platform: 'win32'}), false, 'another system')
+  assert.equal(same({resolved: '/opt/claude/claude', interpreter: 'node'}), false, 'another directory and form')
+  const windows = {...approved, platform: 'win32', path: 'C:\\Users\\p\\.local\\bin\\claude.exe', resolved: 'C:\\Users\\p\\.local\\bin\\claude.exe'}
+  assert.equal(sameInstallation(windows, {...windows, id: 'b', observation: observed}), true, 'a Windows executable replaced in place')
+  assert.equal(sameInstallation(windows, {...windows, id: 'b', resolved: 'D:\\Tools\\claude.exe'}), false, 'a Windows executable elsewhere')
 })

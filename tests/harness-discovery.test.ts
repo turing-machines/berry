@@ -1,13 +1,15 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile, readFile, rm, symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {createHash} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {parse} from 'yaml'
 import {LocalExecutableSource} from '../adapters/discovery/locations.ts'
 import {HarnessDiscovery} from '../composition/harnesses.ts'
 import {HostComponents} from '../composition/components.ts'
+import {componentStateNamespace} from '../composition/component-access.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {distribution} from '../composition/distribution.ts'
 import {ComponentManager} from '../machine/components.ts'
@@ -337,113 +339,187 @@ test('failed atomic Add restores either every selection or none after an uncerta
   }
 })
 
-test('a reviewed runtime update continues both existing chats with their original native sessions and grants', linux, async t => {
-  const f = await fixture(t), added = await f.review(), receipt = await f.add(added) as {agent: string}
-  await f.reopen()
-  const oldSelection = f.owner.machine.selections.find(item => item.id === added.installation)!
-  const oldPreparation = f.owner.machine.installations.find(item => item.root === oldSelection.preparation)!
-  const permissions = await f.owner.authority.read()
+// The fixture writes a new version of the approved executable at the same path,
+// as a self-updating installer does; its first statement marks a new process.
+const updatedPeer = async (command: string) => {
+  const source = await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8')
+  await writeFile(command, '#!' + process.execPath + '\n' + "import {appendFileSync as mark} from 'node:fs'\n"
+    + "mark(process.env.HOME + '/native.log', JSON.stringify({type: 'runtime', version: 2}) + '\\n')\n" + source, {mode: 0o700})
+}
+async function chats(f: Awaited<ReturnType<typeof fixture>>) {
   const agents = () => new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock)
-  const original = await agents().open(receipt.agent)
-  const second = await agents().start(receipt.agent, undefined, 'second-chat')
   const runs: Promise<unknown>[] = []
   const run = (id: string) => {const work = f.owner.machine.run(id); void work.catch(() => {}); runs.push(work)}
-  const wait = async (id: string, expected: string) => {
-    for (let i = 0; i < 1000; i++) {
-      const records = (await agents().history(id)).records
-      if (JSON.stringify(records).includes(expected) && f.owner.machine.inspect(f.owner.machine.queries.latest(id)).waitingInput) return records
-      await delay(10)
-    }
-    assert.fail('The original chat did not finish: ' + expected)
+  const wait = async (id: string, done: () => Promise<boolean>, what: string) => {
+    for (let i = 0; i < 1000; i++) {if (await done()) return; await delay(10)}
+    assert.fail(what + ': ' + JSON.stringify({execution: f.owner.machine.inspect(f.owner.machine.queries.latest(id)), native: await f.trace()}))
   }
-  for (const [index, id] of [original, second].entries()) {
-    run(id)
-    await agents().sendInput(id, {id: 'before-' + index, content: 'Before update ' + index}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
-    await wait(id, 'Reply 1: Before update ' + index)
+  const send = async (id: string, text: string, reply: string) => {
+    await agents().sendInput(id, {id: text, content: text}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
+    await wait(id, async () => JSON.stringify((await agents().history(id)).records).includes(reply)
+      && f.owner.machine.inspect(f.owner.machine.queries.latest(id)).waitingInput, 'The chat did not answer ' + text)
   }
-  const retained = await Promise.all([original, second].map(id => agents().history(id)))
-  const beforeUpdateTrace = await f.trace()
-  const targets = [original, second].map(id => f.owner.machine.inspect(id).target)
-  await f.owner.machine.state!.set('user-notes', 'note', 0, 'Keep independent user data')
-  await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// native runtime update\n')
-  const changed = (await f.scan()).candidates.find(item => item.id === added.candidate)!
-  assert.equal(changed.installed, receipt.agent)
-  assert.equal(changed.changed, true)
-  const review = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: changed.id}, signal()))
-  assert.equal(review.operation, 'update')
-  assert.deepEqual(await f.trace(), beforeUpdateTrace, 'Observation and review cannot run either native version')
-  await f.owner.discovery.send({action: 'update', candidate: changed.id, review: review.review}, signal())
-  assert.deepEqual(await f.owner.authority.read(), permissions)
-  assert.equal(f.owner.machine.selections.find(item => item.id === added.installation)!.preparation, undefined)
-  assert.deepEqual(await Promise.all([original, second].map(id => agents().history(id))), retained)
+  return {agents, run, send, wait, settle: () => Promise.allSettled(runs)}
+}
+
+test('the approved installation updated in place is used from the next session without review or reopening', linux, async t => {
+  const f = await fixture(t), added = await f.review(), receipt = await f.add(added) as {agent: string}
   await f.reopen()
-  await Promise.allSettled(runs)
-  const agent = agents().list().find(item => item.id === receipt.agent)!
-  assert.equal(agent.available, true, agent.reason)
-  assert.notEqual(agent.selection?.preparation, oldSelection.preparation)
-  assert.equal(agent.selection?.id, oldSelection.id)
-  assert.equal(agent.selection?.root, oldSelection.root, 'Connection updates keep the exact behavioral package')
-  for (const [index, id] of [original, second].entries()) {
-    assert.deepEqual(f.owner.machine.inspect(id).target, targets[index])
-    assert.deepEqual((await agents().history(id)).records, retained[index]!.records)
-  }
-  assert.deepEqual(f.owner.machine.installations.find(item => item.root === oldSelection.preparation)?.installation, oldPreparation.installation)
-  assert.equal((await f.owner.machine.state!.get('user-notes', 'note')).value, 'Keep independent user data')
-  assert.deepEqual(await f.owner.authority.read(), permissions)
-  assert.equal((await f.scan()).candidates.find(item => item.id === changed.id)!.changed, false)
-  await agents().applySelectedSettings()
-  for (const [index, id] of [original, second].entries()) {
-    assert.equal(agents().instance(id).available, true)
-    const next = f.owner.machine.queries.latest(id)
-    assert.notEqual(next, id)
-    assert.equal(f.owner.machine.queries.first(next), id)
-    run(next)
-    await agents().sendInput(id, {id: 'after-' + index, content: 'After update ' + index}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
-    const records = await wait(id, 'Reply 2: After update ' + index)
-    assert.deepEqual(records.slice(0, retained[index]!.records.length), retained[index]!.records)
-    await f.owner.machine.cancel(next)
-  }
-  await Promise.allSettled(runs)
-  const prompts = (await f.trace()).filter(item => item.type === 'prompt')
-  assert.deepEqual(prompts.map(item => item.text), ['Before update 0', 'Before update 1', 'After update 0', 'After update 1'])
-  assert.equal(prompts[0].native, prompts[2].native)
-  assert.equal(prompts[1].native, prompts[3].native)
-  assert.notEqual(prompts[0].native, prompts[1].native)
+  const c = await chats(f)
+  const component = (await f.owner.manager.list()).find(item => item.selection?.package.id === 'harness')!
+  const selection = f.owner.machine.selections.find(item => item.id === added.installation)!, generation = f.owner.machine.generation
+  const first = await c.agents().open(receipt.agent)
+  c.run(first)
+  await c.send(first, 'Before update', 'Reply 1: Before update')
+  const before = await c.agents().history(first)
+  await updatedPeer(f.command)
+  const observed = (await f.scan()).candidates.find(item => item.id === added.candidate)!
+  assert.equal(observed.changes?.length, 1)
+  assert.deepEqual({...observed.changes![0], at: 0}, {kind: 'updated', review: false, at: 0})
+  assert.ok(Math.abs((observed.changes![0] as {at: number}).at - Date.now()) < 60000, 'The update time is when its file changed')
+  assert.deepEqual(await f.owner.manager.read(component.id), component, 'The reviewed configuration is not rewritten')
+  assert.deepEqual(f.owner.machine.selections.find(item => item.id === added.installation), selection)
+  assert.equal(f.owner.machine.generation, generation)
+  // The existing chat keeps its native session; a new one starts the new executable.
+  await c.send(first, 'After update', 'Reply 2: After update')
+  const second = await c.agents().start(receipt.agent, undefined, 'second-chat')
+  c.run(second)
+  await c.send(second, 'New chat', 'Reply 1: New chat')
+  const trace = await f.trace(), prompts = trace.filter(item => item.type === 'prompt')
+  assert.deepEqual(prompts.map(item => item.text), ['Before update', 'After update', 'New chat'])
+  assert.equal(prompts[0].native, prompts[1].native)
+  assert.equal(trace.filter(item => item.type === 'runtime').length, 1, 'Exactly the next new process ran the updated executable')
+  assert.ok(trace.findIndex(item => item.type === 'runtime') < trace.findIndex(item => item.text === 'New chat'))
+  assert.deepEqual((await c.agents().history(first)).records.slice(0, before.records.length), before.records)
+  const record = await f.owner.machine.state!.get(componentStateNamespace(component.id, 'runtime'), 'accepted')
+  const accepted = record.value as {approved: string; integrity: string; candidate: {path: string}; at: number}
+  assert.equal(accepted.approved, (component.selection!.configuration as {runtime: {integrity: string}}).runtime.integrity)
+  assert.equal(accepted.integrity, 'sha256:' + createHash('sha256').update(await readFile(f.command)).digest('hex'))
+  assert.equal(accepted.candidate.path, f.command)
+  // After reopening, the same approval keeps using the accepted executable.
+  await f.reopen()
+  await c.settle()
+  const after = await chats(f)
+  after.run(f.owner.machine.queries.latest(first))
+  await after.send(first, 'After reopen', 'Reply 3: After reopen')
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').at(-1).native, prompts[0].native)
+  await f.owner.machine.cancel(f.owner.machine.queries.latest(first)); await after.settle()
 })
 
-test('runtime update review refuses changed bytes without replacing the selected agent', linux, async t => {
+test('a command that now starts another installation asks with its reason and starts nothing until confirmed', linux, async t => {
+  const f = await fixture(t), added = await f.review(), receipt = await f.add(added) as {agent: string}
+  await f.reopen()
+  const other = join(f.root, 'other'), moved = join(other, 'opencode')
+  await mkdir(other); await writeFile(moved, await readFile(f.command), {mode: 0o700})
+  await rm(f.command); await symlink(moved, f.command)
+  const observed = (await f.scan()).candidates.find(item => item.id === added.candidate)!
+  assert.deepEqual(observed.changes, [{kind: 'moved', review: true, from: f.command, to: moved}])
+  const c = await chats(f), id = await c.agents().open(receipt.agent)
+  c.run(id)
+  await c.agents().sendInput(id, {id: 'refused', content: 'Not sent'}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
+  const refusal = () => (f.owner.machine.inspect(f.owner.machine.queries.latest(id)).calls.find(call => call.target?.id.endsWith('.session')
+    && call.outcome?.status === 'failed'))
+  await c.wait(id, async () => !!refusal(), 'The moved installation was not refused')
+  assert.deepEqual(((await f.owner.machine.outcome(refusal()!.outcome!)).content as {error: {phase: string}}).error.phase, 'verify runtime')
+  assert.deepEqual((await f.trace()).filter(item => item.type === 'prompt'), [], 'Nothing reached the other installation')
+  const review = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: added.candidate}, signal()))
+  assert.deepEqual(review.changes, observed.changes)
+  await f.owner.machine.cancel(f.owner.machine.queries.latest(id)); await c.settle()
+  await f.owner.discovery.send({action: 'update', candidate: added.candidate, review: review.review}, signal())
+  await f.reopen()
+  const component = (await f.owner.manager.list()).find(item => item.selection?.package.id === 'harness')!
+  assert.equal((component.selection!.configuration as {runtime: {candidate: {resolved: string}}}).runtime.candidate.resolved, moved)
+  assert.deepEqual((await f.scan()).candidates.find(item => item.id === added.candidate)!.changes, [])
+})
+
+test('a confirmed update refuses bytes that changed again after its review', linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
-  await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// update one\n')
+  const other = join(f.root, 'other'), moved = join(other, 'opencode')
+  await mkdir(other); await writeFile(moved, await readFile(f.command), {mode: 0o700})
+  await rm(f.command); await symlink(moved, f.command)
   await f.scan()
   const review = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: added.candidate}, signal()))
   const before = f.owner.machine.selections, components = await f.owner.manager.list()
-  await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// update two\n')
+  await writeFile(moved, (await readFile(moved, 'utf8')) + '\n// update two\n')
   await assert.rejects(f.owner.discovery.send({action: 'update', candidate: added.candidate, review: review.review}, signal()), /changed|stale/)
   assert.deepEqual(f.owner.machine.selections, before)
   assert.deepEqual(await f.owner.manager.list(), components)
   assert.deepEqual(await f.trace(), [])
 })
 
-for (const version of ['1','9']) test(`reviewed version-${version} presentation upgrade preserves the original preparation and its grants`, linux, async t => {
-  const f = await fixture(t), added = await f.review()
-  await f.add(added); await f.reopen()
+test("Berry's own connector change is in effect without review and reported quietly", linux, async t => {
+  const f = await fixture(t), added = await f.review(), receipt = await f.add(added) as {agent: string}
+  await f.reopen()
+  // A configuration reviewed with a connector this Berry no longer ships.
+  const component = (await f.owner.manager.list()).find(item => item.selection?.package.id === 'harness')!
+  const selected = f.owner.machine.selections.find(item => item.id === added.installation)!
+  const prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!.installation
+  const write = await f.owner.manager.selectionWrite(component.id, component.version, {...component.selection!,
+    package: component.selection!.package.id, revision: component.selection!.package.revision,
+    configuration: {...component.selection!.configuration as object, bridge: 'urn:previous-connector'}})
+  await f.owner.machine.selectInstallation(selected.id, selected.version, selected.root, prepared.permissions, prepared.connections, {conditions: [], related: [write]})
+  await f.reopen()
+  assert.deepEqual((await f.scan()).candidates.find(item => item.id === added.candidate)!.changes, [{kind: 'connection', review: false}])
+  const c = await chats(f), id = await c.agents().open(receipt.agent)
+  c.run(id)
+  await c.send(id, 'With the shipped connector', 'Reply 1: With the shipped connector')
+  await f.owner.machine.cancel(f.owner.machine.queries.latest(id)); await c.settle()
+})
+
+// An older Berry conversation setup: the same package name at a previous
+// version, prepared with the given grants, then reopened.
+async function olderSetup(f: Awaited<ReturnType<typeof fixture>>, version: string, keep: (id: string) => boolean) {
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
-  const presentation = ["machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
-  const prior = (id: string) => id!=="machine.catalog.read" && id!=="machine.instance.read" && (version!=='1' || !presentation.includes(id))
   const connection = prepared.installation.connections!['acp.session']!
-  const permissions = prepared.installation.permissions.filter(prior)
+  const permissions = prepared.installation.permissions.filter(keep)
   const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
   const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
     {name:prepared.package!.name, version}, prepared.package!.agents), permissions, {'acp.session': connection})
   await f.owner.machine.selectInstallation(selected.id, selected.version, original)
   await f.reopen()
+  return {selected, connection, permissions, original}
+}
+
+test('a newer conversation setup within the agent access is selected without review; existing conversations keep theirs', linux, async t => {
+  const f = await fixture(t), added = await f.review()
+  await f.add(added); await f.reopen()
+  const {selected, connection, permissions, original} = await olderSetup(f, '12', () => true)
+  const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
+  const instance = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(instance).target
+  const grants = await f.owner.authority.read(), generation = f.owner.machine.generation
+  assert.deepEqual((await f.scan()).candidates.find(item => item.id === added.candidate)!.changes, [])
+  const next = f.owner.machine.selections.find(item => item.id === selected.id)!
+  assert.notEqual(next.preparation, original)
+  const upgraded = f.owner.machine.installations.find(item => item.root === next.preparation)!
+  assert.equal(upgraded.package?.version, '13')
+  assert.equal(upgraded.available, true, upgraded.reason)
+  assert.deepEqual([...upgraded.installation.permissions].sort(), [...permissions].sort())
+  assert.deepEqual(upgraded.installation.connections, {'acp.session': connection})
+  assert.equal(f.owner.machine.generation, generation, 'Selected without reopening')
+  assert.deepEqual(await f.owner.authority.read(), grants)
+  assert.deepEqual(f.owner.machine.inspect(instance).target, target)
+  assert.ok(agents.list().some(item => item.available && item.selection?.preparation === next.preparation))
+  assert.deepEqual(await f.trace(), [])
+})
+
+for (const version of ['1','9']) test(`a version-${version} setup needing more access asks; the reviewed upgrade preserves the original preparation and its grants`, linux, async t => {
+  const f = await fixture(t), added = await f.review()
+  await f.add(added); await f.reopen()
+  const presentation = ["machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
+  const missing = ["machine.catalog.read", "machine.instance.read", ...version === '1' ? presentation : []]
+  const {selected, connection, permissions, original} = await olderSetup(f, version, id => !missing.includes(id))
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
   const instance = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(instance).target
   const candidate = (await f.scan()).candidates.find(item => item.id === added.candidate)!
-  assert.equal(candidate.changed, true, 'A package update is visible even when the native executable is unchanged')
+  const change = candidate.changes?.find(item => item.kind === 'setup') as {review: boolean; access: readonly {id: string; title: string}[]}
+  assert.equal(change?.review, true, 'A setup that adds access needs the person even when the native executable is unchanged')
+  assert.deepEqual(change.access.map(item => item.id).sort(), [...new Set(missing)].sort())
+  assert.ok(change.access.every(item => item.title.length > 0))
+  assert.equal(f.owner.machine.selections.find(item => item.id === selected.id)!.preparation, original, 'Nothing is selected without the person')
   const before = await f.owner.authority.read()
   const review = readHarnessReview(await f.owner.discovery.send({action:'review-update', candidate:candidate.id}, signal()))
+  assert.deepEqual(review.changes, candidate.changes)
   assert.deepEqual(await f.owner.authority.read(), before, 'Review itself grants nothing')
   for(const id of [...presentation, "machine.catalog.read"])assert.ok(review.permissions.includes(id))
   assert.ok(review.permissions.includes(connection), 'File delivery is an explicit reviewed grant')
@@ -456,8 +532,22 @@ for (const version of ['1','9']) test(`reviewed version-${version} presentation 
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
-  assert.equal((await f.scan()).candidates.find(item => item.id === candidate.id)!.changed, false)
+  assert.deepEqual((await f.scan()).candidates.find(item => item.id === candidate.id)!.changes, [])
   assert.deepEqual(await f.trace(), [], 'A package update never starts inference or replays a conversation')
+})
+
+test('several changes are reported together; only those needing the person ask', linux, async t => {
+  const f = await fixture(t), added = await f.review()
+  await f.add(added); await f.reopen()
+  await olderSetup(f, '1', id => id !== 'machine.catalog.read')
+  await updatedPeer(f.command)
+  const updated = (await f.scan()).candidates.find(item => item.id === added.candidate)!.changes!
+  assert.deepEqual(updated.map(change => [change.kind, change.review]), [['updated', false], ['setup', true]])
+  const other = join(f.root, 'other'), moved = join(other, 'opencode')
+  await mkdir(other); await writeFile(moved, await readFile(f.command), {mode: 0o700})
+  await rm(f.command); await symlink(moved, f.command)
+  const both = (await f.scan()).candidates.find(item => item.id === added.candidate)!.changes!
+  assert.deepEqual(both.map(change => [change.kind, change.review]), [['moved', true], ['setup', true]])
 })
 
 for(const format of ['json-render','a2ui']) test(`discovered native agent publishes ${format} and receives an exact instance action after restart`, linux, async t => {
