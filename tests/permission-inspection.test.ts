@@ -10,6 +10,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {address} from '../machine/memory/value.ts'
+import {openingDeclaration} from '../machine/installations.ts'
 
 test('permission inspection distinguishes the current broker choice from accepted conversation authority', async t => {
   const code = new JavaScript(), clock = new SystemClock()
@@ -40,7 +41,7 @@ test('permission inspection distinguishes the current broker choice from accepte
   const before = address(machine.selections)
   assert.deepEqual((await proposal()).delegation?.permissions, ['files.read', 'files.publish'], 'Discovery describes the current proposal')
   assert.deepEqual(saved().delegation?.permissions, ['files.read'], 'Saved authority comes from its original preparation')
-  assert.equal((await machine.agentPermissions.read(id)).applied.root, root, 'Applied authority comes from its original execution preparation')
+  assert.equal(openingDeclaration(machine.installations, machine.executionOrigin(id)!)!.prepared.root, root, 'Applied authority comes from its original execution preparation')
   assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, accepted)
   assert.equal(address(machine.selections), before)
   assert.equal(effects, 0)

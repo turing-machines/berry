@@ -9,7 +9,7 @@ import type {Store} from '../machine/history/store.ts'
 
 export type HostStart = Readonly<{
   bundle: Uint8Array | AssemblySource
-  components: Omit<HostOptions, 'accountModelsAvailable'>
+  components: Omit<HostOptions, 'accountReopenRequired'>
   token: string
   port?: number
   bind?: 'loopback' | 'all-ipv4'
@@ -76,7 +76,7 @@ export function runHost(start: HostStart, signal: AbortSignal,
       do {
         reopen = false
         let current: Awaited<ReturnType<typeof openAssembly>> | undefined
-        const modelsAvailable = () => {
+        const reopenRequired = () => {
           // Complete only the existing, unstarted initial account configuration.
           // Discovery never changes accepted executions, grants or selections.
           if (!current || !host || stopping || reopen || current.machine.executions.length) return
@@ -88,7 +88,7 @@ export function runHost(start: HostStart, signal: AbortSignal,
         }
         phase = 'components'
         installed = new HostComponents({...components,
-          ...(components.hostedAccount ? {accountModelsAvailable: modelsAvailable} : {})}, undefined, undefined, undefined, undefined, undefined, log)
+          ...(components.hostedAccount ? {accountReopenRequired: reopenRequired} : {})}, undefined, undefined, undefined, undefined, undefined, log)
         await installed.open()
         if (stopping) break
         phase = 'assembly'

@@ -13,6 +13,9 @@ imports:
   - name: machine_environment
     manifest: ../environment/package.yaml
     export: machine_environment
+  - name: user_profile
+    manifest: ../environment/package.yaml
+    export: user_profile
 resources:
   - uri: file:///review.html
     mimeType: text/html
@@ -40,6 +43,7 @@ interfaces:
           timeout: 30000
 requires:
   - machine.catalog.read
+  - machine.user.profile.read
   - machine.instance.state.read
   - machine.instance.state.write
   - machine.context.read

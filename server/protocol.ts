@@ -6,7 +6,6 @@ import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
 import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
 import {isIcons, type Icon} from '../machine/icon.ts'
 import type {PortRecord} from '../machine/ports/port.ts'
-import type {UpdateReview} from '../machine/updates.ts'
 import type {InstanceOpening} from '../machine/agents.ts'
 
 // Published HTTP values. Internal method return types do not define this wire
@@ -53,8 +52,6 @@ export type Preparation = Readonly<{root: string; installation: Installation; de
 export type BundleInspection = Readonly<{root: string; package: PackageDefinition; permissions: CompositionRequirements['permissions']; problems: readonly string[];
   exports?: readonly string[]; requirements?: CompositionRequirements['requirements']}>
 export type UnresolvedCall = Readonly<{executionId: string; call: Call; inFlight: boolean}>
-export type ConversationUpdate = UpdateReview & Readonly<{instanceId: string; executionId: string; preparation: string;
-  target: Target; permissions: readonly string[]; origin: Json; resetState?: true; input?: Json}>
 
 export const {immutable, parse} = jsonCodec()
 export type Reader<T> = (value: unknown) => T

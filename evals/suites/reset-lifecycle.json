@@ -40,9 +40,6 @@
       "scenario": "evals/scenarios/reset-services.ts"
     },
     {
-      "scenario": "evals/scenarios/conversation-state-reset.ts"
-    },
-    {
       "scenario": "evals/scenarios/reset-presentation.ts"
     },
     {

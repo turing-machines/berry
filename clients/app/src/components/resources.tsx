@@ -79,7 +79,7 @@ export function Resources({api, tab, navigate, state, environment, componentView
             </Pressable>
             <Button label={`Details for ${label}`} icon="more" compact selected={expanded} onPress={() => setDetails(expanded ? undefined : item.id)} />
           </View>
-          {!item.available && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Your history is saved. The original setup is unavailable, so this conversation cannot continue right now.</Text>}
+          {!item.available && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Your history is saved. This agent is unavailable right now; the conversation continues when it is available again.</Text>}
           {expanded && <View style={{gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12}}>
             {state.machineId && state.generation !== undefined && <OpenInstanceWindow environment={environment} label={`Open ${label} in new window`}
               target={{kind: 'instance', machineId: state.machineId, generation: state.generation, id: item.id}} />}

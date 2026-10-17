@@ -11,7 +11,8 @@ import {packageBundle} from '../machine/package.ts'
 import {Control} from '../machine/control/control.ts'
 import {Bindings, UnavailableBinding} from '../machine/control/bindings.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import type {CompositionLoader} from '../machine/installations.ts'
+import type {BoundComposition, CompositionLoader} from '../machine/installations.ts'
+import type {Binding} from '../machine/control/step.ts'
 import {parseSource} from '../native/parse.ts'
 import {FaultStore, TestClock} from './helpers.ts'
 
@@ -23,18 +24,24 @@ const bytes = (revision: string) => {
     : {entry: {title: 'Calorie Diary', description: revision, entry: 'entry'}})
 }
 // A small independent root interpreter; no native format, code worker or model.
-const load: CompositionLoader = (read, root) => {
+// A changed description or export grant stands for a later program of that root.
+const composition = (read: (ref: string) => unknown, root: string, change: {description?: string; permissions?: string[]} = {}): BoundComposition => {
   const {revision} = read(root) as {revision: string}
   const id = root + '/entry'
-  return {bindings: [{id, version: root, definition: {name: 'entry', title: 'Calorie Diary', description: revision},
+  return {bindings: [{id, version: root, definition: {name: 'entry', title: 'Calorie Diary', description: change.description ?? revision},
     port: {input: true, output: true, limits: {messages: 64, bytes: 8192, pending: 8}},
     step: ({state, messages}) => ({state, consume: [], calls: [], wait: true,
       consumeMessages: messages.map(message => message.id),
       updates: messages.map(message => ({kind: 'message', content: `${revision}: ${message.content}`}))}),
-    resume: ({state}) => state,
-  }], exports: [{name: 'entry', target: id, permissions: [], conversation: true}]}
+    resume: ({state}) => state, sourceUpdates: true,
+  }], exports: [{name: 'entry', target: id, permissions: change.permissions ?? [], conversation: true}]}
 }
-load.describe = () => ({entry: 'entry'})
+const variant = (change: Parameters<typeof composition>[2]): CompositionLoader => {
+  const loader: CompositionLoader = (read, root) => composition(read, root, change)
+  loader.describe = () => ({entry: 'entry'})
+  return loader
+}
+const load = variant({})
 
 test('historical preparation selections reopen as separate content and preparation identities without rewriting history', async t => {
   const machine = await compose(new MemoryStore(), [], 1, {load, clock})
@@ -174,4 +181,49 @@ test('a display title is shared callable metadata, independent of the entry name
     assert.equal(parsed.definition.title, 'Calorie Diary')
   }
   assert.throws(() => parseSource('---\nname: entry\ntitle: 42\ndescription: Meals\n---\nInstructions'), /title/)
+})
+
+// Incident 2026-10-17: Builder conversations whose recorded grant no longer
+// matched their preparation lost their conversation flag, and the client showed
+// only their site. They could not continue either: a conversation belongs to
+// its agent and now follows the agent's current program and grant.
+test('a conversation whose exact program is no longer supplied follows its agent', async t => {
+  const machine = await compose(new MemoryStore(), [], 1, {load, clock})
+  t.after(() => machine.close())
+  await machine.selectInstallation('diary', 0, await machine.prepare(bytes('first'), []))
+  const agents = new Agents(machine, {limits}, clock), id = await agents.open(agents.list()[0]!.id)
+  assert.equal(agents.instance(id).conversation, true)
+  await machine.cancel(id)
+  const restored = await compose(new MemoryStore(), [], 1, {load: variant({description: 'changed'}), clock, bundle: await machine.export()})
+  t.after(() => restored.close())
+  const reopened = new Agents(restored, {limits}, clock)
+  assert.deepEqual([reopened.instance(id).conversation, reopened.instance(id).available], [true, false], 'Its agent has no available program yet')
+  const before = restored.selections[0]!.preparation
+  await reopened.renewSelections()
+  assert.notEqual(restored.selections[0]!.preparation, before, 'The agent is prepared again from its own package and grants')
+  await reopened.renewSelections()
+  const instance = reopened.instance(id)
+  assert.deepEqual({conversation: instance.conversation, title: instance.title, available: instance.available, acceptsInput: instance.acceptsInput},
+    {conversation: true, title: 'Calorie Diary', available: true, acceptsInput: true})
+  assert.equal(await reopened.follow(id), true)
+  assert.equal(restored.inspect(restored.queries.latest(id)).target.definition.description, 'changed')
+  assert.equal(await reopened.follow(id), false, 'A conversation on its agent stays where it is')
+})
+
+test('a conversation whose recorded grant outgrew its agent continues with only the agent\'s grant', async t => {
+  const tool: Binding = {id: 'extra', version: '1', tool: {definition: {name: 'extra', description: 'Granted once'}, execute: async () => ({isError: false, content: null})}}
+  const machine = await compose(new MemoryStore(), [tool], 1, {load: variant({permissions: ['extra']}), clock})
+  t.after(() => machine.close())
+  await machine.selectInstallation('diary', 0, await machine.prepare(bytes('first'), ['extra']))
+  const agents = new Agents(machine, {limits}, clock), id = await agents.open(agents.list()[0]!.id)
+  assert.deepEqual(machine.inspect(id).permissions, ['extra'])
+  await machine.cancel(id)
+  const restored = await compose(new MemoryStore(), [tool], 1, {load: variant({permissions: []}), clock, bundle: await machine.export()})
+  t.after(() => restored.close())
+  const reopened = new Agents(restored, {limits}, clock)
+  await restored.selectInstallation('diary', restored.selections[0]!.version, await restored.prepare(bytes('first'), []))
+  assert.deepEqual([reopened.instance(id).conversation, reopened.instance(id).available], [true, true])
+  assert.equal(await reopened.follow(id), true)
+  assert.deepEqual(restored.inspect(restored.queries.latest(id)).permissions, [], 'The outgrown grant is never lent')
+  assert.deepEqual([reopened.instance(id).available, reopened.instance(id).acceptsInput], [true, true])
 })

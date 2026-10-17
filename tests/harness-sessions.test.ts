@@ -387,39 +387,6 @@ test('Home continuation delivers the task to the selected instance and its origi
   assert.equal((await f.trace()).some(item => item.method === 'session/new'), false)
 })
 
-test('reviewed fresh source continuation resumes its original native session without prompting with handoff metadata', async t => {
-  const f = await harnessSessionMachine()
-  const host = new Host(f.machine, {token: 'controlled-session-token-'.repeat(2), entry: f.entry, executionId: f.id, limits: f.limits}, f.clock, [f.ui.resource])
-  t.after(async () => {await host.close(); await f.close()})
-  await host.listen()
-  const wait = async (ready: () => boolean | Promise<boolean>) => {
-    const deadline = Date.now() + 45000
-    while (!await ready()) {assert.ok(Date.now() < deadline); await delay(20)}
-  }
-  await f.machine.send(f.id, {id: 'list', content: 'List recent'})
-  await wait(() => f.requests.length === 2 && f.machine.inspect(f.id).status === 'idle')
-  await f.machine.send(f.id, {id: 'open', content: 'Open the selected one'})
-  await wait(() => f.openings.length === 1)
-  const instance = (f.openings[0] as {instance: string}).instance
-  await wait(() => f.machine.inspect(instance).status === 'idle')
-  const call = f.machine.executions.find(execution => execution.id === instance)!.calls.find(call => call.target?.id === 'acp.session')!
-  const input = {resume: {session: call.id}}
-  const reviewed = f.agents.reviewContinuation(instance, instance, f.harness, true, input)
-  const updated = await f.agents.updateContinuation(instance, instance, f.harness, reviewed.review, true, input)
-  assert.equal((await f.trace()).some(item => item.method === 'session/prompt'), false)
-  await f.machine.send(updated, {id: 'after-update', content: 'Only this new user message'})
-  await wait(async () => (await f.trace()).some(item => item.method === 'session/prompt')
-    && f.machine.inspect(updated).status === 'idle' && f.machine.inspect(updated).waitingInput)
-  const trace = await f.trace(), prompts = trace.filter(item => item.method === 'session/prompt')
-  assert.equal(trace.some(item => item.method === 'session/new'), false)
-  assert.equal(prompts.length, 1)
-  assert.deepEqual(prompts[0].params.prompt, [{type: 'text', text: 'Only this new user message'}])
-  assert.equal(f.machine.queries.first(updated), instance)
-  const continued = f.machine.executions.find(execution => execution.id === updated)!.calls.filter(call => call.target?.id === 'acp.session')
-  assert.equal(continued.length, 2)
-  assert.equal((await f.machine.value(continued[0]!.args!) as any).operation, 'inspect')
-})
-
 test('resume-only sessions expose unavailable history; after an unknown prompt the same native session resumes without a new session or a repeated prompt', async t => {
   const f = await fixture(t), native = ((await f.list()).content as Page).items[0]!.session, end = signal()
   await writeFile(join(f.home, 'resume-only'), '')

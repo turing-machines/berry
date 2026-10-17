@@ -166,6 +166,7 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, ca
           available: resource.unavailable === undefined,
           ...('context_length' in model ? {contextLength: model.context_length} : {})}
       }
+      if ('mail' in resource) row.mail = resource.mail
       if ('device' in resource) {
         const {reference, environment, observation, withdrawn} = resource.device
         row.device = {reference, environment, withdrawn, observation: {at: observation.at, name: observation.name,

@@ -431,8 +431,10 @@ export class Control {
 
   #continuation(previous: ExecutionView, replacement = false, selected?: Target) {
     const target = previous.position?.target ?? previous.target
-    if (selected && (address(selected.definition) !== address(target.definition) || address(selected.port ?? null) !== address(target.port ?? null)))
-      throw new Error('Updated continuation requires the same public call and port contract')
+    // A conversation's next program may describe itself differently; it must
+    // still receive and answer as the conversation does. Input is revalidated.
+    if (selected && (!!selected.port?.input !== !!target.port?.input || !!selected.port?.output !== !!target.port?.output))
+      throw new Error('Updated continuation requires the same port directions')
     const binding = selected ? this.#bindings.get(selected) : this.#bindings.get(target) ?? (replacement ? this.#bindings.get(target.id) : undefined)
     if (previous.parentCallId !== null || !previous.target.port?.input || !binding?.target.port?.input
       || 'tool' in binding.implementation || !binding.implementation.resume) return undefined

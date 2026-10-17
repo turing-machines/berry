@@ -155,7 +155,7 @@ test('mail custody, exact outgoing attachments, raw incoming evidence and provid
   assert.equal(mail.id, 'personal')
   assert.deepEqual(mail.interfaces, [{name: 'berry.mail.sender', version: 2}, {name: 'berry.mail.inbox', version: 2}])
   assert.deepEqual(await mail.send({to: ['recipient@example.com'], subject: 'Receipt', text: 'Exact body', inReplyTo: '<parent@sender>', attachments: [{path: 'receipt.txt'}]}, 'call-1', signal()),
-    {id: 'sent-1', from: 'machine@example.com', accepted: true, delivery: 'unconfirmed'})
+    {id: 'sent-1', operation: address('call-1'), from: 'machine@example.com', accepted: true, delivery: 'unconfirmed'})
   const sent = JSON.parse(requests[0]!.body!)
   assert.equal(Buffer.from(sent.attachments[0].content, 'base64').toString(), 'original attachment')
   assert.equal(sent.headers['In-Reply-To'], '<parent@sender>')
@@ -167,19 +167,27 @@ test('mail custody, exact outgoing attachments, raw incoming evidence and provid
   assert.deepEqual(content!.parts[1], {mediaType: 'text/plain', filename: 'original.txt', raw: Buffer.from('file').toString('base64')})
   fail = true
   const before = requests.length
-  await assert.rejects(mail.send({to: ['recipient@example.com'], subject: 'Second', text: 'body'}, 'call-2', signal()), /Connection lost/)
-  assert.equal(requests.length, before + 1, 'An uncertain send is never retried')
+  const uncertain = await mail.send({to: ['recipient@example.com'], subject: 'Second', text: 'body'}, 'call-2', AbortSignal.timeout(30000)) as {accepted: null; operation: string; meaning: string}
+  assert.deepEqual([uncertain.accepted, uncertain.operation], [null, address('call-2')]); assert.match(uncertain.meaning, /at most once/)
+  const attempts = requests.slice(before)
+  assert.equal(attempts.length, 4, 'A lost answer is retried, bounded')
+  assert.ok(attempts.every(item => (item.headers as Record<string, string>)['Idempotency-Key'] === address('call-2')), 'Every attempt is the same letter')
   assert.equal((requests.at(-1)!.headers as Record<string, string>).Authorization, 'Bearer fixture-mail-secret')
+  fail = false
+  const finished = await mail.send({to: ['recipient@example.com'], subject: 'Second', text: 'body', operation: uncertain.operation}, 'call-3', signal()) as {accepted: boolean}
+  assert.equal(finished.accepted, true)
+  assert.equal((requests.at(-1)!.headers as Record<string, string>)['Idempotency-Key'], address('call-2'), 'The operation finishes the same letter')
+  const sentBefore = requests.length
   await vault.set('MAIL', 'rotated-fixture-key', ['mail:https://api.resend.com'])
   await assert.rejects(mail.send({to: ['recipient@example.com'], subject: 'Rotated', text: 'body'}, 'rotated', signal()), /credential changed/)
-  assert.equal(requests.length, before + 1, 'A credential replacement cannot redirect an accepted resource')
+  assert.equal(requests.length, sentBefore, 'A credential replacement cannot redirect an accepted resource')
   await vault.remove('MAIL')
-  await assert.rejects(mail.send({to: ['recipient@example.com'], subject: 'Third', text: 'body'}, 'call-3', signal()), /unavailable/)
-  assert.equal(requests.length, before + 1)
+  await assert.rejects(mail.send({to: ['recipient@example.com'], subject: 'Third', text: 'body'}, 'call-4', signal()), /unavailable/)
+  assert.equal(requests.length, sentBefore)
   await mail.close()
   await assert.rejects(mail.scan(undefined, signal()), {name: 'AbortError'})
   await assert.rejects(mail.read('received-1', signal()), {name: 'AbortError'})
-  assert.equal(requests.length, before + 1, 'Closed access cannot contact the provider')
+  assert.equal(requests.length, sentBefore, 'Closed access cannot contact the provider')
 })
 
 test('a configured mailbox without credentials remains inspectable and cannot adopt a later key', async t => {

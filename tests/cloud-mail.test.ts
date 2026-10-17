@@ -24,7 +24,8 @@ async function fixture(t: TestContext) {
   const access = {mailboxId, machineId, mode: 'read-send' as const, revision: '1'}
   const profile = {profile: 'berry-cloud-mail-v1' as const, revision: 'sha256:' + 'a'.repeat(64), service: 'mail', domain: box.domain,
     expiresAt: new Date(Date.now()+60_000).toISOString(), maximumRecipients: 10, maximumTextBytes: 16_384}
-  let posts = 0, reads = 0, revoked = false, lose = false, credentialReads = 0
+  let posts = 0, reads = 0, revoked = false, credentialReads = 0
+  const faults: ('lost' | 'unavailable' | 'refused')[] = []
   const requests = new Map<string, {id: string; periodId: string; serviceRevision: string; input: string}>()
   const server = createServer((req, res) => {void (async () => {
     assert.equal(req.headers.authorization, 'Bearer ' + secret); assert.equal(req.headers['x-berry-enrollment-id'], enrollmentId)
@@ -35,12 +36,17 @@ async function fixture(t: TestContext) {
     if (req.method === 'POST') {
       assert.equal(url.pathname, '/api/device/mail/send'); posts++
       const chunks = []; for await (const chunk of req) chunks.push(chunk)
-      const request = JSON.parse(Buffer.concat(chunks).toString()); requests.set(request.id, request)
-      if (lose) {req.socket.destroy(); return}
+      const request = JSON.parse(Buffer.concat(chunks).toString()), fault = faults.shift()
+      if (fault === 'unavailable') {res.statusCode = 503; res.end(JSON.stringify({error: {code: 'unavailable', message: 'Account service could not complete the request'}})); return}
+      if (fault === 'refused') {res.statusCode = 429; res.end(JSON.stringify({error: {code: 'capacity', message: 'This account reached its email allowance'}})); return}
+      if (requests.has(request.id)) assert.equal(requests.get(request.id)!.input, request.input, 'A repeated operation carries the same letter')
+      requests.set(request.id, request)
+      if (fault === 'lost') {req.socket.destroy(); return}
       res.statusCode = 202; res.end(JSON.stringify(page(request))); return
     }
     if (url.pathname.startsWith('/api/device/operations/')) {
-      const request = requests.get(url.pathname.split('/').at(-1)!)!
+      const request = requests.get(url.pathname.split('/').at(-1)!)
+      if (!request) {res.statusCode = 404; res.end(JSON.stringify({error: {code: 'absent', message: 'Operation is absent'}})); return}
       res.end(JSON.stringify(page(request))); return
     }
     if (url.pathname === `/api/device/mailboxes/${mailboxId}/messages`) {
@@ -70,7 +76,8 @@ async function fixture(t: TestContext) {
   const client = new GatewayClient(origin, enrollmentId, connection.credential)
   const resource = new CloudMailResource('cloud-mail', connection.identity, box, access, profile, true, client)
   t.after(() => resource.close())
-  return {box, profile, access, client, resource, connection, revoke: () => {revoked = true}, lose: () => {lose = true}, counts: () => ({posts, reads, credentialReads})}
+  return {box, profile, access, client, resource, connection, revoke: () => {revoked = true}, fault: (...kinds: typeof faults) => {faults.push(...kinds)},
+    letters: () => requests.size, counts: () => ({posts, reads, credentialReads})}
 }
 
 test('installed account mail contributes its own declared Tool and Resource through current account custody', async t => {
@@ -88,11 +95,24 @@ test('installed account mail contributes its own declared Tool and Resource thro
   await assert.rejects(f.resource.send({to: ['recipient@example.test'], subject: 'Attachment', text: 'Body', attachments: [{path: 'file'}]}, 'attachment', AbortSignal.timeout(5000)), /without attachments/)
   assert.equal(f.counts().posts, 1)
 })
-test('uncertain Cloud submission is visible and cannot trigger a second HTTP POST', async t => {
-  const f = await fixture(t); f.lose()
-  const result = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Body'}, 'lost-call', AbortSignal.timeout(5000)) as {accepted: null; operationId: string; meaning: string}
-  assert.equal(result.accepted, null); assert.match(result.operationId, /^[a-f0-9-]{36}$/); assert.match(result.meaning, /Do not resend/)
-  assert.equal(f.counts().posts, 1)
+test('a lost answer is resolved by reading the same operation, and Cloud keeps one letter', async t => {
+  const f = await fixture(t); f.fault('lost')
+  const result = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Body'}, 'lost-call', AbortSignal.timeout(20000)) as {accepted: boolean}
+  assert.equal(result.accepted, true, JSON.stringify(result))
+  assert.deepEqual([f.counts().posts, f.letters()], [1, 1])
+})
+
+test('a transient Cloud failure is submitted again with the same operation, and a refusal says the letter was not sent', async t => {
+  const f = await fixture(t); f.fault('unavailable')
+  const sent = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Body'}, 'transient-call', AbortSignal.timeout(20000)) as {accepted: boolean; operationId: string}
+  assert.equal(sent.accepted, true, JSON.stringify(sent))
+  assert.deepEqual([f.counts().posts, f.letters()], [2, 1], 'The same operation is submitted again; one letter exists')
+  const again = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Body', operation: sent.operationId}, 'another-call', AbortSignal.timeout(20000)) as {accepted: boolean; operationId: string}
+  assert.deepEqual([again.accepted, again.operationId, f.letters()], [true, sent.operationId, 1], 'Repeating with the operation finishes the same letter')
+  f.fault('refused')
+  const refused = await f.resource.send({to: ['recipient@example.test'], subject: 'Later', text: 'Body'}, 'refused-call', AbortSignal.timeout(20000)) as {accepted: boolean; refused: string; meaning: string}
+  assert.deepEqual([refused.accepted, refused.refused], [false, 'capacity']); assert.match(refused.meaning, /not sent/)
+  await assert.rejects(f.resource.send({to: ['recipient@example.test'], subject: 'Later', text: 'Body', operation: 'invented'}, 'invalid-call', AbortSignal.timeout(5000)), /operation must be/)
 })
 
 test('mail discovery exposes per-resource capabilities through the original grant scope', async t => {
@@ -107,7 +127,14 @@ test('mail discovery exposes per-resource capabilities through the original gran
   assert.deepEqual(result.content, {mailboxes: [f.resource, readOnly, sendOnly].map(box => ({id: box.id, address: box.configuration.address,
     provider: 'berry-cloud', sending: box.sender ? {maximumRecipients: 10, maximumRecipientsPerField: 10, maximumSubjectCharacters: 998,
       maximumTextBytes: 16384, attachments: null} : null, receiving: box.inbox?.receiving ?? null}))})
+  const address = f.resource.configuration.address
+  assert.match(mail.binding.tool.definition.description!, new RegExp(`Mailboxes of this machine: ${f.resource.id} is ${address} and sends and receives; ${readOnly.id} is ${address} and only receives; ${sendOnly.id} is ${address} and only sends\\.$`),
+    'The model sees its own addresses without a discovery call')
+  const empty = new Mail(new ComponentAccess(machine, new SystemClock(), 'cloud-mail'), [], 'cloud-mail')
+  assert.equal(empty.binding.id, 'cloud-mail.exchange'); assert.match(empty.binding.tool.definition.description!, /This machine has no mailbox\.$/)
+  await empty.close()
   const scoped = mail.scope('mail.readonly', [readOnly.id]) as Extract<Binding, {tool: unknown}>
+  assert.match(scoped.tool.definition.description!, new RegExp(`limited to these mailboxes: ${readOnly.id} is ${address} and only receives\\.`))
   const projection = await scoped.tool.execute({action: 'addresses'}, call)
   assert.deepEqual(projection.content, {mailboxes: [{id: readOnly.id, address: readOnly.configuration.address,
     provider: 'berry-cloud', sending: null, receiving: readOnly.receiving}]})

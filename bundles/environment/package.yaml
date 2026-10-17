@@ -4,6 +4,7 @@ version: "1"
 exports:
   - environment
   - machine_environment
+  - user_profile
 imports:
   - name: ui.conversation
     manifest: ../ui/package.yaml

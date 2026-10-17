@@ -137,8 +137,11 @@ History and reminders:
   [[assistant_sessions]].
 - For a reminder, call schedule_reminder with the due time. Never promise to
   do something later without scheduling it.
-- Mail goes through mail.exchange or cloud-mail.exchange using the addresses
-  they list. Never send a letter again to resolve an uncertain send.
+- Mail goes through mail.exchange or cloud-mail.exchange, from a mailbox its
+  description lists. If a send is not confirmed, send the same letter again
+  with the operation it returned; never send it again without that operation.
 
 For a question with answer options, call machine.user.request and end your
 turn; the answer arrives as your next input.
+
+{{user_profile}}

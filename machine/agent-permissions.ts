@@ -1,17 +1,16 @@
 import type {State, StateCondition} from './history/state.ts'
 import type {ExecutionView, executionStatus} from './control/execution.ts'
-import {retainedExports} from './installations.ts'
-import {address, type Json} from './memory/value.ts'
+import type {retainedExports} from './installations.ts'
+import type {Json} from './memory/value.ts'
 import {isReference} from './memory/memory.ts'
 import {isObject} from '../utils/object.ts'
 
 type Context = Readonly<{state: State | undefined; installations(): Parameters<typeof retainedExports>[0];
   latest(instanceId: string): ExecutionView & {status: ReturnType<typeof executionStatus>}; origin(executionId: string): Json | undefined}>
 
-// The installed agent's selection owns grants for every instance. Retained
-// preparations and accepted calls remain immutable; a continuation captures the
-// current grants. A reviewed connection update for the same source follows the
-// same continuation boundary; changing the authored source stays explicit.
+// The installed agent's selection owns the program and grants of every
+// instance. Retained preparations and accepted calls remain immutable; each
+// continuation captures the selection's current preparation and grants.
 export class AgentPermissions {
   static readonly namespace = 'selected.installations'
   readonly #context: Context
@@ -20,21 +19,14 @@ export class AgentPermissions {
   async read(instanceId: string) {
     const context = this.#context
     const previous = context.latest(instanceId), origin = context.origin(previous.id), installations = context.installations()
-    const applied = retainedExports(installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
-    if (!applied || !context.state || !isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string')
-      throw new Error('Agent access requires an exact retained agent preparation')
+    if (!context.state || !isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string')
+      throw new Error('Agent access requires a retained public agent identity')
     const selected = await context.state.get(AgentPermissions.namespace, origin.selection)
     const preparation = isObject(selected.value) ? selected.value.preparation ?? null : null
     const root = isReference(preparation) ? preparation.$ref : undefined
     const desired = installations.find(item => item.root === root)
     if (!desired || !Object.hasOwn(desired.agents, origin.agent)) throw new Error('Selected agent preparation is unavailable')
-    const selection = {id: origin.selection, version: selected.version}
-    const connectionsChanged = applied.root !== desired.root
-      && address(applied.installation.composition) === address(desired.installation.composition)
-      && address(applied.installation.connections ?? null) === address(desired.installation.connections ?? null)
-      && address(applied.installation.bindings) !== address(desired.installation.bindings)
-    const pending = connectionsChanged || address(applied.installation.permissions) !== address(desired.installation.permissions)
-    return {previous, applied, desired, selection, pending, connectionsChanged}
+    return {previous, desired, agent: origin.agent, selection: {id: origin.selection, version: selected.version}}
   }
 
   // New input joins the current segment; a pending preparation applies at the

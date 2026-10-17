@@ -9,6 +9,7 @@ import {compositionLoader} from '../../composition/native.ts'
 import {models} from '../../composition/models.ts'
 import {buildFile} from '../../composition/build.ts'
 import {machineTool} from '../../composition/machine-description.ts'
+import {userProfileTool} from '../../composition/user-profile.ts'
 import {contextTool} from '../../composition/context.ts'
 import {instanceTools} from '../../composition/instance.ts'
 import {UIHost} from '../../composition/ui-host.ts'
@@ -69,7 +70,7 @@ export async function permissionConversation(subject: PermissionSubject, credent
       ['host.platform', process.platform], ['host.runtime', process.execPath], ['composition.workspace', '/permission-evaluation'],
     ]))
     ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
-    const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...instanceTools(machine),
+    const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...instanceTools(machine), userProfileTool(async () => ({})),
       contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
         components: async () => [{id: 'higgsfield', version: 1, selection: {package: HiggsfieldComponent.package,

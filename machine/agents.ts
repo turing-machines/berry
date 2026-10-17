@@ -6,10 +6,9 @@ import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
-import {exportGrant, retainedExports, type Entry} from './installations.ts'
+import {exportGrant, openingDeclaration, retainedExports, type Entry} from './installations.ts'
 import {textEvidence} from './context/evidence.ts'
 import type {ExecutionQuery} from './control/executions.ts'
-import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
 import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
@@ -196,6 +195,7 @@ export class Agents {
   #entries: ReadonlyMap<string, ListedEntry> = new Map()
   #startupRevision = -1
   #startupId: string | undefined
+  readonly #renewed = new Set<string>()
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
     if (configuration.executionId !== undefined) {
@@ -317,7 +317,16 @@ export class Agents {
         ...(prepared.preparing ? {preparing: prepared.preparing} : {}),
         ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
-    if (origin !== undefined) return
+    if (origin !== undefined) {
+      // Provenance still says what the instance is, such as a conversation,
+      // when its exact binding or grant is no longer supplied. It lends no
+      // grant: a conversation continues by following its agent.
+      const declared = openingDeclaration(this.#machine.installations, origin)
+      if (!declared) return
+      const {entry, agent} = declared
+      return {...entry, name: agent.id, title: agent.title, description: agent.description, permissions: [],
+        welcome: agent.welcome, icons: agent.icons, available: false}
+    }
     const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
     return configured ? {...configured, permissions: initial.permissions, ...initial.target.definition,
       welcome: undefined, icons: undefined, available: this.#machine.hasTarget(initial.target)} : undefined
@@ -329,13 +338,21 @@ export class Agents {
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
     const entry = this.#retained(execution)
     const definition: Pick<AgentDeclaration, 'description' | 'welcome'> & {name: string; title?: string} = entry ?? initial.target.definition
-    const available = entry?.available === true
-    const preparing = !!entry && 'preparing' in entry && entry.preparing === true
-    const continuable = available && this.#machine.canResume(execution.id)
-    const unavailable = (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
-    // Open work is not ended by its missing binding; it continues once the
-    // same binding is available again, or after an explicit update or stop.
-    const reason = preparing ? undefined : !available ? execution.outcome ? unavailable : 'Open work waits until its recorded binding is available again: ' + unavailable
+    const origin = initial.origin
+    const publicId = entry && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
+      ? agentId(origin.selection, origin.agent) : undefined
+    // A conversation belongs to its agent: when its own recorded program is no
+    // longer supplied, its next input continues it on the agent's current one.
+    const agent = entry?.conversation && publicId !== undefined ? this.#public().get(publicId) : undefined
+    const follows = entry?.available !== true && agent?.available === true
+    const available = entry?.available === true || follows
+    const preparing = entry?.available !== true && (agent ? agent.preparing === true : !!entry && 'preparing' in entry && entry.preparing === true)
+    const continuable = available && (follows || this.#machine.canResume(execution.id))
+    const unavailable = (agent ? agent.reason : entry && 'reason' in entry ? entry.reason : undefined)
+      ?? (entry?.conversation && !agent ? 'This agent is no longer installed' : 'Recorded agent binding is unavailable')
+    // Other open work is not ended by its missing binding; it continues once
+    // the same binding is available again, or after it is stopped.
+    const reason = preparing ? undefined : !available ? execution.outcome || agent || entry?.conversation && publicId !== undefined ? unavailable : 'Open work waits until its recorded binding is available again: ' + unavailable
       : execution.outcome && !continuable ? 'This instance has finished and does not support continuation' : undefined
     const activity = this.#machine.queries.activity(id)
     // Interface metadata never decides lifetime. A continuing binding can wait
@@ -343,9 +360,6 @@ export class Agents {
     const status = !execution.outcome ? execution.status as 'running' | 'idle'
       : !available ? 'unknown' as const
       : continuable ? 'idle' as const : 'terminated' as const
-    const origin = initial.origin
-    const publicId = entry && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
-      ? agentId(origin.selection, origin.agent) : undefined
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
       ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(definition.title === undefined ? {} : {title: definition.title}),
@@ -465,87 +479,74 @@ export class Agents {
     return this.start(this.entry, input, requestId, signal)
   }
   async resume(id: string, signal?: AbortSignal): Promise<string> {
-    await this.#readyInstance(this.#machine.queries.first(id), signal)
+    const instanceId = this.#machine.queries.first(id)
+    await this.#readyInstance(instanceId, signal)
+    if (await this.follow(instanceId)) return this.#machine.queries.latest(instanceId)
     const entry = this.#retained(this.#machine.inspect(id))
-    this.instance(this.#machine.queries.first(id))
+    this.instance(instanceId)
     if (!entry || !this.#machine.canResume(id)) throw new Error('Instance does not support continuation')
     if (!entry.available) throw new Error('Agent is unavailable')
     return this.#machine.resume(id, this.#limits(), entry.permissions)
   }
 
-  #continuation(instanceId: string, executionId: string, preparation: string, resetState = false) {
+  // The successor of a conversation's last segment on its agent's current
+  // preparation and grant. A program that accepts the retained state carries
+  // it; one that supports only a fresh start keeps the conversation's history
+  // and begins its state again.
+  #continuation(instanceId: string, executionId: string, preparation: string) {
     const machine = this.#machine, state = machine.state
     this.instance(instanceId)
     const previous = machine.inspect(executionId), initial = machine.inspect(instanceId)
     if (!state || machine.queries.first(executionId) !== instanceId || !previous.outcome && previous.status !== 'idle'
-      || previous.parentCallId !== null || !previous.target.port?.input) throw new Error('Stop the current response before updating this conversation')
+      || previous.parentCallId !== null || !previous.target.port?.input) throw new Error('Stop the current response before this conversation continues')
     const origin = initial.origin
     if (!isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') throw new Error('Conversation has no retained public agent identity')
-    const inherited = machine.executionOrigin(previous.id)
-    const before = retainedExports(machine.installations, {...previous, ...(inherited === undefined ? {} : {origin: inherited})})[0]
     const after = machine.installations.find(item => item.root === preparation)
     if (!after?.available) throw new Error('Conversation preparation is unavailable')
     const agent = Object.hasOwn(after.agents, origin.agent) ? after.agents[origin.agent] : undefined
     const entry = agent && after.installation.exports.find(item => item.name === agent.entry)
     if (!entry?.conversation) throw new Error('Preparation does not expose the original conversational agent')
     const target = after.installation.bindings.find(item => item.id === entry.target)!
-    // Welcome copy, icons and package and agent descriptions are presentation,
-    // not the retained conversation's identity or callable contract.
-    const metadata = (item: typeof after) => item.package ? {...item.package, content: null, description: null,
-      agents: Object.fromEntries(Object.entries(item.agents).map(([id, {welcome, icons, description, ...declaration}]) => [id, declaration])),
-    } : null
-    if (!before || address(metadata(before.prepared)) !== address(metadata(after)))
-      throw new Error('Conversation updates require the same package identity and public declarations')
-    if (address(before.prepared.installation.composition) !== address(after.installation.composition)
-      && !machine.supportsSourceUpdate(target, resetState))
-      throw new Error('This implementation supports configuration changes for the same code only')
-    if (!machine.hasTarget(target) || address(target.definition) !== address(previous.target.definition)
-      || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
+    if (!machine.hasTarget(target) || !target.port?.input) throw new Error('The agent\'s current conversation is unavailable')
+    // The same authored code keeps its state through changed connections and
+    // grants; changed code carries it where the new program accepts it.
+    const inherited = machine.executionOrigin(previous.id)
+    const before = inherited === undefined ? undefined : openingDeclaration(machine.installations, inherited)?.prepared
+    const carried = before !== undefined && address(before.installation.composition) === address(after.installation.composition)
+      || address(target) === address(previous.target) || machine.supportsSourceUpdate(target)
+    if (!carried && !machine.supportsSourceUpdate(target, true)) throw new Error('This conversation cannot continue on its agent\'s current program')
     const next = machine.queries.latest(instanceId)
-    if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; review its latest execution')
-    return {previous, target, prepared: after, retained: before.prepared, permissions: exportGrant(after, entry, machine.targets),
+    if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; continue from its latest execution')
+    return {previous, target, fresh: !carried, permissions: exportGrant(after, entry, machine.targets),
       origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
   }
 
-  // Explicitly update a selected preparation at a quiescent boundary. The
-  // implementation owns compatibility of authored changes and retained state.
-  // The original instance and every accepted execution remain in History.
-  reviewContinuation(instanceId: string, executionId: string, preparation: string, resetState = false, input?: Json) {
-    const machine = this.#machine, state = machine.state!
-    if (input !== undefined && !resetState) throw new Error('Replacement input requires an explicitly fresh source continuation')
-    const selected = this.#continuation(instanceId, executionId, preparation, resetState)
-    const current = this.#public().get(agentId(selected.origin.selection, selected.origin.agent))
-    const defaults = machine.installations.find(item => item.root === current?.selection.preparation)
-    // Source updates retain instance connections, while the installed agent
-    // remains the single owner of permissions across every instance.
-    const retainedAccess = defaults?.installation.package
-      && address(defaults.installation.package) === address(selected.prepared.installation.package ?? null)
-      && address(selected.prepared.installation.permissions) === address(defaults.installation.permissions)
-      && address(selected.prepared.installation.connections ?? null) === address(selected.retained.installation.connections ?? null)
-    if (!current?.available || !current.conversation || current.selection.preparation !== preparation && !retainedAccess)
-      throw new Error('Select an available preparation of this same agent before updating the conversation')
-    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions']
-      .map(namespace => ({namespace, version: state.version(namespace)}))
-    if (resetState && !machine.supportsSourceUpdate(selected.target, true)) throw new Error('This conversation does not support a fresh state update')
-    const request = {instanceId, executionId, preparation, ...(resetState ? {resetState: true as const} : {}), ...(input === undefined ? {} : {input})}
-    // A successful idle handoff records the old segment's closure. That closure
-    // must not invalidate a retry of the same review; every accepted operand,
-    // call and message is still compared, including input arriving meanwhile.
-    const {outcome: _outcome, waitingInput: _waiting, status: _status, ...accepted} = selected.previous
-    const evidence = {previous: address(accepted), target: selected.target, permissions: selected.permissions, origin: selected.origin}
-    return immutable({...request, target: selected.target, permissions: selected.permissions, origin: selected.origin,
-      ...reviewUpdate({owner: 'execution', activation: 'continuation', machineId: machine.id, generation: machine.generation, conditions}, request, evidence)})
+  // A conversation belongs to its agent. At an idle boundary it continues on
+  // the agent's currently selected preparation and that export's grant, once
+  // either differs from its last segment: a new release, changed access or a
+  // program the machine no longer supplies. Running work keeps the grant and
+  // program it was admitted with until it ends.
+  async follow(instanceId: string): Promise<boolean> {
+    const machine = this.#machine
+    const {previous, desired, selection, agent} = await machine.agentPermissions.read(instanceId)
+    if (!desired.available || previous.status === 'running') return false
+    const origin = machine.executionOrigin(previous.id)
+    const current = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
+    const entry = desired.installation.exports.find(item => item.name === desired.agents[agent]!.entry)
+    if (current?.root === desired.root && entry && address([...previous.permissions].sort()) === address(exportGrant(desired, entry, machine.targets))) return false
+    const selected = this.#continuation(instanceId, previous.id, desired.root)
+    await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
+      [{namespace: settingsNamespace, key: selection.id, version: selection.version}], selected.fresh)
+    return true
   }
 
-  async updateContinuation(instanceId: string, executionId: string, preparation: string, review: string, resetState = false, input?: Json) {
-    const selected = this.reviewContinuation(instanceId, executionId, preparation, resetState, input)
-    requireUpdateReview(review, selected)
-    return this.#machine.updateContinuation(executionId, selected.target, selected.permissions, selected.origin, this.#limits(), selected.update.conditions, resetState, input)
-  }
-
-  async #settings(instanceId: string) {
-    this.instance(instanceId)
-    return this.#machine.agentPermissions.read(instanceId)
+  async #follow(instanceId: string): Promise<void> {
+    try {await this.follow(instanceId)}
+    catch (error) {
+      // Input and another selection can win the transaction; the next idle
+      // boundary follows again. A closing machine stops here.
+      if (!this.#machine.available) throw error
+    }
   }
 
   async sendInput(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal) {
@@ -558,8 +559,7 @@ export class Agents {
       return machine.sendInstance(instanceId, held.message, held.limits, signal)
     validateLimits(held.limits, this.#clock.now())
     await this.#readyInstance(instanceId, signal)
-    await this.#applySettings(instanceId)
-    await this.#regrant(instanceId)
+    await this.#follow(instanceId)
     signal?.throwIfAborted()
     const permissions = machine.inspect(machine.queries.latest(instanceId)).permissions
     return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions, conditions: []})
@@ -579,59 +579,41 @@ export class Agents {
     // Waiting for a preparation neither pins a selection nor grants its Tools.
   }
 
-  async applySettings(instanceId: string): Promise<boolean> {
-    const machine = this.#machine
-    const {previous, applied, desired, selection, pending, connectionsChanged} = await this.#settings(instanceId)
-    if (!pending || !desired.available || previous.status === 'running') return false
-    const installed = applied.installation
-    const root = connectionsChanged ? desired.root : await machine.prepare(await machine.export(installed.package?.$ref ?? installed.composition.$ref),
-      desired.installation.permissions, installed.connections)
-    const selected = this.#continuation(instanceId, previous.id, root)
-    await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
-      [{namespace: settingsNamespace, key: selection.id, version: selection.version}])
-    return true
-  }
-
-  async #applySettings(instanceId: string): Promise<void> {
-    try {await this.applySettings(instanceId)}
-    catch (error) {
-      // Input and another selection can win the transaction. The durable choice
-      // remains pending, with compatibility failures projected by settings().
-      if (!this.#machine.available) throw error
+  // A selected agent whose preparation this machine no longer supplies, such
+  // as after a Tool it uses changed, is prepared again from the same package
+  // with the same grants and selected. It gains no access; an agent that still
+  // cannot load keeps its reason. Each attempt is made once per supplied set.
+  async renewSelections(): Promise<void> {
+    const machine = this.#machine, supplied = machine.targets.map(target => target.id + '@' + target.version).join('\n')
+    for (const selection of machine.selections) {
+      const prepared = selection.preparation === undefined ? undefined : machine.installations.find(item => item.root === selection.preparation)
+      if (!prepared || prepared.available || prepared.preparing) continue
+      const attempt = address([selection.preparation!, supplied])
+      if (this.#renewed.has(attempt)) continue
+      this.#renewed.add(attempt)
+      try {
+        const {installation} = prepared
+        const root = await machine.prepare(await machine.export(installation.package?.$ref ?? installation.composition.$ref),
+          installation.permissions, installation.connections)
+        if (root === selection.preparation || !machine.installations.find(item => item.root === root)?.available) continue
+        await machine.selectInstallation(selection.id, selection.version, root)
+      } catch (error) {
+        // A concurrent selection wins; an unloadable package keeps its reason.
+        if (!machine.available) throw error
+      }
     }
   }
 
-  // Input continues a conversation under its agent's current grant: at an idle
-  // boundary, an ordinary continuation of the same preparation admits the Tools
-  // the machine supplies now and drops removed ones. Running work keeps the
-  // grant it was admitted with. Nothing is prepared and no State is written.
-  async #regrant(instanceId: string): Promise<void> {
-    const machine = this.#machine, previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
-    if (previous.status === 'running' || !machine.state || !isObject(origin) || typeof origin.selection !== 'string') return
-    const applied = retainedExports(machine.installations, {...previous, origin})[0]?.prepared
-    if (!applied?.available) return
-    try {
-      const selected = this.#continuation(instanceId, previous.id, applied.root)
-      if (address([...previous.permissions].sort()) === address(selected.permissions)) return
-      const selection = await machine.state.get(settingsNamespace, origin.selection)
-      await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
-        [{namespace: settingsNamespace, key: origin.selection, version: selection.version}])
-    } catch (error) {
-      // An incompatible or concurrently advanced conversation keeps its grant.
-      if (!machine.available) throw error
-    }
-  }
-
-  async applySelectedSettings(): Promise<void> {
+  // Every opened conversation follows its agent when the machine opens or a
+  // selection changes, so none waits for input to move to its current program.
+  async followSelections(): Promise<void> {
     const machine = this.#machine
     if (!machine.state) return
     let after = 0
     for (;;) {
-      // A changed connection can leave a terminated segment unavailable too.
-      // Those saved instances need the same handoff as currently idle ones.
       const page = machine.queries.list({roots: true, after, limit: 128})
       for (const view of page.items) if (this.#opened(machine.inspect(machine.queries.first(view.id))))
-        await this.#applySettings(machine.queries.first(view.id))
+        await this.#follow(machine.queries.first(view.id))
       if (!page.more) return
       after = page.cursor
     }

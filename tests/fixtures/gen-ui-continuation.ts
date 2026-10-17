@@ -91,8 +91,8 @@ export async function genUIContinuationFixture(store:string|MemoryStore=new Memo
     update:async()=>{
       const root=await machine.prepare(source(++version),uiContinuationGrants)
       await machine.selectInstallation('assistant',machine.selections.find(s=>s.id==='assistant')!.version,root)
-      const before=machine.queries.latest(id),review=agents.reviewContinuation(id,before,root)
-      return agents.updateContinuation(id,before,root,review.review)
+      await agents.follow(id)
+      return machine.queries.latest(id)
     },
     ask:async(args:Json=tracedQuestion,tool='machine.user.request')=>{
       const count=requests.length;queue.push(invoke(tool,args),response('Choose an option in the form'))

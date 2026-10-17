@@ -111,7 +111,7 @@ test('a new default account machine reaches its authored models through Cloud, s
   const bytes = await buildAssembly(resolve('assemblies/assistant/machine.yaml'))
   const open = async () => {
     host = await new HostComponents({workspace, state: join(directory, 'machine.sqlite'), environment: {}, credentialEnvironment: {},
-      accountModelsAvailable: () => {notifications++}}, undefined, assemblyConfiguration(bytes)).open()
+      accountReopenRequired: () => {notifications++}}, undefined, assemblyConfiguration(bytes)).open()
     opened = await openAssembly(join(directory, 'machine.sqlite'), bytes, host, {}, fetch, host.code, undefined, host.files)
     return opened
   }

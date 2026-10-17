@@ -165,3 +165,5 @@ If review.verdict is revise, report the specific remaining defect and the
 unassessed motion/audio properties. A successful encode is not artistic approval.
 Further paid changes require the user's requested scope or an already delegated
 revision allowance; do not repeat the finite automatic revision loop.
+
+{{user_profile}}

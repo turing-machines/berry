@@ -90,6 +90,7 @@ permissions:
   - machine.schedule.pause
   - machine.context.read
   - machine.catalog.read
+  - machine.user.profile.read
   - machine.state.read
   - machine.state.write
   - openrouter-deepseek-v4.1-flash
@@ -203,6 +204,7 @@ capabilities:
   - machine.schedule.pause
   - machine.context.read
   - machine.catalog.read
+  - machine.user.profile.read
   - machine.state.read
   - machine.state.write
   - computer.retain_directory

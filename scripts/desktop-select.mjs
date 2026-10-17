@@ -3,14 +3,15 @@ import {readFile, writeFile} from 'node:fs/promises'
 import {request, snapshot, requireQuiescent} from './desktop-observe.mjs'
 
 // Explicit delivery of one captured package through the ordinary reviewed API.
-// Preserve the selected grants, other selections and existing conversation.
+// Preserve the selected grants and other selections. Its conversations follow
+// the new selection by themselves at their next idle boundary.
 const [candidatePath, bundlePath, output, ...extra] = process.argv.slice(2)
 if (!candidatePath || !bundlePath || !output || extra.length)
   throw Error('Usage: desktop-select.mjs <candidate.json> <package.bundle|distribution:<package@version>> <new-private-receipt.json>; or --verify <accepted-receipt.json> <new-private-verification.json>')
 let receipt
 if (candidatePath === '--verify') {
   receipt = JSON.parse(await readFile(bundlePath, 'utf8'))
-  assert.ok(receipt.selected && (!receipt.candidate.instanceId || receipt.updated?.executionId), 'Only an accepted update can be verified')
+  assert.ok(receipt.selected, 'Only an accepted update can be verified')
 } else {
 const candidate = JSON.parse(await readFile(candidatePath, 'utf8'))
 const before = await snapshot()
@@ -25,8 +26,6 @@ const original = before['/preparations'].items.find(item => item.root === previo
 // contracts are no longer supplied. The new preparation and reviewed continuation
 // still have to pass the platform's ordinary compatibility checks.
 assert.ok(original, 'The original preparation must remain retained')
-const instance = before['/instances?limit=128'].items.find(item => item.id === candidate.instanceId)
-assert.ok(!candidate.instanceId || instance, 'The explicitly selected conversation must still exist')
 receipt = {at: new Date().toISOString(), candidate, before, stage: 'reviewed-input'}
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: 'wx', mode: 0o600})
 const save = async (stage, values) => {
@@ -56,17 +55,9 @@ const selectionReview = await request(selectionPath, {...selectionInput, dryRun:
 await save('selection-reviewed', {selectionReview})
 const selected = await request(selectionPath, {...selectionInput, review: selectionReview.review})
 await save('selected', {selected})
-if (instance) {
-const updatePath = '/instances/' + encodeURIComponent(instance.id) + '/update'
-const updateInput = {executionId: instance.executionId, preparation: prepared.root}
-const updateReview = await request(updatePath, {...updateInput, dryRun: true})
-await save('conversation-reviewed', {updateReview})
-const updated = await request(updatePath, {...updateInput, review: updateReview.review})
-await save('conversation-updated', {updated})
 }
-}
-const {candidate, before, prepared, selected, updated} = receipt
-const previous = candidate.previous, instance = {id: candidate.instanceId}
+const {candidate, before, prepared, selected} = receipt
+const previous = candidate.previous
 const after = await snapshot()
 requireQuiescent(after)
 assert.deepEqual(after['/installations'].selections.filter(item => item.id !== previous.id),
@@ -81,10 +72,8 @@ configuration.configuration.packages = configuration.configuration.packages.map(
 configuration.versions[previous.id] = selected.version
 assert.deepEqual(after['/resources/configuration'], configuration)
 assert.deepEqual(after['/installations'].selections.find(item => item.id === previous.id), selected)
-if (candidate.instanceId) assert.equal(after['/instances?limit=128'].items.find(item => item.id === instance.id)?.executionId, updated.executionId)
-else assert.deepEqual(after['/instances?limit=128'], before['/instances?limit=128'], 'Selection alone cannot open or change conversations')
 assert.deepEqual(after['/resources/usage'], before['/resources/usage'], 'Source activation cannot dispatch paid work')
 Object.assign(receipt, {stage: 'verified', after})
 await writeFile(output, JSON.stringify(receipt, null, 2), {flag: candidatePath === '--verify' ? 'wx' : 'w', mode: 0o600})
 console.log(JSON.stringify({stage: receipt.stage, artifact: after.artifact, preparation: prepared.root,
-  instance: instance.id, execution: updated?.executionId, permissions: prepared.installation.permissions.length}))
+  permissions: prepared.installation.permissions.length}))

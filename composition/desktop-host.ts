@@ -61,7 +61,7 @@ try {
     readable = false
     reopen = false
     let current: Awaited<ReturnType<typeof openAssembly>> | undefined
-    const modelsAvailable = () => {
+    const reopenRequired = () => {
       if (!current || !host || stopping || reopen || current.machine.executions.length) return
       reopen = true
       const original = host
@@ -80,7 +80,7 @@ try {
     log.scope('assembly').emit('info', 'assembly.built', {outcome: 'completed', durationMs: log.elapsed(started), bytes: bytes.byteLength})
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
-      credentialEnvironment: boot.credentials, accountModelsAvailable: modelsAvailable, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, undefined, undefined, undefined, undefined, log).open()
+      credentialEnvironment: boot.credentials, accountReopenRequired: reopenRequired, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, undefined, undefined, undefined, undefined, log).open()
     progress('assembly')
     progress('history')
     const initialized = Promise.withResolvers<void>()

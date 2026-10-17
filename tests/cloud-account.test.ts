@@ -162,7 +162,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
         observedAt: new Date().toISOString(), models: state.models}); return
     }
     if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires
-      ? {session: {expiresAt: state.sessionExpiresAt}, user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
+      ? {session: {expiresAt: state.sessionExpiresAt}, user: {id: state.subject, name: state.profileName, email: 'fixture@example.invalid', emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
     if (hosting.active && (['/api/hosting', '/api/machines'].includes(url.pathname) || url.pathname.startsWith('/api/hosted-machines'))) {
       if (req.method !== 'GET' && !url.pathname.endsWith('/access')) {
@@ -413,7 +413,7 @@ test('the ordinary hosted process makes every shipped agent available after sign
 test('first model discovery asks the hosted host to reopen without widening its saved permissions', async t => {
   const f = await fixture(t, true)
   let available = 0
-  Object.assign(f.host, {modelsAvailable: () => {available++}})
+  Object.assign(f.host, {reopenRequired: () => {available++}})
   const original = await f.permissions.read()
   await f.login()
   assert.equal(available, 1); assert.deepEqual(await f.permissions.read(), original)
@@ -563,6 +563,51 @@ test('a host projection cannot adopt an existing ordinary account configuration'
   t.after(() => local.close())
   await assert.rejects(openCloudAccount(f.machine, f.secrets, manager, f.host.clock, f.record.hosted), /cannot adopt/)
   assert.equal((await f.machine.state!.get('machine.cloud-account', 'hosted')).value, null)
+})
+
+test('the user profile follows the verified session, outlives an unreachable Cloud and ends with sign-out', async t => {
+  const f = await fixture(t)
+  assert.deepEqual(await f.channel().userProfile(signal()), {}, 'No signed-in account has no profile')
+  await f.login()
+  assert.deepEqual(await f.channel().userProfile(signal()), {name: 'Fixture person', email: 'fixture@example.invalid'})
+  await f.send({action: 'profile', name: 'Renamed person'})
+  assert.deepEqual(await f.channel().userProfile(signal()), {name: 'Renamed person', email: 'fixture@example.invalid'}, 'A change made here reaches the next read')
+  f.state.profileName = 'Changed elsewhere'
+  await f.reopen()
+  const checks = f.state.sessionChecks
+  assert.equal((await f.channel().userProfile(signal())).name, 'Changed elsewhere', 'Without a current lease the read verifies the session first')
+  assert.equal(f.state.sessionChecks, checks + 1)
+  await f.channel().userProfile(signal())
+  assert.equal(f.state.sessionChecks, checks + 1, 'A current lease answers without another Cloud request')
+  f.state.unavailable = '/api/auth/get-session'
+  await f.reopen()
+  assert.deepEqual(await f.channel().userProfile(signal()), {name: 'Changed elsewhere', email: 'fixture@example.invalid'}, 'The last verified profile remains while Cloud is unreachable')
+  f.state.unavailable = ''
+  await f.send({action: 'disconnect'})
+  assert.deepEqual(await f.channel().userProfile(signal()), {})
+  await f.reopen()
+  assert.deepEqual(await f.channel().userProfile(signal()), {}, 'Sign-out removes the retained profile')
+  assert.deepEqual(f.state.errors, [])
+})
+
+test('a newly enrolled machine starts with read and send access to the default address and reopens to use it', async t => {
+  const f = await fixture(t)
+  f.mail.handle('/api/mailboxes/default', 'POST', {})
+  f.state.request = async path => {if (path === '/api/machines' && !f.mail.machines.length) f.mail.machines.push({id: f.state.machineId, accountId: f.state.accountId, kind: 'local'})}
+  let reopen = 0
+  Object.assign(f.host, {reopenRequired: () => {reopen++}})
+  const signed = await f.login()
+  assert.equal(signed.phase, 'connected', signed.message)
+  const box = f.mail.boxes[0]!
+  assert.deepEqual(f.mail.access, [{mailboxId: box.id, machineId: f.state.machineId, mode: 'read-send', revision: '1'}])
+  assert.equal(signed.mail!.pending, null)
+  assert.ok(reopen >= 1, 'The idle host reopens to publish the new mailbox')
+  const before = reopen
+  await f.send({action: 'mail-access', id: box.id, machineId: f.state.machineId, expectedRevision: '1', mode: 'none'})
+  assert.equal(reopen, before + 1, 'A change to this machine\'s access applies by reopening')
+  await f.send({action: 'rotate'})
+  assert.equal(f.mail.access[0]!.mode, 'none', 'Renewed machine access keeps the recorded decision')
+  assert.deepEqual(f.state.errors, [])
 })
 
 test('mail reads allocate nothing; names, aliases and machine permissions use the account transport', async t => {

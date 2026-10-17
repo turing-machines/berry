@@ -102,7 +102,7 @@ export function AccountMail({account, identity}: {account: AccountController; id
     }} /></SettingsActions>
     <View style={{gap: 12, display: open ? 'flex' : 'none'}}>
       <Text style={{color: color.secondary}}>{data?.directory.delivery === 'connected'
-        ? 'Receiving is connected. Sending also requires a plan that includes mail. Install Berry Account Mail, save this machine’s access, then reopen the machine to apply it. Agents use their own machine permissions.'
+        ? 'Receiving is connected. Sending also requires a plan that includes mail. A new machine starts with read and send access to the default address. A saved change to this machine’s access applies when the machine is next idle. Agents use their own machine permissions.'
         : 'Delivery not connected. Reserved addresses cannot send or receive messages yet.'}</Text>
       {!!mail?.message && <Text accessibilityLiveRegion="polite" accessibilityRole={account.value?.feedback === 'error' ? 'alert' : 'text'}
         style={{color: account.value?.feedback === 'error' ? color.danger : color.ink}}>{mail.message}</Text>}

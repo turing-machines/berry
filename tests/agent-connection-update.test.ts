@@ -14,8 +14,6 @@ import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {reference} from '../machine/memory/memory.ts'
 import {address} from '../machine/memory/value.ts'
-import {Host} from '../composition/host.ts'
-import {Api} from '../clients/shared/api.ts'
 import {offeredTools} from './fixtures/model-calls.ts'
 
 const limits = {calls: 32, steps: 64, concurrency: 2, timeout: 30000}
@@ -31,7 +29,7 @@ tools: [echo, machine.instance.read]
 Use the requested tools and retain the user's details.`}], 'main', [], ['echo', "machine.instance.read"]),
 {name: 'test/connection-update', version}, {assistant: {title: 'Assistant', description: 'Connection update witness.', entry: 'main'}})
 
-test('reviewed public connection updates retain Home, transcript and original grants across restart without dispatch', async t => {
+test('a conversation follows its agent to changed connections, keeping Home, transcript and data without dispatch', async t => {
   const requests: any[] = [], effects: string[] = [], clock = new SystemClock(), code = new JavaScript()
   let store = new MemoryStore(), running: ReturnType<Awaited<ReturnType<typeof compose>>['run']> | undefined
   const catalog = models([new OpenRouterComponent()], {openrouter: 'fixture'}, async (_url, init) => {
@@ -69,32 +67,23 @@ test('reviewed public connection updates retain Home, transcript and original gr
   await machine.close(); machine = await open('configured')
   const options = {limits, executionId: id, entrySelection: {id: 'assistant'}, startup: true as const}
   agents = new Agents(machine, options, clock)
-  assert.equal(agents.instance(id).available, false)
+  assert.equal(agents.instance(id).available, false, 'Its agent has no available preparation yet')
   await assert.rejects(async () => agents.resume(id), /continuation|unavailable/)
   const second = await machine.prepare(bytes(), permissions)
   selection = await machine.selectInstallation('assistant', selection.version, second)
-  let review = agents.reviewContinuation(id, id, second)
-  assert.equal(review.update.activation, 'continuation')
-  await assert.rejects(() => agents.updateContinuation(id, id, second, 'stale'), /stale/)
-  const other = await machine.selectInstallation('other', 0, second)
-  await assert.rejects(() => agents.updateContinuation(id, id, second, review.review), /stale/)
-  await machine.selectInstallation('other', other.version, null)
-  review = agents.reviewContinuation(id, id, second)
-  assert.equal(machine.queries.latest(id), id)
-  const host = new Host(machine, {...options, token: 'connection-witness-owner-token-at-least-32-characters'}, clock)
-  t.after(() => host.close())
-  const api = new Api({url: await host.listen(), token: 'connection-witness-owner-token-at-least-32-characters'}, fetch)
-  const signal = AbortSignal.timeout(15000)
-  const next = await api.applyConversationUpdate(await api.reviewConversationUpdate(id, id, second, signal), signal)
-  assert.equal(await api.applyConversationUpdate(review, signal), next, 'A lost acknowledgement returns the same successor')
+  assert.equal(agents.instance(id).available, true, 'The conversation follows its agent once the agent is available')
+  await agents.followSelections()
+  const next = machine.queries.latest(id)
+  assert.notEqual(next, id)
   assert.equal(address(machine.inspect(id)), originalHash, 'Original execution and diagnostic bytes remain unchanged')
   assert.deepEqual(machine.inspect(next).origin, {preparation: reference(second), agent: 'assistant', selection: 'assistant'})
   assert.equal(agents.home!.instanceId, id)
-  assert.equal(agents.instance(id).available, true)
+  await agents.followSelections()
+  assert.equal(machine.queries.latest(id), next, 'Following again changes nothing')
   await delay(30); assert.equal(requests.length, 1); assert.deepEqual(effects, [])
   assert.deepEqual((await machine.state!.get('instance-test', 'saved')).value, {note: 'Retained user data'})
   store = new MemoryStore(await Array.fromAsync(store.read()))
-  await host.close(); machine = await open('configured'); agents = new Agents(machine, options, clock)
+  await machine.close(); machine = await open('configured'); agents = new Agents(machine, options, clock)
   assert.equal(agents.instance(id).executionId, next)
   assert.equal(agents.instance(id).available, true)
   await machine.send(next, {id: 'followup', content: 'Read both tools and recall our name.'})
@@ -106,13 +95,14 @@ test('reviewed public connection updates retain Home, transcript and original gr
   await machine.cancel(next); await running
   const resumed = await agents.resume(next)
   assert.equal(agents.instance(id).executionId, resumed)
-  assert.equal(agents.instance(id).available, true, 'Ordinary continuations inherit the reviewed provenance')
+  assert.equal(agents.instance(id).available, true, 'Ordinary continuations inherit the provenance')
   assert.equal(machine.executionOrigin(resumed) && address(machine.executionOrigin(resumed)), address(machine.inspect(next).origin))
-  assert.equal(agents.reviewContinuation(id, resumed, second).preparation, second, 'An idle continuation needs no artificial stop')
   await machine.cancel(resumed)
   const changed = await machine.prepare(bytes('2'), permissions)
   selection = await machine.selectInstallation('assistant', selection.version, changed)
-  assert.throws(() => agents.reviewContinuation(id, resumed, changed), /same package identity/)
+  await agents.followSelections()
+  assert.deepEqual(machine.inspect(machine.queries.latest(id)).origin, {preparation: reference(changed), agent: 'assistant', selection: 'assistant'},
+    'A new release of the agent reaches the conversation by itself')
   await machine.selectInstallation('assistant', selection.version, null)
-  assert.throws(() => agents.reviewContinuation(id, resumed, second), /Select an available/)
+  assert.equal(agents.instance(id).available, true, 'Removing the agent leaves its conversation on the program it already has')
 })

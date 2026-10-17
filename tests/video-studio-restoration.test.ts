@@ -5,6 +5,7 @@ import {compose} from '../composition/compose.ts'
 import {loadComposition} from '../composition/native.ts'
 import {contextTool} from '../composition/context.ts'
 import {machineTool} from '../composition/machine-description.ts'
+import {userProfileTool} from '../composition/user-profile.ts'
 import {instanceTools} from '../composition/instance.ts'
 import {buildComposition} from '../native/build.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
@@ -23,6 +24,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
     content: await readFile(new URL('../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')})))
   sources.push({path: 'environment.md', content: await readFile(new URL('../bundles/environment/machine_environment.md', import.meta.url), 'utf8')})
   sources.push({path: 'ui-conversation.md', content: await readFile(new URL('../bundles/ui/conversation.md', import.meta.url), 'utf8')})
+  sources.push({path: 'user-profile.md', content: await readFile(new URL('../bundles/environment/user_profile.md', import.meta.url), 'utf8')})
   const selected: string[] = [], requests: GenerationInput[] = [], effects: string[] = []
   const reply = (text = 'Done'): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
   const invoke = (name: string): GenerationResult => ({...reply(''), status: 'tool_calls', calls: [{id: 'wire-' + requests.length, name, args: {}}]})
@@ -48,6 +50,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
       value: ref => machine.value(ref), describeState: view => machine.describeState(view)}),
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
+      userProfileTool(async () => ({name: 'Person', email: 'person@example.test'})),
       ...['plan_film', 'video_studio', 'replace_pending_image', 'inspect_project', 'files.read', 'revise_shot', 'open_review'].map(name => ({
         id: name, version: 'controlled', tool: {definition: {name, description: 'Observed effect'}, execute: async () => {
           effects.push(name); return {isError: false, content: {observed: name}}

@@ -73,7 +73,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return pureUtilities.has(to)
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/descriptor.ts' || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
-    || to === 'utils/json-path.ts' && (from.startsWith('native/') || ['composition/execution-data.ts', 'composition/machine-description.ts'].includes(from))
+    || to === 'utils/json-path.ts' && (from.startsWith('native/') || ['composition/execution-data.ts', 'composition/machine-description.ts', 'composition/user-profile.ts'].includes(from))
   if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
     || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
   if (from.startsWith('clients/app/')) {

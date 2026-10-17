@@ -3,7 +3,7 @@ import {Notice} from '../ui/notice.tsx'
 import type {MenuAction} from '../ui/contracts.ts'
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
-import type {Api, ConversationUpdate} from '../../../shared/api.ts'
+import type {Api} from '../../../shared/api.ts'
 import type {Destination} from '../../../shared/destination.ts'
 import {readSurface, type SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
@@ -24,7 +24,6 @@ import {ServiceContent, type ServiceView} from './service.tsx'
 import {Details, displayName} from '../ui/collection.tsx'
 import {useWindowTitle} from './window-frame.tsx'
 import {FocusRegion} from '../platform/focus-region'
-import {Dialog} from '../platform/dialog'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
@@ -142,19 +141,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
       ...(panel?.type === 'agent' ? {companion: panel.id,...(panel.kind==='execution'?{companionKind:'execution' as const}:{})} : {})})
   }, [views, instanceId, restored, choice, panel])
   const [presentationError,setPresentationError]=useState('')
-  const [update, setUpdate] = useState<ConversationUpdate>()
-  const [updating, setUpdating] = useState(false)
   const installed = state.agents?.find(item => item.id === state.instances?.find(item => item.id === instanceId)?.agentId)
-  const updateConnections = async (proposal?: ConversationUpdate) => {
-    if (!instanceId || !state.executionId || !installed?.selection?.preparation || updating) return
-    setUpdating(true); setPresentationError('')
-    try {
-      const signal = AbortSignal.timeout(30000)
-      if (proposal) {await api.applyConversationUpdate(proposal, signal); setUpdate(undefined)}
-      else {setUpdate(await api.reviewConversationUpdate(instanceId, state.executionId, installed.selection.preparation, signal))}
-    } catch (error) {setUpdate(undefined); setPresentationError(error instanceof Error ? error.message : 'Conversation update failed')}
-    finally {setUpdating(false)}
-  }
   const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
     ? {kind: state.work?'execution':'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
   const shortcut = () => {
@@ -317,8 +304,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     [
       ...(feed && settings?.options.length ? [{label: 'Session settings', icon: 'options' as const, onPress: () => setSessionSettings(true)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'settings' as const, onPress: manage}] : []),
-      ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh' as const,
-        disabled: updating || state.status !== 'connected', onPress: () => {void updateConnections()}}] : []),
       ...(close ? [{label: 'Close agent', icon: 'close' as const, onPress: close}] : []),
     ],
   ]
@@ -335,10 +320,6 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
-    {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>
-      <Text style={{color: color.ink, lineHeight: 22}}>Use this agent's selected connections in the same conversation. Your messages and saved data stay. Instructions and permissions must match. Nothing runs until you send a message.</Text>
-      <Button label={updating ? 'Updating…' : 'Use selected connections'} primary disabled={updating} onPress={() => {void updateConnections(update)}} />
-    </Dialog>}
     {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}

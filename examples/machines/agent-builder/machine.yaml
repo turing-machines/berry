@@ -56,6 +56,7 @@ permissions:
   - browser.run_code
   - machine.context.read
   - machine.catalog.read
+  - machine.user.profile.read
   - '@models.generation.request'
   - '@models.generation.stream'
   - '@models.classification'
@@ -137,6 +138,7 @@ capabilities:
   - browser.run_code
   - machine.context.read
   - machine.catalog.read
+  - machine.user.profile.read
   - machine.package.build
   - machine.package.import
   - computer.retain_directory

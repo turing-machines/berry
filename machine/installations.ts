@@ -118,14 +118,23 @@ export function retainedExports(installed: readonly Installed[], opening: Pick<E
     && address(prepared.installation.bindings.find(binding => binding.id === target.id)) === address(target)
     && permissions.every(id => entry.permissions.includes(id) || admits(prepared.optional?.[entry.name], prepared.installation.permissions, id))
   if (origin !== undefined) {
-    if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
-      || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return []
-    const root = origin.preparation.$ref, prepared = installed.find(item => item.root === root)
-    const agent = prepared && Object.hasOwn(prepared.agents, origin.agent) ? prepared.agents[origin.agent] : undefined
-    const entry = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
-    return prepared && agent && entry && matches(prepared, entry) ? [{prepared, entry, agent: {...agent, id: origin.agent}}] : []
+    const declared = openingDeclaration(installed, origin)
+    return declared && matches(declared.prepared, declared.entry) ? [declared] : []
   }
   return installed.flatMap(prepared => prepared.installation.exports.filter(entry => matches(prepared, entry)).map(entry => ({prepared, entry})))
+}
+
+// The agent an opening's provenance names in its retained preparation: what the
+// instance is, such as a conversation, and its public labels. Only an exact
+// match in retainedExports lends that export's grant; a conversation without
+// one continues by following its agent's current preparation.
+export function openingDeclaration(installed: readonly Installed[], origin: Json): (RetainedExport & {agent: NonNullable<RetainedExport['agent']>}) | undefined {
+  if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
+    || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return undefined
+  const root = origin.preparation.$ref, prepared = installed.find(item => item.root === root)
+  const agent = prepared && Object.hasOwn(prepared.agents, origin.agent) ? prepared.agents[origin.agent] : undefined
+  const entry = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
+  return prepared && agent && entry ? {prepared, entry, agent: {...agent, id: origin.agent}} : undefined
 }
 
 function resourceWarning(targets: readonly Target[], bindings: Bindings): string | undefined {

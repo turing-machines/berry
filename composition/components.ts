@@ -5,6 +5,7 @@ import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
 import {RealtimeAudioChannel, audioAttachments} from './realtime-audio.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
 import {Device, type DeviceDescription} from '../machine/device.ts'
+import {MailResource, type MailResourceDescription} from '../machine/mail.ts'
 import {address, encode, immutable} from '../machine/memory/value.ts'
 import type {Machine} from '../machine/machine.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
@@ -35,6 +36,7 @@ import {instanceTools} from './instance.ts'
 import {stateTools} from '../machine/state.ts'
 import {contextTool} from './context.ts'
 import {machineTool} from './machine-description.ts'
+import {userProfileTool} from './user-profile.ts'
 import {importCredentials, credentialCandidates, type CredentialImport} from './credential-import.ts'
 import {ComponentAdministration} from './component-resource.ts'
 import {SecretAdministration} from './secret-resource.ts'
@@ -65,7 +67,7 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
   workspaceIdentity?: string;
   codePool?: JavaScriptPool;
   hostedAccount?: HostedAccount;
-  accountModelsAvailable?(): void;
+  accountReopenRequired?(): void;
   keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; sandboxEndpoint?: SandboxEndpoint; dockerEnvironment?: Readonly<Record<string, string>>;
   access?: ConnectionAccess; credentialEnvironment?: Readonly<Record<string, string>>; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
@@ -91,7 +93,7 @@ function physicalPath(path: string): string {
 
 // Describe the admitted supplier's current facts, never an independent resource
 // selection or authority table. Family owners retain operations and lifetimes.
-function describeResources(component: string, resources: readonly Resource[]): readonly (ResourceDescription | DeviceDescription | ModelResourceDescription)[] {
+function describeResources(component: string, resources: readonly Resource[]): readonly (ResourceDescription | DeviceDescription | ModelResourceDescription | MailResourceDescription)[] {
   const ids = new Set<string>()
   return immutable(resources.map(resource => {
     if (!(resource instanceof Resource) || resource.component !== component || typeof resource.id !== 'string'
@@ -103,6 +105,7 @@ function describeResources(component: string, resources: readonly Resource[]): r
       || new Set(interfaces.map(contract => contract.name + '@' + contract.version)).size !== interfaces.length) throw new Error('Invalid supplied resource interfaces: ' + component + '/' + resource.id)
     return {component, id: resource.id, identity: resource.identity, interfaces: interfaces.map(({name, version}) => ({name, version})),
       ...(resource instanceof Device ? {device: resource.description.device} : {}),
+      ...(resource instanceof MailResource ? {mail: resource.description.mail} : {}),
       ...(isModelOperationResource(resource) ? {model: resource.descriptor,
         ...(resource.unavailable === undefined ? {} : {unavailable: resource.unavailable})} : {})}
   }))
@@ -257,11 +260,11 @@ export class HostComponents implements MachineComponents {
     this.#log = log
     this.#configuration = immutable(configuration)
     if (options) {
-      const {keyProtection, hostedAccount, accountModelsAvailable, codePool, ...settings} = options
+      const {keyProtection, hostedAccount, accountReopenRequired, codePool, ...settings} = options
       this.#options = Object.freeze({...immutable(settings),
         ...(codePool ? {codePool} : {}),
         ...(keyProtection ? {keyProtection} : {}), ...(hostedAccount ? {hostedAccount} : {}),
-        ...(accountModelsAvailable ? {accountModelsAvailable} : {})})
+        ...(accountReopenRequired ? {accountReopenRequired} : {})})
     }
     this.#renderers = renderers
     this.#access = readConnectionAccess(options?.access ?? {})
@@ -423,7 +426,7 @@ export class HostComponents implements MachineComponents {
     attachment.signal.throwIfAborted()
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
-    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, this.#options?.hostedAccount, this.#options?.accountModelsAvailable)}
+    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, this.#options?.hostedAccount, this.#options?.accountReopenRequired)}
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     if (account) attachment.own(account)
     attachment.signal.throwIfAborted()
@@ -837,6 +840,7 @@ export class HostComponents implements MachineComponents {
       // A new internal reader must be discoverable for ordinary permission
       // selection on older machines. Availability does not grant invocation.
       bindings.push(machineTool(machine, machineSources))
+      bindings.push(userProfileTool(account ? signal => account.userProfile(signal) : async () => ({})))
       add([{id: "machine.secret.list", version: secrets.version, tool: secrets.tool}])
       const captured = this.#renderers.includes(jsonRenderer) ? readCapturedCatalogs().map(catalog =>
         this.#renderers.map(renderer => renderer === jsonRenderer ? createJsonRenderer(catalog) : renderer)) : []

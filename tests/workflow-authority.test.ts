@@ -14,6 +14,7 @@ import type {ToolLink} from '../native/links.ts'
 import {executionPermissions} from '../machine/control/execution.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
+import {openingDeclaration} from '../machine/installations.ts'
 
 const source = (name: string, tools: readonly ToolLink[], body: string, fields: Record<string, unknown> = {}) => ({path: name + '.md',
   content: `---\n${stringify({name, description: name, language: 'javascript', tools, ...fields})}---\n${body}`})
@@ -76,7 +77,7 @@ test('an unsupported retained reader refuses its program without preventing mach
   assert.match(original.reason!, /load_tool is no longer supported/)
   const accepted = machine.executions.find(item => item.target.definition.name === 'retained')!
   assert.deepEqual(await machine.outcome(machine.inspect(accepted.id).outcome!), {status: 'completed', content: 'Original accepted answer'})
-  const retainedPreparation = (await machine.agentPermissions.read(accepted.id)).applied
+  const retainedPreparation = openingDeclaration(machine.installations, machine.executionOrigin(accepted.id)!)!.prepared
   assert.equal(retainedPreparation.available, false)
   assert.deepEqual(retainedPreparation.installation.permissions, ['sample.read'])
   assert.equal(retainedPreparation.installation.bindings.find(target => target.id === 'sample.read')?.version, 'fixture-read')

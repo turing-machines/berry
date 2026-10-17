@@ -6,6 +6,7 @@ import {contextTool} from '../../composition/context.ts'
 import {buildComposition} from '../../native/build.ts'
 import {importBundle} from '../../machine/memory/bundle.ts'
 import {machineTool} from '../../composition/machine-description.ts'
+import {userProfileTool} from '../../composition/user-profile.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {evaluator} from '../../adapters/code/evaluate.ts'
 import {ModelCatalog} from '../../machine/models/catalog.ts'
@@ -23,6 +24,7 @@ export async function videoStudioAsyncFixture(fail = false) {
     readFile(new URL('../../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')))
   sources.push(await readFile(new URL('../../bundles/environment/machine_environment.md', import.meta.url), 'utf8'))
   sources.push(await readFile(new URL('../../bundles/ui/conversation.md', import.meta.url), 'utf8'))
+  sources.push(await readFile(new URL('../../bundles/environment/user_profile.md', import.meta.url), 'utf8'))
   const requests: GenerationInput[] = [], media: string[] = [], notifications: unknown[] = []
   const gates: ReturnType<typeof Promise.withResolvers<void>>[] = []
   let reviews = 0, rendering = 0
@@ -62,6 +64,7 @@ export async function videoStudioAsyncFixture(fail = false) {
     const asset = async (kind: string) => ({assets: [{file: {$ref: await machine.retain(kind + media.length)}}]})
     const bindings = [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
+      userProfileTool(async () => ({name: 'Person', email: 'person@example.test'})),
       ...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
       value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),

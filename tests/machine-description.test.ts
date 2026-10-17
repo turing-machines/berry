@@ -422,3 +422,14 @@ test('machine work context follows accepted history, exact grants and continuati
   assert.ok(Buffer.byteLength(JSON.stringify(summary.values['$.machine.summary'])) <= 4096)
   assert.doesNotMatch(JSON.stringify(summary), /Draft Cedar|Переработай|PRIVATE REQUEST/)
 })
+
+test('a mail resource describes its address and the Tool that operates it', async t => {
+  const f = await fixture(t)
+  f.observations = [{id: 'cloud-mail', revision: '3', appliedVersion: 1, status: 'ready', capabilities: ['cloud-mail.exchange'],
+    resources: [{component: 'cloud-mail', id: 'box', identity: 'scope-box', interfaces: [{name: 'berry.mail.sender', version: 2}],
+      mail: {address: 'person@mail.example.test', tool: 'cloud-mail.exchange', sending: true, receiving: false}}]}]
+  const {outcome} = await f.run({select: ['$.machine.resources.connections']})
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  assert.deepEqual((outcome.content as any).values['$.machine.resources.connections'].items[0].mail,
+    {address: 'person@mail.example.test', tool: 'cloud-mail.exchange', sending: true, receiving: false})
+})

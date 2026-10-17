@@ -195,7 +195,7 @@ for (const start of ['activation throws', 'binding absent'] as const) test(`an o
   assert.equal(agents.instance(id).acceptsInput, false)
   if (start === 'binding absent') {
     assert.equal(agents.instance(id).available, false)
-    assert.match(agents.instance(id).reason!, /^Open work waits until its recorded binding is available again: Host fixture binding is unavailable/)
+    assert.match(agents.instance(id).reason!, /Host fixture binding is unavailable/, 'The agent names why it is unavailable')
     await agents.sendInput(id, {id: 'meanwhile', content: 'Kept while waiting'}, {...allowance, deadline: clock.now() + allowance.timeout})
     await next.control.pump()
     assert.deepEqual(waiting.inspect(id).ports[id]!.pending, ['meanwhile'], 'Input admitted while waiting is retained')
@@ -216,7 +216,7 @@ for (const start of ['activation throws', 'binding absent'] as const) test(`an o
     start === 'binding absent' ? ['Answered Kept while waiting'] : [], 'Retained input is answered exactly once')
 })
 
-test('an explicit conversation update moves waiting work to a new preparation', async t => {
+test('a conversation waiting for its program follows a new preparation of its agent', async t => {
   const {id, records, clock} = await openConversation(), configuration = {entry: conversation, limits: allowance}
   // This start supplies another implementation under the same public name, never the recorded one.
   const replacement = {...answering, version: '2'}
@@ -229,8 +229,9 @@ test('an explicit conversation update moves waiting work to a new preparation', 
   const retained = machine.installations[0]!.installation
   const root = await machine.prepare(await machine.export(retained.package?.$ref ?? retained.composition.$ref), retained.permissions)
   await machine.selectInstallation('host', machine.selections[0]!.version, root)
-  const review = agents.reviewContinuation(id, id, root)
-  const successor = await agents.updateContinuation(id, id, root, review.review)
+  assert.equal(agents.instance(id).available, true, 'Its agent is available again, so the conversation follows it')
+  assert.equal(await agents.follow(id), true)
+  const successor = machine.queries.latest(id)
   assert.notEqual(successor, id)
   assert.deepEqual(await machine.outcome(machine.inspect(id).outcome!), {status: 'cancelled', content: {reason: 'configuration-applied-at-idle-boundary'}})
   assert.deepEqual(machine.inspect(successor).target, targetOf(replacement))

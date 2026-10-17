@@ -32,6 +32,7 @@ for (const subject of permissionSubjects) test(`the actual ${subject} works with
   assert.equal(requests.length, 1, JSON.stringify({status: f.machine.inspect(f.id).status, outcome: f.machine.inspect(f.id).outcome}))
   const prompt = requests[0].messages.find((message: any) => message.role === 'system').content
   assert.match(prompt, /Use the offered tools directly/)
+  assert.match(prompt, /The user's profile from their Berry account[^\n]*\n[^\n]*\n\n\{\}\n/, 'Each decision renders the current profile; none is signed in here')
   assert.doesNotMatch(prompt, /AgentPermissions|permission card|access card|Tool access/)
   assert.match(prompt, /Stream|spec fence|ONE spec fence/)
   assert.ok(!requests[0].tools.some((item: any) => item.function.name === 'load_tool'))

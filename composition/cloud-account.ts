@@ -1,4 +1,5 @@
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {setTimeout as delay} from 'node:timers/promises'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
 import {NativeLogin} from '@berry/cloud-client'
 import {cloudServers, defaultCloud} from '../server/account.ts'
@@ -15,6 +16,7 @@ import {hasKeys, isObject} from '../utils/object.ts'
 import {errorDiagnostic} from '../utils/error.ts'
 import {transportError} from '../adapters/models/transport.ts'
 import type {Machine} from '../machine/machine.ts'
+import type {UserProfile} from './user-profile.ts'
 import type {Secrets} from '../machine/secrets.ts'
 import type {ComponentManager} from '../machine/components.ts'
 import type {State, StateWrite} from '../machine/history/state.ts'
@@ -67,8 +69,9 @@ export async function retainCloudAccount(state: State): Promise<readonly Omit<St
 
 export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState;
   credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>;
-  // Changed Cloud models apply when the machine reopens; the host decides when.
-  modelsAvailable?(): void;
+  // Changed Cloud models and mail access apply when the machine reopens; the
+  // host decides when.
+  reopenRequired?(): void;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
 
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
@@ -82,7 +85,7 @@ function accountOrigin(value: unknown): string {
 }
 
 export async function openCloudAccount(machine: Machine, secrets: Secrets, manager: ComponentManager, clock: Clock,
-  projection?: HostedAccount, modelsAvailable?: () => void): Promise<CloudAccount> {
+  projection?: HostedAccount, reopenRequired?: () => void): Promise<CloudAccount> {
   const state = machine.state!, namespace = 'machine.cloud-account'
   let selected = await state.get(namespace, 'configuration')
   const retained = await state.get(namespace, 'hosted')
@@ -116,7 +119,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
   if (hosted && (config.origin !== hosted.origin || config.namespace !== namespace || config.predecessor !== null)) throw new Error('Hosted account configuration differs from its retained projection')
   const scope = config.namespace
   const account = new CloudAccount({clock, machineId: machine.id,
-    ...(modelsAvailable ? {modelsAvailable} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
+    ...(reopenRequired ? {reopenRequired} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
     server: {
       async read() {
         const current = await state.get(namespace, 'configuration')
@@ -205,7 +208,7 @@ export class CloudAccount implements HostChannel {
   #feedback: 'info' | 'success' | 'error' = 'info'
   #credits: Json = null
   #verifiedAt: string | null = null
-  #profile: Json = null
+  #profile: UserProfile | null = null
   #catalog: Json = null
   #billing: Json = null
   #periods: Json = []
@@ -312,7 +315,7 @@ export class CloudAccount implements HostChannel {
       await this.#host.state.set('account', 'models', saved.version, {connection: identity.id, accountId: identity.accountId,
         enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: observed.models, active})
       this.#modelsFailure = null; this.#discovered = true
-      if (encode(active) !== this.#opened) this.#host.modelsAvailable?.()
+      if (encode(active) !== this.#opened) this.#host.reopenRequired?.()
     } catch (error) {
       this.#modelsFailure = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : 'Cloud models could not be observed. Refresh to try again.'
     }
@@ -551,6 +554,11 @@ export class CloudAccount implements HostChannel {
       throw error
     }
     await this.#host.state.set('account', 'mail-request', saved.version, null)
+    // This machine's mailboxes are fixed for an opening; an idle host applies a
+    // change to its own access or address by reopening.
+    if (request.action === 'mail-access' ? request.machineId === identity.machineId : request.action === 'mail-rename'
+      && this.#mail?.directory.access.some(item => item.mailboxId === request.id && item.machineId === identity.machineId && item.mode !== 'none'))
+      this.#host.reopenRequired?.()
     try {await this.#refreshMail(); this.#mailMessage = 'Email settings saved.'}
     catch {this.#mailMessage = 'The change was confirmed, but the latest email settings could not be loaded. Refresh email.'}
   }
@@ -581,7 +589,8 @@ export class CloudAccount implements HostChannel {
       const current = await this.#load()
       if (epoch !== this.#accessEpoch || current?.observed.version !== held.observed.version || current.value.disconnecting) return
       this.#access = {version: held.observed.version, until: Math.min(Date.parse(session.session.expiresAt), now + 60000)}
-      this.#profile = {name: typeof session.user.name === 'string' ? session.user.name : '', email: identity.email}
+      const {name, email} = session.user
+      await this.#retainProfile({...typeof name === 'string' && name ? {name} : {}, ...typeof email === 'string' && email ? {email} : {}})
     })()
     this.#checking = checking
     try {
@@ -596,6 +605,29 @@ export class CloudAccount implements HostChannel {
       if (!(error instanceof CloudFailure) || error.status === 401 || error.status === 403) this.#access = undefined
       throw error
     } finally {if (this.#checking === checking) this.#checking = undefined; this.#checkAfter = this.#host.clock.now() + 10000}
+  }
+  // The last verified profile outlives this opening, so agents still know their
+  // user while Cloud is unreachable. It is written only when the session shows
+  // a change; a failed write leaves the earlier copy until the next check.
+  async #retainProfile(profile: UserProfile): Promise<void> {
+    this.#profile = profile
+    try {
+      const retained = await this.#host.state.get('account', 'profile')
+      if (encode(retained.value) !== encode(profile)) await this.#host.state.set('account', 'profile', retained.version, profile)
+    } catch { /* The verified profile is current in memory. */ }
+  }
+  /** The person this machine works for. A lease near expiry is renewed first,
+   * within a short bound, so a change made in Cloud reaches the next model
+   * decision; while Cloud is unreachable the last verified profile remains. */
+  async userProfile(signal: AbortSignal): Promise<UserProfile> {
+    const held = await this.#load()
+    if (!held?.value.session || held.value.disconnecting) return {}
+    const now = this.#host.clock.now()
+    if ((!this.#access || this.#access.until <= now + 15000) && this.#checkAfter <= now)
+      await Promise.race([(this.#verifying ?? this.#checkSession(held)).catch(() => {}), delay(3000, undefined, {signal, ref: false})])
+    if (this.#profile) return this.#profile
+    const retained = (await this.#host.state.get('account', 'profile')).value
+    return isObject(retained) ? retained as UserProfile : {}
   }
   async #credentialSelection(observed: ManagedCredential | null): Promise<CredentialStoreSelection> {
     if (observed) return {...observed.reference, revision: observed.revision}
@@ -839,7 +871,23 @@ export class CloudAccount implements HostChannel {
     if (!isObject(response) || response.id !== identity.value.enrollmentId || response.machineId !== identity.value.machineId || response.accountId !== account.id
       || response.revision !== revision || response.expiresAt !== pending.expiresAt || response.revokedAt !== null || response.sessionBound !== true) throw new ConnectionRefusal('Enrollment acknowledgement did not match its retained proposal')
     await this.#save({...held.value, credential: {secret: pending.secret, expiresAt: pending.expiresAt, revision}, pending: null}, held.observed)
+    if (pending.expectedRevision === null && !this.#hosted) await this.#attachDefaultMailbox()
     await this.#refresh()
+  }
+  // A newly enrolled local machine starts with the account's default address for
+  // reading and sending, so its agents have working mail at once. Permission
+  // revision 0 only creates: a decision already recorded for this machine stays.
+  async #attachDefaultMailbox(): Promise<void> {
+    try {
+      await this.#refreshMail()
+      const {directory, thisMachineId} = this.#mail!, box = directory.mailboxes.find(item => item.isDefault)
+      if (!box || directory.access.some(item => item.machineId === thisMachineId)) return
+      await this.#mailAction({action: 'mail-access', id: box.id, machineId: thisMachineId, expectedRevision: '0', mode: 'read-send'})
+    } catch (error) {
+      // Connecting the machine does not depend on mail. Email settings show the
+      // observed access and any saved request to resume.
+      if (!(error instanceof CloudFailure) && !(error instanceof ConnectionRefusal)) throw error
+    }
   }
   async #refresh() {
     const held = await this.#load()
@@ -871,6 +919,8 @@ export class CloudAccount implements HostChannel {
     await this.#save({...held.value, session: null, credential: null, pending: null, disconnecting: false}, held.observed)
     this.#phase = 'signed-out'; this.#credits = null; this.#message = 'You are signed out. Your conversations and local machine are still here.'
     this.#profile = null; this.#catalog = null; this.#billing = null
+    const retained = await this.#host.state.get('account', 'profile')
+    if (retained.value !== null) await this.#host.state.set('account', 'profile', retained.version, null)
     this.#hosting = null; this.#hostingFresh = false; this.#hostingMessage = ''
     this.#mail = null; this.#mailFresh = false; this.#mailMessage = ''
   }
@@ -941,7 +991,8 @@ export class CloudAccount implements HostChannel {
       expiresAt: credential?.expiresAt ?? null, revision: credential?.revision ?? null, verifiedAt: this.#verifiedAt,
       models: {observedAt: models.observedAt, available: models.active.length, applied: this.#models?.active.length ?? 0,
         reopenRequired: encode(models.active) !== this.#opened, failure: this.#modelsFailure},
-      profile: this.#access && this.#access.until > this.#host.clock.now() ? this.#profile : null, catalog: phase === 'connected' ? this.#catalog : null,
+      profile: this.#access && this.#access.until > this.#host.clock.now() && this.#profile
+        ? {name: this.#profile.name ?? '', email: this.#profile.email ?? identity.email ?? ''} : null, catalog: phase === 'connected' ? this.#catalog : null,
       billing: phase === 'connected' ? this.#billing : null,
       hosting: phase === 'connected' ? {data: this.#hosting, fresh: this.#hostingFresh, message: this.#hostingMessage, pending: pendingHosting} : null,
       mail: phase === 'connected' ? {data: this.#mail, fresh: this.#mailFresh, message: this.#mailMessage, pending: pendingMail} : null,

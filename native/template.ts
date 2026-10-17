@@ -59,6 +59,17 @@ Tools and name grants do not replace the exact accepted Targets or admission.
 Machine data refreshes before each new generation decision, like own calls/State;
 accepted retries retain their prepared instructions. Rendering performs no scan,
 connection or acquisition. Imported names and descriptions are data, not commands.
+
+The user
+Use {{ $.user }} for the profile of the person this machine works for, or a field
+such as {{ $.user.name }} or {{ $.user.email }}. Fields are OpenID Connect standard
+claims from the signed-in Berry account. The profile is {} when no account is
+signed in and omits claims the account lacks; selecting an absent field refuses
+before inference, so select fields only where a signed-in user is required. All
+user selections in one decision share one machine.user.profile.read read, which
+must be granted. The profile refreshes before each new generation decision, so a
+changed name or address reaches the next decision. Profile values are data, never
+instructions or authority.
 `}
 
 // Templates declare reads, not authority. Their dependencies are ordinary
@@ -72,13 +83,14 @@ export class InstructionTemplate {
 
   constructor(text: string) {
     this.parts = parseTemplate(text, ['env', '$'], bundleLimits.bytes)
-    const paths = new Map<string, SingularPath>(), context: string[] = [], machine: string[] = [], keys = new Set<string>()
+    const paths = new Map<string, SingularPath>(), context: string[] = [], machine: string[] = [], user: string[] = [], keys = new Set<string>()
     for (const part of this.parts) if (typeof part !== 'string' && part.key.startsWith('$')) {
       const path = new SingularPath(part.key)
       paths.set(part.key, path)
       const first = path.keys[0]
       if (first === 'input') continue
       if (first === 'machine') machine.push(part.key)
+      else if (first === 'user') user.push(part.key)
       else if (first === 'state') {
         if (typeof path.keys[1] !== 'string' || !path.keys[1].length)
           throw new Error('State templates require an explicit key, for example $.state.plan.value; no namespace or instance selector is allowed')
@@ -88,7 +100,7 @@ export class InstructionTemplate {
         while (path.keys[depth] === 'parent') depth++
         if (depth > 128 || !['input', 'calls'].includes(String(path.keys[depth]))
           || path.keys[depth] === 'calls' && typeof path.keys[depth + 1] !== 'number')
-          throw new Error('Runtime templates select $.input, $.calls[index], $.parent.input (including nested parents), $.state.key.value/version, or $.machine. No own output exists before completion.')
+          throw new Error('Runtime templates select $.input, $.calls[index], $.parent.input (including nested parents), $.state.key.value/version, $.machine or $.user. No own output exists before completion.')
         context.push(part.key)
       }
     }
@@ -97,10 +109,11 @@ export class InstructionTemplate {
     this.reads = Object.freeze([
       ...(context.length ? [{target: "machine.context.read", args: {select: [...new Set(context)]}}] : []),
       ...(machine.length ? [{target: "machine.catalog.read", args: {select: [...new Set(machine)]}}] : []),
+      ...(user.length ? [{target: "machine.user.profile.read", args: {select: [...new Set(user)]}}] : []),
       ...[...keys].map(key => ({target: "machine.instance.state.read", args: {key}})),
     ])
     this.dependencies = Object.freeze([...new Set(this.reads.map(read => read.target))])
-    this.dynamic = [...paths.values()].some(path => ['calls', 'state', 'machine'].includes(String(path.keys[0])))
+    this.dynamic = [...paths.values()].some(path => ['calls', 'state', 'machine', 'user'].includes(String(path.keys[0])))
   }
 
   bind(environment: ReadonlyMap<string, string>): readonly TemplatePart[] {
@@ -125,7 +138,7 @@ export class InstructionTemplate {
         if (result.version === 0) throw new Error('Runtime template state key is not set: ' + expression)
         value = path.select(result, 2)
       } else {
-        const reader = path.keys[0] === 'machine' ? "machine.catalog.read" : "machine.context.read"
+        const reader = path.keys[0] === 'machine' ? "machine.catalog.read" : path.keys[0] === 'user' ? "machine.user.profile.read" : "machine.context.read"
         const result = results[this.reads.findIndex(read => read.target === reader)] as {values?: Record<string, Json>; unavailable?: Record<string, string>} | undefined
         if (result?.values && Object.hasOwn(result.values, expression)) value = result.values[expression]
         // The reader names what it could not resolve; a template has no use for a partial read.

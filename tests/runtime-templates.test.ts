@@ -13,6 +13,7 @@ import {compositionLoader} from '../composition/native.ts'
 import {compose} from '../composition/compose.ts'
 import {contextTool} from '../composition/context.ts'
 import {machineTool} from '../composition/machine-description.ts'
+import {userProfileTool, type UserProfile} from '../composition/user-profile.ts'
 import {instanceTools} from '../composition/instance.ts'
 import {models} from '../composition/models.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
@@ -33,8 +34,8 @@ const system = (body: any) => body.messages.find((message: any) => message.role 
 
 async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal) => Response | Promise<Response> = () => answer()) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-templates-')), runtime = new JavaScript(), requests: any[] = []
-  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', "machine.context.read", "machine.catalog.read", "machine.instance.state.read", "machine.instance.state.write"]
-  const environment = new Map([['host.platform', 'linux']])
+  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', "machine.context.read", "machine.catalog.read", "machine.user.profile.read", "machine.instance.state.read", "machine.instance.state.write"]
+  const environment = new Map([['host.platform', 'linux']]), person = {profile: {name: 'Person', email: 'person@example.test'} as UserProfile}
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const body = JSON.parse(String(init?.body)); requests.push(body)
     return respond(body, init!.signal!)
@@ -42,12 +43,13 @@ async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal)
   const open = (file = 'history.sqlite', bundle?: Uint8Array) => compose(join(directory, file), machine => [...catalog.bindings,
     machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment,
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
+    userProfileTool(async () => person.profile),
     contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)}), ...instanceTools(machine)], 4,
     {load: compositionLoader(catalog, grants, runtime, new Map([['fixture.literal', '{{ $.parent.input.secret }}']])),
       ...(bundle ? {bundle} : {})})
   let machine = await open()
   t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
-  return {get machine() {return machine}, requests, grants, environment,
+  return {get machine() {return machine}, requests, grants, environment, person,
     async prepare(sources: Source[], entry: string, permissions = grants) {
       return machine.prepare(buildComposition(sources, entry, [], grants), permissions)
     },
@@ -211,6 +213,35 @@ test('next changes the active input; nested caller selection and classifier rend
   assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
   assert.match(f.requests[0].state.instructions, /ORIGINAL=Do not rewrite this goal\nTRANSFER=new input/)
   assert.equal(f.requests[0].state.input, 'Billing problem')
+})
+
+test('user templates read the current profile before each decision and refuse an absent claim', async t => {
+  let count = 0
+  const f = await fixture(t, body => {
+    if (++count === 1) {
+      f.person.profile = {name: 'Renamed person', email: 'person@example.test'}
+      return invoke(body, "machine.instance.state.write", {key: 'note', version: 0, value: 'continue'})
+    }
+    return answer()
+  })
+  const source = model('main', 'USER={{ $.user }}\nNAME={{ $.user.name }}', "tools:\n  - machine.instance.state.write\n")
+  const template = new InstructionTemplate(source.content)
+  assert.deepEqual(template.dependencies, ["machine.user.profile.read"]); assert.equal(template.reads.length, 1); assert.equal(template.dynamic, true)
+  await assert.rejects(f.prepare([source], 'main', f.grants.filter(id => id !== "machine.user.profile.read")), /granted/)
+  const root = await f.prepare([source], 'main'), {id, outcome} = await f.run(root, 'main', 'Task')
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  assert.match(system(f.requests[0]), /USER={"email":"person@example.test","name":"Person"}\nNAME=Person/)
+  assert.match(system(f.requests[1]), /NAME=Renamed person/, 'A changed profile reaches the next decision')
+  assert.equal(f.machine.inspect(id).calls.filter(call => call.target?.id === "machine.user.profile.read").length, 2)
+  assert.ok(!f.requests[0].tools.some((tool: any) => tool.function.name.includes('profile')), 'The reader is not offered to the model')
+  f.person.profile = {}
+  const signedOut = await f.run(await f.prepare([model('signed_out', 'USER={{ $.user }}')], 'signed_out'), 'signed_out', 'Task')
+  assert.equal(signedOut.outcome.status, 'completed', JSON.stringify(signedOut.outcome))
+  assert.match(system(f.requests.at(-1)), /USER={}/)
+  const requests = f.requests.length
+  const absent = await f.run(await f.prepare([model('absent', 'EMAIL={{ $.user.email }}')], 'absent'), 'absent', 'Task')
+  assert.equal(absent.outcome.status, 'failed'); assert.match(JSON.stringify(absent.outcome), /no \$\.user\.email/)
+  assert.equal(f.requests.length, requests, 'An absent claim refuses before inference')
 })
 
 test('missing values, nonexistent state and denied readers refuse before inference', async t => {

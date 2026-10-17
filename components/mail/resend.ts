@@ -1,3 +1,4 @@
+import {setTimeout as delay} from 'node:timers/promises'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {Content, Part} from '../../machine/ports/content.ts'
 import {readContent} from '../../machine/ports/content.ts'
@@ -13,6 +14,12 @@ const attachmentBytes = 4 * 1048576
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)
 const webhookId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
 const attachmentLimits = Object.freeze({maximumCount: 10, maximumBytes: attachmentBytes})
+const operationKey = /^sha256:[a-f0-9]{64}$/
+// A provider status, so a sender can tell a rejected letter from a lost answer.
+class ProviderStatus extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {super(message); this.status = status}
+}
 
 // Provider protocol and credential custody only. Input admission, cursors and
 // recurrence belong to Endpoint, State and ordinary scheduled compositions.
@@ -75,12 +82,30 @@ export class ResendMailResource extends MailResource {
       if (total > attachmentBytes) throw new Refusal('Mail attachments exceed 4 MiB together; nothing was sent')
       attachments.push({filename, content: Buffer.from(bytes).toString('base64')})
     }
-    const result = await this.#call('/emails', signal, {from: this.configuration.address, to: [...letter.to],
+    if (letter.operation !== undefined && !operationKey.test(letter.operation)) throw new Refusal('operation must be the operation an earlier send returned. Nothing was sent.')
+    const operation = letter.operation ?? address(id)
+    const body: Json = {from: this.configuration.address, to: [...letter.to],
       subject: letter.subject, text: letter.text, ...(letter.cc ? {cc: [...letter.cc]} : {}),
       ...(letter.inReplyTo ? {headers: {'In-Reply-To': letter.inReplyTo, References: letter.inReplyTo}} : {}),
-      ...(attachments.length ? {attachments} : {})}, address(id))
-    if (!isObject(result) || !validId(result.id)) throw new Error('Mail submission returned no usable receipt; acceptance is uncertain. Do not resend.')
-    return {id: result.id, from: this.configuration.address, accepted: true, delivery: 'unconfirmed'}
+      ...(attachments.length ? {attachments} : {})}
+    // Resend holds one letter per idempotency key, so a lost answer, a rate
+    // limit or a provider fault is retried with the same key, bounded.
+    let last = 'not observed'
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt) try {await delay(500 * 2 ** attempt, undefined, {signal})} catch {break}
+      try {
+        const result = await this.#call('/emails', signal, body, operation)
+        if (isObject(result) && validId(result.id)) return {id: result.id, operation, from: this.configuration.address, accepted: true, delivery: 'unconfirmed'}
+        last = 'no usable receipt'
+      } catch (error) {
+        if (signal.aborted || error instanceof Refusal) throw error
+        if (error instanceof ProviderStatus && error.status >= 400 && error.status < 500 && ![409, 429].includes(error.status))
+          return {operation, accepted: false, error: error.message, meaning: 'The mail provider rejected this letter; it was not sent.'}
+        last = error instanceof ProviderStatus ? 'HTTP ' + error.status : 'transport failure'
+      }
+    }
+    return {operation, accepted: null, delivery: 'unconfirmed', observation: last,
+      meaning: `Acceptance is not confirmed. Send this same letter again with operation "${operation}" to finish it: it is sent at most once.`}
   }
 
   async scan(boundary: string | undefined, signal: AbortSignal): Promise<{ids: string[]; cursor: string | null}> {
@@ -182,7 +207,7 @@ export class ResendMailResource extends MailResource {
     const response = await this.#http.read(endpoint + path, 1048576, signal, {method: body === undefined ? 'GET' : 'POST', redirects: false,
       headers: {Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json', ...(id ? {'Idempotency-Key': id} : {})},
       ...(body === undefined ? {} : {body: JSON.stringify(body)})})
-    if (response.status < 200 || response.status >= 300) throw new Error(`Mail provider returned HTTP ${response.status}. ${body === undefined ? 'No inbox cursor was advanced.' : 'Submission was not confirmed; inspect the provider before any new send.'}`)
+    if (response.status < 200 || response.status >= 300) throw new ProviderStatus(response.status, `Mail provider returned HTTP ${response.status}. ${body === undefined ? 'No inbox cursor was advanced.' : 'Submission was not confirmed; inspect the provider before any new send.'}`)
     // Never expose credential-bearing provider diagnostics or reflected keys.
     const text = response.bytes.toString('utf8')
     if (text.includes(secret)) throw new Error('Mail provider response exposed a credential; response withheld')

@@ -17,6 +17,9 @@ imports:
   - name: machine_environment
     manifest: ../environment/package.yaml
     export: machine_environment
+  - name: user_profile
+    manifest: ../environment/package.yaml
+    export: user_profile
   - name: environment
     manifest: ../environment/package.yaml
     export: environment

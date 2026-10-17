@@ -113,7 +113,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
       {agent?.preparing && <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: 13, paddingHorizontal: 8}}>Starting this agent. You can keep reading and write your message.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
         <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available
-          ? 'This conversation is saved, but its original setup is unavailable. You can still read your history.'
+          ? 'This agent is unavailable right now. Your conversation is saved and continues when the agent is available again.'
           : 'acceptsInput' in agent && !agent.acceptsInput ? 'This work has ended. Its history is saved.' : 'Some tools need attention. You can review them in agent settings.'}</Text>
         <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{agent.reason}</Text></Details>
       </View>}

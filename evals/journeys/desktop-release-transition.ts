@@ -87,9 +87,7 @@ export default async function (input, tools, context) {
   const selected = (await session.api.installations(session.signal)).find(item => item.id === 'release-witness')!
   const review = await session.api.reviewInstallation(selected.id, selected.version, next.root, session.signal)
   await session.api.applyInstallation(selected.id, selected.version, next.root, review.review, session.signal)
-  const held = (await session.api.instances(session.signal)).find(item => item.id === instance)!
-  await session.api.applyConversationUpdate(await session.api.reviewConversationUpdate(instance, held.executionId, next.root, session.signal,
-    {resetState: true, input: {resume: 'reviewed-input'}}), session.signal)
+  // The conversation follows its agent's new selection by itself.
   await session.api.sendInput(instance, {id: 'second', content: 'read'}, session.signal)
   await session.wait(() => session.historyRecords(instance), rows => rows.some(row => row.direction === 'output' && JSON.stringify(row.content).includes('original-value')))
   const after = await session.historyRecords(instance)
