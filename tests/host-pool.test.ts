@@ -365,8 +365,9 @@ test('one journal shard serves independent V8 groups and a lost group cannot clo
   const f = await fixture(t, {workers: 2, storageWorkers: 1})
   const workers = groupProcesses(t)
   const firstConfig = await f.configuration('first'), secondConfig = await f.configuration('second')
-  const first = f.pool.open('first', firstConfig), a = await client(first, firstConfig.token)
-  const second = f.pool.open('second', secondConfig), b = await client(second, secondConfig.token)
+  // Concurrent wakes find each other's group busy, so they spread.
+  const first = f.pool.open('first', firstConfig), second = f.pool.open('second', secondConfig)
+  const [a, b] = await Promise.all([client(first, firstConfig.token), client(second, secondConfig.token)])
   assert.equal(new URL(a.url).origin, new URL(b.url).origin)
   assert.ok(f.pool instanceof HostPool)
   const before = await f.pool.statistics()
@@ -399,27 +400,24 @@ test('a sleeping kernel changes compute groups without transferring its journal 
   groupProcesses(t, (message, worker) => {if (message.kind === 'open') memberships.set(message.id, worker)})
   const f = await fixture(t, {workers: 2, storageWorkers: 1})
   assert.ok(f.pool instanceof HostPool)
-  const configurations = await Promise.all(['moving', 'retiring', 'resident'].map(name => f.configuration(name)))
-  const clients = []
-  for (const [i, id] of ['moving', 'retiring', 'resident'].entries()) {
-    clients.push(await client(f.pool.open(id, configurations[i]!), configurations[i]!.token))
-  }
+  const configurations = await Promise.all(['moving', 'resident'].map(name => f.configuration(name)))
+  // Concurrent wakes find each other's group busy, so they spread.
+  const clients = await Promise.all(['moving', 'resident'].map((id, i) => client(f.pool.open(id, configurations[i]!), configurations[i]!.token)))
   const moving = clients[0]!, original = await moving.request('/machine')
   const receipt = await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'})
   const outcome = await completed(t, moving, receipt.executionId)
   const oldGroup = memberships.get('moving')!, storage = (await f.pool.statistics()).storage[0]!.worker!.processId
-  assert.strictEqual(memberships.get('resident'), oldGroup)
-  assert.notStrictEqual(memberships.get('retiring'), oldGroup)
+  assert.notStrictEqual(memberships.get('resident'), oldGroup)
   assert.equal(await f.pool.reclaim('moving'), true)
-  assert.equal(await f.pool.reclaim('retiring'), true)
   const reopened = await moving.request('/machine')
-  assert.notStrictEqual(memberships.get('moving'), oldGroup, 'Wake selects the now-empty independent compute slot')
+  assert.strictEqual(memberships.get('moving'), memberships.get('resident'), 'Wake joins the live group that serves no request')
+  assert.notStrictEqual(memberships.get('moving'), oldGroup)
   assert.equal(reopened.machineId, original.machineId)
   assert.equal(reopened.generation, original.generation)
   assert.equal((await f.pool.statistics()).storage[0]!.worker!.processId, storage, 'Journal ownership never follows the kernel')
   assert.deepEqual(await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'}), receipt)
   assert.deepEqual(await moving.request('/executions/' + encodeURIComponent(receipt.executionId)), outcome)
-  assert.equal((await clients[2]!.request('/machine')).machineId, (await f.pool.get('resident')!.ready).machineId)
+  assert.equal((await clients[1]!.request('/machine')).machineId, (await f.pool.get('resident')!.ready).machineId)
 })
 
 test('key protection stays with the original machine provider across worker execution and reopening', async t => {
@@ -513,6 +511,24 @@ test('port observations resume from their delivered cursor after the kernel slee
   assert.equal(new Set(records.map(record => record.sequence)).size, records.length)
   await stream.return(undefined)
   await use.close()
+})
+
+test('an emptied group stays idle for the idle residence and serves the next wake', async t => {
+  const workers = groupProcesses(t)
+  const f = await fixture(t, {idleMs: 60_000}), configuration = await f.configuration('idle-group')
+  assert.ok(f.pool instanceof HostPool)
+  const use = f.pool.open('idle-group', configuration), c = await client(use, configuration.token)
+  assert.equal(await f.pool.reclaim('idle-group'), true)
+  const idle = await f.pool.statistics()
+  assert.equal(idle.resident, 0); assert.equal(idle.idleGroups, 1); assert.equal(idle.retiring, 0)
+  assert.equal((await c.request('/machine')).machineId, c.machineId)
+  assert.equal(workers.length, 1, 'The next wake reuses the idle process')
+  assert.equal((await f.pool.statistics()).idleGroups, 0)
+  assert.equal(await f.pool.reclaim('idle-group'), true)
+  const exited = once(workers[0]!, 'close', {signal: AbortSignal.timeout(10000)})
+  await use.close()
+  await exited
+  assert.equal(workers.length, 1, 'A runtime without machines keeps no process')
 })
 
 test('a wake joins the empty compute group before replacing it while its journal owner stays independent', async t => {
@@ -618,12 +634,12 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
   const until = performance.now() + 10000
   for (;;) {
     const stats = await f.pool.statistics()
-    if (stats.resident === 0 && stats.retiring === 0) break
-    assert.ok(performance.now() < until, 'Both idle kernels must release their resident state')
+    if (stats.resident === 0 && stats.retiring === 0 && stats.idleGroups === 0) break
+    assert.ok(performance.now() < until, 'Both idle kernels and their emptied groups must release their resident state')
     await delay(20)
   }
   const count = workers.length, prepared = workers.filter(worker => worker.exitCode === null)
-  assert.ok(workers.slice(0, 2).every(worker => worker.exitCode !== null), 'An empty group must actually exit, releasing its address space')
+  assert.ok(opened.every(worker => worker.exitCode !== null), 'An empty group must actually exit after its idle residence, releasing its address space')
   assert.equal(prepared.length, 1, 'One fresh process waits for the next wake instead of a retained heap')
   assert.equal((await a.response('/machine', undefined, second.token)).status, 401)
   assert.equal((await fetch(a.url + '/machine', {headers: {authorization: 'Bearer ' + first.token, origin: 'https://untrusted.example'}})).status, 403)
