@@ -160,8 +160,8 @@ test('queries reconstruct only the selected execution, page results, and survive
     await machine.run(other)
   }
   let reads = 0
-  const at = f.history.at.bind(f.history)
-  f.history.at = sequence => { reads++; return at(sequence) }
+  const read = f.history.read.bind(f.history)
+  f.history.read = sequences => { reads += sequences.length; return read(sequences) }
   Object.defineProperty(f.history, 'commits', { get() { throw new Error('Full journal enumeration is forbidden') } })
   Object.defineProperty(machine, 'executions', { get() { throw new Error('Full execution enumeration is forbidden') } })
   assert.deepEqual(await machine.inspect(id, revision), initial)

@@ -274,6 +274,8 @@ export class HostPool {
   // Bounds memory: at most this many machines hold a kernel at once.
   readonly #residentLimit: number
   readonly #roomWaiters = new Set<() => void>()
+  readonly #activations: (() => void)[] = []
+  #activating = 0
   #reserved = 0
   #trimming: Promise<void> | undefined
   #residents = 0
@@ -344,6 +346,7 @@ export class HostPool {
     return {machines: this.#records.size, resident, sleeping: this.#records.size - resident,
       retiring: this.#retiring.filter(Boolean).length + Number(!!this.#storageRetiring), idleGroups: this.#idleGroups.size, groups,
       restoring: {queued: this.#bootstrap.size, active: this.#inspecting},
+      activating: {active: this.#activating, queued: this.#activations.length},
       observations: [...this.#observers.values()].reduce((sum, values) => sum + values.size, 0),
       artifacts: {count: this.#artifacts.size, bytes: [...this.#artifacts.values()].reduce((sum, artifact) => sum + artifact.bytes.byteLength, 0)},
       code: {uses: groups.reduce((sum, group) => sum + (group?.resident?.code.uses ?? 0), 0),
@@ -627,7 +630,19 @@ export class HostPool {
     } finally {for (const item of refused) this.#schedule(item)}
   }
 
+  // Restoring a machine is CPU and storage work in its group. At most two
+  // restores per compute group run at once and later ones wait in arrival
+  // order: 64 concurrent restores of 1k-10k-message machines on staging
+  // (2026-10-17) exhausted group memory, and held storage event loops past the
+  // 30 s journal request bound.
   async #activate(record: Record): Promise<Activation> {
+    while (this.#activating >= this.#workers * 2) await new Promise<void>(resolve => this.#activations.push(resolve))
+    this.#activating++
+    try {return await this.#place(record)}
+    finally {this.#activating--; this.#activations.shift()?.()}
+  }
+
+  async #place(record: Record): Promise<Activation> {
     const origin = await this.#listen(record.start!.bind)
     // Physical journal placement never selects a compute address space.
     // A wake may borrow another group without moving or reopening its shard.

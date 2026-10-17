@@ -250,3 +250,17 @@ test('a lost direct response preserves the committed write and cannot replay it 
   await assert.rejects(restored.value(address('saved twice')), /Unknown/)
   assert.equal(writes, 1)
 })
+
+test('a snapshot crosses the journal endpoint as raw bytes and returns unchanged', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-host-snapshot-')), pool = new FileStorePool(1, root, 256, true), path = join(root, 'a.sqlite')
+  const server = new HostStorage(pool, candidate => candidate === path)
+  const client = new HostStorageClient(message => {void server.receive(message).then(reply => client.receive(reply))})
+  const store = new FileStore(path, {}, client), history = await History.open(store, () => 'snapshot')
+  t.after(async () => {await history.close(); await client.close(); await server.close(); await pool.close(); await rm(root, {recursive: true, force: true})})
+  await history.commit(history.revision, [{type: 'note'}], [{text: 'kept'}])
+  const bytes = new Uint8Array(1 << 20).map((_, index) => index % 251)
+  const snapshot = {revision: history.revision, head: address(history.at(history.revision - 1)), bytes}
+  await store.saveSnapshot(snapshot)
+  const loaded = await store.loadSnapshot()
+  assert.deepEqual({...loaded!, bytes: Buffer.from(loaded!.bytes)}, {...snapshot, bytes: Buffer.from(bytes)})
+})

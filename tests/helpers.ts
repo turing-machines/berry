@@ -76,7 +76,9 @@ export class FaultStore implements Store {
   failAt = Infinity
   after = false
   read(): AsyncIterable<string> { return this.inner.read() }
-  entries(): AsyncIterable<string> { return this.inner.entries() }
+  entries(after?: number, limit?: number): AsyncIterable<string> { return this.inner.entries(after, limit) }
+  loadSnapshot() { return this.inner.loadSnapshot() }
+  saveSnapshot(snapshot: Parameters<Store['saveSnapshot']>[0]) { return this.inner.saveSnapshot(snapshot) }
   get(locations: Parameters<Store['get']>[0]) { return this.inner.get(locations) }
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> { return this.inner.initialize(records) }
   async append(sequence: number, record: string): Promise<void> {

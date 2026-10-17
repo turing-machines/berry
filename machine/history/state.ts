@@ -3,6 +3,7 @@ import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, encode, immutable, type Json } from '../memory/value.ts'
 import { isReference, reference, type Reference } from '../memory/memory.ts'
 import { History, type Transaction } from './history.ts'
+import type {Section} from './snapshot.ts'
 
 type Change = Readonly<{type: 'state.updated'; namespace: string; key: string; previous: number; value: Reference}>
 type Head = Readonly<{version: number; value: Reference}>
@@ -39,47 +40,96 @@ export function stateUpdates(writes: readonly StateWrite[], maxBytes = 1024 * 10
   })
 }
 
+// The heads of one History generation, shared by every State view of it.
+type Index = {readonly generation: number; observed: number; readonly heads: Map<string, Head>; readonly restored: boolean}
+const indexes = new WeakMap<History, Index>()
+
 // Mutable names point to accepted immutable values. There is no second store.
 export class State {
   readonly #history: History
-  readonly #heads = new Map<string, Head>()
   readonly #generation: number
-  #observed: number
   readonly maxBytes: number
 
   constructor(history: History, maxBytes = 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('Invalid state value limit')
     this.#history = history
     this.#generation = history.generation
-    this.#observed = history.generation
     this.maxBytes = maxBytes
     this.#synchronize()
   }
 
-  // Each view's index is disposable. Every read and mutation derives its heads
-  // from the same accepted History, including writes through another State view.
-  // Inside a History transaction this also supplies the authoritative CAS head.
-  #synchronize(): void {
+  // What a snapshot section holds and how State folds History after it.
+  static readonly fold = address({state: 1})
+
+  // Restore the shared heads from a snapshot section before any view folds
+  // History. A section that does not apply is ignored: false means the caller
+  // must make History resident from its generation for a full fold.
+  static restore(history: History, section: Section | undefined): boolean {
+    if (indexes.has(history)) throw new Error('State heads are already folded for this History')
+    if (!section || section.fold !== State.fold || section.revision < history.generation || section.revision > history.revision) return false
+    const heads = new Map<string, Head>()
+    for (const [name, version, ref] of JSON.parse(new TextDecoder().decode(section.bytes)) as [string, number, string][])
+      heads.set(name, Object.freeze({version, value: reference(ref)}))
+    indexes.set(history, {generation: history.generation, observed: section.revision, heads, restored: true})
+    return true
+  }
+
+  // Whether this History's heads came from a snapshot section.
+  static restored(history: History): boolean {
+    const index = indexes.get(history)
+    return index?.generation === history.generation && index.restored
+  }
+
+  // The shared heads as a snapshot section, as of the current revision.
+  static section(history: History): Section {
+    const index = new State(history).#index()
+    return {revision: index.observed, fold: State.fold,
+      bytes: new TextEncoder().encode(JSON.stringify([...index.heads].map(([name, head]) => [name, head.version, head.value.$ref])))}
+  }
+
+  #index(): Index {
+    let index = indexes.get(this.#history)
+    if (!index || index.generation !== this.#generation)
+      indexes.set(this.#history, index = {generation: this.#generation, observed: this.#generation, heads: new Map(), restored: false})
+    return index
+  }
+
+  // Every view reads one index of the same accepted History, including writes
+  // through another view. Inside a History transaction this also supplies the
+  // authoritative CAS head.
+  #synchronize(): Map<string, Head> {
     const history = this.#history
     if (!history.available || history.generation !== this.#generation) throw new Error('History is unavailable or generation changed; reopen to reconcile')
-    for (; this.#observed < history.revision; this.#observed++) {
-      const sequence = this.#observed
+    const index = this.#index()
+    for (; index.observed < history.revision; index.observed++) {
+      const sequence = index.observed
       for (const event of history.at(sequence).events) {
         const change = stateChange(event)
         if (!change) continue
         const key = location(change.namespace, change.key)
-        if ((this.#heads.get(key)?.version ?? 0) !== change.previous || !history.has(change.value.$ref, sequence + 1)) throw new Error('Invalid accepted state transition')
-        this.#heads.set(key, {version: sequence, value: change.value})
+        if ((index.heads.get(key)?.version ?? 0) !== change.previous || !history.has(change.value.$ref, sequence + 1)) throw new Error('Invalid accepted state transition')
+        index.heads.set(key, {version: sequence, value: change.value})
       }
     }
+    return index.heads
+  }
+
+  // A namespace's heads in the order their keys were first written.
+  heads(namespace: string): readonly (readonly [string, Head])[] {
+    location(namespace, '_')
+    const found: (readonly [string, Head])[] = []
+    for (const [name, head] of this.#synchronize()) {
+      const [scope, key] = JSON.parse(name) as [string, string]
+      if (scope === namespace) found.push([key, head])
+    }
+    return found
   }
 
   get machineId(): string { return this.#history.machineId }
   get generation(): number { return this.#generation }
 
   async get(namespace: string, key: string): Promise<StateValue> {
-    this.#synchronize()
-    const head = this.#heads.get(location(namespace, key))
+    const head = this.#synchronize().get(location(namespace, key))
     return head ? immutable({version: head.version, value: await this.#history.value(head.value.$ref)}) : immutable({version: 0, value: null})
   }
 
@@ -88,12 +138,12 @@ export class State {
   async *versions(namespace: string, key: string, limit = 64): AsyncGenerator<StateValue> {
     const name = location(namespace, key)
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new Error('Invalid state history limit')
-    this.#synchronize()
-    let version = this.#heads.get(name)?.version ?? 0
+    let version = this.#synchronize().get(name)?.version ?? 0
     for (let count = 0; version && count < limit; count++) {
       if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
       if (version < this.#generation) throw new Error('State predecessor is outside this generation')
-      const change = this.#history.at(version).events.map(stateChange).find(change => change?.namespace === namespace && change.key === key)
+      const [commit] = await this.#history.read([version])
+      const change = commit!.events.map(stateChange).find(change => change?.namespace === namespace && change.key === key)
       if (!change || change.previous >= version) throw new Error('Invalid state predecessor')
       yield immutable({version, value: await this.#history.value(change.value.$ref)})
       version = change.previous
@@ -108,22 +158,22 @@ export class State {
   // A collection's version is derived from its existing heads, including removal
   // tombstones. It is an observation token, not another mutable revision record.
   version(namespace: string, key?: string): number {
-    this.#synchronize()
-    if (key !== undefined) return this.#heads.get(location(namespace, key))?.version ?? 0
+    const heads = this.#synchronize()
+    if (key !== undefined) return heads.get(location(namespace, key))?.version ?? 0
     location(namespace, '_')
     let version = 0
-    for (const [name, head] of this.#heads) if ((JSON.parse(name) as [string, string])[0] === namespace) version = Math.max(version, head.version)
+    for (const [name, head] of heads) if ((JSON.parse(name) as [string, string])[0] === namespace) version = Math.max(version, head.version)
     return version
   }
 
   // Bounded key discovery projects the existing State heads. A cursor is a key,
   // not a snapshot: callers that need consistency must compare observed versions.
   keys(namespace: string, prefix = '', after = '', limit = 64): readonly string[] {
-    this.#synchronize()
+    const heads = this.#synchronize()
     location(namespace, prefix || '_')
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new Error('Invalid state page limit')
     const keys: string[] = []
-    for (const encoded of this.#heads.keys()) {
+    for (const encoded of heads.keys()) {
       const [scope, key] = JSON.parse(encoded) as [string, string]
       if (scope !== namespace || !key.startsWith(prefix) || key <= after) continue
       const found = keys.findIndex(current => current > key), index = found < 0 ? keys.length : found
@@ -154,14 +204,14 @@ export class State {
 
   assertConditions(transaction: Transaction, conditions: readonly StateCondition[]): void {
     this.#history.assertTransaction(transaction)
-    this.#synchronize()
+    const heads = this.#synchronize()
     if (!Array.isArray(conditions) || conditions.length > 32) throw new Error('Invalid state conditions')
     for (const condition of conditions) {
       if (!isObject(condition) || !hasKeys(condition, ['namespace', 'version'], ['key']) || typeof condition.namespace !== 'string'
         || condition.key !== undefined && typeof condition.key !== 'string' || !Number.isSafeInteger(condition.version) || Number(condition.version) < 0)
         throw new Error('Invalid state condition')
       const current = condition.key === undefined ? this.version(condition.namespace)
-        : this.#heads.get(location(condition.namespace, condition.key))?.version ?? 0
+        : heads.get(location(condition.namespace, condition.key))?.version ?? 0
       if (current !== condition.version) throw new Error('State version conflict: the reviewed configuration changed; read current state and review again before writing')
     }
   }
@@ -169,10 +219,10 @@ export class State {
   async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
     this.assertConditions(transaction, conditions)
     if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')
-    const held = immutable(writes), events = stateUpdates(held, this.maxBytes)
+    const held = immutable(writes), events = stateUpdates(held, this.maxBytes), heads = this.#synchronize()
     for (const write of held) {
       const name = location(write.namespace, write.key)
-      const current = this.#heads.get(name)?.version ?? 0
+      const current = heads.get(name)?.version ?? 0
       if (current !== write.version) throw new Error(`State version conflict: received ${write.version}, current ${current}; read current state before writing. Versions are observed tokens, not revision counters to increment.`)
     }
     signal?.throwIfAborted()

@@ -1,4 +1,4 @@
-import {validateReadBatch, type Store, type ContentLocation} from '../../machine/history/store.ts'
+import {validateReadBatch, type Store, type ContentLocation, type Snapshot} from '../../machine/history/store.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import {journalEntry, journalParts, pageLinks} from '../../machine/history/record.ts'
 
@@ -6,14 +6,16 @@ export class MemoryStore implements Store {
   readonly #records: string[]
   #next: number
   #closed = false
+  #snapshot: Snapshot | undefined
 
   constructor(records: readonly string[] = []) {
     this.#records = [...records]
     this.#next = records.length ? (JSON.parse(records.at(-1)!) as { commit: { sequence: number } }).commit.sequence + 1 : 0
   }
   async *read(): AsyncIterable<string> { yield* this.#records.slice() }
-  async *entries(): AsyncIterable<string> {
-    for (const record of this.#records.slice()) {
+  async *entries(after = -1, limit = Infinity): AsyncIterable<string> {
+    const first = this.#next - this.#records.length
+    for (const record of this.#records.slice(Math.max(0, after + 1 - first)).slice(0, limit)) {
       const {envelope, pages} = journalParts(record)
       yield journalEntry(envelope, pages.map(({ref, links}) => ({ref, links: pageLinks(links)})))
     }
@@ -50,6 +52,19 @@ export class MemoryStore implements Store {
     await this.append(sequence, record)
     this.#records.splice(0, this.#records.length - 1)
     for (const item of retained) await this.append(item.sequence, item.record)
+  }
+  async loadSnapshot(): Promise<Snapshot | undefined> {
+    const snapshot = this.#snapshot
+    return snapshot && this.#head(snapshot.revision) === snapshot.head ? snapshot : undefined
+  }
+  async saveSnapshot(snapshot: Snapshot): Promise<void> {
+    if (this.#closed) throw new Error('Store is closed')
+    if (this.#head(snapshot.revision) !== snapshot.head) throw new Error('Snapshot head is not the commit before its revision')
+    this.#snapshot = {...snapshot, bytes: snapshot.bytes.slice()}
+  }
+  #head(revision: number): string | undefined {
+    const record = this.#records[revision - 1 - (this.#next - this.#records.length)]
+    return record === undefined ? undefined : (JSON.parse(record) as {hash: string}).hash
   }
   async close(): Promise<void> { this.#closed = true }
 }

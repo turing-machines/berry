@@ -9,7 +9,9 @@ import {hasKeys, isObject} from '../../utils/object.ts'
 // reads envelopes and links only. Rowid tables keep kilobyte rows out of
 // index-tree overflow chains (WITHOUT ROWID stored 1–2 KiB records at 2.9x
 // their size). Pages are found by their commit's sequence: History never
-// repeats a page, and every read names the sequence that introduced it.
+// repeats a page, and every read names the sequence that introduced it. A
+// machine keeps at most one snapshot row, valid while its head is the commit
+// before its revision.
 export const journalVersion = 3
 export function journalSchema(scoped: boolean): string {
   const machine = scoped ? 'namespace TEXT NOT NULL, ' : '', key = scoped ? 'namespace, ' : ''
@@ -18,7 +20,9 @@ export function journalSchema(scoped: boolean): string {
     CREATE TABLE blocks (${machine}sequence INTEGER NOT NULL, ref BLOB NOT NULL, bytes INTEGER NOT NULL,
       linked_blocks TEXT, linked_values TEXT, body TEXT NOT NULL,
       FOREIGN KEY(${key}sequence) REFERENCES commits(${key}sequence)) STRICT;
-    CREATE INDEX blocks_sequence ON blocks(${key}sequence);` + (scoped ? `
+    CREATE INDEX blocks_sequence ON blocks(${key}sequence);
+    CREATE TABLE snapshots (${machine}revision INTEGER NOT NULL, head BLOB NOT NULL, body BLOB NOT NULL) STRICT;` + (scoped ? `
+    CREATE UNIQUE INDEX snapshots_machine ON snapshots(namespace);
     CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL, head TEXT NOT NULL, value TEXT NOT NULL) STRICT;
     CREATE UNIQUE INDEX checkpoints_key ON checkpoints(namespace, key);` : '')
 }
@@ -78,13 +82,14 @@ export class SqliteRecords {
 
   // Journal entries: envelopes with their pages' links, without bodies. Opening
   // a History reads these; a body is read and verified only with its value.
-  entries(namespace: string, after: number): readonly StoreRecord[] {
-    return this.#page(namespace, after, 'links')
+  entries(namespace: string, after: number, limit = 512): readonly StoreRecord[] {
+    return this.#page(namespace, after, 'links', limit)
   }
 
-  #page(namespace: string, after: number, part: 'body' | 'links'): readonly StoreRecord[] {
-    const rows = this.#statement('SELECT sequence, envelope FROM commits ' + this.#where('sequence > ?') + ' ORDER BY sequence LIMIT 512')
-      .all(...this.#args(namespace, after))
+  #page(namespace: string, after: number, part: 'body' | 'links', limit = 512): readonly StoreRecord[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 512) throw new Error('Invalid journal page limit')
+    const rows = this.#statement('SELECT sequence, envelope FROM commits ' + this.#where('sequence > ?') + ' ORDER BY sequence LIMIT ?')
+      .all(...this.#args(namespace, after, limit))
     if (!rows.length) return []
     const pages = new Map<number, {ref: string; links: string}[]>()
     const columns = part === 'body' ? 'body' : 'bytes, linked_blocks, linked_values'
@@ -156,6 +161,26 @@ export class SqliteRecords {
     return {head: row.head, machineId: commit.machineId, value: document.value!}
   }
 
+  loadSnapshot(namespace: string): Readonly<{revision: number; head: string; bytes: Uint8Array}> | undefined {
+    const row = this.#statement('SELECT revision, head, body FROM snapshots ' + this.#where()).get(...this.#args(namespace))
+    if (!row) return undefined
+    if (!Number.isSafeInteger(row.revision) || (row.revision as number) < 1 || !(row.body instanceof Uint8Array)) throw new Error('Invalid stored snapshot')
+    const head = refText(row.head), commit = this.#statement("SELECT envelope ->> '$.hash' AS hash FROM commits " + this.#where('sequence = ?'))
+      .get(...this.#args(namespace, (row.revision as number) - 1))
+    return commit?.hash === head ? {revision: row.revision as number, head, bytes: row.body} : undefined
+  }
+
+  saveSnapshot(namespace: string, revision: number, head: string, bytes: Uint8Array): void {
+    if (!Number.isSafeInteger(revision) || revision < 1 || !(bytes instanceof Uint8Array)) throw new Error('Invalid snapshot')
+    this.transaction(() => {
+      const commit = this.#statement("SELECT envelope ->> '$.hash' AS hash FROM commits " + this.#where('sequence = ?')).get(...this.#args(namespace, revision - 1))
+      if (commit?.hash !== head) throw new Error('Snapshot head is not the commit before its revision')
+      this.#statement('DELETE FROM snapshots ' + this.#where()).run(...this.#args(namespace))
+      this.#statement(`INSERT INTO snapshots(${this.#scoped ? 'namespace, ' : ''}revision, head, body) VALUES (${this.#scoped ? '?, ' : ''}?, ?, ?)`)
+        .run(...this.#args(namespace, revision, refBytes(head), bytes))
+    })
+  }
+
   invalidateCheckpoints(namespace: string): void {
     if (!this.#scoped) throw new Error('Checkpoint requires a shared journal')
     this.#statement('DELETE FROM checkpoints WHERE namespace = ?').run(namespace)
@@ -190,6 +215,7 @@ export class SqliteRecords {
   erase(namespace: string): void {
     if (!this.#scoped) throw new Error('Private history replacement requires its original file owner')
     this.invalidateCheckpoints(namespace)
+    this.#statement('DELETE FROM snapshots WHERE namespace = ?').run(namespace)
     this.#statement('DELETE FROM blocks WHERE namespace = ?').run(namespace)
     this.#statement('DELETE FROM commits WHERE namespace = ?').run(namespace)
   }

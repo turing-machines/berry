@@ -102,8 +102,17 @@ export class SqliteStore {
     return this.#queries().page('', after)
   }
 
-  entries(after: number): readonly Readonly<{sequence: number; record: string}>[] {
-    return this.#queries().entries('', after)
+  entries(after: number, limit?: number): readonly Readonly<{sequence: number; record: string}>[] {
+    return this.#queries().entries('', after, limit)
+  }
+
+  loadSnapshot(): Readonly<{revision: number; head: string; bytes: Uint8Array}> | undefined {
+    return this.#queries().loadSnapshot('')
+  }
+
+  saveSnapshot(revision: number, head: string, bytes: Uint8Array): void {
+    this.#writable()
+    this.#queries().saveSnapshot('', revision, head, bytes)
   }
 
   reset(sequence: number, record: string, retained: readonly StoreRecord[] = []): void {
