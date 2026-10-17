@@ -81,18 +81,20 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   // An account of work runs from what started it, the person's message or else
   // its own first step, to whatever follows it: never across an earlier answer.
   // It stays open while its turn is unfinished and folds once the reply or the
-  // person's next message follows it; the latest one says the work waits on the
-  // person while the turn is paused for their answer.
+  // person's next message follows it. While the turn is paused for the
+  // person's answer, the latest account since their message holds the question
+  // and waits with it in view, whatever the agent wrote before pausing.
   const spans = new Map<string, {since?: number; until?: number}>(), states = new Map<string, ActivityState>()
   const paused = state.execution?.status === 'running' && state.activity === 'waiting'
-  let settled = false, latest = true
+  let settled = false, spoke = false, latest = true
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!
-    if (message.role === 'user' || message.role === 'assistant' && typeof message.content === 'string') {settled = true; continue}
+    if (message.role === 'user') {settled = spoke = true; continue}
+    if (message.role === 'assistant' && typeof message.content === 'string') {settled = true; continue}
     if (message.role !== 'activity') continue
     const before = messages[index - 1], start = before?.role === 'user' ? before.at : message.at, end = messages[index + 1]?.at
     spans.set(message.id, {...(start ? {since: start} : {}), ...(end ? {until: end} : {})})
-    states.set(message.id, working && message.id === messages.at(-1)?.id && !state.preview ? 'working' : settled ? 'done' : latest && paused ? 'waiting' : 'open')
+    states.set(message.id, working && message.id === messages.at(-1)?.id && !state.preview ? 'working' : latest && paused && !spoke ? 'waiting' : settled ? 'done' : 'open')
     latest = false
   }
   // A conversation another one speaks in is a group chat: the person's own
