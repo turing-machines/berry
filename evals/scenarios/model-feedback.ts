@@ -10,7 +10,11 @@ import {join} from 'node:path'
 import {buildFile} from '../../composition/build.ts'
 
 const oldRoot = 'sha256:' + 'b'.repeat(64)
-// Two threads this conversation started, as the router shows them to its classifier.
+// The other agents and two threads of this conversation, as the router shows them to its classifier.
+const agents = [
+  {title: 'Warehouse Inventory', description: 'Knows the stock on every warehouse shelf and answers questions about it.'},
+  {title: 'Video Studio', description: 'Plans, generates and edits short videos.'},
+]
 const threads = [
   {title: 'Assistant', status: 'idle', request: 'Build a household budget application with monthly spending charts.',
     recent: [{direction: 'output', preview: 'The household budget app is ready, with monthly spending charts.'}]},
@@ -36,12 +40,13 @@ const delivery = (id: string | null, goal: string, coverage: Json, extra: {summa
     limitations: extra.limitations ?? []}})
 type Case = Readonly<{id: string; target: string; value: Json; expected: Json}>
 const cases: Case[] = [
-  {id: 'ordinary-question', target: 'route_choice', value: {request: 'Explain how monthly budgeting works.', recent: [], threads}, expected: 'here'},
-  {id: 'thread-revision', target: 'route_choice', value: {request: 'In the household budget app you made, add a yearly spending view.', recent: [], threads}, expected: 'thread_1'},
-  {id: 'second-thread', target: 'route_choice', value: {request: 'Change the food diary so I can edit a meal title.', recent: [], threads}, expected: 'thread_2'},
-  {id: 'ambiguous-thread', target: 'route_choice', value: {request: 'Change that app to use dark mode.', recent: [], threads}, expected: 'ambiguous'},
-  {id: 'thread-progress-is-here', target: 'route_choice', value: {request: 'How far along is the food diary?', recent: [], threads}, expected: 'here'},
-  {id: 'new-independent-work', target: 'route_choice', value: {request: 'Make me a website for my bakery with generated photos of our cakes.', recent: [], threads}, expected: 'new'},
+  {id: 'ordinary-question', target: 'route_choice', value: {request: 'Explain how monthly budgeting works.', recent: [], agents, threads}, expected: 'here'},
+  {id: 'another-agents-data', target: 'route_choice', value: {request: 'How many boxes of copper elbow fittings are left on shelf B7 in our warehouse?', recent: [], agents, threads}, expected: 'new'},
+  {id: 'thread-revision', target: 'route_choice', value: {request: 'In the household budget app you made, add a yearly spending view.', recent: [], agents, threads}, expected: 'thread_1'},
+  {id: 'second-thread', target: 'route_choice', value: {request: 'Change the food diary so I can edit a meal title.', recent: [], agents, threads}, expected: 'thread_2'},
+  {id: 'ambiguous-thread', target: 'route_choice', value: {request: 'Change that app to use dark mode.', recent: [], agents, threads}, expected: 'ambiguous'},
+  {id: 'thread-progress-is-here', target: 'route_choice', value: {request: 'How far along is the food diary?', recent: [], agents, threads}, expected: 'here'},
+  {id: 'new-independent-work', target: 'route_choice', value: {request: 'Make me a website for my bakery with generated photos of our cakes.', recent: [], agents, threads}, expected: 'new'},
   {id: 'observed-candidate-is-installed', target: 'evaluate', value: delivery('delivered-ready', helperGoal, helperRows('NOTE: HELLO WORLD')),
     expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', agents: ['delivered_sample']}}}},
   {id: 'pending-update-is-not-a-missing-observation', target: 'evaluate', value: delivery('delivered-update',
@@ -147,7 +152,7 @@ const cases: Case[] = [
 type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
 
 export default scenario({
-  id: 'model-feedback', version: '12', boundary: 'api', modelMode: 'live',
+  id: 'model-feedback', version: '13', boundary: 'api', modelMode: 'live',
   description: 'Evaluate shipped thread routing, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
   timeoutMs: 900000, evidenceBytes: 134_217_728,
   async run(context) {

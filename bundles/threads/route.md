@@ -83,6 +83,10 @@ export default async function (input, tools) {
   const self = await tools['machine.instance.read']({})
   if (self.opening === 'message') return {route: 'here'}
   const request = input.messages.map(textOf).join('\n\n')
+  // The other agents' purposes decide too: a question about data another agent
+  // keeps, or work it does, is that agent's even when it is short.
+  const available = await agents(tools)
+  const others = available.filter(item => !item.own).map(item => ({title: item.title, description: String(item.description ?? '').slice(0, 400)}))
   const threads = []
   for (const id of input.threads) {
     const work = await tools['machine.execution.inspect']({execution: id, instance: true}).catch(() => undefined)
@@ -96,7 +100,7 @@ export default async function (input, tools) {
   for (let offset = 0; offset === 0 || offset < threads.length;) {
     const batch = chosen === null ? [] : [chosen]
     while (batch.length < 8 && offset < threads.length) batch.push(threads[offset++])
-    const choice = await tools.route_choice({request, recent: input.recent, threads: batch.map(({id, ...thread}) => thread)})
+    const choice = await tools.route_choice({request, recent: input.recent, agents: others, threads: batch.map(({id, ...thread}) => thread)})
     if (choice === 'ambiguous') return {route: 'here', notice: 'This message may continue several threads: '
       + batch.map(item => item.title).join(', ') + '. Ask the person which one they mean, in one short question.'}
     if (choice === 'here' || choice === 'new') {chosen = null; decision ??= choice; if (!threads.length) break; continue}
@@ -107,7 +111,6 @@ export default async function (input, tools) {
   if (chosen) return {route: 'thread', thread: chosen.id, title: chosen.title, request: preview(request), message: followUp(input.messages)}
   if (decision === 'here') return {route: 'here'}
   // The previous winner competes with each following batch of eight.
-  const available = await agents(tools)
   let agent = available.length === 1 ? available[0] : null
   for (let offset = 0; available.length > 1 && offset < available.length;) {
     const batch = agent === null ? [] : [agent]

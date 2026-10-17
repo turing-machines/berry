@@ -64,6 +64,8 @@ test('a conversation answers here, starts threads and continues them, and stays 
       let choice: string
       if (labels.includes('here')) {
         const {request, threads = []} = evidence
+        assert.deepEqual((evidence as unknown as {agents: {title: string}[]}).agents.map(item => item.title), ['designer'],
+          'The router weighs the other agents\' purposes, not its own agent')
         if (request === 'Explode') throw new Error('Controlled classifier failure')
         const site = threads.findIndex(item => JSON.stringify(item).includes('cats'))
         choice = request.startsWith('Make a website') || request.startsWith('Write a long report') ? 'new'

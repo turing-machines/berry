@@ -408,7 +408,8 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   const events = w.recorded()
   assert.equal(events.filter(event => event.type === 'execution.started' && event.parentCallId === null).length, 1)
   assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
-  // Each message is first routed: the router reads its instance and makes one classification.
-  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 11,
-    'Three profile reads, three inferences, the file read and two routing decisions of two Tool calls each')
+  // Each message is first routed: the router reads its instance, discovers the
+  // other agents (startable targets and the agent catalog) and classifies once.
+  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 15,
+    'Three profile reads, three inferences, the file read and two routing decisions of four Tool calls each')
 })
