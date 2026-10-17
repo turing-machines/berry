@@ -32,9 +32,12 @@ import {packageBundle} from '../../machine/package.ts'
 import {Agents} from '../../machine/agents.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '15', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+// The one prompt the conversation sends by itself to continue a turn its native process lost.
+const continuation = 'Your previous turn was interrupted before it finished. Continue the task from where you stopped. Check what was already done and do not repeat completed steps.'
+
+export default scenario({id: 'acp-client-projection', version: '16', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
-  description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
+  description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, a lost turn that continues its own session, and inert reload.',
   async run(context) {
     const buildRoot = join(context.directory, 'client-source')
     await cp(process.cwd(), buildRoot, {recursive: true, verbatimSymlinks: true})
@@ -188,6 +191,15 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await input.fill('rich'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Live final', {exact: true}).waitFor()
     assert.equal(await page.getByText('Live final answer.', {exact: true}).count(), 0)
+    // Once its reply follows, the account of the work folds into one line that
+    // opens in place; a live one keeps its latest steps and opens the rest on request.
+    const openAccount = async () => {
+      const folded = page.getByRole('button', {name: /^Worked for /, expanded: false})
+      if (await folded.count()) await folded.last().click()
+      const earlier = page.getByRole('button', {name: /^Show \d+ earlier steps?$/})
+      if (await earlier.count()) await earlier.first().click()
+    }
+    await openAccount()
     await page.getByTestId('activity-report').getByRole('button', {name: 'Update example: Completed', exact: true}).click()
     await page.getByText('/example.txt', {exact: true}).waitFor()
     await page.getByText('before', {exact: true}).waitFor()
@@ -204,6 +216,7 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await page.reload(); await input.waitFor()
     await page.getByText('Live final answer.', {exact: true}).waitFor()
     assert.equal(await input.inputValue(), 'Keep this draft')
+    await openAccount()
     assert.equal(await page.getByTestId('activity-report').count(), 2)
     assert.equal((await trace()).filter(event => event.type === 'prompt').length, 2)
     await page.setViewportSize({width: 390, height: 844})
@@ -271,6 +284,8 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await page.getByText('https://example.invalid/connect',{exact:true}).waitFor()
     assert.deepEqual(opens,[])
     await page.getByRole('button',{name:'Continue in browser',exact:true}).click()
+    await page.getByText('Interaction: accept',{exact:true}).nth(1).waitFor()
+    await openAccount()
     await page.waitForFunction(()=>document.body.innerText.includes('Navigation consent recorded'))
     assert.deepEqual(opens,['https://example.invalid/connect'])
     await page.reload();await input.waitFor()
@@ -279,9 +294,11 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await input.fill('file-edit');await page.getByRole('button',{name:'Send',exact:true}).click()
     await page.getByText('File written',{exact:true}).waitFor()
     assert.equal(await readFile(join(context.workspace,'acp-note.txt'),'utf8'),'Updated through ACP\n')
+    await openAccount()
     await page.getByTestId('activity-report').getByRole('button',{name:'Write file: Completed',exact:true}).waitFor()
     await input.fill('terminal-tail');await page.getByRole('button',{name:'Send',exact:true}).click()
     await page.getByText('Terminal released',{exact:true}).waitFor()
+    await openAccount()
     await page.getByTestId('activity-report').getByRole('button',{name:'Run command: Completed',exact:true}).click()
     await page.getByText('🍓Z',{exact:true}).waitFor()
     await context.evidence.save('host-operations.png',await page.screenshot({fullPage:true}),'image/png')
@@ -328,34 +345,40 @@ export default scenario({id: 'acp-client-projection', version: '15', boundary: '
     await page.getByText('Permission: no',{exact:true}).last().waitFor()
     await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
-    await page.getByText('The connection was interrupted.', {exact: false}).waitFor()
+    // The native process is lost mid-turn. The same native session continues by
+    // itself from the agent's own record; nothing is sent twice.
+    await page.getByText(/^Reply 13: Your previous turn was interrupted before it finished/).waitFor({timeout: 30000})
+    await page.getByRole('button',{name:'Stop response',exact:true}).waitFor({state:'hidden'})
+    assert.equal(await page.getByRole('button',{name:'Continue here',exact:true}).count(), 0)
     await input.fill('Keep the interrupted-session draft')
-    assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
-    await page.getByRole('button',{name:'Continue here',exact:true}).waitFor()
+    assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), false)
     await page.waitForFunction(text => Object.values(localStorage).some(value => {
       try {return JSON.parse(value).draft?.text === text} catch {return false}
     }), 'Keep the interrupted-session draft')
     await page.reload(); await input.waitFor()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     assert.equal(await input.inputValue(), 'Keep the interrupted-session draft')
-    assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
-    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'permission-large', 'permission', 'loss'])
+    assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), false)
+    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'permission-large', 'permission', 'loss', continuation])
     assert.equal(errors.length, 0)
     assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
     await context.evidence.json('result', {largePermission:true,catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
-  graders: [{id: 'shared-conversation', version: '8', required: true, async assess(evidence) {
+  graders: [{id: 'shared-conversation', version: '9', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
-    const trace = await evidence.json<{type: string; text?: string; params?: {configId: string; value: unknown}; settings?: {currentValue: unknown}[]}[]>('native-trace')
+    const trace = await evidence.json<{type: string; native?: string; text?: string; params?: {configId: string; value: unknown}; settings?: {currentValue: unknown}[]}[]>('native-trace')
+    const prompts = trace.filter(event => event.type === 'prompt')
     return {status: ['largePermission','catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
-      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","permission","loss"]'
-      // Only turns that use Berry MCP retire the native connection. Restoring
-      // its transient selectors after those two turns is distinct from the
-      // two explicit edits; ordinary prompts and renderer reloads reuse it.
-      && trace.filter(event => event.type === 'load').length === 2
+      && errors.length === 0 && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'permission-large', 'permission', 'loss', continuation])
+      && new Set(prompts.map(event => event.native)).size === 1
+      // Only turns that use Berry MCP retire the native connection, and a lost
+      // process is replaced by one that loads the same session. Each load
+      // restores the transient selectors after the two explicit edits;
+      // ordinary prompts and renderer reloads reuse the connection.
+      && trace.filter(event => event.type === 'load').length === 3
       && JSON.stringify(trace.filter(event => event.type === 'configure').map(event => [event.params?.configId, event.params?.value]))
-        === JSON.stringify(Array.from({length: 3}, () => [['engine', 'careful'], ['focus', true]]).flat())
-      && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
+        === JSON.stringify(Array.from({length: 4}, () => [['engine', 'careful'], ['focus', true]]).flat())
+      && prompts.every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
     explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
     evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','catalog-ui.png','client.png']}
   }}],
