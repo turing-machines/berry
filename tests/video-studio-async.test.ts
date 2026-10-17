@@ -19,7 +19,7 @@ for (const fail of [false, true]) test(`Video Studio keeps its actual conversati
     while (!condition()) {assert.ok(Date.now() < deadline, 'Conversation did not reach boundary'); await new Promise(resolve => setTimeout(resolve, 10))}
   }
   const visible = (text: string) => client.conversation?.snapshot().messages.some(message => message.role === 'assistant' && message.content === text)
-  const send = async (text: string) => {await client.conversation!.edit({text, attachments: []}); await client.conversation!.send()}
+  const send = async (text: string) => {await client.conversation!.edit({text, parts: []}); await client.conversation!.send()}
   try {
     await client.connect(); await until(() => !!client.conversation)
     let beforeStart = f.requests.length

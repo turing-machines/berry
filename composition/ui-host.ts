@@ -167,7 +167,7 @@ export class UIHost {
             if (!context?.publication.threadId) throw new UIRefusal('machine.ui.send is bound by a published UI action, not called directly')
             if (action?.access?.input !== 'thread') throw new UIRefusal('This action has no thread input authority')
             const receipt = await this.#actions.sendInput(context.publication, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content,
-              source: {execution: caller.id, thread: owner, call: call.id},
+              source: {execution: caller.id, thread: owner, call: call.id, surface: context.publication.surface},
               correlation: context.interaction.id}, context.interaction.limits, call.signal)
             return {isError: false, content: receipt}
           }

@@ -13,8 +13,10 @@ export const portLimitFields = Object.freeze(['bytes', 'messages', 'pending'])
 // It identifies an accepted sender call, a schedule occurrence or the endpoint
 // that admitted outside content such as mail or a service's output, never a
 // grant. A message without it is the person's: only a host that serves the
-// person admits one, and refuses provenance its client supplies.
-export type MessageSource = Readonly<{ execution: string; thread: string; call: string }>
+// person admits one, and refuses provenance its client supplies. A sender call
+// that names a surface delivers what the person submitted through that
+// interface: the act is the person's, its content the interface's.
+export type MessageSource = Readonly<{ execution: string; thread: string; call: string; surface?: string }>
   | Readonly<{schedule: string; at: number}> | Readonly<{endpoint: string}>
 export type Message = Readonly<{ id: string; content: Json; source?: MessageSource; correlation?: string }>
 export type Update = Readonly<{ kind: 'message' | 'progress'; content: Json }>
@@ -69,7 +71,7 @@ function validateProvenance(value: Readonly<{source?: unknown; correlation?: unk
     ? !hasKeys(value.source, ['schedule', 'at']) || typeof value.source.schedule !== 'string' || !/^schedule:[a-f0-9]{64}$/.test(value.source.schedule)
       || !Number.isSafeInteger(value.source.at) || (value.source.at as number) < 0
     : 'endpoint' in value.source ? !hasKeys(value.source, ['endpoint']) || typeof value.source.endpoint !== 'string' || !value.source.endpoint || value.source.endpoint.length > 256
-    : !hasKeys(value.source, ['execution', 'thread', 'call'])
+    : !hasKeys(value.source, ['execution', 'thread', 'call'], ['surface'])
       || Object.values(value.source).some(item => typeof item !== 'string' || !item || item.length > 256)))) throw new Error('Invalid message source')
   if (value.correlation !== undefined && (typeof value.correlation !== 'string' || !value.correlation || value.correlation.length > 256)) throw new Error('Invalid message correlation')
 }

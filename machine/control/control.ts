@@ -18,7 +18,7 @@ import { executionObservation } from './observation.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult, RetryRequest } from './tool.ts'
 import {retryDelay} from './retry.ts'
-import { appendMessage, consumeMessages, validateMessage, messageProvenance, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
+import { appendMessage, consumeMessages, validateMessage, messageProvenance, type Message, type Port, type PortRecord, type PortState, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
 import { Subscriptions } from '../ports/subscriptions.ts'
 import type { BundleLimits } from '../memory/bundle.ts'
@@ -232,11 +232,15 @@ export class Control {
   // Deliver to a thread through its existing continuation chain. Search
   // retained port receipts before selecting/resuming work: a lost reply must
   // never turn one input into another message on a later continuation.
-  async sendThread(threadId: string, message: Message, limits: Limits, signal?: AbortSignal,
+  // Several messages are admitted together: the thread takes them in one turn.
+  // The receipt is the last message's.
+  async sendThread(threadId: string, message: Message | readonly Message[], limits: Limits, signal?: AbortSignal,
     admission?: Readonly<{permissions?: readonly string[]; target?: Target; idle?: boolean; check(transaction: Transaction): void | Promise<void>}>): Promise<Readonly<{executionId: string; sequence: number}>> {
-    const held = immutable(message), given = immutable(limits), ceiling = admission?.permissions && immutable(admission.permissions), check = admission?.check.bind(admission)
+    const batch: readonly Message[] = immutable(Array.isArray(message) ? message : [message]), given = immutable(limits)
+    const ceiling = admission?.permissions && immutable(admission.permissions), check = admission?.check.bind(admission)
     const target = admission?.target && immutable(admission.target), idle = admission?.idle
-    validateMessage(held, false)
+    if (!batch.length || batch.length > 16 || new Set(batch.map(item => item.id)).size !== batch.length) throw new Error('Thread input is one to sixteen distinct messages')
+    for (const item of batch) validateMessage(item, false)
     return this.#history.transaction(async transaction => {
       this.#available()
       signal?.throwIfAborted()
@@ -244,10 +248,11 @@ export class Control {
       if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new ThreadInputRefusal('Thread input requires a thread with an input port')
       let id = threadId
       for (;;) {
-        const execution = this.view(id), prior = execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id)
-        if (prior) {
-          if (prior.content !== address(held.content) || address(messageProvenance(prior)) !== address(messageProvenance(held))) throw new Error('Conflicting thread message identity')
-          return {executionId: id, sequence: prior.sequence}
+        const execution = this.view(id), records = batch.map(held => execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id))
+        if (records.some(Boolean)) {
+          if (records.some((prior, index) => !prior || prior.content !== address(batch[index]!.content)
+            || address(messageProvenance(prior)) !== address(messageProvenance(batch[index]!)))) throw new Error('Conflicting thread message identity')
+          return {executionId: id, sequence: records.at(-1)!.sequence}
         }
         const next = this.#executions.next(id)
         if (!next) break
@@ -266,10 +271,10 @@ export class Control {
       validateLimits(given, this.#clock.now())
       // Work that another execution's message continues spends that
       // execution's allowance; only a host's own input brings a fresh one.
-      if (latest.outcome) id = await this.#resume(transaction, id, given, undefined, undefined,
-        held.source && 'execution' in held.source ? this.view(held.source.execution).allowance : undefined)
+      const sender = batch.find(item => item.source && 'execution' in item.source)?.source as Readonly<{execution: string}> | undefined
+      if (latest.outcome) id = await this.#resume(transaction, id, given, undefined, undefined, sender ? this.view(sender.execution).allowance : undefined)
       signal?.throwIfAborted()
-      const sequence = (await this.#messages(transaction, id, [held], 'input'))[0]!
+      const sequence = (await this.#messages(transaction, id, batch, 'input')).at(-1)!
       await this.#deliverInput(transaction, id)
       return {executionId: id, sequence}
     })
@@ -430,11 +435,7 @@ export class Control {
     const content = this.#retained([previous.state, originalInput, ...this.#operands(previous)].filter(ref => ref !== null))
     if (input !== undefined) content.memory.put(input)
     const retained = replacement?.resetState || previous.state === null ? null : await content.memory.get(previous.state)
-    const messages = []
-    for (const messageId of previous.ports[id]!.pending) {
-      const record = previous.ports[id]!.records.find(record => record.id === messageId)!
-      messages.push({ id: messageId, content: await this.value(record.content), ...messageProvenance(record) })
-    }
+    const messages = await this.#pending(previous.ports[id]!)
     validateInput(binding.target.definition, input)
     const at = this.#clock.now()
     validateLimits(limits, at)
@@ -648,10 +649,7 @@ export class Control {
       const inputRef = execution.position ? execution.position.input : execution.input
       const retained = this.#retained([execution.state, inputRef, ...this.#operands(execution)].filter(ref => ref !== null))
       retained.memory.put(outcome)
-      const messages = await Promise.all(pending.map(async messageId => {
-        const record = execution.ports[id]!.records.find(record => record.id === messageId)!
-        return {id: messageId, content: await this.value(record.content), ...messageProvenance(record)}
-      }))
+      const messages = await this.#pending(execution.ports[id]!, pending)
       const usage = this.#usage.get(execution.allowance)!
       const proposed = immutable(await binding.interrupt({
         permissions: executionPermissions(execution),
@@ -792,11 +790,8 @@ export class Control {
     let step: Step
     const updates: PortRecord[] = []
     try {
-      const messages = []
-      if (!computed) for (const id of execution.ports[execution.id]?.pending ?? []) {
-        const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
-        messages.push({ id, content: await this.value(record.content), ...messageProvenance(record) })
-      }
+      const inbox = execution.ports[execution.id]
+      const messages = computed || !inbox ? [] : await this.#pending(inbox)
       const state = computed || execution.state === null ? null : await retained.memory.get(execution.state)
       const input = computed || inputRef === null ? undefined : await retained.memory.get(inputRef)
       this.#available()
@@ -1141,6 +1136,15 @@ export class Control {
     await this.#commit(transaction, [{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
     await this.#portOpen(transaction, id)
     return Object.freeze({ id: next, content, ...messageProvenance(record) })
+  }
+
+  // The input messages a program receives: each pending record with its
+  // content and the provenance its admitting host stated.
+  async #pending(port: PortState, ids: readonly string[] = port.pending): Promise<Message[]> {
+    return Promise.all(ids.map(async messageId => {
+      const record = port.records.find(record => record.direction === 'input' && record.id === messageId)!
+      return {id: messageId, content: await this.value(record.content), ...messageProvenance(record)}
+    }))
   }
 
   async #deliverInput(transaction: Transaction, id: string): Promise<void> {

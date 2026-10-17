@@ -180,7 +180,8 @@ function readRecords(value: unknown): readonly MessageRecord[] {
       if ('schedule' in source
         ? Object.keys(source).length !== 2 || typeof source.schedule !== 'string' || !/^schedule:[a-f0-9]{64}$/.test(source.schedule) || !integer(source.at)
         : 'endpoint' in source ? Object.keys(source).length !== 1 || !id(source.endpoint)
-        : Object.keys(source).length !== 3 || !id(source.execution) || !id(source.thread) || !id(source.call)) throw new Error('Invalid message source')
+        : Object.keys(source).length !== ('surface' in source ? 4 : 3) || !id(source.execution) || !id(source.thread) || !id(source.call)
+          || 'surface' in source && !id(source.surface)) throw new Error('Invalid message source')
     }
   }
   return value

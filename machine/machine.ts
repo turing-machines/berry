@@ -101,7 +101,7 @@ export class Machine {
     return current.origin
   }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
-  sendThread(id: string, message: Message, limits: Limits, signal?: AbortSignal,
+  sendThread(id: string, message: Message | readonly Message[], limits: Limits, signal?: AbortSignal,
     admission?: Readonly<{permissions: readonly string[]; conditions: readonly StateCondition[]; refusal?: string; target?: Target; idle?: boolean}>) {
     const held = admission && immutable(admission)
     const intent = immutable({message, limits})

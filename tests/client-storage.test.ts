@@ -6,7 +6,7 @@ import {readClientState} from '../clients/app/src/client-storage.ts'
 
 test('client state survives address changes and adopts earlier endpoint keys without erasing originals', async () => {
   const key = 'machine-id/threads/thread-id', old = 'http://127.0.0.1:40101/' + key
-  const retained = JSON.stringify({draft: {text: 'Keep me', attachments: []}, pending: {id: 'original', content: 'Uncertain'},
+  const retained = JSON.stringify({draft: {text: 'Keep me', parts: []}, pending: {id: 'original', content: 'Uncertain'},
     anchor: {id: 'message-1', position: 1, offset: 20}})
   const values = new Map([[old, retained]])
   const storage: Storage = {read: async key => values.get(key) ?? null, keys: async () => [...values.keys()],

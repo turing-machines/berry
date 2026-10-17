@@ -63,7 +63,9 @@ export default async function(input, tools, context) {
     const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
     const request = initial ? imported ? {operation: 'open', native: input.session} : {operation: 'inspect', ...(session ? {session} : {}), ...(configuration ? {configuration} : {})} : change ? {operation: 'configure', session,
       revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
-      : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
+      // Another thread's, a schedule's or an endpoint's message tells the agent where it came from.
+      : {operation: 'prompt', content: message.content, ...(message.source ? {from: {id: message.id, source: message.source,
+        ...(message.correlation === undefined ? {} : {correlation: message.correlation})}} : {}), ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
     const owed = message.owed ?? message;
     if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
     context.emit({type: 'conversation.settings', revision: null, options: [], attachments: []});

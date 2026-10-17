@@ -266,7 +266,7 @@ else {
         else return
         // Dragged text names its page, the element holding it and the text around it.
         const page = pageOf(value.page), quote = value.quote
-        if (page && bounded(value.element, 1024) && quote && bounded(quote.exact, 102400) && bounded(quote.before, 64) && bounded(quote.after, 64))
+        if (page && bounded(value.element, 1024) && quote && bounded(quote.exact, 102400) && bounded(quote.before, 32) && bounded(quote.after, 32))
           Object.assign(drag, {page, element: value.element, quote: {before: quote.before, exact: quote.exact, after: quote.after}})
       }
       event.sender.send('view:drag', drag)

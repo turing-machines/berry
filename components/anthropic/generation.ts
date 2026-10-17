@@ -1,6 +1,6 @@
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import {fitImages} from '../../adapters/models/images.ts'
-import {presentInput} from '../../adapters/models/input.ts'
+import {chronology} from '../../adapters/models/chat.ts'
 import {anthropicPublicTurn} from '../../adapters/models/replay.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import { transportError } from '../../adapters/models/transport.ts'
@@ -11,7 +11,7 @@ import type { ToolResult } from '../../machine/control/tool.ts'
 import type { GenerationInput, GenerationResult} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choice.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
-import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../../adapters/models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent } from '../../adapters/models/format.ts'
 import { userContent } from './content.ts'
 import {anthropicDialect} from './dialect.ts'
 import {outputGrammar} from './output.ts'
@@ -66,17 +66,7 @@ export class AnthropicGeneration extends GenerationResource {
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
     const wireSchema = schema && outputGrammar(schema)
     const instructions = outputInstructions(input.instructions, wireSchema === undefined ? schema : undefined)
-    const messages: Json[] = []
-    if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
-    if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
-    const notice = (budget: GenerationInput['budget']) => {
-      const text = budget && budgetMessage(budget)
-      if (text) messages.push({role: 'user', content: text})
-    }
-    for (const turn of input.turns) {
-      for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
-      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-      notice(turn.budget)
+    const messages = chronology(input, content, turn => {
       const portable = turn.replay === 'portable', continuation = turn.response.continuation
       if (!portable) {
         if (!Array.isArray(continuation)) throw new Error('Invalid Anthropic continuation')
@@ -86,15 +76,12 @@ export class AnthropicGeneration extends GenerationResource {
         }
       }
       const assistant = portable ? anthropicPublicTurn(turn) : continuation as Json[]
-      if (assistant.length) messages.push({ role: 'assistant', content: assistant })
-      if (turn.results.length) messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
-        is_error: !['completed', 'accepted'].includes(result.outcome.status), content: result.outcome.status === 'completed'
-          ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
-          : encode(result.outcome) })) })
-    }
-    for (const notification of input.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
-    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-    notice(input.budget)
+      return [...(assistant.length ? [{role: 'assistant', content: assistant}] : []),
+        ...(turn.results.length ? [{role: 'user', content: turn.results.map(result => ({type: 'tool_result', tool_use_id: result.id,
+          is_error: !['completed', 'accepted'].includes(result.outcome.status), content: result.outcome.status === 'completed'
+            ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
+            : encode(result.outcome)}))}] : [])]
+    })
     // This protocol requires an initial user turn even without invocation input.
     // Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'

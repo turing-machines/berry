@@ -162,8 +162,9 @@ Answer the person.`
     assert.deepEqual(machine.queries.threads(id), [id])
     assert.match((await answers()).at(-1)!, /Answered: What is 2\+2\?/)
 
-    // Another agent's work opens that agent's own session with the request, the
-    // exchange it came from and every original file; the conversation is free at once.
+    // Another agent's work opens that agent's own session: the exchange the
+    // request came from, from this conversation, then the person's message as
+    // they sent it, with every original file; the conversation is free at once.
     const data = Buffer.from('A reference photo')
     const file = await retainFile(value => machine.retain(value), (async function* () {yield data})(), {mediaType: 'image/png', filename: 'photo.png'})
     const photo = {file: file.file, mediaType: 'image/png', filename: 'photo.png', bytes: data.length}
@@ -179,11 +180,12 @@ Answer the person.`
     assert.deepEqual((await outputs()).at(-1), {type: 'message.routed', thread: site, title: 'Designer', request: opened.request},
       'The conversation says where the work went')
     const kept = async () => machine.inspect(site).state === null ? [] : await machine.value(machine.inspect(site).state!) as {content: Json; source: {thread: string} | null}[]
-    await settle(async () => (await kept()).length === 1)
-    const first = (await kept())[0]! as {content: {parts: Json[]}; source: {thread: string}}
-    assert.equal(first.source.thread, id, 'The session receives the request from the conversation that opened it')
-    assert.match(text(first.content.parts[0]!), /Make a website about cats[\s\S]*Earlier in the conversation[\s\S]*What is 2\+2\?/)
-    assert.deepEqual(first.content.parts[1], photo)
+    await settle(async () => (await kept()).length === 2)
+    const [earlier, forwarded] = await kept() as [{content: string; source: {thread: string}}, {content: Json; source: null}]
+    assert.equal(earlier.source.thread, id, 'The session hears the exchange from the conversation that opened it')
+    assert.match(earlier.content, /^Earlier in the conversation[\s\S]*What is 2\+2\?/)
+    assert.deepEqual(forwarded, {content: {parts: [{text: 'Make a website about cats'}, photo]}, source: null},
+      'The person\'s message arrives as theirs, exactly as they sent it')
     const owed = generations.length
     assert.ok(!generations.some(item => item.messages.some(message => text(message.content).includes('cats'))), 'The conversation did not do the session\'s work')
 
@@ -194,11 +196,11 @@ Answer the person.`
 
     // A follow-up reaches the open work it continues, as it was written.
     await machine.send(id, {id: 'm4', content: 'Make the background black'})
-    await settle(async () => (await kept()).length === 2)
+    await settle(async () => (await kept()).length === 4)
     assert.equal(designers().length, 1, 'No second session for a follow-up')
     assert.deepEqual(await decision(3), {...opened, request: 'Make the background black'})
-    assert.match(text((await kept()).at(-1)!.content), /^Make the background black\n\nEarlier in the conversation[\s\S]*What is 3\+3\?/,
-      'A follow-up carries the exchange just before it')
+    assert.match(text((await kept())[2]!.content), /^Earlier in the conversation[\s\S]*What is 3\+3\?/, 'A follow-up carries the exchange just before it')
+    assert.deepEqual((await kept())[3], {content: 'Make the background black', source: null})
 
     // The session's answer returns as a thread.output message once its turn ends.
     const before = generations.length
@@ -234,14 +236,14 @@ Answer the person.`
     const spawned = {route: 'thread', thread: own, title: 'Main', request: 'Write a long report about tides'}
     assert.deepEqual(await decision(6), spawned)
     assert.deepEqual((await outputs()).findLast(item => item.type === 'message.routed'), {type: 'message.routed', thread: own, title: 'Main', request: spawned.request})
-    assert.match((await answers(own)).at(-1)!, /Answered: Write a long report about tides/)
-    assert.equal(named('route', own).length, 0, 'A delegated message comes from other work and is answered there')
-    assert.match((await answers()).at(-1)!, /Report: .*Answered: Write a long report about tides/, 'The thread\'s answer returns to the conversation')
+    assert.match((await answers(own)).at(-1)!, /Answered: Earlier in the conversation[\s\S]*\| Write a long report about tides/)
+    assert.equal(named('route', own).length, 0, 'A routed request, delivered with the exchange it came from, is answered there')
+    assert.match((await answers()).at(-1)!, /Report: [\s\S]*Write a long report about tides/, 'The thread\'s answer returns to the conversation')
 
     // A follow-up reaches this conversation's own open thread too.
     const delivered = async () => (await machine.read(machine.queries.latest(own))).records.filter(record => record.direction === 'input')
     await machine.send(id, {id: 'm9', content: 'Also cover the moon'})
-    await settle(async () => (await delivered()).length === 2)
+    await settle(async () => (await delivered()).length === 4)
     assert.deepEqual(machine.queries.threads(id), [id, own], 'No second thread for a follow-up')
     assert.deepEqual(await decision(7), {...spawned, request: 'Also cover the moon'})
 

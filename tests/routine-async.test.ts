@@ -253,7 +253,7 @@ test('the shared Client client sends and displays another answer while an attach
     await until(()=>f.control.view(f.root).waitingInput&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
     assert.equal(visible('Starting'),false,'Tool admission does not publish internal decision prose')
     assert.equal(client.snapshot().execution?.status,'running')
-    await client.conversation!.edit({text:'Are you there?',attachments:[]})
+    await client.conversation!.edit({text:'Are you there?',parts:[]})
     await client.conversation!.send()
     await until(()=>visible('reply:Are you there?'))
     const child=f.control.executions.find(e=>e.target.id==='child2')!

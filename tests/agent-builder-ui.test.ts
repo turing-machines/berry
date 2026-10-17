@@ -37,7 +37,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   }
   const send = async (text: string, expected: string) => {
     const count = client.conversation!.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length
-    await client.conversation!.edit({ text, attachments: [] })
+    await client.conversation!.edit({ text, parts: [] })
     await client.conversation!.send()
     await until(() => client.conversation!.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length > count)
   }
@@ -45,7 +45,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.deepEqual(client.snapshot().agents!.map(agent => agent.name).sort(), ['agent-builder', 'assistant'])
   const assistant = client.snapshot().agents!.find(agent => agent.name === 'assistant')!
   assert.ok(!fixture.assembly.entry!.permissions.includes('develop'), 'Assistant does not implicitly own the developer composition')
-  await client.conversation!.edit({ text: 'Assistant draft', attachments: [] })
+  await client.conversation!.edit({ text: 'Assistant draft', parts: [] })
   const developer = client.snapshot().agents!.find(agent => agent.name === 'agent-builder')!
   await client.select(developer.id)
   assert.equal(fixture.requests.length, 0, 'Selecting a developer starts no inference')
@@ -80,7 +80,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.notEqual(client.snapshot().executionId, trial.id, 'Testing and human conversation have independent lifetimes')
   const firstSession = client.snapshot().threadId!
   await send('first use', 'first: FIRST USE')
-  await client.conversation!.edit({ text: 'Keep this draft', attachments: [] })
+  await client.conversation!.edit({ text: 'Keep this draft', parts: [] })
   await client.select(developer.id)
   assert.equal(client.snapshot().executionId, developerExecution)
   await send('Revise the notebook prefix.', 'Verified and selected the requested revision.')
@@ -104,14 +104,14 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.selectSession(firstSession)
   assert.equal(client.conversation!.snapshot().draft.text, 'Keep this draft')
   await send('old still works', 'first: OLD STILL WORKS')
-  await client.conversation!.edit({text: 'Draft after removal', attachments: []})
+  await client.conversation!.edit({text: 'Draft after removal', parts: []})
   await client.removeAgent(second.id)
   assert.ok(!client.snapshot().agents!.some(agent => agent.id === second.id))
   await client.select(developer.id)
   await client.selectSession(firstSession)
   assert.equal(client.conversation!.snapshot().draft.text, 'Draft after removal')
   const retained = fixture.machine.inspect(firstSession), inference = fixture.requests.length
-  await client.conversation!.edit({text: 'retained request', attachments: []})
+  await client.conversation!.edit({text: 'retained request', parts: []})
   await client.conversation!.send()
   assert.ok(client.conversation!.snapshot().error, 'A removed grant owner refuses new work')
   assert.deepEqual(fixture.machine.inspect(firstSession), retained)
@@ -130,7 +130,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await fixture.machine.cancel(client.snapshot().executionId!)
   await send('resume after removal', 'first: RESUME AFTER REMOVAL')
   await client.select(developer.id)
-  await client.conversation!.edit({ text: 'Next revision later', attachments: [] })
+  await client.conversation!.edit({ text: 'Next revision later', parts: [] })
   const messages = client.conversation!.snapshot().messages, snapshot = await fixture.machine.export(), machineId = fixture.machine.id
   client.close(); await server.close(); await fixture.host.close()
   fixture = await agentBuilderFixture(path, fixture.bytes)

@@ -3,15 +3,15 @@ import type {Api, Connection} from '../../../shared/api.ts'
 import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
 import type {ClientLogging} from '../../../shared/logging.ts'
 
-import type {MediaPart, RetainedPart} from '../../../../machine/ports/content.ts'
+import type {MediaPart, RetainedPart, TextPart} from '../../../../machine/ports/content.ts'
+import type {Provenance} from '../../../../machine/ports/annotation.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {ReactNode} from 'react'
 import type {Conversation} from '../conversation.ts'
-import type {Reply} from '../reply.ts'
-import type {Annotation, Served} from '../annotation.ts'
+import type {Machine, Served} from '../annotation.ts'
 
 // A file to attach, with where it came from when that is known.
-export type PickedFile = Readonly<{file: Blob; filename: string; annotation?: Annotation; release?(): void}>
+export type PickedFile = Readonly<{file: Blob; filename: string; provenance?: Provenance; release?(): void}>
 export type MediaSource = Readonly<{part: Exclude<MediaPart, RetainedPart>; release(): void}>
 
 export type Startup = Readonly<{status: string; phase: string; startedAt?: number; error?: string}>
@@ -78,19 +78,21 @@ export type SiteViewProps = Readonly<{
 }>
 export type PreviewProps = Readonly<{api: Api; spec: Json; renderer?: string}>
 
-// Commenting on a selection: the host sends comments to its conversation; an
-// area tool gives a view its toolbar button and the layer drawn over it, and
-// says while it selects. A client that cannot capture what it shows has none.
-export type SelectionCommentProps = Readonly<{conversation: Conversation | undefined; children: ReactNode}>
+// Commenting on a selection: the host sends comments to its conversation, or
+// adds what is selected to its draft, naming sources on its machine; an area
+// tool gives a view its toolbar button and the layer drawn over it, and says
+// while it selects. A client that cannot capture what it shows has none.
+export type SelectionCommentProps = Readonly<{conversation: Conversation | undefined; machine?: Machine | undefined; served?: Served | undefined; children: ReactNode}>
 export type AreaSelection = Readonly<{active: boolean; tool?: ReactNode; overlay?: ReactNode}>
 export type AreaCommentProps = Readonly<{children(area: AreaSelection): ReactNode}>
 
-// What is dropped on a conversation: files from the system, a file or folder
-// dragged from a workspace's files (named by the workspace view's resource and
-// its path), images dragged out of a page (named by their addresses), or
-// selected text, which the message replies to. Each keeps where it came from
-// when that is known. A page's address may name the workspace file serving it.
+// What is dropped or pasted on a conversation: files from the system, a file or
+// folder dragged from a workspace's files (named by the workspace view's
+// resource and its path), images dragged out of a page (named by their
+// addresses), or text quoted from a message, a file or a page. Each keeps where
+// it came from when that is known. A page's address may name the workspace
+// file serving it.
 export type WorkspacePath = Readonly<{resource: string; path: string; directory: boolean}>
-export type DroppedImage = Readonly<{address: string; name?: string; annotation?: Annotation}>
-export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]; images: readonly DroppedImage[]; reply?: Reply}>
-export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; served?: ((url: string) => Served | undefined) | undefined; children: ReactNode}>
+export type DroppedImage = Readonly<{address: string; name?: string; provenance?: Provenance}>
+export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]; images: readonly DroppedImage[]; quotes: readonly TextPart[]}>
+export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; served?: Served | undefined; machine?: Machine | undefined; children: ReactNode}>

@@ -31,7 +31,8 @@ function quoted(selection) {
   if (!element) return {}
   span.setStart(element, 0); span.setEnd(range.startContainer, range.startOffset)
   const text = element.textContent ?? '', start = span.toString().length, exact = text.slice(start, start + selected.length)
-  return {element: selectorOf(element), quote: {before: text.slice(Math.max(0, start - 64), start), exact, after: text.slice(start + exact.length, start + exact.length + 64)}}
+  // As much text around the quote as its annotation keeps (quoteContext, machine/ports/annotation.ts).
+  return {element: selectorOf(element), quote: {before: text.slice(Math.max(0, start - 32), start), exact, after: text.slice(start + exact.length, start + exact.length + 32)}}
 }
 
 // The browser refuses a drag from a page of another origin into the page that

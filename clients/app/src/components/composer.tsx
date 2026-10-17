@@ -1,26 +1,28 @@
 import { useCallback, useRef, useState } from 'react'
 import {ActivityIndicator, Platform, Pressable, ScrollView, View, type TextStyle} from 'react-native'
 import {Text, TextInput} from '../ui/text.tsx'
-import { canSend, conversationWorking, unsupportedAttachments, type Conversation, type Snapshot } from '../conversation.ts'
+import { canSend, conversationWorking, unsupportedAttachments, unsupportedText, type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment, PickedFile } from '../platform/contracts.ts'
+import {inlined, isMediaPart, type Part} from '../../../../machine/ports/content.ts'
+import {withProvenance} from '../../../../machine/ports/annotation.ts'
 import { useStyle } from '../ui/style.tsx'
 import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
-import {QuoteBubble} from './reply.tsx'
+import {QuoteBubble} from './quote-bubble.tsx'
 import {Details} from '../ui/collection.tsx'
-import {attachmentBytes, inlineAttachment, inlined} from '../attachment.ts'
+import {attachmentBytes, inlineAttachment} from '../attachment.ts'
 
 export type Attachments = ReturnType<typeof useAttachments>
 
-// The draft gains attachments one way, whether files are picked, dropped or
-// dragged from the workspace: one addition after another, in order, small files
-// inline and the rest retained first, within the message's allowance. Every
-// addition ends visibly: its files are in the draft, or the composer says why
-// they are not. The draft belongs to its conversation thread.
+// The draft gains parts one way, whether files are picked, dropped, pasted or
+// dragged from the workspace, or text is quoted: one addition after another,
+// in order, small files inline and the rest retained first, each part keeping
+// where it came from. Every addition ends visibly: its parts are in the draft,
+// or the composer says why they are not. The draft belongs to its thread.
 export function useAttachments(conversation: Conversation) {
   const [adding, setAdding] = useState(false), [error, setError] = useState(''), [transfer, setTransfer] = useState('')
   const queue = useRef<Promise<void>>(Promise.resolve()), waiting = useRef(0)
-  const add = useCallback((source: () => Promise<readonly PickedFile[]>) => {
+  const add = useCallback((source: () => Promise<readonly (PickedFile | Part)[]>) => {
     waiting.current++; setAdding(true)
     const run = async () => {
       setError('')
@@ -28,17 +30,18 @@ export function useAttachments(conversation: Conversation) {
       const same = () => {const now = conversation.snapshot(); return now.status !== 'closed' && now.threadId === threadId && now.agentId === agentId}
       const picked = await source()
       try {
-        let inline = conversation.snapshot().draft.attachments.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
-        for (const {file, filename, annotation} of picked) {
-          const small = inlined(file, inline)
+        let inline = conversation.snapshot().draft.parts.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
+        for (const item of picked) {
+          if (!('file' in item && item.file instanceof Blob)) {await conversation.stage([item as Part]); continue}
+          const {file, filename, provenance} = item as PickedFile
+          const small = inlined(file.size, file.type, inline)
           setTransfer(`${small ? 'Reading' : 'Uploading'} ${filename}…`)
           const part = small ? await inlineAttachment(file, filename) : await conversation.retainAttachment(file, filename)
           if (small) inline += file.size
           if (!same()) throw new Error(`Another conversation is open now; ${filename} was not attached.`)
-          const current = conversation.snapshot()
-          await conversation.edit({...current.draft, attachments: [...current.draft.attachments, annotation ? {...part, annotation} : part]})
+          await conversation.stage([withProvenance(part, provenance)])
         }
-      } finally {for (const file of picked) file.release?.()}
+      } finally {for (const item of picked) if ('release' in item) item.release?.()}
     }
     const next = queue.current.then(run).catch(error => setError(error instanceof Error ? error.message : 'Could not attach files'))
       .finally(() => {if (--waiting.current === 0) {setAdding(false); setTransfer('')}})
@@ -61,7 +64,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
   const prefix = /^\/([^\s]*)$/u.exec(state.draft.text)?.[1]
   const commands = editable && !conversation.hasNewer && prefix !== undefined
     ? (state.commands ?? []).filter(command => command.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 8) : []
-  const unsupported = unsupportedAttachments(state, state.draft.attachments)
+  const unsupported = unsupportedAttachments(state, state.draft.parts)
   const sendable = !picking && canSend(state, state.draft)
   const attach = () => attachments.add(() => environment.pick())
   // An opaque band ends the feed at the composer. On web it stops before the
@@ -69,9 +72,9 @@ export function Composer({ conversation, state, environment, attachments, onHeig
   const scrollbar = Platform.OS === 'web' ? 8 : 0
   return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: scrollbar, alignItems: 'center',
     paddingLeft: scaled(16) + scrollbar, paddingRight: scaled(16), paddingBottom: scaled(14), backgroundColor: color.ground, pointerEvents: 'box-none' }}>
-    {/* A drafted reply shows the bubble it answers, which the composer overlaps. */}
-    {state.draft.reply && <View testID="draft-reply" style={{ width: '100%', maxWidth: scaled(760), paddingHorizontal: scaled(14) }}>
-      <QuoteBubble reply={state.draft.reply} align="flex-start" remove={() => {const {reply: _reply, ...draft} = conversation.snapshot().draft; void conversation.edit(draft)}} />
+    {/* Quotes drafted for the message show as the bubbles it answers, the last overlapped by the composer. */}
+    {state.draft.parts.some(part => 'text' in part) && <View testID="draft-quotes" style={{ width: '100%', maxWidth: scaled(760), paddingHorizontal: scaled(14), gap: scaled(14) }}>
+      {state.draft.parts.map((part, index) => 'text' in part && <QuoteBubble key={index} text={part.text} align="flex-start" remove={() => {void conversation.unstage(index)}} />)}
     </View>}
     <View {...{dataSet: {composer: ''}}} style={{ width: '100%', maxWidth: scaled(760), backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: radius(18),
       paddingHorizontal: scaled(10), paddingVertical: scaled(7), gap: scaled(6), boxShadow: shadow(5, 16), zIndex: 1 }}>
@@ -86,7 +89,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
         {['agent-settings', 'blocked-session', 'reconnect-session'].includes(state.settings.recovery ?? '') && manage && <Button label="Review agent connection" icon="options"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={manage} />}
       </View>}
-      <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
+      <ComposerStrip parts={state.draft.parts} onRemove={index => { void conversation.unstage(index) }} />
       {!!commands.length && <ScrollView accessibilityLabel="Suggested commands" keyboardShouldPersistTaps="handled"
         style={{maxHeight: scaled(220)}} contentContainerStyle={{gap: scaled(2), padding: scaled(4)}}>
         {commands.map(command => <Pressable key={command.name} accessibilityRole="button" accessibilityLabel={'Use /' + command.name}
@@ -108,11 +111,11 @@ export function Composer({ conversation, state, environment, attachments, onHeig
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
         {busy && <Button label="Stop response" icon="stop" compact primary onPress={() => { void conversation.stop() }} />}
         {/* Send appears with something to send, as in Messages. */}
-        {(!!state.draft.text.trim() || !!state.draft.attachments.length || !!state.draft.reply) && <Button label="Send" icon="send" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
+        {(!!state.draft.text.trim() || !!state.draft.parts.length) && <Button label="Send" icon="send" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
       </View>
       {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>{transfer}</Text>}
-      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: scaled(13), paddingHorizontal: scaled(8) }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}
-      {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
+      {state.draft.parts.some(isMediaPart) && <Text style={{ color: color.muted, fontSize: scaled(13), paddingHorizontal: scaled(8) }}>Large files and videos are saved for agent tools.</Text>}
+      {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>{unsupportedText} Remove it before sending.</Text>}
       {agent?.preparing && <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>Starting this agent. You can keep reading and write your message.</Text>}
       {!!agent && 'closed' in agent && agent.closed && !agent.reason && <Text style={{color: color.secondary, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>This thread is closed. Its history is saved.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: scaled(8), gap: scaled(2)}}>

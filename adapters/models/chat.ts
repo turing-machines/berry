@@ -5,28 +5,36 @@ import {presentInput} from './input.ts'
 import {chatPublicTurn} from './replay.ts'
 import {toolContent, budgetMessage, callNotification, portMessage} from './format.ts'
 
-/** Shared Chat chronology; concrete profiles own content and continuation encoding. */
-export function chatMessages(input: GenerationInput, instructions: string, content: (value: Json) => Json,
-  continuation: (turn: GenerationTurn) => Json): Json[] {
-  const messages: Json[] = [{role: 'system', content: instructions}]
-  const notice = (budget: GenerationInput['budget']) => {
+/** The one order a model hears its context in: invocation input, the summary
+ * of earlier exchanges, then per turn the call notifications, port messages and
+ * allowance notice that preceded it, and the turn itself; then what arrived
+ * since. A profile spells a turn: the model's response and its tool results. */
+export function chronology(input: GenerationInput, content: (value: Json) => Json, spell: (turn: GenerationTurn) => readonly Json[]): Json[] {
+  const messages: Json[] = []
+  const arrived = (notifications: GenerationInput['notifications'], sent: GenerationInput['messages'], budget: GenerationInput['budget']) => {
+    for (const notification of notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
+    for (const message of sent ?? []) messages.push({role: 'user', content: content(portMessage(message))})
     const text = budget && budgetMessage(budget)
     if (text) messages.push({role: 'user', content: text})
   }
   if (input.input !== undefined) messages.push({role: 'user', content: content(presentInput(input.input, input.inputSchema))})
   if (input.summary !== undefined) messages.push({role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}`})
   for (const turn of input.turns) {
-    for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
-    for (const message of turn.messages ?? []) messages.push({role: 'user', content: content(portMessage(message))})
-    notice(turn.budget)
-    messages.push(turn.replay === 'portable' ? chatPublicTurn(turn) : continuation(turn))
-    for (const result of turn.results) messages.push({role: 'tool', tool_call_id: result.id,
-      content: result.outcome.status === 'completed' ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content) : encode(result.outcome)})
+    arrived(turn.notifications, turn.messages, turn.budget)
+    messages.push(...spell(turn))
   }
-  for (const notification of input.notifications ?? []) messages.push({role: 'user', content: toolContent(callNotification(notification), content)})
-  for (const message of input.messages ?? []) messages.push({role: 'user', content: content(portMessage(message))})
-  notice(input.budget)
+  arrived(input.notifications, input.messages, input.budget)
   return messages
+}
+
+/** Chat Completions: instructions as the system message, a turn as its
+ * continuation followed by one tool message per result. */
+export function chatMessages(input: GenerationInput, instructions: string, content: (value: Json) => Json,
+  continuation: (turn: GenerationTurn) => Json): Json[] {
+  return [{role: 'system', content: instructions}, ...chronology(input, content, turn => [
+    turn.replay === 'portable' ? chatPublicTurn(turn) : continuation(turn),
+    ...turn.results.map(result => ({role: 'tool', tool_call_id: result.id,
+      content: result.outcome.status === 'completed' ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content) : encode(result.outcome)}))])]
 }
 
 // Providers require valid JSON even for past tool proposals that were rejected.

@@ -6,7 +6,7 @@ import {fileBytes, readFile} from '../../machine/files.ts'
 import type {ContentReader} from '../../machine/memory/retained.ts'
 import {address, byteDigest, type Json} from '../../machine/memory/value.ts'
 import {MediaType} from '../../utils/media-type.ts'
-import {promptBlock, promptParts} from './session.ts'
+import {promptBlock, promptParts, sourceBlocks} from './session.ts'
 
 type FileInput = {name: string; mediaType: string; bytes: number; sha256: string; source: () => AsyncIterable<Uint8Array>}
 
@@ -17,6 +17,7 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
   const result: (ContentBlock | FileInput)[] = []
   for (const part of promptParts(content)) {
     signal.throwIfAborted()
+    result.push(...sourceBlocks(part))
     if ('text' in part || 'data' in part || 'url' in part) {result.push(promptBlock(part, capabilities)); continue}
     if ('file' in part) {
       if (!memory) throw new Error('The attached file is not available to this operation. Nothing was sent.')

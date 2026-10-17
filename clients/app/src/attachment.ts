@@ -1,11 +1,5 @@
 import {MediaType} from '../../../utils/media-type.ts'
 import type {MediaPart, Part} from '../../../machine/ports/content.ts'
-
-// Preserve native small-media delivery within the existing JSON/draft allowance.
-const inlineAttachmentLimit = 3 * 1024 * 1024
-// A small file, beside the inline bytes a message already carries, travels in
-// the message itself; a large one or a video is retained first.
-export const inlined = (file: Blob, inline = 0): boolean => file.size + inline <= inlineAttachmentLimit && !file.type.startsWith('video/')
 export const attachmentBytes = (part: Part): number => 'file' in part ? part.bytes : 'raw' in part
   ? Math.max(0, Math.floor(part.raw.length * 3 / 4) - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)) : 0
 

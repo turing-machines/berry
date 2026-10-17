@@ -41,7 +41,7 @@ test('ten independent views share work, keep separate drafts and navigate during
   await Promise.all(clients.map(client => client.connect()))
   assert.equal(fixture.requests.length, 0, 'Opening exact threads cannot infer or invoke')
   assert.ok(streams >= 10, 'Every view observes through the stream transport')
-  await Promise.all(clients.map((client, index) => client.conversation!.edit({text: `Draft ${index}`, attachments: []})))
+  await Promise.all(clients.map((client, index) => client.conversation!.edit({text: `Draft ${index}`, parts: []})))
   await Promise.all(clients.map(client => client.conversation!.send()))
   // The machine's bounded input queue remains authoritative. Retry retained
   // unconfirmed messages after consumers drain it, with their original IDs.
@@ -51,7 +51,7 @@ test('ten independent views share work, keep separate drafts and navigate during
   for (const client of clients) assert.equal(client.conversation!.snapshot().messages.filter(item => item.role === 'user').length, 10)
   held = true
   const first = clients[0]!
-  await first.conversation!.edit({text: 'Pending at original target', attachments: []})
+  await first.conversation!.edit({text: 'Pending at original target', parts: []})
   const sending = first.conversation!.send()
   await delay(30)
   assert.ok(first.conversation!.snapshot().pending)

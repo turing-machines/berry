@@ -1,7 +1,6 @@
 import {useState} from 'react'
 import {Pressable, ScrollView, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
-import type {Reply} from '../reply.ts'
 import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {ToolbarControls} from '../ui/control-density.tsx'
@@ -13,16 +12,16 @@ const overlap = 10
 // scrolls within a few more, so the field writing the reply stays in view.
 const clamped = 3, drafted = 8
 
-/** The bubble a message replies to, as messengers show it: the quoted text,
- * muted, in its own smaller bubble that the reply overlaps from below, with an
- * arrow beside its last shown line that leads down into the reply. A quote
- * longer than a few lines opens to its full text and closes again; while
- * drafted, it can be removed. The feed and the composer show this one bubble. */
-export function QuoteBubble({reply, remove, align = 'flex-end'}: {reply: Reply; remove?: (() => void) | undefined; align?: 'flex-start' | 'flex-end'}) {
+/** A quote a message answers, as messengers show it: the quoted text, muted,
+ * in its own smaller bubble that the reply overlaps from below, with an arrow
+ * beside its last shown line that leads down into the reply. A quote longer
+ * than a few lines opens to its full text and closes again; while drafted, it
+ * can be removed. The feed and the composer show this one bubble. */
+export function QuoteBubble({text: quoted, remove, align = 'flex-end'}: {text: string; remove?: (() => void) | undefined; align?: 'flex-start' | 'flex-end'}) {
   const {color, scaled, radius, font} = useStyle(), [open, setOpen] = useState(false), [lines, setLines] = useState(0)
   // One line of the quote in the style's size; clamping counts these lines.
   const line = scaled(18)
-  const quote = reply.quote.trim(), long = lines > clamped, toggle = () => setOpen(value => !value)
+  const quote = quoted.trim(), long = lines > clamped, toggle = () => setOpen(value => !value)
   const ink = {color: color.secondary, fontSize: scaled(13), lineHeight: line} as const
   const text = <Text testID="reply-quote" numberOfLines={open ? undefined : clamped} style={ink}>{quote}</Text>
   const body = <View style={{flexDirection: 'row', alignItems: 'flex-end', gap: scaled(6)}}>
@@ -43,7 +42,7 @@ export function QuoteBubble({reply, remove, align = 'flex-end'}: {reply: Reply; 
       </Pressable>}
     </View>
     {remove && <View style={{position: 'absolute', top: scaled(2), right: scaled(2)}}>
-      <ToolbarControls><Button label="Remove reply" icon="close" compact onPress={remove} /></ToolbarControls>
+      <ToolbarControls><Button label="Remove quote" icon="close" compact onPress={remove} /></ToolbarControls>
     </View>}
   </View>
 }

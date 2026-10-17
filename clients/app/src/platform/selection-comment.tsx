@@ -1,17 +1,21 @@
-import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
+import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ContextType} from 'react'
 import {Platform, View, type TextStyle} from 'react-native'
 import {Text, TextInput} from '../ui/text.tsx'
 import type {AreaCommentProps, SelectionCommentProps} from './contracts.ts'
-import {canSend, unsupportedAttachments, type Conversation, type Draft} from '../conversation.ts'
-import {commentMessage, type Selected} from '../selection-comment.ts'
-import {inlineAttachment, inlined} from '../attachment.ts'
+import {canSend, unsupportedAttachments, unsupportedText, type Conversation} from '../conversation.ts'
+import {inlineAttachment} from '../attachment.ts'
+import {inlined, type Part} from '../../../../machine/ports/content.ts'
+import {withProvenance, type Provenance} from '../../../../machine/ports/annotation.ts'
 import {Button} from '../ui/button.tsx'
 import {ToolbarControls} from '../ui/control-density.tsx'
 import {useStyle} from '../ui/style.tsx'
-import {pageArea, type Annotation} from '../annotation.ts'
-import {selectionAnnotation, shownFile} from './selection-source.ts'
+import {pageArea, type Machine, type Served} from '../annotation.ts'
+import {fields, selectionProvenance, shownFile} from './selection-source.ts'
 
 type Area = Readonly<{x: number; y: number; width: number; height: number}>
+// What a person selected to comment on: text they marked, or an area of what
+// they see, with where it came from when that is known.
+type Selected = Readonly<{kind: 'text'; text: string; provenance?: Provenance}> | Readonly<{kind: 'image'; image: Blob; provenance?: Provenance}>
 // A surface offers what is selected, where it is on screen, whether it already
 // frames it, and how to clear it once the comment is sent or cancelled. A host
 // shows one offer at a time.
@@ -26,9 +30,9 @@ const frameOf = (area: Area): Area => ({x: area.x - edge - 1, y: area.y - edge -
 const frameStyle = (accent: string) => ({boxSizing: 'border-box', border: `${edge}px solid ${accent}`, pointerEvents: 'none',
   boxShadow: '0 0 0 1px rgb(255 255 255 / 80%)'} as const)
 
-const Host = createContext<((offer: Offer) => void) | undefined>(undefined)
+// A host offers what is selected in it, naming sources on its machine.
+const Host = createContext<Readonly<{offer(offer: Offer): void; machine?: Machine | undefined; served?: Served | undefined}> | undefined>(undefined)
 const highlight = 'berry-comment'
-const fields = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
 const sameRange = (a: Range, b: Range) => a.startContainer === b.startContainer && a.startOffset === b.startOffset
   && a.endContainer === b.endContainer && a.endOffset === b.endOffset
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
@@ -36,8 +40,9 @@ const font = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, 
 
 /** The one owner of commenting on a selection. Text marked anywhere inside it,
  * outside fields and nested hosts, and areas chosen with its area tool become
- * one dialog, whose comment is sent as an ordinary message of its conversation. */
-export function SelectionComment({conversation, children}: SelectionCommentProps) {
+ * one dialog, which sends its comment with the selection as an ordinary message
+ * of its conversation, or adds both to the conversation's draft. */
+export function SelectionComment({conversation, machine, served, children}: SelectionCommentProps) {
   const root = useRef<View>(null), shown = useRef<Offer | undefined>(undefined), offers = useRef(0)
   const [offer, setOffer] = useState<Readonly<{value: Offer; key: number}>>()
   const present = useCallback((next: Offer | undefined) => {
@@ -64,8 +69,8 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
       // The marked text stays visible while the comment field holds the focus.
       const marked = range.cloneRange(), mark = typeof Highlight === 'undefined' ? undefined : new Highlight(marked)
       if (mark) CSS.highlights.set(highlight, mark)
-      const annotation = selectionAnnotation(range)
-      present({selected: {kind: 'text', text, ...annotation && {annotation}}, anchor: range.getBoundingClientRect(), framed: false, range: marked, clear: () => {
+      const provenance = selectionProvenance(range, machine)
+      present({selected: {kind: 'text', text, ...provenance && {provenance}}, anchor: range.getBoundingClientRect(), framed: false, range: marked, clear: () => {
         if (mark && CSS.highlights.get(highlight) === mark) CSS.highlights.delete(highlight)
         const current = document.getSelection()
         if (current?.rangeCount && sameRange(current.getRangeAt(0), marked)) current.removeAllRanges()
@@ -80,8 +85,9 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
       document.removeEventListener('keyup', key)
       present(undefined)
     }
-  }, [conversation, present])
-  return <Host.Provider value={conversation ? present : undefined}>
+  }, [conversation, machine, present])
+  const host = useMemo(() => conversation ? {offer: present, machine, served} : undefined, [conversation, machine, served, present])
+  return <Host.Provider value={host}>
     <View ref={root} {...{dataSet: {selectionComment: ''}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>{children}</View>
     {offer && conversation && <CommentDialog key={offer.key} offer={offer.value} conversation={conversation} close={dismiss} />}
   </Host.Provider>
@@ -91,25 +97,36 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
 // or above or beside it when there is no room, sharing its border, with square
 // corners where they meet. Its field takes the focus at once, for text and areas
 // alike, so typing starts the comment; the marked text stays highlighted, and
-// copying with nothing marked in the field still copies it.
+// copying with nothing marked in the field still copies it. Send, or Enter,
+// sends the selection with the comment at once; Add to message stages both in
+// the conversation's draft, beside what it already holds.
 function CommentDialog({offer, conversation, close}: {offer: Offer; conversation: Conversation; close(): void}) {
   const {color, scaled, radius, shadow} = useStyle(), surface = useRef<HTMLDivElement>(null), input = useRef<TextInput>(null)
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const [comment, setComment] = useState(''), [sending, setSending] = useState(false), [error, setError] = useState('')
   const [side, setSide] = useState<Side>('top')
   const {selected} = offer, frame = frameOf(offer.anchor)
-  // The rule the composer follows decides whether this comment can be sent now.
-  const probe: Draft = selected.kind === 'image' ? {text: comment, attachments: [{mediaType: selected.image.type, raw: ''}]} : {text: selected.text, attachments: []}
-  const refused = unsupportedAttachments(state, probe.attachments)
-  const ready = !sending && canSend(state, probe)
-  const send = async () => {
-    if (!ready) return
+  // The rules the composer follows decide whether the selection can be sent or staged now.
+  const probe: Part = selected.kind === 'image' ? {mediaType: selected.image.type, raw: ''} : {text: selected.text}
+  const refused = unsupportedAttachments(state, [probe])
+  const ready = !sending && canSend(state, {text: comment, parts: [probe]})
+  const stageable = !sending && !refused && state.status !== 'closed' && !state.selecting && !!state.agent?.conversation
+  // The selection as the part a message carries: quoted text, or the captured
+  // area as an image, in the message or retained first, saying where it came from.
+  const part = async (): Promise<Part> => withProvenance(selected.kind === 'text' ? {text: selected.text}
+    : inlined(selected.image.size, selected.image.type) ? await inlineAttachment(selected.image, 'selection.png')
+    : await conversation.retainAttachment(selected.image, 'selection.png'), selected.provenance)
+  const commit = async (send: boolean) => {
+    if (!(send ? ready : stageable)) return
     setSending(true); setError('')
     try {
-      const message = await commentMessage(selected, comment, (file, filename) => inlined(file) ? inlineAttachment(file, filename) : conversation.retainAttachment(file, filename))
+      const selection = await part()
       close()
-      await conversation.send(message)
-    } catch (error) {setError(failure(error, 'The comment could not be sent')); setSending(false)}
+      if (send) {await conversation.send({text: comment, parts: [selection]}); return}
+      await conversation.stage([selection])
+      const draft = conversation.snapshot().draft, text = comment.trim()
+      if (text) await conversation.edit({...draft, text: [draft.text.trim(), text].filter(Boolean).join('\n')})
+    } catch (error) {setError(failure(error, send ? 'The comment could not be sent' : 'The selection could not be added to the message')); setSending(false)}
   }
   useLayoutEffect(() => {
     const element = surface.current!, margin = 8
@@ -177,47 +194,49 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
       <TextInput ref={input} accessibilityLabel="Comment" multiline value={comment} onChangeText={setComment} placeholder="Comment" placeholderTextColor={color.muted}
         onKeyPress={event => {
           const key = event.nativeEvent as {key?: string; shiftKey?: boolean; isComposing?: boolean}
-          if (key.key === 'Enter' && !key.shiftKey && !key.isComposing) {event.preventDefault(); void send()}
+          if (key.key === 'Enter' && !key.shiftKey && !key.isComposing) {event.preventDefault(); void commit(true)}
         }}
         style={[{flex: 1, minWidth: 0, minHeight: scaled(28), maxHeight: scaled(96), fontSize: scaled(13), lineHeight: scaled(18), color: color.ink, paddingHorizontal: scaled(6), paddingVertical: scaled(5),
           backgroundColor: 'transparent'}, Platform.OS === 'web' ? {fieldSizing: 'content'} as TextStyle : {}]} />
       <ToolbarControls>
         <Button label="Cancel" icon="close" compact onPress={close} />
-        <Button label="Send" icon="send" compact primary disabled={!ready} onPress={() => {void send()}} />
+        <Button label="Add to message" icon="add" compact disabled={!stageable} onPress={() => {void commit(false)}} />
+        <Button label="Send" icon="send" compact primary disabled={!ready} onPress={() => {void commit(true)}} />
       </ToolbarControls>
     </View>
     {(refused || !!error) && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: scaled(11), paddingHorizontal: scaled(6), paddingBottom: scaled(3)}}>
-      {error || 'This agent does not accept images.'}</Text>}
+      {error || unsupportedText}</Text>}
   </div>
 }
 
 // Where an area is: on a page a frame shows, the page's address, the area in
-// the page's own CSS pixels and the element at its centre, as the page reports
-// them through the desktop; on a view of a workspace file, that file. Not
-// knowing never holds the comment back.
-async function areaAnnotation(area: Area, layer: HTMLElement): Promise<Annotation | undefined> {
+// the page's own CSS pixels, the element at its centre, as the page reports them
+// through the desktop, and the workspace file serving the page; on a view of a
+// workspace file, that file. Not knowing never holds the comment back.
+async function areaProvenance(area: Area, layer: HTMLElement, machine: Machine | undefined, served: Served | undefined): Promise<Provenance | undefined> {
   const x = area.x + area.width / 2, y = area.y + area.height / 2
   const under = document.elementsFromPoint(x, y).filter(element => !layer.contains(element))
   const frame = under.find((element): element is HTMLIFrameElement => element instanceof HTMLIFrameElement)
-  if (!frame) return shownFile(under[0])
+  if (!frame) return shownFile(under[0], machine)
   const box = frame.getBoundingClientRect()
   const seen = frame.name ? await window.berry?.inspect?.(frame.name, {x: x - box.left, y: y - box.top}).catch(() => null) : null
-  return pageArea(seen ? {url: seen.url, title: seen.title} : {url: frame.src},
-    {x: area.x - box.left + (seen?.scrollX ?? 0), y: area.y - box.top + (seen?.scrollY ?? 0), width: area.width, height: area.height}, seen?.element)
+  const url = seen?.url ?? frame.src
+  return pageArea(seen ? {url, title: seen.title} : {url},
+    {x: area.x - box.left + (seen?.scrollX ?? 0), y: area.y - box.top + (seen?.scrollY ?? 0), width: area.width, height: area.height}, seen?.element, served?.(url))
 }
 
 /** A view's area tool: its button and the layer that selects an area of what
  * the view shows, captured as the person sees it. */
 export function AreaComment({children}: AreaCommentProps) {
-  const offer = useContext(Host), [active, setActive] = useState(false)
+  const host = useContext(Host), [active, setActive] = useState(false)
   const done = useCallback(() => setActive(false), [])
   const capture = window.berry?.capture
-  if (!offer || !capture) return children({active: false})
+  if (!host || !capture) return children({active: false})
   return children({active, tool: <Button label="Comment on an area" icon="area" compact selected={active} onPress={() => setActive(value => !value)} />,
-    overlay: active ? <AreaLayer offer={offer} capture={capture} done={done} /> : undefined})
+    overlay: active ? <AreaLayer host={host} capture={capture} done={done} /> : undefined})
 }
 
-function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(area: Area): Promise<Uint8Array>; done(): void}) {
+function AreaLayer({host, capture, done}: {host: NonNullable<ContextType<typeof Host>>; capture(area: Area): Promise<Uint8Array>; done(): void}) {
   const {color, scaled, radius, shadow} = useStyle(), layer = useRef<HTMLDivElement>(null), start = useRef<{x: number; y: number}>(undefined)
   const [area, setArea] = useState<Area>(), [held, setHeld] = useState(false), [error, setError] = useState('')
   useEffect(() => {
@@ -253,14 +272,14 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
       const selected = between(from, point(event))
       if (selected.width < 8 || selected.height < 8) {setArea(undefined); return}
       setArea(selected); setHeld(true)
-      const located = areaAnnotation(selected, layer.current!)
+      const located = areaProvenance(selected, layer.current!, host.machine, host.served)
       // The capture waits until the window has painted this final frame outside
       // the area: a capture at once can see a frame painted during the drag,
       // inside the area, with its shade. A window that paints nothing, as a
       // minimized one, is captured after a short bound instead.
       const painted = new Promise<void>(resolve => {requestAnimationFrame(() => requestAnimationFrame(() => resolve())); setTimeout(resolve, 250)})
-      void painted.then(() => Promise.all([capture(selected), located])).then(([bytes, annotation]) => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'}),
-        ...annotation && {annotation}}, anchor: selected, framed: true, clear: done}),
+      void painted.then(() => Promise.all([capture(selected), located])).then(([bytes, provenance]) => host.offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'}),
+        ...provenance && {provenance}}, anchor: selected, framed: true, clear: done}),
         // A capture that fails keeps the selection and says why; dragging again or Escape goes on.
         error => {setHeld(false); setError(failure(error, 'The area could not be captured'))})
     }}>

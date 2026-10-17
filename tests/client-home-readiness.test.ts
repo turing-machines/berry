@@ -45,12 +45,12 @@ for (const mode of ['main', 'selected', 'launcher', 'independent-launcher', 'dif
   assert.equal(client.snapshot().status, 'connected', JSON.stringify(client.snapshot()))
   if (other) {
     await client.selectSession(other)
-    await client.conversation!.edit({text: 'Keep my original draft', attachments: []})
+    await client.conversation!.edit({text: 'Keep my original draft', parts: []})
   } else if (mode.endsWith('launcher')) {
     assert.ok(client.conversation)
     assert.equal(client.snapshot().threadId, undefined)
     assert.equal(selectedHome(client.snapshot()), true, 'The verified Home launcher is already a chat view before its session is ready')
-    await client.conversation.edit({text: 'Keep the draft I typed during startup', attachments: []})
+    await client.conversation.edit({text: 'Keep the draft I typed during startup', parts: []})
   } else assert.equal(client.conversation, undefined)
   const original = client.conversation
   const revision = machine.revision, executions = machine.executions.map(item => item.id)

@@ -19,7 +19,7 @@ import type {PickedFile, WorkspacePath} from '../platform/contracts.ts'
 import {workspaceBytes} from '../platform/workspace-bytes'
 import type {IconName} from '../ui/glyphs.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
-import {workspaceFile} from '../annotation.ts'
+import {workspaceFile, type Machine} from '../annotation.ts'
 
 type Folder = {listing: WorkspaceListing} | {error: string}
 type Tab = {path: string; file?: WorkspaceFile; error?: string}
@@ -77,23 +77,23 @@ const parts = (api: Api, resource: string, path: string) => async (offset: numbe
   readWorkspaceRange(await api.resource(resource, AbortSignal.timeout(30000), {operation: 'range', path, offset, length: 4194304}))
 
 // Workspace files dropped on a conversation are attached with the contents the
-// viewer reads: a message part has no form that refers to a workspace file. A
-// folder brings the files directly inside it. A file of any size is attached:
-// one the viewer shows whole travels as read, a larger one is read by its parts.
-export async function workspaceFiles(api: Api, paths: readonly WorkspacePath[]): Promise<readonly PickedFile[]> {
+// viewer reads, each naming the file it was read from and when. A folder brings
+// the files directly inside it. A file of any size is attached: one the viewer
+// shows whole travels as read, a larger one is read by its parts.
+export async function workspaceFiles(api: Api, paths: readonly WorkspacePath[], machine: Machine | undefined): Promise<readonly PickedFile[]> {
   const files: PickedFile[] = []
   const add = async (resource: string, path: string) => {
     const file = readWorkspaceFile(await api.resource(resource, AbortSignal.timeout(30000), {operation: 'read', path}))
     if ('refused' in file) throw new Error(`${base(path)} cannot be attached. ${file.refused}`)
-    const annotation = workspaceFile(path, 'mediaType' in file ? file.mediaType : undefined)
+    const provenance = machine && [workspaceFile(machine, resource, path, 'mediaType' in file ? file.mediaType : undefined)]
     if ('ranged' in file || 'truncated' in file) {
       const whole = await workspaceBytes(parts(api, resource, path), 'mediaType' in file ? file.mediaType : 'text/plain', AbortSignal.timeout(600000))
-      files.push({file: whole.file, filename: base(path), annotation, release: whole.release})
+      files.push({file: whole.file, filename: base(path), ...provenance && {provenance}, release: whole.release})
       return
     }
     const blob = 'raw' in file ? new Blob([Uint8Array.from(atob(file.raw), character => character.charCodeAt(0))], {type: file.mediaType})
       : new Blob([file.text], {type: 'text/plain'})
-    files.push({file: blob, filename: base(path), annotation})
+    files.push({file: blob, filename: base(path), ...provenance && {provenance}})
   }
   for (const {resource, path, directory} of paths) {
     if (!directory) {await add(resource, path); continue}
@@ -271,7 +271,8 @@ export function WorkspacePane({api, view, storage, views = [], focus, actions}: 
         : <ActivityIndicator accessibilityLabel="Opening file" color={color.accent} style={{alignSelf: 'flex-start'}} />}
     </View>
   const maximum = Math.max(160, width - 8 - 240), size = Math.max(160, Math.min(maximum, paneSize.size ?? 240))
-  return <View style={{flex: 1, minHeight: 0}} onLayout={event => {
+  // The workspace names its resource: a file marked or captured in its views is named on it.
+  return <View {...{dataSet: {workspace: view?.resource}}} style={{flex: 1, minHeight: 0}} onLayout={event => {
     const next = event.nativeEvent.layout.width
     if (next > 0) setWidth(next)
   }}>

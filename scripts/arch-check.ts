@@ -81,7 +81,7 @@ function allowed(from: string, to: string): boolean {
     if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts', 'machine/ports/activity.ts', 'machine/ports/transcript.ts', 'machine/ui/navigation.ts', 'machine/memory/reference.ts'].includes(to)) return true
     if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts', 'server/harnesses.ts'].includes(to)) return true
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts', 'machine/icon.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ports/annotation.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts', 'machine/icon.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     // The host's style crosses into MCP Apps as the specification's own variables.
     if (from === 'clients/app/src/platform/mcp-styles.ts') return to === '@modelcontextprotocol/ext-apps/app-bridge'
@@ -99,7 +99,7 @@ function allowed(from: string, to: string): boolean {
     || ['machine/history/state.ts', 'machine/control/clock.ts', 'machine/control/tool-definition.ts', 'machine/control/limits.ts'].includes(to)
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
     || to.startsWith('machine/memory/')
-    || ['machine/models/generation.ts', 'machine/models/classification.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
+    || ['machine/models/generation.ts', 'machine/models/classification.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts', 'machine/ports/annotation.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || to.startsWith('machine/memory/') || [
     'machine/resource.ts', 'machine/audio-attachment.ts', 'machine/money.ts',
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',

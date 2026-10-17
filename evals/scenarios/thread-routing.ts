@@ -46,7 +46,7 @@ type Observed = 'here' | 'ambiguous' | {new: string; thread: string} | {thread: 
 type Case = {id: string; conversation: string; say: string; expected: Expected; observed: Observed; delivered: string | null;
   attached: boolean | null; passed: boolean; classifierCalls: number; elapsedMs: number}
 
-export default scenario({id: 'thread-routing', version: '2', boundary: 'api', modelMode: 'live', timeoutMs: 1200000, evidenceBytes: 67108864,
+export default scenario({id: 'thread-routing', version: '3', boundary: 'api', modelMode: 'live', timeoutMs: 1200000, evidenceBytes: 67108864,
   description: 'Fifty-one routing decisions in seven conversations through the shipped thread router and the live classifier: answers here, new threads with nine agents, follow-ups, answers to a thread\'s question, a thread that is still working, work taken back from a thread, attachments, confirmations, ambiguity and more threads than one comparison holds. Caller and agents are controlled; this grades routing, not the answers.',
   async run(context) {
     assert.ok(process.env.OPENROUTER_API_KEY, 'Explicit provider credential required')
@@ -78,7 +78,8 @@ export default scenario({id: 'thread-routing', version: '2', boundary: 'api', mo
         const saved = (state ?? {received: [], held: false}) as {received: Json[]; held: boolean}
         const received = [...saved.received, ...messages.map(message => message.content)]
         const first = !saved.received.length && messages.length > 0
-        const reply = first ? replyTo(messages[0]!.content) : undefined
+        // The person's message follows the exchange it came from, in one delivery.
+        const reply = first ? messages.map(message => replyTo(message.content)).find(value => value !== undefined) : undefined
         const held = saved.held || first && reply === null
         return {state: {received, held} as unknown as Json, consume: [], calls: [], consumeMessages: messages.map(message => message.id), wait: true,
           updates: held || !messages.length ? [] : [{kind: 'message' as const, content: {type: 'response.completed',
@@ -153,8 +154,10 @@ export default scenario({id: 'thread-routing', version: '2', boundary: 'api', mo
         else {
           const thread = decision.thread!, known = [...keys].find(([, value]) => value === thread)?.[0] ?? null
           await wait(async () => (await received(thread)).some(value => text(value).startsWith(turn.say)), id + ': the thread must receive the turn')
-          const message = (await received(thread)).findLast(value => text(value).startsWith(turn.say))!
-          delivered = text(message)
+          // The exchange the turn came from arrives just before it, from the conversation.
+          const values = await received(thread), index = values.findLastIndex(value => text(value).startsWith(turn.say))
+          const message = values[index]!, earlier = values[index - 1]
+          delivered = [earlier !== undefined && text(earlier).startsWith('Earlier in the conversation') ? text(earlier) : '', text(message)].filter(Boolean).join('\n\n')
           if (turn.attach) attached = JSON.stringify(message).includes(turn.attach.filename) && JSON.stringify(message).includes('"file"')
           if (known) observed = {thread, key: known}
           else {

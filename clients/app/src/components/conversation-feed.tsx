@@ -46,7 +46,7 @@ const surfacesOf = (message: MessageView) => {
 export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onReference, newConversation, manage, thread, served}: {
   conversation: Conversation; api: Api; environment: Environment
   // The workspace file a page shown in this window comes from, when that is known.
-  served?: ((url: string) => Served | undefined) | undefined
+  served?: Served | undefined
   // A thread of a listed session, as it stands now: one that sent a message
   // here, answered here, or that this conversation handed work to.
   thread?: ((id: string) => ThreadView | undefined) | undefined
@@ -131,14 +131,12 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
     {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
   </View>
-  // Files dropped anywhere on the conversation join the composer's draft; nothing is sent.
-  // Dropped text becomes the draft's reply; files and images join its attachments.
-  const drop = agent?.conversation ? (dropped: Dropped) => {
-    if (dropped.reply) void conversation.edit({...conversation.snapshot().draft, reply: dropped.reply})
-    if (dropped.files.length || dropped.entries.length || dropped.images.length) void attachments.add(async () =>
-      [...dropped.files, ...await workspaceFiles(api, dropped.entries), ...await Promise.all(dropped.images.map(imageFile))])
-  } : undefined
-  return <FileDrop onDrop={drop} served={served}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+  // Whatever is dropped or pasted anywhere on the conversation is staged into
+  // the composer's draft, in order; nothing is sent.
+  const machine = state.machineId && state.generation !== undefined ? {machineId: state.machineId, generation: state.generation} : undefined
+  const drop = agent?.conversation ? (dropped: Dropped) => {void attachments.add(async () =>
+    [...dropped.quotes, ...dropped.files, ...await workspaceFiles(api, dropped.entries, machine), ...await Promise.all(dropped.images.map(imageFile))])} : undefined
+  return <FileDrop onDrop={drop} served={served} machine={machine}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     {hydrated.current === identity ? <ConversationList key={identity}
       ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
       revision={message => JSON.stringify([state.machineId, state.generation, !!onPresent,
@@ -153,7 +151,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
         transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: scaled(8), minWidth: 0}}>
         {dayBreak(message) && <Text style={{textAlign: 'center', color: color.muted, fontSize: scaled(12), marginVertical: scaled(16)}}>{dayLabel.format(message.at)}</Text>}
         {!!names.get(message.id) && <Text style={{color: color.secondary, fontSize: scaled(12), fontWeight: font.weight.semibold, marginBottom: scaled(4)}}>{names.get(message.id)}</Text>}
-        <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
+        <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : message.role === 'user' && message.surface ? 'Sent through an interface' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)}
             question={source => <Surface key={`${state.machineId}/${state.generation}/${source.surface}/${source.revision}`} api={api} source={source}
               identity={environment.identity} conversation onReference={onReference} onOpen={onOpen} />} />

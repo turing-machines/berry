@@ -34,6 +34,7 @@ import {executionStatus, offerReference, offerUnavailable, resolveOffer, service
 import {formats} from '../platform/site-support'
 import {openExternalLink} from '../platform/external-link'
 import {LinkDestinations, serviceAt, servedFile, type LinkResolver} from '../links.ts'
+import {workspaceFile} from '../annotation.ts'
 import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
@@ -163,6 +164,14 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   }
   const workspace = conversation ? componentViews.find(view => view.available && view.profile === 'workspace-v1') : undefined
   const code = useHeldWorkspace(api, workspace)
+  // What is quoted or captured here names its sources on this machine; a page a
+  // process of this workspace serves comes from the workspace file at its path.
+  const machine = useMemo(() => state.machineId && state.generation !== undefined ? {machineId: state.machineId, generation: state.generation} : undefined,
+    [state.machineId, state.generation])
+  const served = useCallback((href: string) => {
+    const path = servedFile(services, href)
+    return path && machine && workspace ? workspaceFile(machine, workspace.resource, path) : undefined
+  }, [services, machine, workspace])
   // The side panel does not follow the agent around the browser while it
   // works: a builder tests half-made pages and throwaway copies, which showed
   // the person broken pages and their failing requests. The finished site
@@ -331,7 +340,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active)
   // A comment on something selected here, in the conversation or its dock, is sent to this conversation.
   return <View testID="agent-workspace" {...{dataSet: {threadId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
-    <SelectionComment conversation={feed}>
+    <SelectionComment conversation={feed} machine={machine} served={served}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'} pane={panel?.type === 'agent'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>
     <OpenedReferences.Provider value={opened}>
@@ -347,7 +356,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
       : feed ? active ? <WindowInset.Provider value={presentationError || viewState.error ? 0 : under}>
         <ConversationFeed conversation={feed} api={api} environment={environment}
         onOpen={openAttachment} onPresent={(source, title) => setPanel({type: 'surface', source, title})}
-        onReference={showReference} newConversation={newConversation} manage={manage} served={href => servedFile(services, href)}
+        onReference={showReference} newConversation={newConversation} manage={manage} served={served}
         thread={id => findThread(state.sessions, id)} /></WindowInset.Provider> : null
         : <Activity api={api} executionId={state.executionId} threadId={threadId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}

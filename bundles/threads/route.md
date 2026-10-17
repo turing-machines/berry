@@ -8,8 +8,15 @@ input:
     messages:
       type: array
       minItems: 1
-      items: {}
-      description: The person's messages, as they were sent.
+      items:
+        type: object
+        properties:
+          id: {type: string}
+          text: {type: string}
+          content: {}
+        required: [id, text, content]
+        additionalProperties: false
+      description: The person's messages, as they were sent, with their identities and their text.
     recent:
       type: array
       items:
@@ -34,25 +41,22 @@ tools:
   - route_choice
   - agent_choice
 ---
-const textOf = content => typeof content === 'string' ? content
-  : content && Array.isArray(content.parts) ? content.parts.map(part => typeof part.text === 'string' ? part.text
-    : '[' + (part.filename ?? part.mediaType ?? 'file') + ']').join('\n')
-  : JSON.stringify(content)
 const preview = text => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 const parts = content => typeof content === 'string' ? [{text: content}] : content.parts
 
-// A new thread starts from the request and the exchange it came from, with
-// every original file, so that it need not ask what was already said. A thread
-// continues from its own record, but a follow-up still carries the last two
-// exchanges: "the café one" or "yes, do it" means what this conversation just
-// said, which the thread did not see.
-function brief(messages, request, recent) {
+// Work routed to a thread starts from the exchange the request came from, so
+// that it need not ask what was already said; the person's messages follow,
+// forwarded as they sent them. A thread continues from its own record, but a
+// follow-up still carries the last two exchanges: "the café one" or "yes, do
+// it" means what this conversation just said, which the thread did not see.
+function context(recent) {
   const lines = recent.flatMap(turn => [...turn.messages.map(text => 'Person: ' + text.slice(0, 600)),
     ...(turn.response.trim() ? ['Agent: ' + turn.response.slice(0, 600)] : [])])
-  const text = lines.length ? request + '\n\nEarlier in the conversation this request comes from:\n' + lines.join('\n') : request
-  const files = messages.flatMap(parts).filter(part => typeof part.text !== 'string')
-  return files.length ? {parts: [{text}, ...files]} : text
+  return lines.length ? {content: 'Earlier in the conversation the next request comes from:\n' + lines.join('\n')} : {}
 }
+// An agent that is not a conversation takes the request as its input: the
+// exchange it came from, then every original part.
+const brief = (messages, earlier) => ({parts: [...earlier ? [{text: earlier}] : [], ...messages.flatMap(message => parts(message.content))]})
 
 // Public agents available now, with whether each is this conversation's own.
 async function agents(tools, own) {
@@ -93,7 +97,7 @@ export default async function (input, tools) {
   // A thread answers what is written in it; it routes nothing further.
   const self = await tools['machine.session.read']({})
   if (self.thread !== self.session) return {route: 'here'}
-  const request = input.messages.map(textOf).join('\n\n')
+  const request = input.messages.map(message => message.text).join('\n\n'), forward = input.messages.map(message => message.id)
   const session = await tools['machine.thread.read']({thread: self.session, limit: 1})
   // The other agents' purposes decide too: a question about data another agent
   // keeps, or work it does, is that agent's even when it is short.
@@ -133,7 +137,7 @@ export default async function (input, tools) {
     // Answers return here while this conversation observes the thread; an
     // observation that ended, such as at its deadline, is renewed first.
     if (!chosen.observed) await observe(tools, chosen.id, chosen.conversation)
-    await tools['machine.thread.send']({thread: chosen.id, content: brief(input.messages, request, input.recent.slice(-2))})
+    await tools['machine.thread.send']({thread: chosen.id, forward, ...context(input.recent.slice(-2))})
     return {route: 'thread', thread: chosen.id, title: chosen.title, request: preview(request)}
   }
   if (decision === 'here') return {route: 'here'}
@@ -149,18 +153,18 @@ export default async function (input, tools) {
     if (!/^option_[1-8]$/.test(choice) || !batch[index]) throw new Error('The classifier selected an unavailable agent; nothing was started.')
     agent = batch[index]
   }
-  const content = brief(input.messages, request, input.recent)
+  const {content: earlier} = context(input.recent)
   // Work no other agent fits is this conversation's own: a thread of this
   // session, a sub-agent with this agent and a fresh context.
   if (!agent || agent.own) {
-    const {thread} = await tools['machine.thread.spawn']({message: content})
+    const {thread} = await tools['machine.thread.spawn']({forward, ...(earlier ? {message: earlier} : {})})
     return {route: 'thread', thread, title: session.agent?.title ?? session.description, request: preview(request)}
   }
   // Another agent's work runs in that agent's own session; its answers return here.
-  const started = await tools['machine.session.open']({agent: agent.id, ...(agent.conversation ? {} : {input: content})}).catch(error => ({error}))
+  const started = await tools['machine.session.open']({agent: agent.id, ...(agent.conversation ? {} : {input: brief(input.messages, earlier)})}).catch(error => ({error}))
   if (started.error) return {route: 'here', notice: `${agent.title} could not take this work (${started.error.message ?? started.error}), so do it here.`}
   await observe(tools, started.session, agent.conversation, 0)
-  if (agent.conversation) await tools['machine.thread.send']({thread: started.session, content})
+  if (agent.conversation) await tools['machine.thread.send']({thread: started.session, forward, ...context(input.recent)})
   await remember(tools, started.session)
   return {route: 'thread', thread: started.session, title: agent.title, request: preview(request)}
 }

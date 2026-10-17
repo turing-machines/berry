@@ -1,7 +1,9 @@
 import type {AgentCapabilities, ContentBlock, SessionConfigOption, SessionModeState} from '@agentclientprotocol/sdk'
-import {address, encode, type Json} from '../../machine/memory/value.ts'
+import {address, type Json} from '../../machine/memory/value.ts'
 import {readContent, type Part} from '../../machine/ports/content.ts'
-import {mediaEvidence} from '../../machine/context/evidence.ts'
+import {provenanceEvidence} from '../../machine/context/evidence.ts'
+import {modelPart, portMessage} from '../../adapters/models/format.ts'
+import {validateMessage, type Message} from '../../machine/ports/port.ts'
 import {readConversationSettings, type ConversationSettings, type ConversationSetting} from '../../machine/ports/settings.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {decodeUtf8} from '../../utils/utf8.ts'
@@ -13,7 +15,7 @@ export type ACPSessionConfiguration = readonly Readonly<{id: string; value: stri
 export type ACPSessionOperation = (Readonly<{operation: 'inspect'; session?: string}>
   | Readonly<{operation: 'open'; native: Reference; session?: never}>
   | Readonly<{operation: 'configure'; session: string; revision: string; id: string; value: string | boolean; configuration?: ACPSessionConfiguration}>
-  | Readonly<{operation: 'prompt'; session?: string; content: Json; configuration?: ACPSessionConfiguration}>) & Readonly<{tools?:readonly ToolDefinition[]}>
+  | Readonly<{operation: 'prompt'; session?: string; content: Json; from?: Omit<Message, 'content'>; configuration?: ACPSessionConfiguration}>) & Readonly<{tools?:readonly ToolDefinition[]}>
 export type ACPSessionMetadata = {configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null}
 export const acpSessionInputBytes = 6 * 1048576
 
@@ -29,8 +31,9 @@ export function readACPSessionOperation(value: unknown): ACPSessionOperation {
     throw new Error('ACP requires exact bounded configuration selections')
   if (value.operation === 'inspect' && hasKeys(value, ['operation'], ['session'])) return value as ACPSessionOperation
   if (value.operation === 'open' && hasKeys(value, ['operation', 'native']) && isReference(value.native as Json)) return value as ACPSessionOperation
-  if (value.operation === 'prompt' && hasKeys(value, ['operation', 'content'], ['session', 'configuration'])) {
+  if (value.operation === 'prompt' && hasKeys(value, ['operation', 'content'], ['session', 'configuration', 'from'])) {
     promptParts(value.content as Json)
+    if (value.from !== undefined) validateMessage(isObject(value.from) ? {...value.from, content: value.content} : value.from, false)
     return value as ACPSessionOperation
   }
   if (value.operation === 'configure' && hasKeys(value, ['operation', 'session', 'revision', 'id', 'value'], ['configuration'])
@@ -67,19 +70,29 @@ export function promptParts(content: Json): readonly Part[] {
   return parts
 }
 
+/** A prompt delivering a port message is told where that message came from,
+ * as a model is told it. */
+export function promptContent(request: Extract<ACPSessionOperation, {operation: 'prompt'}>): Json {
+  return request.from ? portMessage({...request.from, content: request.content}) : request.content
+}
+
 // Validate the complete input before returning anything that can be dispatched.
 // Resource links are references, never host paths or automatically fetched bytes.
 export function acpSessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
-  return promptParts(content).map(part => promptBlock(part, capabilities, embeddedBlob))
+  return promptParts(content).flatMap(part => [...sourceBlocks(part), promptBlock(part, capabilities, embeddedBlob)])
 }
 
-// One part of validated content as its ACP block. Content is validated whole:
-// a part such as the annotation of a quote is not a message on its own.
-export function promptBlock(part: Part, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock {
+// Where a part came from goes before it, as a model is told it.
+export function sourceBlocks(part: Part): ContentBlock[] {
+  const text = provenanceEvidence(part)
+  return text === undefined ? [] : [{type: 'text', text}]
+}
+
+// One part of validated content as its ACP block, read as a model reads it: a
+// data part as its JSON text and a retained file as its descriptor.
+export function promptBlock(content: Part, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock {
+  const part = modelPart(content)
   if ('text' in part) return {type: 'text', text: part.text}
-  // An agent reads a data part, such as where a quote came from, as its JSON text.
-  if ('data' in part) return {type: 'text', text: encode(part.data)}
-  if ('file' in part) return {type: 'text', text: mediaEvidence(part)}
   if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
   const media = new MediaType(part.mediaType), kind = media.type
   if (kind === 'image' || kind === 'audio') {

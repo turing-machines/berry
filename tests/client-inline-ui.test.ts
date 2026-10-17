@@ -19,7 +19,7 @@ test('a nested native UI publication remains visible and its replay cannot open 
   t.after(async () => {client.close(); await host.close(); await fixture.close()})
   await client.connect()
   await delay(50)
-  await client.conversation!.edit({text: 'Show a note form', attachments: []})
+  await client.conversation!.edit({text: 'Show a note form', parts: []})
   await client.conversation!.send()
   const publication = () => client.conversation!.snapshot().messages.find(message => message.role === 'assistant' && readPresentation(message.content))
   for (let i = 0; i < 200 && !publication(); i++) await delay(25)

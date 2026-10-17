@@ -306,8 +306,8 @@ export class ModelRoutine {
     return !!this.#router && messages.length > 0 && messages.every(personal)
   }
 
-  // The router reads the person's messages and the recent exchange; it reads
-  // this session's threads itself. It acts with this conversation's authority,
+  // The router reads the person's messages, by their identities so that it can
+  // forward them, and the recent exchange; it reads this session's threads itself. It acts with this conversation's authority,
   // so that a thread it spawns may receive what this conversation may lend.
   #route(state: State, consume: readonly string[], messages: readonly Message[], runtime: Pick<StepInput, 'permissions'>): Step {
     const router = this.#router!
@@ -316,7 +316,7 @@ export class ModelRoutine {
         response: turn.response.text.slice(0, 2000)}))
     return {state: {...state, phase: 'routing', routed: messages}, consume, consumeMessages: messages.map(message => message.id),
       calls: [{target: router.target, permissions: [...new Set([...router.permissions, ...runtime.permissions ?? this.permissions])],
-        args: {messages: messages.map(message => message.content), recent}}]}
+        args: {messages: messages.map(message => ({id: message.id, text: textOf(message.content), content: message.content})), recent}}]}
   }
 
   async #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Promise<Step> {

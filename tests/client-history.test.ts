@@ -230,7 +230,7 @@ test('local sends clear restored reading positions before dispatch, including re
     const bookmark = () => {const message = client.conversation!.snapshot().messages[2]!; client.conversation!.remember({id: message.id, position: message.position, offset: 10})}
     bookmark(); await client.connect()
     assert.ok(client.conversation!.snapshot().anchor)
-    await client.conversation!.edit({text: 'From a restored tail', attachments: []})
+    await client.conversation!.edit({text: 'From a restored tail', parts: []})
     await client.conversation!.send()
     assert.equal(client.conversation!.snapshot().anchor, null)
     assert.equal(client.conversation!.snapshot().followRequest, 1)
@@ -245,7 +245,7 @@ test('local sends clear restored reading positions before dispatch, including re
     await client.conversation!.history('older')
     assert.equal(client.conversation!.hasNewer, true)
     bookmark()
-    await client.conversation!.edit({text: 'From an earlier page', attachments: []})
+    await client.conversation!.edit({text: 'From an earlier page', parts: []})
     await client.conversation!.send()
     assert.equal(client.conversation!.snapshot().followRequest, 3)
     assert.equal(client.conversation!.snapshot().error, undefined)
@@ -278,7 +278,7 @@ test('a same-session continuation preserves mounted messages, draft and reading 
   try {
     await client.connect()
     const conversation = client.conversation!, original = conversation.snapshot().messages[0]!
-    await conversation.edit({text: 'Unsent draft', attachments: []})
+    await conversation.edit({text: 'Unsent draft', parts: []})
     const anchor = {id: original.id, position: original.position, offset: 7}
     conversation.remember(anchor)
     const seen: ReturnType<typeof conversation.snapshot>[] = []

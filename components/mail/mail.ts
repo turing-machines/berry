@@ -9,12 +9,10 @@ import {Refusal} from '../../adapters/workspace/workspace.ts'
 import type {CallAuthority} from '../../machine/invocation-authority.ts'
 import type {Target} from '../../machine/control/call.ts'
 import {retainFile} from '../../machine/files.ts'
-import {readContent, type Part} from '../../machine/ports/content.ts'
+import {inlined, readContent, type Part} from '../../machine/ports/content.ts'
 
-// A received letter reaches its recipient as a message of any size: a small
-// attachment that is not a video travels in it, as the composer sends one, and
-// every other attachment is retained and referenced.
-const inlineBytes = 3 * 1048576
+// A received letter reaches its recipient as a message of any size: its
+// attachments travel in it or are retained by the one rule every message follows.
 async function received(content: Json, retain: (value: Json) => Promise<string>, signal: AbortSignal): Promise<Json> {
   const read = readContent(content)
   if (!read) return content
@@ -23,7 +21,7 @@ async function received(content: Json, retain: (value: Json) => Promise<string>,
   for (const part of read.parts) {
     if (!('raw' in part)) {parts.push(part); continue}
     const bytes = Buffer.from(part.raw, 'base64')
-    if (carried + bytes.length <= inlineBytes && !part.mediaType.startsWith('video/')) {carried += bytes.length; parts.push(part); continue}
+    if (inlined(bytes.length, part.mediaType, carried)) {carried += bytes.length; parts.push(part); continue}
     const filename = (part.filename ?? '').replace(/[\x00-\x1f\x7f/\\]/g, '_').trim().slice(0, 255) || 'attachment'
     const {file, manifest} = await retainFile(retain, (async function* () {yield bytes})(), {mediaType: part.mediaType, filename}, signal)
     parts.push({file, mediaType: manifest.mediaType, filename: manifest.filename, bytes: manifest.bytes})

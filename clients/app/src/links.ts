@@ -1,6 +1,5 @@
 import {createContext, useContext} from 'react'
 import type {ServiceView} from '../../../server/presentation.ts'
-import type {Served} from './annotation.ts'
 import {isObject} from '../../../utils/object.ts'
 
 // A link in a message may lead to something this client presents itself, such
@@ -31,17 +30,16 @@ const workspacePath = (...steps: readonly string[]) => {
   return parts.join('/') || '.'
 }
 
-/** The workspace file a page of a service comes from: a process the workspace
- * runs serves its working directory's files at their paths; any other service
- * leaves it unknown, and says why. */
-export function servedFile(services: readonly ServiceView[], href: string): Served | undefined {
+/** The path of the workspace file a page of a service comes from: a process the
+ * workspace runs serves its working directory's files at their paths; for any
+ * other service it is not known. */
+export function servedFile(services: readonly ServiceView[], href: string): string | undefined {
   const service = serviceAt(services, href)
   if (!service) return undefined
   const configuration = service.configuration
   if (service.driver === 'process' && isObject(configuration)) {
     const path = decodeURIComponent(new URL(href).pathname)
-    return {path: workspacePath(typeof configuration.cwd === 'string' ? configuration.cwd : '.', path) + (path.endsWith('/') && path !== '/' ? '/' : '')}
+    return workspacePath(typeof configuration.cwd === 'string' ? configuration.cwd : '.', path) + (path.endsWith('/') && path !== '/' ? '/' : '')
   }
-  return {unknown: `The workspace file serving ${href} is not known: ${service.driver === 'http'
-    ? 'its service serves an installed site, not a workspace directory' : 'its service names no workspace directory'}.`}
+  return undefined
 }

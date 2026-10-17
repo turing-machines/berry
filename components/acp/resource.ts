@@ -28,7 +28,7 @@ import {verifyACPRuntime, acpTimeout, acpReuseAllowance, acpProcessLifetime, typ
 import {ACPDeadline} from './deadline.ts'
 import {ACPTransport} from './transport.ts'
 import {ACPConnection} from './connection.ts'
-import {readACPSessionOperation, acpSessionConfiguration, acpSessionInputBytes, acpSessionPrompt, acpSessionSettings, type ACPSessionMetadata, type ACPSessionOperation} from './session.ts'
+import {readACPSessionOperation, acpSessionConfiguration, acpSessionInputBytes, acpSessionPrompt, acpSessionSettings, promptContent, type ACPSessionMetadata, type ACPSessionOperation} from './session.ts'
 import {elicitationRequest, permissionRequest} from './interaction.ts'
 import {readInteractionAnswer, readInteractionRequest, type InteractionAnswer, type InteractionRequest} from '../../machine/ui/interaction.ts'
 import {terminalControl} from '../../adapters/terminal/control.ts'
@@ -382,7 +382,9 @@ export class ACPResource extends Resource {
         input: {oneOf: ([
           ...(this.#sessions ? [{type: 'object' as const, properties: {operation: {const: 'open'}, native: nativeReferenceSchema}, required: ['operation', 'native'], additionalProperties: false}] : []),
           {type: 'object', properties: {operation: {const: 'inspect'}, session: {type: 'string'}}, required: ['operation'], additionalProperties: false},
-          {type: 'object', properties: {operation: {const: 'prompt'}, session: {type: 'string'}, content: {}, configuration}, required: ['operation', 'content'], additionalProperties: false},
+          {type: 'object', properties: {operation: {const: 'prompt'}, session: {type: 'string'}, content: {},
+            from: {type: 'object', description: 'The port message this prompt delivers, as received: its id, source and correlation. Where it came from is told to the agent before the content.'}, configuration},
+            required: ['operation', 'content'], additionalProperties: false},
           {type: 'object', properties: {operation: {const: 'configure'}, session: {type: 'string'}, revision: {type: 'string'}, id: {type: 'string'}, value: {oneOf: [{type: 'string'}, {type: 'boolean'}]}, configuration},
             required: ['operation', 'session', 'revision', 'id', 'value'], additionalProperties: false},
         ] satisfies Schema[]).map(schema=>delegated ? {...schema,properties:{...schema.properties,tools:{type:'array' as const,items:{},maxItems:1024}},required:[...schema.required,'tools']} : schema)}}, execute: (args, call) => {
@@ -1053,8 +1055,8 @@ export class ACPResource extends Resource {
       let prompt, prepared: Awaited<ReturnType<typeof prepareAttachments>> | undefined
       if (!request || request.operation === 'prompt') {
         try {
-          if (attachments && request?.operation === 'prompt') prepared = await prepareAttachments(request.content, capabilities, call.memory, signal)
-          else prompt = request?.operation === 'prompt' ? acpSessionPrompt(request.content, capabilities, embeddedBlob) : [{type: 'text' as const, text}]
+          if (attachments && request?.operation === 'prompt') prepared = await prepareAttachments(promptContent(request), capabilities, call.memory, signal)
+          else prompt = request?.operation === 'prompt' ? acpSessionPrompt(promptContent(request), capabilities, embeddedBlob) : [{type: 'text' as const, text}]
         }
         catch (error) {refusal = error instanceof Error ? error.message : 'This input is unsupported. Nothing was sent.'}
       }

@@ -66,8 +66,8 @@ test('agent reads accepted UI actions and replaces its own surface, with isolati
   const sender=f.machine.inspect(action.executionId!), delivery=sender.calls.find(call=>call.target?.id==="machine.ui.send")!
   const received=(await f.machine.read(a)).records.find(record=>record.direction==='input' && record.id.startsWith('ui-input:'))!
   assert.deepEqual(received.content,input.content,'UI delivery preserves the submitted value')
-  assert.deepEqual(received.source,{execution:sender.id,thread:f.machine.queries.thread(sender.id),call:delivery.id},
-    'UI messages preserve the authenticated sender through the common Port provenance contract')
+  assert.deepEqual(received.source,{execution:sender.id,thread:f.machine.queries.thread(sender.id),call:delivery.id,surface:source.surface},
+    'UI messages preserve the authenticated sender and name the surface the person acted through')
   assert.equal(received.correlation,action.id)
   const observation=(await f.exchange(a,"machine.ui.inspect",{source})).content
   assert.equal(observation.interactions.items.length,1)

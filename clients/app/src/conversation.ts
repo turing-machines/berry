@@ -9,7 +9,6 @@ import {readConversationActivity, type ConversationActivity} from '../../../mach
 import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
 import {readConversationConfigure, readConversationRestart, readConversationSettings, type ConversationConfigure, type ConversationRestart, type ConversationSettings} from '../../../machine/ports/settings.ts'
 import {questionResponse} from './message-content.ts'
-import {messageAnnotation, type Annotation} from './annotation.ts'
 import {readClientState} from './client-storage.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
@@ -20,12 +19,30 @@ import {readNavigation, type Navigation} from '../../../machine/ui/navigation.ts
 import {isReference, type Reference} from '../../../machine/memory/reference.ts'
 import {transcriptPage, concatTranscriptContent, type TranscriptPage, type TranscriptPosition} from './transcript.ts'
 import {activityReportId} from './activity.ts'
-import {readReply, replyText, type Reply} from './reply.ts'
 
-// A draft may reply to quoted text; the message it becomes carries the quote first.
-// A drafted attachment keeps where it came from until the message is sent.
-export type DraftAttachment = Part & Readonly<{annotation?: Annotation}>
-export type Draft = Readonly<{ text: string; attachments: readonly DraftAttachment[]; reply?: Reply }>
+// A draft is what its message will carry: the parts staged into it, quotes and
+// attachments each saying where it came from when that is known, in the order
+// they were staged, followed by the text the person types.
+export type Draft = Readonly<{ text: string; parts: readonly Part[] }>
+
+/** The content a draft is sent as: its parts, then its text. */
+export function draftContent(draft: Draft): Json {
+  const text = draft.text.trim()
+  return draft.parts.length ? {parts: [...draft.parts, ...text ? [{text}] : []]} : text
+}
+
+/** A message read back as its draft: a trailing text part that says nothing
+ * about where it came from is what the person typed; every other part was staged. */
+export function draftOf(content: Json): Draft {
+  const parts = typeof content === 'string' ? [{text: content}] : readContent(content)?.parts ?? [{text: JSON.stringify(content)}]
+  const last = parts.at(-1)
+  return last && 'text' in last && !last.metadata ? {text: last.text, parts: parts.slice(0, -1)} : {text: '', parts}
+}
+
+function readDraft(value: unknown): Draft | undefined {
+  if (!isObject(value) || typeof value.text !== 'string' || !Array.isArray(value.parts)) return undefined
+  try {return !value.parts.length || readContent({parts: value.parts as Json[]}) ? value as Draft : undefined} catch {return undefined}
+}
 type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
@@ -38,12 +55,13 @@ export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: A
 // An activity message (AG-UI's role "activity") is the one account of that work:
 // every step in the order it happened, never the assistant's answer.
 // A message another thread sent here names its sender thread: it is not the person's.
+// What the person submitted through an interface names its surface.
 // Work this conversation handed to a thread of its session, or to a session of
 // another agent, stands where it was handed over; what that thread answers
 // comes back as its answer, never as the person's message.
 export type ThreadCard = Readonly<{thread: string; title: string; request: string}>
 export type ThreadAnswer = Readonly<{thread: string; content: Json; status?: NonNullable<ExecutionStatus['outcome']>['status']}>
-export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource; sender?: string}>
+export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource; sender?: string; surface?: string}>
   | Readonly<{role: 'activity'; content: readonly ActivityEntry[]}>
   | Readonly<{role: 'thread'; content: ThreadCard}>
   | Readonly<{role: 'answer'; content: ThreadAnswer}>
@@ -112,12 +130,13 @@ export function conversationWorking(state: Snapshot): boolean {
   return state.sending || state.execution?.status === 'running' && state.activity !== 'preparing' && state.activity !== 'waiting'
 }
 
-// Retained files are agent-readable references; other parts must be a kind the
-// conversation's agent declared it accepts.
-export function unsupportedAttachments(state: Snapshot, attachments: readonly Part[]): boolean {
+export const unsupportedText = 'This agent does not accept one of these attachment types.'
+// Text and retained files, agent-readable references, are always accepted;
+// media must be a kind the conversation's agent declared it accepts.
+export function unsupportedAttachments(state: Snapshot, parts: readonly Part[]): boolean {
   const accepted = state.settings?.revision ? state.settings.attachments : undefined
-  return !!accepted && attachments.some(part => {
-    if ('file' in part || 'data' in part) return false
+  return !!accepted && parts.some(part => {
+    if ('text' in part || 'file' in part || 'data' in part) return false
     const kind = modality(part)
     if ('raw' in part && kind !== 'image' && kind !== 'audio' && new MediaType(part.mediaType).textual && accepted.includes('text-file')) return false
     return !accepted.includes('url' in part ? 'link' : kind === 'image' || kind === 'audio' ? kind : 'file')
@@ -130,11 +149,11 @@ export function canSend(state: Snapshot, message: Draft): boolean {
   const agent = state.agent, recovery = state.settings?.recovery
   return !!state.machineId && state.status === 'connected' && !state.selecting && !!agent?.conversation && agent.available
     && !['new-conversation', 'restart-session', 'reconnect-session', 'blocked-session'].includes(recovery ?? '')
-    && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupportedAttachments(state, message.attachments)
-    && !state.pending && !state.sending && (!!message.text.trim() || !!message.attachments.length || !!message.reply)
+    && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupportedAttachments(state, message.parts)
+    && !state.pending && !state.sending && (!!message.text.trim() || !!message.parts.length)
 }
 
-const empty: Draft = immutable({ text: '', attachments: [] })
+const empty: Draft = immutable({ text: '', parts: [] })
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
 const retryable = (error: unknown) => error === undefined || error instanceof TypeError || error instanceof TransportError
   || error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
@@ -283,9 +302,11 @@ export class Conversation extends ObservableState<Snapshot> {
   }
 
   #decode(text: string | null): Saved {
-    const saved = text === null ? {draft: empty} : JSON.parse(text) as Saved
-    if (!saved || !saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
-      || saved.draft.reply !== undefined && (typeof saved.draft.reply?.quote !== 'string' || saved.draft.reply.annotation !== undefined && !Array.isArray(saved.draft.reply.annotation?.target))
+    const read = text === null ? {draft: empty} : JSON.parse(text) as Saved
+    // A draft that does not read as one is not restored; the pending input and
+    // the reading position it was saved with still are.
+    const saved = isObject(read) ? {...read, draft: readDraft(read.draft) ?? empty} : read
+    if (!saved
       || saved.executionId !== undefined && typeof saved.executionId !== 'string'
       || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
       || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
@@ -520,6 +541,17 @@ export class Conversation extends ObservableState<Snapshot> {
     await this.#submit({type: 'conversation.configure', revision: settings.revision, id, value})
   }
 
+  /** Adds parts after those the draft already holds: one way for whatever is
+   * picked, dropped, pasted or selected into it. */
+  async stage(parts: readonly Part[]): Promise<void> {
+    const draft = this.#saved.draft
+    await this.edit({...draft, parts: [...draft.parts, ...parts]})
+  }
+  async unstage(index: number): Promise<void> {
+    const draft = this.#saved.draft
+    await this.edit({...draft, parts: draft.parts.filter((_, at) => at !== index)})
+  }
+
   // A message composed elsewhere, such as a comment on a selection, takes the
   // draft's path and leaves the draft as it is.
   async send(message?: Draft): Promise<void> {await this.#submit(undefined, message)}
@@ -547,7 +579,7 @@ export class Conversation extends ObservableState<Snapshot> {
     }
     if (!this.state.threadId) {
       const sent = message ?? this.#saved.draft
-      if (!this.#saved.pending && !sent.text.trim() && !sent.attachments.length && !sent.reply) return
+      if (!this.#saved.pending && !sent.text.trim() && !sent.parts.length) return
       // Opening selects the same thread-owned draft path used by every other
       // entry point before any message identity is persisted or dispatched.
       this.publish({selecting: true})
@@ -559,13 +591,9 @@ export class Conversation extends ObservableState<Snapshot> {
     try {
       let pending = this.#saved.pending
       if (!pending) {
-        const sent = message ?? this.#saved.draft, text = replyText(sent.reply, sent.text)
-        if (!change && !text.trim() && !sent.attachments.length) return
-        // Where the quote and the attachments came from is told to the agent in
-        // one annotation after them; the person's view of the message shows none.
-        const annotation = messageAnnotation(sent.text, [sent.reply?.annotation, ...sent.attachments.map(part => part.annotation)])
-        const parts: readonly Part[] = [...(text.trim() ? [{ text }] : []), ...sent.attachments.map(({annotation: _annotation, ...part}) => part as Part), ...(annotation ? [annotation] : [])]
-        const content: Json = change ?? (parts.length === 1 && 'text' in parts[0]! ? text : { parts })
+        const sent = message ?? this.#saved.draft
+        if (!change && !sent.text.trim() && !sent.parts.length) return
+        const content: Json = change ?? draftContent(sent)
         pending = { id: this.#identity(), content, at: Date.now() }
         const draft = change || message ? this.#saved.draft : empty
         this.#saved = { ...this.#saved, pending, draft }
@@ -681,16 +709,11 @@ export class Conversation extends ObservableState<Snapshot> {
         : 'The setting change was not accepted. Review the session settings before choosing again.'})
       return
     }
-    const parts = readContent(content)?.parts ?? [{text: typeof content === 'string' ? content : JSON.stringify(content)}]
-    const draft = this.#saved.draft, restored = readReply(parts.filter(part => 'text' in part).map(part => part.text).join('\n'))
-    const reply = restored.quote !== undefined ? {quote: restored.quote} : draft.reply
+    // What was not delivered goes back before what the person has drafted since,
+    // each part still saying where it came from.
+    const draft = this.#saved.draft, restored = draftOf(content)
     this.#saved = {...this.#saved, pending: undefined, draft: {
-      text: [restored.text, draft.text].filter(Boolean).join('\n'),
-      // An annotation describes the draft that was sent; the restored draft is
-      // a new one, without it.
-      attachments: [...parts.filter(isMediaPart), ...draft.attachments],
-      ...(reply ? {reply} : {}),
-    }}
+      text: [restored.text, draft.text].filter(Boolean).join('\n'), parts: [...restored.parts, ...draft.parts]}}
   }
 
   #retainPreview(live=false): void {
@@ -745,9 +768,10 @@ export class Conversation extends ObservableState<Snapshot> {
           // Another thread's message, or outside content an endpoint admitted, is not the person's.
           const sender = record.source && 'thread' in record.source && record.source.thread !== this.state.threadId ? record.source.thread
             : record.source && 'endpoint' in record.source ? record.source.endpoint : undefined
+          const surface = !sender && record.source && 'surface' in record.source ? record.source.surface : undefined
           const message: MessageView = answer ? {id: record.id, at: record.at, position, role: 'answer', content: answer}
             : {id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content,
-              ...(sender ? {sender} : {})}
+              ...(sender ? {sender} : {}), ...(surface ? {surface} : {})}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message
           // A delivered message starts the conversation's next turn: the previous
