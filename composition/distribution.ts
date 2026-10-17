@@ -87,6 +87,11 @@ export class Distribution {
     const entry = this.#published.find(item => item.selector === selector)
     return entry && (!entry.manifest.component || !('module' in entry.manifest.component)) ? entry.path : undefined
   }
+  // The published package of this name, whichever version an installation holds.
+  named(name: string): string | undefined {
+    const entry = this.#published.find(item => item.manifest.name === name)
+    return entry ? this.manifest(entry.selector) : undefined
+  }
   selector(id: string, revision: string): string | undefined {
     return [...this.#types].find(([, type]) => type.package.id === id && type.package.revision === revision)?.[0]
   }

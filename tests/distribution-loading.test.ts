@@ -50,3 +50,11 @@ export class Implementation extends Component {static package = ${JSON.stringify
   assert.equal(source.load(), failed, 'A failed import is not retried behind a listing or another consumer')
   assert.deepEqual(source.package, descriptor)
 })
+
+test('a package the app publishes is found by its name, whichever version an installation holds', async () => {
+  const {distribution} = await import('../composition/distribution.ts')
+  const published = distribution.bundles.find(selector => selector.startsWith('example/video-studio@'))
+  assert.ok(published, 'The app publishes Video Studio')
+  assert.equal(distribution.named('example/video-studio'), distribution.manifest(published))
+  assert.equal(distribution.named('berry/no-such-package'), undefined)
+})

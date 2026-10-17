@@ -358,11 +358,15 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
       }
       changed.resolve(); changed = Promise.withResolvers<void>()
     }
-    // The installed app's own package for each agent it ships. Renewal builds
-    // it off the opening path; a retained machine keeps its own package list.
+    // The installed app's own package for each agent it ships: one of the
+    // machine's packages, or one installed later from a package the app
+    // publishes, by its name. Renewal builds it off the opening path; a
+    // retained machine keeps its own package list.
     const shipped = (machine: Machine): Distribution => async id => {
       const selector = content.data.packages.find(item => item.id === id)?.package
-      const manifest = selector === undefined ? undefined : distribution.manifest(selector)
+      const preparation = machine.selections.find(item => item.id === id)?.preparation
+      const name = machine.installations.find(item => item.root === preparation)?.package?.name
+      const manifest = selector !== undefined ? distribution.manifest(selector) : name === undefined ? undefined : distribution.named(name)
       if (!manifest) return undefined
       const building = lifecycle.time()
       try {
