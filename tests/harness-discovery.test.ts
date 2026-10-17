@@ -493,7 +493,7 @@ test('a newer conversation setup within the agent access is selected without rev
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
   const upgraded = f.owner.machine.installations.find(item => item.root === next.preparation)!
-  assert.equal(upgraded.package?.version, '14')
+  assert.equal(upgraded.package?.version, '15')
   assert.equal(upgraded.available, true, upgraded.reason)
   assert.deepEqual([...upgraded.installation.permissions].sort(), [...permissions].sort())
   assert.deepEqual(upgraded.installation.connections, {'acp.session': connection})
@@ -528,7 +528,7 @@ for (const version of ['1','9']) test(`a version-${version} setup needing more a
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '14')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '15')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(session).target, target)

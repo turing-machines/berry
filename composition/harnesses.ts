@@ -26,8 +26,8 @@ import {buildFile} from './build.ts'
 const communication = ["machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish"]
 const conversationTools = ["machine.ui.publish", "machine.ui.send", "machine.session.read", "machine.session.state.read", "machine.session.state.write", "machine.catalog.read"]
 const capabilities = [...communication, ...conversationTools]
-const conversationVersion = '14'
-const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13']
+const conversationVersion = '15'
+const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14']
 const sessionCapabilities = {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}
 const capabilityTitles: Readonly<Record<keyof typeof sessionCapabilities, string>> = {interaction: 'Ask you questions in forms',
   authentication: 'Sign in through Berry', workspace: 'Work with files and terminals in your folder', tools: 'Use the Berry tools you allow',
