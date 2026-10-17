@@ -33,7 +33,7 @@ if (speech && (!speech.length || speech.length > 480000 || speech.length % 2)) t
 const clock = new SystemClock(), memory = new Memory(), history = await History.open(new MemoryStore(), () => 'isolated-cloud-session'), state = new State(history)
 const values: Json[] = []
 const usage = new Usage(state, 0, '0'), callId = randomUUID(), observed: (Message & Update)[] = []
-const descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, input.origin + '/api/device/models', new Date().toISOString())
+const descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, input.origin + '/api/services/models/v1/models', new Date().toISOString())
 const model = new CloudGeminiLiveResource(descriptor, profile, {origin: input.origin, enrollmentId: input.enrollmentId,
   credential: async () => input.credential}, clock, {async admit(bytes) {
     const bundle = importBundle(bytes), admitted = [...bundle.memory.closure(bundle.root)].map(ref => bundle.memory.get(ref)); memory.prepare(admitted).publish(); values.push(...admitted)

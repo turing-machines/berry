@@ -31,23 +31,23 @@ async function fixture(t: TestContext) {
     if (revoked) {res.writeHead(401); res.end(); return}
     res.setHeader('content-type', 'application/json')
     const url = new URL(req.url!, 'http://localhost')
-    if (url.pathname === '/api/device/mailboxes') {res.end(JSON.stringify({contract: 'berry-cloud-mail-v1', accountId, enrollmentId, delivery: 'connected', profiles: [profile], mailboxes: [{mailbox: box, access}]})); return}
+    if (url.pathname === '/api/services/mail/v1/mailboxes') {res.end(JSON.stringify({contract: 'berry-cloud-mail-v1', accountId, enrollmentId, delivery: 'connected', profiles: [profile], mailboxes: [{mailbox: box, access}]})); return}
     if (req.method === 'POST') {
-      assert.equal(url.pathname, '/api/device/mail/send'); posts++
+      assert.equal(url.pathname, '/api/services/mail/v1/send'); posts++
       const chunks = []; for await (const chunk of req) chunks.push(chunk)
       const request = JSON.parse(Buffer.concat(chunks).toString()); requests.set(request.id, request)
       if (lose) {req.socket.destroy(); return}
       res.statusCode = 202; res.end(JSON.stringify(page(request))); return
     }
-    if (url.pathname.startsWith('/api/device/operations/')) {
+    if (url.pathname.startsWith('/api/services/operations/v1/operations/')) {
       const request = requests.get(url.pathname.split('/').at(-1)!)!
       res.end(JSON.stringify(page(request))); return
     }
-    if (url.pathname === `/api/device/mailboxes/${mailboxId}/messages`) {
+    if (url.pathname === `/api/services/mail/v1/mailboxes/${mailboxId}/messages`) {
       const after = url.searchParams.get('after')
       res.end(JSON.stringify({ids: after === '0' ? ['1'] : [], cursor: '1'})); return
     }
-    assert.equal(url.pathname, `/api/device/mailboxes/${mailboxId}/messages/1`); reads++
+    assert.equal(url.pathname, `/api/services/mail/v1/mailboxes/${mailboxId}/messages/1`); reads++
     res.end(JSON.stringify({id: '1', providerId: '11111111-1111-1111-1111-111111111111', mailboxId, from: 'sender@example.test', to: [box.address],
       subject: 'Original incoming subject', text: 'Original incoming bytes', html: null, attachments: [], attachmentContent: 'not-retained', trust: 'external-correspondence'}))
   })().catch(error => {res.destroy(error)})})

@@ -1,4 +1,5 @@
 import {accountAuthorization, accountAuthorizationReturn} from './account-authorization.ts'
+import {path} from '@berry/cloud-client/api'
 
 export type AccountSessionHost = Readonly<{
   request: typeof fetch
@@ -49,13 +50,13 @@ export class AccountSession {
     headers.delete('cookie'); headers.delete('authorization'); headers.set('origin', url.origin)
     if (token) headers.set('authorization', 'Bearer ' + token)
     const response = await this.#host.request(input, {...init, credentials: 'omit', redirect: 'error', headers})
-    if (url.pathname === '/api/auth/sign-in/email' && response.ok) await this.#accept(response, url.origin, init?.signal)
-    if (url.pathname === '/api/auth/sign-out' && response.ok) await this.#host.secret.remove(key)
+    if (url.pathname === path('auth.signIn') && response.ok) await this.#accept(response, url.origin, init?.signal)
+    if (url.pathname === path('auth.signOut') && response.ok) await this.#host.secret.remove(key)
     return response
   }
   social = async (origin: string, provider: 'google' | 'apple', signal: AbortSignal): Promise<void> => {
     const stop = AbortSignal.any([signal, AbortSignal.timeout(300000)])
-    const discovery = await this.#host.request(origin + '/api/auth/providers', {credentials: 'omit', redirect: 'error', signal: stop})
+    const discovery = await this.#host.request(origin + path('auth.providers'), {credentials: 'omit', redirect: 'error', signal: stop})
     if (!discovery.ok) throw new Error('Cloud sign-in is unavailable')
     const config = await responseJSON(discovery, 4096, stop)
     if (!Array.isArray(config?.providers) || !config.providers.includes(provider) || typeof config.applicationOrigin !== 'string') throw new Error('This sign-in provider is unavailable')
@@ -74,7 +75,7 @@ export class AccountSession {
     if (returned !== accountAuthorizationReturn(opening, code)) throw new Error('This sign-in return belongs to another attempt')
     // No retry: the server consumes this proof-bound code exactly once. Only the
     // signed session header is retained, inside native secure storage.
-    const response = await this.#host.request(origin + '/api/auth/electron/token', {method: 'POST', credentials: 'omit', redirect: 'error', signal: stop,
+    const response = await this.#host.request(origin + path('auth.nativeToken'), {method: 'POST', credentials: 'omit', redirect: 'error', signal: stop,
       headers: {'content-type': 'application/json'}, body: JSON.stringify({token: code, state, code_verifier: verifier})})
     await this.#accept(response, origin, stop)
   }

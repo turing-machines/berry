@@ -25,7 +25,7 @@ test('managed relay captures exact account policy, issues once and releases only
   const revision = address('controlled-relay-policy'), credential = 'a'.repeat(43)
   const account = () => ({identity, origin: 'https://cloud.example', accountId, enrollmentId, credential: async () => credential})
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    assert.equal(url, 'https://cloud.example/api/device/relay')
+    assert.equal(url, 'https://cloud.example/api/services/media/v1/relay')
     assert.equal((init.headers as Record<string, string>).authorization, 'Bearer ' + credential)
     if (init.method === 'GET') return Response.json({contract: 'berry-cloud-turn-discovery-v1', enrollmentId, accountId,
       profiles: [{profile: 'berry-cloud-turn-v1', revision, service: 'relay', meter: address('issuance-meter'),

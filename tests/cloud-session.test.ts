@@ -97,7 +97,7 @@ async function fixture(t: TestContext, loss = false, limit = false, finalSpeech 
   http.listen(0, '127.0.0.1'); await once(http, 'listening')
   t.after(async () => {for (const socket of ws.clients) socket.terminate(); await new Promise<void>(resolve => ws.close(() => resolve())); await new Promise<void>(resolve => http.close(() => resolve()))})
   const port = http.address(); assert.ok(port && typeof port === 'object')
-  const origin = `http://127.0.0.1:${port.port}`, descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, origin + '/api/device/models', '2026-10-08')
+  const origin = `http://127.0.0.1:${port.port}`, descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, origin + '/api/services/models/v1/models', '2026-10-08')
   const resource = new CloudGeminiLiveResource(descriptor, profile, {origin, enrollmentId, credential: async () => credential}, clock, content,
     {identity: address({origin, enrollmentId, profile: profile.revision})})
   return {resource, descriptor, retained, received, submissions, content, origin, inspected: inspected.promise, get inspections() {return inspections}, get headers() {return headers}, get connections() {return connections}, get input() {return input}}

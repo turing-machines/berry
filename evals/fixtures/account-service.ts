@@ -60,13 +60,13 @@ export async function accountService(options: {models?: readonly ModelProfile[];
       reply({success: true}); return
     }
     if (url.pathname === '/api/auth/get-session') {reply(session() ? {session: {expiresAt: state.sessionExpiresAt}, user: user()} : null); return}
-    if (url.pathname === '/api/device') {const accepted = device() && !state.refuseMachine; reply(accepted ? state.enrollment : {}, accepted ? 200 : 401); return}
-    if (url.pathname === '/api/device/models') {
+    if (url.pathname === '/api/services/enrollment/v1') {const accepted = device() && !state.refuseMachine; reply(accepted ? state.enrollment : {}, accepted ? 200 : 401); return}
+    if (url.pathname === '/api/services/models/v1/models') {
       if (!device()) {reply({}, 401); return}
       state.modelDiscoveries++
       reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: options.models ?? []}); return
     }
-    if (url.pathname === '/api/device/relay') {
+    if (url.pathname === '/api/services/media/v1/relay') {
       if (!device()) {reply({}, 401); return}
       assert.equal(request.headers['x-berry-enrollment-id'], state.enrollment!.id)
       if (request.method !== 'GET') {
@@ -76,7 +76,7 @@ export async function accountService(options: {models?: readonly ModelProfile[];
       state.relayDiscoveries++
       reply({contract: 'berry-cloud-turn-discovery-v1', enrollmentId: state.enrollment!.id, accountId, profiles: options.relayProfiles ?? []}); return
     }
-    if (url.pathname === '/api/device/mailboxes') {
+    if (url.pathname === '/api/services/mail/v1/mailboxes') {
       if (!device()) {reply({}, 401); return}
       // Desktop account journeys do not dispatch mail. Keep discovery explicit
       // across restart instead of failing this optional component with a 401.
@@ -84,26 +84,26 @@ export async function accountService(options: {models?: readonly ModelProfile[];
         delivery: 'not-connected', mailboxes: [], profiles: []}); return
     }
     if (!session()) {reply({}, 401); return}
-    if (url.pathname.startsWith('/api/mailboxes') || url.pathname === '/api/machines') {
+    if (url.pathname.startsWith('/api/services/account/v1/mailboxes') || url.pathname === '/api/services/account/v1/machines' && request.method === 'GET') {
       const result = mail.handle(url.pathname, request.method!, input)
       if (result.drop) {response.destroy(); return}
       reply(result.body, result.status); return
     }
     if (url.pathname === '/api/auth/update-user') {state.name = input.name; reply({status: true}); return}
-    if (url.pathname === '/api/account') {reply(request.method === 'POST' ? {id: accountId} : {account: {id: accountId},
+    if (url.pathname === '/api/services/account/v1') {reply(request.method === 'POST' ? {id: accountId} : {account: {id: accountId},
       credits: {available: '1000000000', reserved: '0', charged: '0'}, periods: []}); return}
-    if (url.pathname === '/api/catalog') {reply({offers: [], checkout: [], next: null}); return}
-    if (url.pathname === '/api/billing') {reply({mode: 'test', purchases: [], embedded: false}); return}
-    if (url.pathname === '/api/local-machines') {
+    if (url.pathname === '/api/services/account/v1/offers') {reply({offers: [], checkout: [], next: null}); return}
+    if (url.pathname === '/api/services/account/v1/billing') {reply({mode: 'test', purchases: [], embedded: false}); return}
+    if (url.pathname === '/api/services/account/v1/machines') {
       const machine = {id: input.id as string, accountId, kind: 'local' as const}
       if (!mail.machines.some(item => item.id === input.id)) mail.machines.push(machine)
       reply(machine); return
     }
-    if (url.pathname === '/api/enrollments' && request.method === 'GET') {reply(state.enrollment ? [state.enrollment] : []); return}
-    if (/^\/api\/enrollments\/[^/]+$/.test(url.pathname) && request.method === 'GET') {
+    if (url.pathname === '/api/services/account/v1/enrollments' && request.method === 'GET') {reply(state.enrollment ? [state.enrollment] : []); return}
+    if (/^\/api\/services\/account\/v1\/enrollments\/[^/]+$/.test(url.pathname) && request.method === 'GET') {
       reply(state.enrollment?.id === url.pathname.split('/').at(-1) ? state.enrollment : {}, state.enrollment?.id === url.pathname.split('/').at(-1) ? 200 : 404); return
     }
-    if (url.pathname === '/api/enrollments' || url.pathname.endsWith('/rotate')) {
+    if (url.pathname === '/api/services/account/v1/enrollments' || url.pathname.endsWith('/rotate')) {
       if (state.enrollment) assert.equal(input.expectedRevision, state.enrollment.revision)
       state.key = input.secret; state.rotations++
       state.enrollment = {id: input.id ?? state.enrollment!.id, machineId: input.machineId ?? state.enrollment!.machineId,

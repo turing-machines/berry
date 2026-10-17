@@ -24,13 +24,13 @@ export class MailDirectoryPeer {
     }
     const fail = (status: number, code: string, message: string) => ({status, body: {error: {code, message}}, drop: false})
     if (this.unavailable) return {status: 404, body: {}, drop: false}
-    if (path === '/api/machines') return ok(this.machines)
-    const activity = /^\/api\/mailboxes\/([^/]+)\/activity$/.exec(path)
+    if (path === '/api/services/account/v1/machines' && method === 'GET') return ok(this.machines)
+    const activity = /^\/api\/services\/account\/v1\/mailboxes\/([^/]+)\/activity$/.exec(path)
     if (activity && method === 'GET' && this.boxes.some(box => box.id === activity[1])) return ok(this.activity ?? {
       mailboxId: activity[1], incoming: [], outgoing: [], limit: 50, meaning: 'Controlled recent delivery observations'})
-    if (path === '/api/mailboxes' && method === 'GET') return ok({domain: 'mail.example.test', delivery: this.delivery,
+    if (path === '/api/services/account/v1/mailboxes' && method === 'GET') return ok({domain: 'mail.example.test', delivery: this.delivery,
       mailboxes: this.boxes.map(box => this.foreign ? {...box, accountId: randomUUID()} : box), access: this.access})
-    if (path === '/api/mailboxes/default' || path === '/api/mailboxes' && method === 'POST') {
+    if (path === '/api/services/account/v1/mailboxes/default' || path === '/api/services/account/v1/mailboxes' && method === 'POST') {
       let box = this.boxes.find(box => path.endsWith('/default') ? box.isDefault : box.id === input.id)
       if (!box) {
         const id = path.endsWith('/default') ? randomUUID() : input.id, handle = 'berry-' + id.slice(0, 8)
@@ -40,7 +40,7 @@ export class MailDirectoryPeer {
       }
       return ok(this.malformed ? {...box, address: 'invalid'} : box)
     }
-    const match = /^\/api\/mailboxes\/([^/]+)\/(name|access\/([^/]+))$/.exec(path)
+    const match = /^\/api\/services\/account\/v1\/mailboxes\/([^/]+)\/(name|access\/([^/]+))$/.exec(path)
     const box = this.boxes.find(box => box.id === match?.[1])
     if (!match || !box) return fail(404, 'absent', 'Mailbox not found')
     if (match[2] === 'name') {

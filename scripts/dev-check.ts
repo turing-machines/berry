@@ -80,12 +80,12 @@ try {
   assert.equal(login.status, 200)
   const token = login.headers.get('set-auth-token'); assert.ok(token); await login.body?.cancel()
   const headers = {authorization: 'Bearer ' + token}
-  const accountResponse = await fetch(ready.origin + '/api/account', {headers, signal: cancellation.signal}); assert.equal(accountResponse.status, 200)
+  const accountResponse = await fetch(ready.origin + '/api/services/account/v1', {headers, signal: cancellation.signal}); assert.equal(accountResponse.status, 200)
   const account = await accountResponse.json() as {account: {id: string}; credits: Credits; periods: unknown}
   assert.equal(account.account.id, before.accountId)
   assert.deepEqual(account.credits, before.credits)
   assert.deepEqual(account.periods, before.periods, 'Restart must not issue another Free period')
-  const enrollments = await (await fetch(ready.origin + '/api/enrollments', {headers, signal: cancellation.signal})).json() as {id: string}[]
+  const enrollments = await (await fetch(ready.origin + '/api/services/account/v1/enrollments', {headers, signal: cancellation.signal})).json() as {id: string}[]
   assert.ok(enrollments.some(enrollment => enrollment.id === before.enrollmentId))
   await writeFile(join(directory, 'restart.json'), JSON.stringify({passed: true, cloudSource: identity, accountId: before.accountId,
     enrollmentId: before.enrollmentId, credits: account.credits, periods: account.periods}), {mode: 0o600})
