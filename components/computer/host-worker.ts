@@ -25,15 +25,15 @@ const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>
 // Windows registers it; a Linux account assembles it in its login shell's
 // startup files (nvm, pyenv, ~/.local/bin), so that shell reports it, as VS
 // Code and Zed resolve it. Discovery never runs this; only configured work does.
+// A failing or slow read leaves the inherited path, not a broken Computer.
 async function accountPath(): Promise<string | undefined> {
   const run = promisify(execFile)
-  if (process.platform === 'win32') return (await registeredEnvironment(lifetime.signal)).Path
+  if (process.platform === 'win32') return (await registeredEnvironment(lifetime.signal).catch(() => undefined))?.Path
   // A process may run as an account the system's database does not name, as
   // a hosted sandbox runs as its storage owner's uid; it has no login shell.
   const shell = (() => {try {return userInfo().shell} catch {return null}})()
   if (!shell) return
   // Startup files may print; only the text between the markers is the path.
-  // A failing or slow startup file leaves the system path, not a broken Computer.
   const shown = run(shell, ['-i', '-l', '-c', 'printf "\\001%s\\001" "$PATH"'], {env: environment, timeout: 5000, maxBuffer: 1048576, signal: lifetime.signal})
   shown.child.stdin?.end()
   return /\u0001([^\u0001]*)\u0001/.exec((await shown.catch(() => ({stdout: ''}))).stdout)?.[1]
