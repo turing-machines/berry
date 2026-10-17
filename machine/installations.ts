@@ -108,12 +108,15 @@ type Candidate = {memory: Memory; id: string; installed: Installation; content: 
 // several matching preparations do not establish which package was invoked.
 // Grants are computed at admission, so an opening holds at most the export's
 // pinned and optional permissions; unknown optional permissions (content that
-// could not be loaded) leave the exact Target and provenance to decide.
+// could not be loaded) leave the exact Target and provenance to decide. Which
+// export an opening belongs to follows from what its preparation declares and
+// was granted, never from what the machine supplies now: a Tool the opening
+// held may be absent at this start, and is then only no longer granted.
 export function retainedExports(installed: readonly Installed[], opening: Pick<ExecutionView, 'target' | 'permissions' | 'origin'>): readonly RetainedExport[] {
   const {origin, target, permissions} = opening
   const matches = (prepared: Installed, entry: Entry) => entry.target === target.id
     && address(prepared.installation.bindings.find(binding => binding.id === target.id)) === address(target)
-    && permissions.every(id => entry.permissions.includes(id) || admits(prepared.optional?.[entry.name], lent(prepared), id))
+    && permissions.every(id => entry.permissions.includes(id) || admits(prepared.optional?.[entry.name], prepared.installation.permissions, id))
   if (origin !== undefined) {
     if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
       || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return []

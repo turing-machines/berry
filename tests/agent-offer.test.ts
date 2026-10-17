@@ -40,7 +40,8 @@ Make what the person asks for.`}, ...helper ? [{path: 'helper.md', content: help
 
 // An installed machine with a controlled provider. Reopening keeps History and
 // State and changes only what the machine supplies: Tools and model descriptions.
-function fixture(t: TestContext) {
+// retained is the host's saved ceiling, which holds Tools reviewed for it.
+function fixture(t: TestContext, retained: readonly string[] = pinned) {
   const clock = new SystemClock(), code = new JavaScript(), requests: any[] = [], effects: string[] = []
   let respond = (_body: any): Response => answer('Done.')
   let store = new MemoryStore(), machine!: Machine, host: Host | undefined
@@ -64,7 +65,7 @@ function fixture(t: TestContext) {
       machineTool(current, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()})]},
     // The host ceiling is the retained grants plus every Tool the machine supplies.
-    2, {clock, load: compositionLoader(catalog, () => authorized(pinned, owner.targets), code)})
+    2, {clock, load: compositionLoader(catalog, () => authorized(retained, owner.targets), code)})
     host = new Host(machine, {limits, token: 'computed-agent-offer-owner-token-0123456789'}, clock)
     await host.listen()
     return {machine, agents: new Agents(machine, {limits}, clock)}
@@ -118,6 +119,51 @@ test('an installed agent is offered a Tool its package lists once the machine su
   const inspection = await machine.inspectBundle(machine.installations[0]!.installation.package!.$ref)
   assert.deepEqual(inspection.permissions.filter(item => item.optional).map(item => [item.id, item.available]), [['media.clip', false]],
     'The package lists exactly its optional Tool and reports that this machine does not supply it')
+})
+
+// On 2026-10-17 three open conversations became unavailable after a restart:
+// their recorded grants held a self-updated external agent's Tools, which the
+// machine did not supply until that agent was reviewed again.
+test('an open conversation stays available when a Tool its grant held is no longer supplied, and is granted it again when it returns', async t => {
+  // The host's saved ceiling keeps other.tool, as it keeps a reviewed external agent's Tools.
+  const f = fixture(t, [...pinned, 'other.tool'])
+  let {machine, agents} = await f.open(['notes.read', 'other.tool'])
+  // Code acts within any Tool its preparation was granted that the machine supplies.
+  const helper = `---
+name: worker
+description: Work with whatever Tool the caller grants.
+language: javascript
+---
+export default () => 'worked'`
+  const root = await machine.prepare(conversation(', worker', helper), [...pinned, 'other.tool'])
+  await machine.selectInstallation('helper', 0, root)
+  const id = await agents.open(agents.list()[0]!.id)
+  await f.send(agents, id, 'first')
+  const held = machine.inspect(machine.queries.latest(id))
+  assert.ok(held.permissions.includes('other.tool'))
+  const versions = f.stateVersions()
+
+  // The component supplying other.tool is not supplied at the next start.
+  ;({machine, agents} = await f.open(['notes.read']))
+  const waiting = agents.instance(id)
+  assert.equal(waiting.available, true, waiting.reason)
+  assert.equal(waiting.reason, undefined)
+  assert.equal(agents.list()[0]!.available, true)
+  await f.send(agents, id, 'second')
+  const narrowed = machine.inspect(machine.queries.latest(id))
+  assert.equal(address(narrowed.target), address(held.target), 'The conversation continues its recorded program')
+  assert.ok(!narrowed.permissions.includes('other.tool'), 'A Tool the machine no longer supplies is not granted')
+  assert.ok(machine.inspect(held.id).permissions.includes('other.tool'), 'The accepted segment keeps the grant it was admitted with')
+  assert.equal(agents.instance(id).available, true)
+
+  // The Tool returns at the next start and is granted again.
+  ;({machine, agents} = await f.open(['notes.read', 'other.tool']))
+  assert.equal(agents.instance(id).available, true)
+  await f.send(agents, id, 'third')
+  const restored = machine.inspect(machine.queries.latest(id))
+  assert.equal(address(restored.target), address(held.target))
+  assert.ok(restored.permissions.includes('other.tool'), 'A returned Tool is granted at the next admission')
+  assert.deepEqual(f.stateVersions(), versions, 'Nothing was prepared or selected and no grant was written')
 })
 
 test('machine metadata shows a caller only the Tools it can call, though a delegate holds more', async t => {
