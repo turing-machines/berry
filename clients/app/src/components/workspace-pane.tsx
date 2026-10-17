@@ -34,9 +34,15 @@ const language = (path: string) => {
   const name = base(path).toLowerCase()
   return name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name
 }
+const icon = (file: WorkspaceFile | undefined): IconName => {
+  const type = file && 'raw' in file ? new MediaType(file.mediaType).type : undefined
+  return type === 'image' ? 'image' : type === 'video' ? 'video' : type === 'audio' ? 'audio' : 'document'
+}
 
-// A caller's view shown as a tab beside the open files, such as the preview.
-export type PaneView = Readonly<{tab: TabItem; content: ReactNode}>
+// A caller's tab beside the open files, such as the preview: the same kind of
+// tab as a file, which the person cannot close. Its actions show while it is
+// selected; its content stays mounted while another tab is shown.
+export type PaneView = Readonly<{tab: TabItem; content: ReactNode; actions?: ReactNode}>
 
 // Follows the workspace's own change reports until the signal ends. A
 // subscription's first report covers everything, so one that ends, as a lost
@@ -106,15 +112,19 @@ export function useHeldWorkspace(api: Api, view: InstalledComponentView | undefi
 // is all it does; agents own every change. The pane is the one home of a
 // caller's views whether or not there are files yet: files arriving add the
 // tree beside them, they never move a running page to another container.
-export function WorkspacePane({api, view, storage, views = [], shown, show, actions}: {
+// One selected tab decides the content: a caller's view or a file. The tree is
+// its own toggle beside whichever tab is selected. A caller asks for one of its
+// views with focus, a new request object each time.
+export function WorkspacePane({api, view, storage, views = [], focus, actions}: {
   api: Api; view: InstalledComponentView | undefined; storage?: Storage | undefined
-  views?: readonly PaneView[]; shown?: string | undefined; show?: ((id: string | undefined) => void) | undefined; actions?: ReactNode
+  views?: readonly PaneView[]; focus?: Readonly<{id: string}> | undefined; actions?: ReactNode
 }) {
   const {color} = useTheme()
   const [folders, setFolders] = useState<ReadonlyMap<string, Folder>>(new Map())
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set(['.']))
   const [tabs, setTabs] = useState<readonly Tab[]>([])
-  const [active, setActive] = useState<string>()
+  const [selected, setSelected] = useState<string | undefined>(focus?.id)
+  useEffect(() => {if (focus) setSelected(focus.id)}, [focus])
   const [files, setFiles] = useState(true)
   const [stopped, setStopped] = useState(false)
   const [width, setWidth] = useState(0)
@@ -173,12 +183,16 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     return () => controller.abort()
   }, [api, view?.resource, list, read])
   const wide = width >= 560
-  // A caller's view, such as the conversation's preview, is shown instead of
-  // the files while selected; selecting a file returns to the files.
+  const fileTab = (path: string) => 'file:' + path
+  const strip: readonly TabItem[] = [...views.map(item => item.tab), ...tabs.map(tab => ({id: fileTab(tab.path), icon: icon(tab.file), description: tab.path, closable: true,
+    // Two open files of one name are told apart by their paths.
+    title: tabs.some(other => other !== tab && base(other.path) === base(tab.path)) ? tab.path : base(tab.path)}))]
+  // A selected tab that went away, or none yet, falls to the first one there is.
+  const shown = strip.some(item => item.id === selected) ? selected : strip[0]?.id
   const current = views.find(item => item.tab.id === shown)
+  const active = shown?.startsWith('file:') ? shown.slice(5) : undefined
   // Narrow, the tree takes the whole pane until something is selected.
-  const selection = current ? 'view:' + current.tab.id : active ?? ''
-  const tree = !!view && (wide ? files && !current : !selection || browsing === selection)
+  const tree = !!view && (wide ? files : !shown || browsing === shown)
   const toggle = (path: string) => {
     const next = new Set(expanded)
     if (next.delete(path)) {setExpanded(next); return}
@@ -187,15 +201,14 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
   }
   const open = (path: string) => {
     if (!tabs.some(tab => tab.path === path)) {setTabs([...tabs, {path}]); read(path)}
-    setActive(path)
-    show?.(undefined)
+    setSelected(fileTab(path))
   }
   const close = (path: string) => {
     const index = tabs.findIndex(tab => tab.path === path), rest = tabs.filter(tab => tab.path !== path)
     setTabs(rest)
     if (active !== path) return
-    setActive(rest[Math.min(index, rest.length - 1)]?.path)
-    if (!rest.length && !current && views.length) show?.(views[0]!.tab.id)
+    const next = rest[Math.min(index, rest.length - 1)]
+    setSelected(next && fileTab(next.path))
   }
   const rows: ReactNode[] = []
   const walk = (path: string, depth: number) => {
@@ -207,16 +220,16 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
     const entries = [...folder.listing.entries].sort((a, b) => Number(b.type === 'directory') - Number(a.type === 'directory'))
     for (const entry of entries) {
       const target = child(path, entry.name), folderEntry = entry.type === 'directory', unfolded = folderEntry && expanded.has(target)
-      const selected = !folderEntry && !current && active === target
+      const chosen = !folderEntry && active === target
       // A file or folder can be dragged into a conversation to attach it.
       rows.push(<Pressable key={target} ref={view && (folderEntry || entry.type === 'file') ? dragEntry({resource: view.resource, path: target, directory: folderEntry}) : undefined}
         accessibilityRole="button" accessibilityLabel={entry.name}
-        accessibilityState={folderEntry ? {expanded: unfolded} : {selected}} disabled={!folderEntry && entry.type !== 'file'}
+        accessibilityState={folderEntry ? {expanded: unfolded} : {selected: chosen}} disabled={!folderEntry && entry.type !== 'file'}
         onPress={() => folderEntry ? toggle(target) : open(target)}
         style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingLeft: indent, paddingRight: 8,
-          borderRadius: 6, backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
+          borderRadius: 6, backgroundColor: chosen ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
         <Icon name={folderEntry ? unfolded ? 'chevron-down' : 'chevron-right' : 'document'} size={14} color={color.secondary} />
-        <Text numberOfLines={1} style={{flex: 1, color: selected ? color.accent : entry.type === 'file' || folderEntry ? color.ink : color.muted, fontSize: 13}}>{entry.name}</Text>
+        <Text numberOfLines={1} style={{flex: 1, color: chosen ? color.accent : entry.type === 'file' || folderEntry ? color.ink : color.muted, fontSize: 13}}>{entry.name}</Text>
       </Pressable>)
       if (unfolded) walk(target, depth + 1)
     }
@@ -239,23 +252,15 @@ export function WorkspacePane({api, view, storage, views = [], shown, show, acti
         {file && 'refused' in file ? `This file cannot be shown. ${file.refused}` : opened.error}</Text>
         : <ActivityIndicator accessibilityLabel="Opening file" color={color.accent} style={{alignSelf: 'flex-start'}} />}
     </View>
-  const icon = (file: WorkspaceFile | undefined): IconName => {
-    const type = file && 'raw' in file ? new MediaType(file.mediaType).type : undefined
-    return type === 'image' ? 'image' : type === 'video' ? 'video' : type === 'audio' ? 'audio' : 'document'
-  }
-  const strip: readonly TabItem[] = [...views.map(item => item.tab), ...tabs.map(tab => ({id: 'file:' + tab.path, icon: icon(tab.file), description: tab.path, closable: true,
-    // Two open files of one name are told apart by their paths.
-    title: tabs.some(other => other !== tab && base(other.path) === base(tab.path)) ? tab.path : base(tab.path)}))]
   const maximum = Math.max(160, width - 8 - 240), size = Math.max(160, Math.min(maximum, paneSize.size ?? 240))
   return <View style={{flex: 1, minHeight: 0}} onLayout={event => {
     const next = event.nativeEvent.layout.width
     if (next > 0) setWidth(next)
   }}>
-    <AreaComment>{area => <Tabs label="Open tabs" tabs={strip} selected={current ? current.tab.id : active === undefined ? undefined : 'file:' + active}
-      select={id => {if (id.startsWith('file:')) {setActive(id.slice(5)); show?.(undefined)} else show?.(id)}} close={id => close(id.slice(5))}
+    <AreaComment>{area => <Tabs label="Open tabs" tabs={strip} selected={shown} select={setSelected} close={id => close(id.slice(5))}
       leading={view && <Button label="Files" icon={tree ? 'folder-open' : 'folder'} compact selected={tree}
-        onPress={() => !wide ? setBrowsing(tree ? undefined : selection) : current ? (setFiles(true), show?.(undefined)) : setFiles(value => !value)} />}
-      trailing={<>{area.tool}{actions}</>} overlay={area.overlay}>
+        onPress={() => wide ? setFiles(value => !value) : setBrowsing(tree ? undefined : shown)} />}
+      trailing={<>{area.tool}{current?.actions}{actions}</>} overlay={area.overlay}>
       {stopped && <Text accessibilityLiveRegion="polite"
         style={{color: color.muted, fontSize: 12, paddingHorizontal: 12, paddingVertical: 4, borderBottomWidth: 1, borderColor: color.border}}>Reconnecting to the workspace…</Text>}
       <View style={{flex: 1, minHeight: 0, flexDirection: 'row'}}>

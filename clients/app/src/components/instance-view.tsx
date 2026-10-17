@@ -120,8 +120,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
-  // The project panel shows the workspace as Code and the result as Preview.
-  const [tab, setTab] = useState<'code' | 'preview'>()
+  // The project panel's tabs are the pane's own; the conversation only asks it
+  // to show the preview, as when a finished site or a linked one opens.
+  const [projectFocus, setProjectFocus] = useState<{id: 'preview'}>()
   const [panelFocused, setPanelFocused] = useState(false)
   useEffect(() => {if (!active || panel?.type !== 'agent') setPanelFocused(false)}, [active, panel?.type])
   useEffect(() => {
@@ -208,16 +209,14 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     if (state.execution?.status === 'running' || !finishedSite.current) return
     finishedSite.current = undefined
     // The result takes the side panel from views of the work itself.
-    setTab('preview')
+    setProjectFocus({id: 'preview'})
     if (conversation && !openAgent) setPanel(current => !current || current.type === 'activity' ? {type: 'interface'} : current)
   }, [state.execution?.status])
   const interfaceCount = (offers?.length ?? 0) + attached.length
   const interfaceTitle = selected?.title ?? (choice?.kind === 'service' ? service?.name : undefined)
     ?? (interfaceCount === 1 ? offers?.[0]?.title ?? attached[0]?.name : undefined) ?? 'Interface'
   const previewable = !!interfaceCount || !!choice || !!error
-  // An explicit choice holds while sites come and go during work.
-  const shown = code && (!previewable || tab === 'code') ? 'code' : 'preview'
-  const openProject = (next: 'code' | 'preview' = previewable ? 'preview' : 'code') => {setTab(next); setPanel({type: 'interface'})}
+  const openProject = () => setPanel({type: 'interface'})
   const toggleProject = () => panel?.type === 'interface' ? setPanel(undefined) : openProject()
   // A site served on this computer also opens in the person's own browser.
   const siteUrl = choice?.kind === 'service' && api.sameHost ? service?.observation?.url || undefined : undefined
@@ -234,7 +233,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const closePanel = () => setPanel(undefined)
   const openSite: LinkResolver = href => {
     const site = serviceAt(services, href)
-    return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); openProject('preview')}}
+    return site && {title: site.name, open: () => {setChoice({kind: 'service', id: site.id}); setProjectFocus({id: 'preview'}); openProject()}}
   }
   // A look beside the conversation pins nothing: the taskbar holds what the
   // person opened as its own view.
@@ -255,20 +254,17 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
           {!!reason && <Text style={{color:color.secondary}}>{reason}</Text>}</View>})}
         {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>setChoice({kind:'service',id:service.id})} />)}
       </ScrollView>
-  // The project panel is one workspace of tabs: the result beside the open files.
-  const preview: PaneView | undefined = previewable ? {content: interfaceContent,
-    tab: {id: 'preview', title: interfaceTitle, icon: choice?.kind === 'service' ? 'globe' : 'interface'}} : undefined
   // Several interfaces, or a chosen one that went away, are chosen again
   // beside the interface itself: in the dock, or in the window bar when the
   // interface is the whole view.
   const chooser = choice && (interfaceCount > 1 || choice.kind==='offer' && !selected || choice.kind==='service' && !service)
     ? <Button label="Choose interface" icon="interfaces" compact onPress={() => setChoice(null)} /> : undefined
-  const projectActions = <>
-    {shown === 'preview' && chooser}
-    {shown === 'preview' && siteUrl && <Button label="Open in browser" icon="external" compact
-      onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} />}
-    <Button label="Close side panel" icon="close" compact onPress={closePanel} />
-  </>
+  // The project panel is one workspace of tabs: the result is a tab beside the
+  // open files, which the person cannot close, and its actions are its own.
+  const preview: PaneView | undefined = previewable ? {content: interfaceContent,
+    tab: {id: 'preview', title: interfaceTitle, icon: choice?.kind === 'service' ? 'globe' : 'interface'},
+    actions: <>{chooser}{siteUrl && <Button label="Open in browser" icon="external" compact
+      onPress={() => {void Promise.resolve(openExternalLink(siteUrl)).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not open the site'))}} />}</>} : undefined
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} api={api} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? () =>
@@ -280,7 +276,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
         : panel.type === 'interface' ? <WorkspacePane api={api} view={code} storage={environment.storage} views={preview ? [preview] : []}
-          shown={shown === 'preview' ? 'preview' : undefined} show={id => setTab(id === 'preview' ? 'preview' : 'code')} actions={projectActions} />
+          focus={projectFocus} actions={<Button label="Close side panel" icon="close" compact onPress={closePanel} />} />
         : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={panel.title} close={closePanel} />
           <Surface key={`${panel.source.surface}/${panel.source.revision}`} api={api} source={panel.source} identity={environment.identity} autoOpen={presentSurface} viewport onOpen={openAttachment} />

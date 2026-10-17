@@ -40,11 +40,11 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   const project = page.getByRole('button', {name:'Sample site',exact:true})
   await expect(project).toBeVisible({timeout:60000})
   await project.click()
-  // The site is a tab of the same strip as the files it is built from.
+  // The site is a tab of the same strip as the files it is built from, one the
+  // person cannot close; the tree is its own toggle beside whichever tab is shown.
   await expect(tabs.getByRole('tab', {name:'Sample site',exact:true})).toHaveAttribute('aria-selected', 'true')
-  // The site takes the whole pane; Files returns to the files with their tree.
-  await expect(panel.getByLabel('Workspace files',{exact:true})).toHaveCount(0)
-  await panel.getByRole('button', {name:'Files',exact:true}).click()
+  await expect(tabs.getByRole('button', {name:'Close Sample site',exact:true})).toHaveCount(0)
+  await expect(panel.getByLabel('Workspace files',{exact:true})).toBeVisible()
   // The tree follows the disk; there is nothing to refresh by hand.
   await expect(panel.getByRole('button', {name:'Refresh files',exact:true})).toHaveCount(0)
   // The dock and the file tree resize with one splitter: the pane follows the pointer exactly.
@@ -117,12 +117,13 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   await panel.getByRole('button', {name:'Files',exact:true}).click()
   await expect(files.getByRole('button', {name:'index.html',exact:true})).toBeVisible()
 
-  // The finished result takes the panel; the open files stay in the strip meanwhile.
+  // The finished result takes the content beside the open tree; the open files stay in the strip meanwhile.
   releaseVerification()
   const site = panel.frameLocator('iframe[title="Sample site"]')
   await expect(site.getByRole('heading', {name:'Sample site',exact:true})).toBeVisible({timeout:60000})
   await expect(tabs.getByRole('tab', {name:'Sample site',exact:true})).toHaveAttribute('aria-selected', 'true')
   await expect(code).toBeHidden()
+  await expect(files.getByRole('button', {name:'index.html',exact:true})).toBeVisible()
   await screenshot('preview.png')
   await tabs.getByRole('tab', {name:'index.html',exact:true}).click()
   await expect(code).toContainText('<h1>Sample site</h1>')
