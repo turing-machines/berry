@@ -26,6 +26,8 @@ export function repackJournals(root: string) {
       if (id !== sharedJournal) throw new Error(name + ' is not a shared Berry journal')
       if (version === journalVersion) {original.exec('COMMIT'); continue}
       if (version !== 2) throw new Error(name + ' has an unsupported layout')
+      // A shard holds every hosted machine's History: only its owner reads it.
+      closeSync(openSync(candidate, 'wx', 0o600))
       const target = new DatabaseSync(candidate, {allowExtension: false})
       let commits = 0, pages = 0
       const namespaces = new Set<string>()

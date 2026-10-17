@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, rm, readdir} from 'node:fs/promises'
+import {statSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
@@ -271,6 +272,7 @@ test('a layout 2 shared journal converts offline and every machine reopens its H
   db.close()
   const report = repackJournals(root)
   assert.deepEqual(report.map(item => [item.namespaces, item.commits]), [[2, 4]])
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600, 'A converted shard is readable only by its owner')
   const reopened = new FileStorePool(1, root)
   try {
     for (const [machine, text] of values) {
