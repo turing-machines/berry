@@ -290,7 +290,7 @@ export default class Reader extends Component {
     const first = await api!.selectInstallation('first-reader', 0, prepared.root, context.signal)
     const second = await api!.selectInstallation('second-reader', 0, prepared.root, context.signal)
     const execute = async (root: string, request: string) => {
-      const id = await api!.invoke(root, 'reader', request, context.signal)
+      const {executionId: id} = await api!.invoke(root, 'reader', request, context.signal)
       for (;;) {context.signal.throwIfAborted(); const execution = await api!.inspect(id, context.signal); if (execution.outcome) return {id, outcome: execution.outcome}; await page.waitForTimeout(100)}
     }
     const original = await execute(prepared.root, 'before-resource-update')

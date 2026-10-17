@@ -9,17 +9,17 @@ import {MediaType} from '../../utils/media-type.ts'
 import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
 import {isReference, type Reference} from '../../machine/memory/memory.ts'
 
-export type SessionConfiguration = readonly Readonly<{id: string; value: string | boolean; declaration: string}>[]
-export type SessionOperation = (Readonly<{operation: 'inspect'; session?: string}>
+export type ACPSessionConfiguration = readonly Readonly<{id: string; value: string | boolean; declaration: string}>[]
+export type ACPSessionOperation = (Readonly<{operation: 'inspect'; session?: string}>
   | Readonly<{operation: 'open'; native: Reference; session?: never}>
-  | Readonly<{operation: 'configure'; session: string; revision: string; id: string; value: string | boolean; configuration?: SessionConfiguration}>
-  | Readonly<{operation: 'prompt'; session?: string; content: Json; configuration?: SessionConfiguration}>) & Readonly<{tools?:readonly ToolDefinition[]}>
-export type SessionMetadata = {configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null}
-export const sessionInputBytes = 6 * 1048576
+  | Readonly<{operation: 'configure'; session: string; revision: string; id: string; value: string | boolean; configuration?: ACPSessionConfiguration}>
+  | Readonly<{operation: 'prompt'; session?: string; content: Json; configuration?: ACPSessionConfiguration}>) & Readonly<{tools?:readonly ToolDefinition[]}>
+export type ACPSessionMetadata = {configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null}
+export const acpSessionInputBytes = 6 * 1048576
 
-export function readSessionOperation(value: unknown): SessionOperation {
+export function readACPSessionOperation(value: unknown): ACPSessionOperation {
   if (!isObject(value) || value.session !== undefined && (typeof value.session !== 'string' || !/^[a-zA-Z0-9_.:/-]{1,256}$/.test(value.session)))
-    throw new Error('ACP requires an exact Berry session ID')
+    throw new Error('ACP requires an exact ACP session ID')
   if (value.configuration !== undefined && (!Array.isArray(value.configuration) || value.configuration.length > 32
     || new Set(value.configuration.map(item => isObject(item) ? item.id : null)).size !== value.configuration.length
     || value.configuration.some(item => !isObject(item) || !hasKeys(item, ['id', 'value', 'declaration'])
@@ -27,23 +27,23 @@ export function readSessionOperation(value: unknown): SessionOperation {
       || typeof item.declaration !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(item.declaration)
       || !(typeof item.value === 'boolean' || typeof item.value === 'string' && item.value.length > 0 && item.value.length <= 256))))
     throw new Error('ACP requires exact bounded configuration selections')
-  if (value.operation === 'inspect' && hasKeys(value, ['operation'], ['session'])) return value as SessionOperation
-  if (value.operation === 'open' && hasKeys(value, ['operation', 'native']) && isReference(value.native as Json)) return value as SessionOperation
+  if (value.operation === 'inspect' && hasKeys(value, ['operation'], ['session'])) return value as ACPSessionOperation
+  if (value.operation === 'open' && hasKeys(value, ['operation', 'native']) && isReference(value.native as Json)) return value as ACPSessionOperation
   if (value.operation === 'prompt' && hasKeys(value, ['operation', 'content'], ['session', 'configuration'])) {
     promptParts(value.content as Json)
-    return value as SessionOperation
+    return value as ACPSessionOperation
   }
   if (value.operation === 'configure' && hasKeys(value, ['operation', 'session', 'revision', 'id', 'value'], ['configuration'])
     && typeof value.session === 'string' && typeof value.revision === 'string' && /^sha256:[a-f0-9]{64}$/.test(value.revision)
     && typeof value.id === 'string' && value.id.length > 0 && value.id.length <= 256
-    && (typeof value.value === 'boolean' || typeof value.value === 'string' && value.value.length > 0 && value.value.length <= 256)) return value as SessionOperation
+    && (typeof value.value === 'boolean' || typeof value.value === 'string' && value.value.length > 0 && value.value.length <= 256)) return value as ACPSessionOperation
   throw new Error('ACP session operation is invalid')
 }
 
 // A caller's explicit configuration input, like a native routine's settings,
 // is distinct from the native process's observed current state. No new store.
 // Definitions fence reapplication when options change across process openings.
-export function sessionConfiguration(metadata: SessionMetadata): SessionConfiguration {
+export function acpSessionConfiguration(metadata: ACPSessionMetadata): ACPSessionConfiguration {
   return metadata.configOptions != null ? metadata.configOptions.map(({currentValue, ...declaration}) => ({
     id: declaration.id, value: currentValue, declaration: address({method: 'session/set_config_option', ...declaration}),
   })) : metadata.modes ? [{id: 'mode', value: metadata.modes.currentModeId,
@@ -69,7 +69,7 @@ export function promptParts(content: Json): readonly Part[] {
 
 // Validate the complete input before returning anything that can be dispatched.
 // Resource links are references, never host paths or automatically fetched bytes.
-export function sessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
+export function acpSessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
   return promptParts(content).map(part => promptBlock(part, capabilities, embeddedBlob))
 }
 
@@ -105,7 +105,7 @@ export function promptBlock(part: Part, capabilities: AgentCapabilities, embedde
   return {type: 'resource', resource: {...resource, blob: part.raw}}
 }
 
-export function sessionSettings(session: string, metadata: SessionMetadata, capabilities: AgentCapabilities, embeddedBlob = true, files = false): ConversationSettings {
+export function acpSessionSettings(session: string, metadata: ACPSessionMetadata, capabilities: AgentCapabilities, embeddedBlob = true, files = false): ConversationSettings {
   const options: ConversationSetting[] = metadata.configOptions != null ? metadata.configOptions.map(option => ({
     id: option.id, name: option.name, ...(option.description ? {description: option.description} : {}),
     ...(option.type === 'boolean' ? {type: 'boolean' as const, value: option.currentValue} : {
@@ -120,7 +120,7 @@ export function sessionSettings(session: string, metadata: SessionMetadata, capa
   if (files || capabilities.promptCapabilities?.image) attachments.push('image')
   if (files || capabilities.promptCapabilities?.audio) attachments.push('audio')
   if (files || capabilities.promptCapabilities?.embeddedContext) attachments.push(files || embeddedBlob ? 'file' : 'text-file')
-  const result: ConversationSettings = {type: 'conversation.settings', revision: address({session, configuration: sessionConfiguration(metadata), attachments}), options, attachments}
+  const result: ConversationSettings = {type: 'conversation.settings', revision: address({session, configuration: acpSessionConfiguration(metadata), attachments}), options, attachments}
   if (!readConversationSettings(result)) throw new Error('Native settings exceed the supported presentation bounds')
   return result
 }

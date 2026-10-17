@@ -21,13 +21,13 @@ export async function receiving(session: DesktopSession, agent: string, text: st
     }
   }
   for (;;) {
-    for (const item of (await session.api.instances(session.signal)).filter(item => item.name === agent)) if (await received(item.executionId)) return item.id
+    for (const item of (await session.api.sessions(session.signal)).filter(item => item.name === agent)) if (await received(item.executionId)) return item.id
     await delay(500, undefined, {signal: session.signal})
   }
 }
 
-export async function current(session: DesktopSession, instance: string): Promise<Execution> {
-  const item = (await session.api.instances(session.signal)).find(item => item.id === instance)
+export async function current(session: DesktopSession, sessionId: string): Promise<Execution> {
+  const item = (await session.api.sessions(session.signal)).find(item => item.id === sessionId)
   assert.ok(item, 'The conversation disappeared')
   const view = await session.api.inspect(item.executionId, session.signal)
   assert.equal(view.outcome, null, 'The conversation ended')
@@ -37,12 +37,12 @@ export async function current(session: DesktopSession, instance: string): Promis
 // A long answer is reviewed as the person sees it: the screen after 30 seconds,
 // after two minutes, and when the answer is done. A screen the answer already
 // passed is not recorded again.
-export async function watch(session: DesktopSession, instance: string, done: (view: Execution) => boolean,
+export async function watch(session: DesktopSession, sessionId: string, done: (view: Execution) => boolean,
   names: Readonly<{early: string; later: string; ready: string}>): Promise<Execution> {
   const started = Date.now()
   const until = async (ms: number) => {
     for (;;) {
-      const view = await current(session, instance)
+      const view = await current(session, sessionId)
       if (done(view) || Date.now() - started >= ms) return view
       await delay(2000, undefined, {signal: session.signal})
     }
@@ -56,7 +56,7 @@ export async function watch(session: DesktopSession, instance: string, done: (vi
     'The work account scrolls inside the conversation')
     return view
   }
-  let view = await current(session, instance)
+  let view = await current(session, sessionId)
   for (const [name, ms] of [[names.early, 30000], [names.later, 120000]] as const) if (!done(view)) view = await session.step(name, () => seen(ms))
   return session.step(names.ready, () => seen(Infinity))
 }

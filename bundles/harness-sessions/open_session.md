@@ -1,6 +1,6 @@
 ---
 name: open_session
-description: Open the exact native session selected by the user in its original harness. Supply source and agent from discovery and the unchanged session reference. Reuses the original Berry instance, publishes a workspace navigation request and sends no model prompt. Admission and presentation are separate from native readiness.
+description: Open the exact native session selected by the user in its original harness. Supply source and agent from discovery and the unchanged session reference. Reuses the original Berry session, publishes a workspace navigation request and sends no model prompt. Admission and presentation are separate from native readiness.
 language: javascript
 catalog: true
 input:
@@ -14,9 +14,9 @@ input:
 tools:
   - machine.catalog.read
   - machine.context.read
-  - machine.agent.open
-  - machine.execution.inspect
-  - machine.instance.present: {output: true}
+  - machine.session.open
+  - machine.thread.read
+  - machine.session.present: {output: true}
 port:
   input: false
   output: true
@@ -30,16 +30,16 @@ export default async function(input, tools, invocation) {
   const selected = invocation.catalog().find(tool => tool.binding === input.source + '.sessions');
   if (!selected) throw new Error('Session discovery is unavailable or not granted.');
   const resolved = await tools[selected.name]({operation: 'resolve', native: input.session});
-  if (resolved.session && !resolved.instance) throw new Error('The original Berry association has no readable public instance. No replacement was created.');
-  const opened = resolved.instance ? {instance: resolved.instance, reused: true}
-    : await tools['machine.agent.open']({agent: input.agent, input: {type: 'conversation.open', session: input.session}});
+  if (resolved.session && !resolved.thread) throw new Error('The original Berry association has no readable public session. No replacement was created.');
+  const opened = resolved.thread ? {session: resolved.thread, reused: true}
+    : await tools['machine.session.open']({agent: input.agent, input: {type: 'conversation.open', session: input.session}});
   // Reusing a native association still requires ordinary access to its history.
-  const work = await tools['machine.execution.inspect']({execution: opened.instance, instance: true});
+  const work = await tools['machine.thread.read']({thread: opened.session, limit: 1});
   if (work.access !== 'context') throw new Error('Opening this original conversation requires its existing access grant.');
   let context;
   try {context = await tools['machine.context.read']({recent: 1});}
   catch {return {...opened, presentation: {published: false, reason: 'The initiating model context could not be read.'}, nativeReadiness: 'Observe the opened conversation; no prompt was sent by this operation.'};}
   const trigger = context?.messages?.filter(message => !message.source).at(-1)?.id;
-  const presentation = trigger ? await tools['machine.instance.present']({reference: opened.instance, trigger}) : {published: false, reason: 'No initiating user view is available.'};
+  const presentation = trigger ? await tools['machine.session.present']({reference: opened.session, trigger}) : {published: false, reason: 'No initiating user view is available.'};
   return {...opened, presentation, nativeReadiness: 'Observe the opened conversation; no prompt was sent by this operation.'};
 }

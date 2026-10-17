@@ -73,7 +73,7 @@ function fixture(t: TestContext, retained: readonly string[] = pinned) {
   t.after(async () => {await host?.close(); await code.close()})
   const send = async (agents: Agents, id: string, text: string) => {
     const count = requests.length
-    await agents.sendInput(id, {id: text, content: text}, {...limits, deadline: clock.now() + limits.timeout})
+    await agents.send(id, {id: text, content: text}, {...limits, deadline: clock.now() + limits.timeout})
     for (let i = 0; i < 600; i++) {
       if (requests.length > count && machine.inspect(machine.queries.latest(id)).status === 'idle') return requests.slice(count)
       await delay(5)
@@ -145,7 +145,7 @@ export default () => 'worked'`
 
   // The component supplying other.tool is not supplied at the next start.
   ;({machine, agents} = await f.open(['notes.read']))
-  const waiting = agents.instance(id)
+  const waiting = agents.session(id)
   assert.equal(waiting.available, true, waiting.reason)
   assert.equal(waiting.reason, undefined)
   assert.equal(agents.list()[0]!.available, true)
@@ -154,11 +154,11 @@ export default () => 'worked'`
   assert.equal(address(narrowed.target), address(held.target), 'The conversation continues its recorded program')
   assert.ok(!narrowed.permissions.includes('other.tool'), 'A Tool the machine no longer supplies is not granted')
   assert.ok(machine.inspect(held.id).permissions.includes('other.tool'), 'The accepted segment keeps the grant it was admitted with')
-  assert.equal(agents.instance(id).available, true)
+  assert.equal(agents.session(id).available, true)
 
   // The Tool returns at the next start and is granted again.
   ;({machine, agents} = await f.open(['notes.read', 'other.tool']))
-  assert.equal(agents.instance(id).available, true)
+  assert.equal(agents.session(id).available, true)
   await f.send(agents, id, 'third')
   const restored = machine.inspect(machine.queries.latest(id))
   assert.equal(address(restored.target), address(held.target))

@@ -35,7 +35,7 @@ export type GenerationDescriptor = Descriptor & Readonly<{
 // These bounded profiles permit responses only after a command. Audio formats
 // grant no source access; a stream requires an admitted attachment and Usage
 // before its first input. Autonomous activity remains outside these profiles.
-export type SessionDescriptor = Omit<GenerationDescriptor, 'interaction' | 'port'> & Readonly<{
+export type ModelSessionDescriptor = Omit<GenerationDescriptor, 'interaction' | 'port'> & Readonly<{
   interaction: 'session'
   structured_output: false
   port: PortDefinition
@@ -59,7 +59,7 @@ export type EmbeddingDescriptor = Descriptor & Readonly<{
 export type MediaGenerationDescriptor = Descriptor & Readonly<{
   operation: 'image-generation' | 'video-generation'; interaction: 'request'; input: Schema
 }>
-export type ModelDescriptor = GenerationDescriptor | SessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor | EmbeddingDescriptor | MediaGenerationDescriptor
+export type ModelDescriptor = GenerationDescriptor | ModelSessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor | EmbeddingDescriptor | MediaGenerationDescriptor
 
 export function readModelDescriptor(value: unknown): ModelDescriptor {
   const d = immutable(value) as ModelDescriptor

@@ -14,7 +14,7 @@ import {compose} from '../composition/compose.ts'
 import {contextTool} from '../composition/context.ts'
 import {machineTool} from '../composition/machine-description.ts'
 import {userProfileTool, type UserProfile} from '../composition/user-profile.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {models} from '../composition/models.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import type {Source} from '../native/compile.ts'
@@ -34,7 +34,7 @@ const system = (body: any) => body.messages.find((message: any) => message.role 
 
 async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal) => Response | Promise<Response> = () => answer()) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-templates-')), runtime = new JavaScript(), requests: any[] = []
-  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', "machine.context.read", "machine.catalog.read", "machine.user.profile.read", "machine.instance.state.read", "machine.instance.state.write"]
+  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', "machine.context.read", "machine.catalog.read", "machine.user.profile.read", "machine.session.state.read", "machine.session.state.write"]
   const environment = new Map([['host.platform', 'linux']]), person = {profile: {name: 'Person', email: 'person@example.test'} as UserProfile}
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const body = JSON.parse(String(init?.body)); requests.push(body)
@@ -44,7 +44,7 @@ async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal)
     machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment,
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
     userProfileTool(async () => person.profile),
-    contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)}), ...instanceTools(machine)], 4,
+    contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)}), ...sessionTools(machine)], 4,
     {load: compositionLoader(catalog, grants, runtime, new Map([['fixture.literal', '{{ $.parent.input.secret }}']])),
       ...(bundle ? {bundle} : {})})
   let machine = await open()
@@ -101,10 +101,10 @@ test('machine templates share one snapshot, refresh new decisions and retain acc
       f.environment.set('host.platform', 'darwin')
       return Response.json({error: {message: 'busy'}}, {status: 503, headers: {'retry-after': '0'}})
     }
-    if (count === 2) return invoke(body, "machine.instance.state.write", {key: 'note', version: 0, value: 'continue'})
+    if (count === 2) return invoke(body, "machine.session.state.write", {key: 'note', version: 0, value: 'continue'})
     return answer()
   })
-  const source = model('main', 'PLATFORM={{ $.machine.environments.execution.platform }}\nALL={{ $.machine.environments }}\nAGENTS={{ $.machine.agents.total }}\nWORK={{ $.machine.work.items[0].request.preview }}', "tools:\n  - machine.instance.state.write\n")
+  const source = model('main', 'PLATFORM={{ $.machine.environments.execution.platform }}\nALL={{ $.machine.environments }}\nAGENTS={{ $.machine.agents.total }}\nWORK={{ $.machine.work.items[0].request.preview }}', "tools:\n  - machine.session.state.write\n")
   const template = new InstructionTemplate(source.content)
   assert.deepEqual(template.dependencies, ["machine.catalog.read"])
   assert.equal(template.reads.length, 1)
@@ -134,14 +134,14 @@ test('unchanged machine summary preserves Tool continuation while actual host ch
   const f = await fixture(t, async body => {
     count++
     await new Promise(resolve => setTimeout(resolve, 5))
-    if (count === 1) return invoke(body, "machine.instance.state.write", {key: 'note', version: 0, value: 'first'})
+    if (count === 1) return invoke(body, "machine.session.state.write", {key: 'note', version: 0, value: 'first'})
     if (count === 2) {
       f.environment.set('host.platform', 'darwin')
-      return invoke(body, "machine.instance.state.write", {key: 'note', version: 1, value: 'second'})
+      return invoke(body, "machine.session.state.write", {key: 'note', version: 1, value: 'second'})
     }
     return answer()
   })
-  const root = await f.prepare([model('main', 'MACHINE={{ $.machine.summary }}', "tools:\n  - machine.instance.state.write\n")], 'main')
+  const root = await f.prepare([model('main', 'MACHINE={{ $.machine.summary }}', "tools:\n  - machine.session.state.write\n")], 'main')
   const {id, outcome} = await f.run(root, 'main', 'Keep the machine observation current')
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   assert.equal(f.requests.length, 3)
@@ -220,11 +220,11 @@ test('user templates read the current profile before each decision and refuse an
   const f = await fixture(t, body => {
     if (++count === 1) {
       f.person.profile = {name: 'Renamed person', email: 'person@example.test'}
-      return invoke(body, "machine.instance.state.write", {key: 'note', version: 0, value: 'continue'})
+      return invoke(body, "machine.session.state.write", {key: 'note', version: 0, value: 'continue'})
     }
     return answer()
   })
-  const source = model('main', 'USER={{ $.user }}\nNAME={{ $.user.name }}', "tools:\n  - machine.instance.state.write\n")
+  const source = model('main', 'USER={{ $.user }}\nNAME={{ $.user.name }}', "tools:\n  - machine.session.state.write\n")
   const template = new InstructionTemplate(source.content)
   assert.deepEqual(template.dependencies, ["machine.user.profile.read"]); assert.equal(template.reads.length, 1); assert.equal(template.dynamic, true)
   await assert.rejects(f.prepare([source], 'main', f.grants.filter(id => id !== "machine.user.profile.read")), /granted/)
@@ -261,12 +261,12 @@ test('versioned state changes only the next decision; API retries retain the com
   const f = await fixture(t, body => {
     step++
     if (step === 1) return Response.json({error: {message: 'busy'}}, {status: 503, headers: {'retry-after': '0'}})
-    if (step === 2) return invoke(body, "machine.instance.state.write", {key: 'plan', version: Number(/VERSION=(\d+)/.exec(system(body))![1]), value: {steps: ['changed']}})
+    if (step === 2) return invoke(body, "machine.session.state.write", {key: 'plan', version: Number(/VERSION=(\d+)/.exec(system(body))![1]), value: {steps: ['changed']}})
     return answer()
   })
   const root = await f.prepare([
-    code('root', ["machine.instance.state.write", 'worker'], "export default async (input, tools) => { await tools[\"machine.instance.state.write\"]({key:\"plan\",version:0,value:{steps:[\"initial\"]}}); return tools.worker(\"Proceed\") }"),
-    model('worker', 'PLAN={{ $.state.plan.value }} VERSION={{ $.state.plan.version }}', "tools:\n  - machine.instance.state.write\n"),
+    code('root', ["machine.session.state.write", 'worker'], "export default async (input, tools) => { await tools[\"machine.session.state.write\"]({key:\"plan\",version:0,value:{steps:[\"initial\"]}}); return tools.worker(\"Proceed\") }"),
+    model('worker', 'PLAN={{ $.state.plan.value }} VERSION={{ $.state.plan.version }}', "tools:\n  - machine.session.state.write\n"),
   ], 'root')
   const result = await f.run(root, 'root', {})
   assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
@@ -277,7 +277,7 @@ test('versioned state changes only the next decision; API retries retain the com
   assert.doesNotMatch(JSON.stringify(f.requests[2]), /opaque-original-prefix/)
   assert.notEqual(/VERSION=(\d+)/.exec(system(f.requests[0]))![1], /VERSION=(\d+)/.exec(system(f.requests[2]))![1])
   const worker = f.machine.executions.find(item => item.target.definition.name === 'worker')!
-  assert.equal(f.machine.inspect(worker.id).calls.filter(call => call.target?.definition.name === "machine.instance.state.read").length, 2)
+  assert.equal(f.machine.inspect(worker.id).calls.filter(call => call.target?.definition.name === "machine.session.state.read").length, 2)
   const saved = await modelState(f.machine, f.machine.inspect(worker.id).state!) as any
   assert.equal(saved.context.turns[0].response.continuation.reasoning_details[0].data, 'opaque-original-prefix', 'Original opaque evidence remains retained')
   const next = await f.run(root, 'root', {})

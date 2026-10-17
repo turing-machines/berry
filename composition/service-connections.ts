@@ -168,7 +168,7 @@ export class ServiceConnections {
         const output = await connection.io.read(signal)
         signal.throwIfAborted()
         await this.#machine.send(connection.execution!, { id: `${connection.id}:${output.cursor}${output.closed ? ':exit' : ''}`,
-          content: { service: connection.service, connection: connection.id, output: output.content } })
+          content: { service: connection.service, connection: connection.id, output: output.content }, source: {endpoint: connection.service} })
         await connection.io.acknowledge(output.cursor)
         if (output.closed) break
       }
@@ -248,6 +248,6 @@ export class ServiceConnections {
     const view = this.#machine.inspect(execution), messageId = `${id}:closed`
     if (view.outcome || view.ports[execution]?.records.some(record => record.id === messageId && record.direction === 'input')) return
     await this.#machine.send(execution, { id: messageId, content: { service, connection: id, closed: true,
-      ...(error ? {error} : {}) } })
+      ...(error ? {error} : {}) }, source: {endpoint: service} })
   }
 }

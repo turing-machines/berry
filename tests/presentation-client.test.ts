@@ -20,10 +20,10 @@ test('ten independent views share work, keep separate drafts and navigate during
     limits: {calls: 64, steps: 128, concurrency: 4, timeout: 60000}}, new SystemClock())
   const url = await host.listen(), signal = AbortSignal.timeout(20000)
   const api = new Api({url, token}, fetch)
-  const execution = await api.openAgent(fixture.tutor.id, signal)
-  const instance = (await api.instances(signal)).find(item => item.executionId === execution)!
+  const {sessionId, executionId: execution} = await api.openAgent(fixture.tutor.id, signal)
+  const session = (await api.sessions(signal)).find(item => item.id === sessionId)!
   const info = await api.info(signal)
-  const target = {kind: 'instance' as const, machineId: info.machineId, generation: info.generation, id: instance.id}
+  const target = {kind: 'thread' as const, machineId: info.machineId, generation: info.generation, id: session.id}
   const values = new Map<string, string>()
   const storage = {read: async (key: string) => values.get(key) ?? null, write: async (key: string, value: string) => {values.set(key, value)}}
   let held = false
@@ -39,7 +39,7 @@ test('ten independent views share work, keep separate drafts and navigate during
   const clients = Array.from({length: 10}, (_, index) => new Client(new Api({url, token}, request, undefined, stream), storage, randomUUID, `view-${index}`, target))
   t.after(async () => {for (const client of clients) client.close(); await host.close(); rmSync(directory, {recursive: true, force: true})})
   await Promise.all(clients.map(client => client.connect()))
-  assert.equal(fixture.requests.length, 0, 'Opening exact instances cannot infer or invoke')
+  assert.equal(fixture.requests.length, 0, 'Opening exact threads cannot infer or invoke')
   assert.ok(streams >= 10, 'Every view observes through the stream transport')
   await Promise.all(clients.map((client, index) => client.conversation!.edit({text: `Draft ${index}`, attachments: []})))
   await Promise.all(clients.map(client => client.conversation!.send()))
@@ -59,14 +59,14 @@ test('ten independent views share work, keep separate drafts and navigate during
   assert.equal(first.snapshot().agentId, fixture.assistant.id, 'Navigation never waits for old delivery')
   held = false
   await sending
-  await first.selectInstance(instance.id)
+  await first.selectSession(session.id)
   assert.equal(first.conversation!.snapshot().pending?.content, 'Pending at original target')
   await first.conversation!.send()
   assert.equal(first.conversation!.snapshot().pending, undefined)
   // Other views may still acknowledge inputs. Observe this opening's requests
   // directly; a global History revision can advance independently of it.
   for (let attempt = 0; attempt < 200 && !fixture.machine.inspect(execution).waitingInput; attempt++) await delay(50)
-  assert.ok(fixture.machine.inspect(execution).waitingInput, 'The instance answered and waits for input')
+  assert.ok(fixture.machine.inspect(execution).waitingInput, 'The session answered and waits for input')
   const openingRequests: string[] = []
   const openingApi = new Api({url, token}, async (input, init) => {
     openingRequests.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
@@ -78,5 +78,5 @@ test('ten independent views share work, keep separate drafts and navigate during
   await first.connect()
   assert.equal(first.snapshot().status, 'offline')
   assert.match(first.snapshot().error!, /another machine/)
-  assert.equal(first.snapshot().instanceId, instance.id, 'Reconnect cannot substitute another agent')
+  assert.equal(first.snapshot().threadId, session.id, 'Reconnect cannot substitute another agent')
 })

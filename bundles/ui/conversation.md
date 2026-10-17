@@ -13,6 +13,6 @@ delivered its attachments, do not attach them again.
 For a form, table or card, load the catalog guide once from the address in
 machine.ui.publish's description, then reply with prose and ONE spec fence of
 JSONL patches to /root, /elements and /state. To
-receive what the user submits, bind the submit action to machine.instance.send
+receive what the user submits, bind the submit action to machine.ui.send
 with input {content: {"$state": "/form"}}; the submission arrives as your next
 input. A rendered card is not evidence that the user acted.

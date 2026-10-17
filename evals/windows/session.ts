@@ -377,13 +377,13 @@ export class DesktopSession {
   async wait<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
     for (;;) {this.signal.throwIfAborted(); const value = await read(); if (done(value)) return value; await delay(250, undefined, {signal: this.signal})}
   }
-  async historyRecords(instance: string): Promise<HistoryPage['records']> {
-    let page = await this.api.history(instance, this.signal, {after: 0})
+  async historyRecords(threadId: string): Promise<HistoryPage['records']> {
+    let page = await this.api.history(threadId, this.signal, {after: 0})
     const end = page.end, records = [...page.records]
     if (end > 4096) throw new Error('The desktop witness exceeded its 4096-record conversation allowance')
     while (page.more) {
       const after = page.cursor
-      page = await this.api.history(instance, this.signal, {after, before: end})
+      page = await this.api.history(threadId, this.signal, {after, before: end})
       if (page.start !== after || page.end !== end || page.cursor <= after) throw new Error('The original history snapshot did not advance')
       records.push(...page.records)
     }
@@ -408,7 +408,7 @@ export class DesktopSession {
       await capture('history', () => this.evidence.save('history.bundle', this.api.export(undefined, signal,
         {bytes: this.evidence.remainingBytes, values: 200000}), 'application/json'))
       await capture('machine', async () => this.evidence.json('machine', await this.api.info(AbortSignal.timeout(5000))))
-      await capture('instances', async () => this.evidence.json('instances', await this.api.instances(AbortSignal.timeout(5000))))
+      await capture('sessions', async () => this.evidence.json('sessions', await this.api.sessions(AbortSignal.timeout(5000))))
       await capture('account', async () => {
         const account = await this.api.resource('account', AbortSignal.timeout(5000)) as Record<string, unknown>
         await this.evidence.json('account', Object.fromEntries(['phase', 'busy', 'access', 'feedback', 'message', 'origin',

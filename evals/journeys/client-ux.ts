@@ -38,7 +38,7 @@ export default async function run(session: DesktopSession) {
     })
     const openLong = async () => {
       await history(page)
-      await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
+      await page.getByTestId('session-' + f.long).getByRole('button', {name: /^Open /}).click()
       await expect(composer).toBeEditable()
     }
     const list = page.locator('[data-testid="conversation-history"]:visible')
@@ -130,7 +130,7 @@ export default async function run(session: DesktopSession) {
         await page.getByRole('button', {name: 'Open Personal notes', exact: true}).click()
         await expect(composer).toBeEditable()
       })
-      assert.equal(f.machine.executions.length, before + 1, 'Explicit Open starts exactly one installed agent instance')
+      assert.equal(f.machine.executions.length, before + 1, 'Explicit Open starts exactly one installed agent session')
       // The package's own icon represents its agent, as an application icon on a taskbar.
       await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Switch to Personal notes', exact: true}).locator(`img[src="${notesIcon}"]`)).toHaveCount(1)
       await expect(page.locator('[data-testid="conversation-welcome"]:visible')).toHaveCount(0)
@@ -184,11 +184,11 @@ export default async function run(session: DesktopSession) {
       await session.step('Write a draft while reading', () => composer.fill('Preserved while reading'))
       await session.step('Open History', async () => {
         await history(page)
-        await expect(page.getByTestId('instance-' + f.long)).toBeVisible()
+        await expect(page.getByTestId('session-' + f.long)).toBeVisible()
       })
       historyOpenMs = await session.step('Open a long conversation', async () => {
         const openingStarted = performance.now()
-        await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
+        await page.getByTestId('session-' + f.long).getByRole('button', {name: /^Open /}).click()
         await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible({timeout: 15000})
         return performance.now() - openingStarted
       })
@@ -215,17 +215,17 @@ export default async function run(session: DesktopSession) {
         // Measured rows can settle after scrollTop. Compare the persisted
         // bookmark to the actual current row, then require stable geometry.
         const actual = await readAnchor()
-        const matches = await page.evaluate(({instance, anchor}) => {
-          const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/instances/' + instance))
+        const matches = await page.evaluate(({thread, anchor}) => {
+          const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/threads/' + thread))
           const saved = entry && JSON.parse(entry[1]).anchor
           return saved?.id === anchor.id && saved.position === anchor.position && Math.abs(saved.offset - anchor.offset) <= 2
-        }, {instance: f.long, anchor: actual})
+        }, {thread: f.long, anchor: actual})
         bookmarkStable = matches && actual.id === anchor.id && Math.abs(actual.offset - anchor.offset) <= 1 ? bookmarkStable + 1 : 0
         anchor = actual
         return bookmarkStable
       }, {timeout: 10000, intervals: [100]}).toBeGreaterThanOrEqual(4)} catch (error) {
-        await session.evidence.json('bookmark-save-failure', {anchor, actual: await readAnchor(), saved: await page.evaluate(instance => {
-          const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/instances/' + instance))
+        await session.evidence.json('bookmark-save-failure', {anchor, actual: await readAnchor(), saved: await page.evaluate(thread => {
+          const entry = Object.entries(localStorage).find(([key]) => key.endsWith('/threads/' + thread))
           return entry ? JSON.parse(entry[1]).anchor : null
         }, f.long)})
         throw error
@@ -239,7 +239,7 @@ export default async function run(session: DesktopSession) {
       bookmarkReopenMs = await session.step('Reopen the conversation at the saved position', async () => {
         await history(page)
         const restoringStarted = performance.now()
-        await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
+        await page.getByTestId('session-' + f.long).getByRole('button', {name: /^Open /}).click()
         try {
           await expect(page.getByText(anchor.text, {exact: false})).toBeVisible()
           await expect.poll(async () => page.locator('[data-testid="conversation-message"]:visible').evaluateAll((nodes, text) => {

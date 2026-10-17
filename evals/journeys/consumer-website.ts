@@ -28,7 +28,7 @@ export default async function run(session: DesktopSession) {
     await expect(composer).toBeEditable()
   })
   await page.setViewportSize({width: 1280, height: 860})
-  let instance: string | undefined, started = 0, firstTurnMs: number | undefined, followUps = 0, after = 0
+  let sessionId: string | undefined, started = 0, firstTurnMs: number | undefined, followUps = 0, after = 0
   const finished = (after: number) => (view: Execution) =>
     view.status === 'idle' && view.calls.every(call => call.outcome !== null) && outputs(view).some(record => record.sequence > after)
   const ask = await section('Request', async () => {
@@ -45,28 +45,28 @@ export default async function run(session: DesktopSession) {
     await session.evidence.json('requests/request', {content: request})
     // The answer is what follows the conversation's last output before the request.
     const marks = new Map<string, number>()
-    for (const item of (await session.api.instances(signal)).filter(item => item.name === 'assistant'))
+    for (const item of (await session.api.sessions(signal)).filter(item => item.name === 'assistant'))
       marks.set(item.id, latest(await session.api.inspect(item.executionId, signal)))
     await session.step('Send the request', async () => {
       await page.getByRole('button', {name: 'Send', exact: true}).click()
       started = Date.now()
-      instance = await receiving(session, 'assistant', 'бегущий по лезвию')
+      sessionId = await receiving(session, 'assistant', 'бегущий по лезвию')
     })
-    after = marks.get(instance!) ?? 0
+    after = marks.get(sessionId!) ?? 0
   })
   const built = ask && await section('Building the site', async () => {
-    await watch(session, instance!, finished(after), {early: 'Watch the Assistant work for 30 seconds', later: 'Watch the Assistant work for 2 minutes', ready: 'Wait until the site is ready'})
+    await watch(session, sessionId!, finished(after), {early: 'Watch the Assistant work for 30 seconds', later: 'Watch the Assistant work for 2 minutes', ready: 'Wait until the site is ready'})
     firstTurnMs = Date.now() - started
     if (!await served(session)) {
       followUps++
-      after = latest(await current(session, instance!))
+      after = latest(await current(session, sessionId!))
       await session.evidence.json('requests/nudge', {content: nudge})
       await session.step('Ask the Assistant to finish the site', async () => {
         await composer.fill(nudge)
         await page.getByRole('button', {name: 'Send', exact: true}).click()
       })
       await session.step('Wait for the site after asking again', async () => {
-        await session.wait(() => current(session, instance!), finished(after))
+        await session.wait(() => current(session, sessionId!), finished(after))
       })
     }
     const result = await served(session)
@@ -75,7 +75,7 @@ export default async function run(session: DesktopSession) {
     await expect(page.getByTitle(result.name, {exact: true})).toBeVisible()
     await expect(page.getByLabel('Workspace files', {exact: true})).toHaveCount(0)
   })
-  const service = instance ? await served(session) : undefined
+  const service = sessionId ? await served(session) : undefined
   const site: Record<string, Json> = {url: service?.observation?.url ?? null}
   const shown = service && await section('The site', async () => {
     const url = service.observation!.url!
@@ -107,7 +107,7 @@ export default async function run(session: DesktopSession) {
   })
   // The acceptance of the API journey this replaces: one message yields a
   // served page with a looping, autoplaying generated video and generated images.
-  const calls = instance ? (await session.api.calls(instance, signal, 'instances')).calls : []
+  const calls = sessionId ? (await session.api.calls(sessionId, signal, 'threads')).calls : []
   if (site.url) {
     const response = await fetch(site.url as string, {signal})
     const html = await response.text()

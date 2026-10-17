@@ -27,16 +27,16 @@ export default async function run(session: DesktopSession) {
     const message = session.page.getByRole('textbox', {name: 'Message', exact: true})
     await session.expect(message).toBeEditable()
     const agent = (await session.api.info(session.signal)).agents.find(item => item.name === 'resource_reader')!
-    assert.ok(agent.instanceId)
-    const instance = (await session.api.instances(session.signal)).find(item => item.id === agent.instanceId)!
-    const id = instance.executionId
+    assert.ok(agent.sessionId)
+    const opened = (await session.api.sessions(session.signal)).find(item => item.id === agent.sessionId)!
+    const id = opened.executionId
     if (phase === 'before') original = id
     if (phase === 'connected' || phase === 'restarted') assert.equal(id, original, 'The original conversation must read fresh authorization')
     if (phase === 'reset') assert.notEqual(id, original, 'Reset clears work and retains the configured agent')
-    const count = (await session.historyRecords(instance.id)).filter(row => row.direction === 'output').length
+    const count = (await session.historyRecords(opened.id)).filter(row => row.direction === 'output').length
     await message.fill('Read current resource status: ' + phase)
     await session.page.getByRole('button', {name: 'Send', exact: true}).click()
-    const records = await session.wait(() => session.historyRecords(instance.id), rows => rows.filter(row => row.direction === 'output').length > count)
+    const records = await session.wait(() => session.historyRecords(opened.id), rows => rows.filter(row => row.direction === 'output').length > count)
     const outputs = records.filter(row => row.direction === 'output').map(row => row.content as {type?: string; response?: {content: string}})
     const text = outputs.findLast(row => row.type === 'response.completed')?.response?.content
     assert.ok(text && text.startsWith('Observed resources: '))

@@ -29,8 +29,8 @@ its current source, then call machine.ui.publish with previous set to that exact
 machine.ui.inspect also reads accepted action inputs and outcomes; it does not execute
 them or read unsent field edits. Stale replacement refuses instead of overwriting.
 To let the user send a form to you, submit {content: ...} to the granted
-machine.instance.send action. Inline output binds it to its source conversation;
-an explicit publication declares access:{input:"instance"}. The original
+machine.ui.send action. Inline output binds it to its source conversation;
+an explicit publication declares access:{input:"thread"}. The original
 conversation receives this input once. Local state editing does not call you.
 Direct domain actions return their own result without requiring inference.
 

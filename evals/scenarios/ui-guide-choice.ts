@@ -10,14 +10,14 @@ type Case = Readonly<{id: string; value: string; expected: string}>
 const cases: Case[] = [
   {id: 'ready-made-ui', value: 'I need a normal settings form with text fields, a dropdown and a submit button. Use the installed ready-made components.', expected: 'ui.catalogs'},
   {id: 'custom-canvas-ui', value: 'Build a custom interactive canvas drawing surface with freehand strokes and browser pointer events; standard form components cannot express it.', expected: 'ui.html'},
-  {id: 'action-state-contract', value: 'Explain how a form action reads and updates the state of its originating instance, handles a stale version and replaces the existing UI revision.', expected: 'ui.actions'},
+  {id: 'action-state-contract', value: 'Explain how a form action reads and updates the state of its originating session, handles a stale version and replaces the existing UI revision.', expected: 'ui.actions'},
   {id: 'a2ui-explicit-profile', value: 'Show the supported A2UI message format and installed forms catalog.', expected: 'ui.a2ui'},
-  {id: 'application-packaging', value: 'How do I declare a retained application interface in a bundle and keep it available on the same instance after the chat response?', expected: 'ui.packaging'},
+  {id: 'application-packaging', value: 'How do I declare a retained application interface in a bundle and keep it available on the same session after the chat response?', expected: 'ui.packaging'},
 ]
 type Observation = Readonly<{id: string; execution: string; status: string; expected: string; actual: Json}>
 
 export default scenario({
-  id: 'ui-guide-choice', version: '1', boundary: 'api', modelMode: 'live',
+  id: 'ui-guide-choice', version: '2', boundary: 'api', modelMode: 'live',
   description: 'The shipped UI guide selector chooses the guide each contrastive request needs.',
   timeoutMs: 600000, evidenceBytes: 67_108_864,
   async run(context) {

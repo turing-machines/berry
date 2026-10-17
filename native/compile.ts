@@ -181,7 +181,7 @@ export class Compiler {
       }
       const normalized = 'model' in definition ? readModelRoutine({ ...definition, ...links,
         ...(definition.configure ? {configure: {...definition.configure, routine: link(definition.configure.routine, 'configure.routine')}} : {}),
-        ...(definition.route ? {route: {routine: link(definition.route.routine, 'route.routine'), thread: link(definition.route.thread, 'route.thread')}} : {}),
+        ...(definition.route ? {route: {routine: link(definition.route.routine, 'route.routine')}} : {}),
         ...(definition.compaction?.summary ? { compaction: { ...definition.compaction, summary: resolve(definition.compaction.summary, name) } } : {}),
       }) : 'code' in definition ? readCodeRoutine({ ...definition, ...links }) : readInstructions({ ...definition, ...links })
       values.set(name, { dependencies, value: addresses => {

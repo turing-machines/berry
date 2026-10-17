@@ -3,7 +3,7 @@ import {DesktopDriver} from '../drivers/desktop.ts'
 
 export default scenario({id: 'agent-schedules', version: '1', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 240000, evidenceBytes: 67108864,
-  description: 'Packaged schedule management, lost command acknowledgement, direct/background identity, narrow UI, explicit notification, same-instance input and SQLite reopen.',
+  description: 'Packaged schedule management, lost command acknowledgement, direct/background identity, narrow UI, explicit notification, same-session input and SQLite reopen.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []})
     await desktop.run('evals/journeys/agent-schedules.ts')

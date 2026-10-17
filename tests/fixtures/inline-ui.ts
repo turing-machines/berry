@@ -1,6 +1,6 @@
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
 import {AnthropicComponent} from '../../components/anthropic/component.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {a2uiRenderer,htmlRenderer} from '../../composition/ui-renderers.ts'
@@ -36,7 +36,7 @@ export async function inlineUIFixture(code: CodeRuntime & {close(): Promise<void
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock,[htmlRenderer,a2uiRenderer])
-    return [...catalog.bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope),...stateTools(machine.state!,'user')]
+    return [...catalog.bindings,...ui.bindings,...sessionTools(machine,ui.sessionScope),...stateTools(machine.state!,'user')]
   },2,{load:compositionLoader(catalog,grants,code)})
   const document=`<!doctype html><html><head><meta charset="utf-8"><style>
   body{margin:0;padding:20px;font:16px system-ui;color:#1e293b;background:#f8fafc}label{display:block}input,button{font:inherit;padding:10px;margin:8px 0;border-radius:8px}button{background:#185677;color:white;border:0;display:block}output{display:block;margin-top:12px}

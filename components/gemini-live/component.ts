@@ -6,20 +6,20 @@ import {ModelCredential} from '../models/credential.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentContent} from '../contracts.ts'
-import {type ModelDescriptor, type SessionDescriptor} from '../../machine/models/descriptor.ts'
+import {type ModelDescriptor, type ModelSessionDescriptor} from '../../machine/models/descriptor.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address} from '../../machine/memory/value.ts'
 import {GeminiLiveResource} from './resource.ts'
-import {CloudGeminiLiveResource, cloudSessionDescriptor} from './cloud.ts'
+import {CloudGeminiLiveResource, cloudModelSessionDescriptor} from './cloud.ts'
 import {accountProfile, type AccountModels} from '../models/account.ts'
 import type {SessionProfile} from '@berry/cloud-client/gateway'
 import type {ModelInventory} from '../../machine/models/provider.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
-export function geminiLiveDescriptor(provider: string, connection = 'audio'): SessionDescriptor {
+export function geminiLiveDescriptor(provider: string, connection = 'audio'): ModelSessionDescriptor {
   const descriptor = readProviderDescriptions(provider, descriptions).models.find(model => model.connection === provider + '-' + connection)
   if (!descriptor || descriptor.interaction !== 'session') throw new Error('Unknown session profile')
-  return descriptor as SessionDescriptor
+  return descriptor as ModelSessionDescriptor
 }
 
 export class GeminiLiveComponent extends ModelProviderComponent {
@@ -41,12 +41,12 @@ export class GeminiLiveComponent extends ModelProviderComponent {
     // Cloud Live serves the conversation profile it was qualified with, paid in
     // credits, when this installation holds no key of its own.
     const funding = this.#credential.configured ? undefined : this.#account?.(), conversation = this.id + '-conversation'
-    const base = this.#models.models.find(model => model.connection === conversation) as SessionDescriptor | undefined
+    const base = this.#models.models.find(model => model.connection === conversation) as ModelSessionDescriptor | undefined
     const profile = base && accountProfile(funding, 'berry-cloud-gemini-live-v1', base.id)
     if (funding && base && profile) {
       this.#cloud = {profile, funding}
       this.#models = {...this.#models, models: this.#models.models.map(model => model === base
-        ? cloudSessionDescriptor(base, profile, funding.source, funding.observedAt) : model)}
+        ? cloudModelSessionDescriptor(base, profile, funding.source, funding.observedAt) : model)}
     }
     return {providers: [this]}
   }

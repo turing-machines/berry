@@ -49,7 +49,7 @@ export default scenario({id: 'agent-schedules-capacity', version: '1', boundary:
     for (const id of executions) {
       const outcome = await f.machine.run(id)
       assert.deepEqual(outcome, {status: 'completed', content: {status: 'unchanged', count: null}})
-      assert.equal(f.agents.instance(id).agentId, agent.id)
+      assert.equal(f.agents.session(id).agentId, agent.id)
     }
     const load = {admissionMs, settledMs: performance.now() - started, cpuMicroseconds: process.cpuUsage(cpu), admissions: executions.length}
     await f.reopen()

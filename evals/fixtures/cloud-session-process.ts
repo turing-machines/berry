@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {readFile, mkdir, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
-import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../../components/gemini-live/cloud.ts'
+import {CloudGeminiLiveResource, cloudModelSessionDescriptor} from '../../components/gemini-live/cloud.ts'
 import {geminiLiveDescriptor} from '../../components/gemini-live/component.ts'
 import {readModelProfile} from '@berry/cloud-client/gateway'
 import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
@@ -33,7 +33,7 @@ if (speech && (!speech.length || speech.length > 480000 || speech.length % 2)) t
 const clock = new SystemClock(), memory = new Memory(), history = await History.open(new MemoryStore(), () => 'isolated-cloud-session'), state = new State(history)
 const values: Json[] = []
 const usage = new Usage(state, 0, '0'), callId = randomUUID(), observed: (Message & Update)[] = []
-const descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, input.origin + '/api/device/models', new Date().toISOString())
+const descriptor = cloudModelSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, input.origin + '/api/device/models', new Date().toISOString())
 const model = new CloudGeminiLiveResource(descriptor, profile, {origin: input.origin, enrollmentId: input.enrollmentId,
   credential: async () => input.credential}, clock, {async admit(bytes) {
     const bundle = importBundle(bytes), admitted = [...bundle.memory.closure(bundle.root)].map(ref => bundle.memory.get(ref)); memory.prepare(admitted).publish(); values.push(...admitted)
@@ -58,7 +58,7 @@ const catalog = new ModelCatalog([model], [], usage, async (scope, signal) => ne
 }, clock, signal, () => {released++}))
 const selected = catalog.resolve({provider: 'cloud', id: profile.model}, {operation: 'generation', interaction: 'session', tools: true, structured_output: false})
 const command: Message = {id: 'listen', content: {type: 'listen', audio: {call: 'controlled-transport', milliseconds}},
-  source: {execution: 'isolated-parent', instance: 'isolated-root', call: 'listen-' + callId}}
+  source: {execution: 'isolated-parent', thread: 'isolated-root', call: 'listen-' + callId}}
 let delivered = false
 const port: Port = {async emit(message) {observed.push(message); return observed.length},
   async emitBatch(messages) {return Promise.all(messages.map(message => this.emit(message)))},

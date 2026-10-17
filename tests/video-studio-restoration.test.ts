@@ -6,7 +6,7 @@ import {loadComposition} from '../composition/native.ts'
 import {contextTool} from '../composition/context.ts'
 import {machineTool} from '../composition/machine-description.ts'
 import {userProfileTool} from '../composition/user-profile.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {buildComposition} from '../native/build.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
@@ -46,7 +46,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
     },
   })), ['primary', 'restricted'])
   const machine = await compose(new MemoryStore(), machine => {
-    const bindings: Binding[] = [...instanceTools(machine), contextTool({atCall: id => machine.queries.atCall(id),
+    const bindings: Binding[] = [...sessionTools(machine), contextTool({atCall: id => machine.queries.atCall(id),
       value: ref => machine.value(ref), describeState: view => machine.describeState(view)}),
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),

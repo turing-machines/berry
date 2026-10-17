@@ -120,7 +120,7 @@ For unattended work the conversation calls `handoff({call, name, at})`. The
 code routine reads the same checkpoint, writes the work record to shared State
 under `development:<name>` ({goal, status, checkpoint: {position, input},
 history}), reads the conversation's prepared root through
-`machine.instance.read`, and creates a schedule of the same name that runs the
+`machine.session.read`, and creates a schedule of the same name that runs the
 exported `continue_development` every ten minutes with `{key}` for a week,
 each occurrence under its own allowance of four hours. Each occurrence reads
 the record, invokes the recorded position once with the recorded input under

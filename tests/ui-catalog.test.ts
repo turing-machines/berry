@@ -37,12 +37,12 @@ test('installed catalog admits typed components and refuses missing, stale, unsa
 test('catalog references admit existing work; files belong to the common attachment contract', () => {
   const publication = (reference: unknown) => ({catalogId: descriptor.id, catalogVersion: descriptor.version,
     spec: {root: 'ref', state: {}, elements: {ref: {type: 'ReferenceChip', props: {title: 'Observed work', detail: 'Open retained data', reference}}}}})
-  for(const reference of [{kind:'instance',id:'machine/execution/42'},{kind:'execution',id:'machine/execution/43'}]){
+  for(const reference of [{kind:'thread',id:'machine/execution/42'},{kind:'execution',id:'machine/execution/43'}]){
     assert.deepEqual(readDocument(bytes(publication(reference))).actions, [])
     assert.deepEqual(readUIReference(reference),reference)
   }
   for(const reference of [{kind:'file',part:{url:'https://example.com/original.mp4',mediaType:'video/mp4'}},
-    {kind:'agent',id:'create-new'},{kind:'instance',id:'javascript:alert(1)'},{kind:'instance',id:'machine/execution/42',tool:'machine.execution.start'}])
+    {kind:'agent',id:'create-new'},{kind:'thread',id:'javascript:alert(1)'},{kind:'thread',id:'machine/execution/42',tool:'machine.session.open'}])
     assert.throws(()=>readDocument(bytes(publication(reference))),/JSON-render/)
 })
 

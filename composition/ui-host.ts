@@ -1,5 +1,5 @@
 import {bindInterfaceActions} from './ui-actions.ts'
-import type {InstanceScope} from './instance.ts'
+import type {SessionScope} from './session.ts'
 import type {ExecutionView} from '../machine/control/execution.ts'
 import type {Target} from '../machine/control/call.ts'
 import type { Machine } from '../machine/machine.ts'
@@ -23,7 +23,7 @@ import {UIActions, type ToolAction} from './ui-actions.ts'
 import {UIInputs} from './ui-input.ts'
 import {uiCatalogContent} from './ui-catalogs.ts'
 import {UIResponses} from './ui-responses.ts'
-import {instanceEvents} from './ag-ui.ts'
+import {threadEvents} from './ag-ui.ts'
 import {executionEvidence} from '../machine/agents.ts'
 
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
@@ -35,19 +35,19 @@ const show: ToolDefinition = {name:"machine.ui.publish", description:'Display a 
 const outputPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
 const unpublish: ToolDefinition = {name: "machine.ui.unpublish", description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
   input: sourceSchema, output: {type: 'object'}}
-const inspect: ToolDefinition = {name: "machine.ui.inspect", description: "Read this instance’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits machine.ui.publish(previous:source); attached interfaces keep their original owner.",
+const inspect: ToolDefinition = {name: "machine.ui.inspect", description: "Read this thread’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits machine.ui.publish(previous:source); attached interfaces keep their original owner.",
   input: {type: 'object', properties: {source: sourceSchema,
     after: {type: 'string'}, limit: {type: 'integer', minimum: 1, maximum: 8}}, additionalProperties: false},
   output: {type: 'object'}}
 const publicationSummary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format,
-  ...(p.instanceId ? {instanceId: p.instanceId} : {})})
+  ...(p.threadId ? {threadId: p.threadId} : {})})
 // An observation identity is data, not a Content edge: decoded documents and
 // outcome envelopes need not themselves be retained graph nodes.
 const uiObservation = (value: Json, limit: number) => {
   const {value: identity, ...shown} = executionEvidence(value,limit)
   return {identity: identity.$ref, ...shown}
 }
-const sendInstance: ToolDefinition = {name: "machine.instance.send", visibility: 'contextual', description: 'Deliver content to this explicitly bound instance input port. Attached UI actions require publisher access.input: instance. Returns an input receipt, not the agent answer. Resumes the same retained chain when supported; never routes to the selected chat.',
+const send: ToolDefinition = {name: "machine.ui.send", visibility: 'contextual', description: 'Deliver the user\'s submitted content to the thread that published this UI action. Requires publisher access.input: thread. Returns an input receipt, not the agent answer. Resumes the same retained thread when supported; never routes to the selected chat.',
   input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}}
 const update: ToolDefinition = {name: "machine.ui.update", visibility: 'contextual', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
   input: {type: 'object', properties: {source: sourceSchema, document:{}, format: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}},
@@ -64,7 +64,7 @@ export class UIHost {
   readonly surfaces: Surfaces
   readonly bindings: readonly Binding[]
   readonly retainedBindings: readonly Binding[]
-  readonly instanceScope: InstanceScope
+  readonly sessionScope: SessionScope
   readonly resource: HostChannel
   readonly #machine: Machine
   readonly #mounts = new Map<string, Mount>()
@@ -76,6 +76,18 @@ export class UIHost {
   readonly #actions: UIActions
   readonly #inputs: UIInputs
   #closed = false
+
+  // A session that ended retires what its threads published, as an explicit
+  // unpublish does: it stays readable and refuses new actions.
+  async #retire(callId: string): Promise<void> {
+    const execution = this.#machine.queries.owner(callId)
+    if (execution === undefined) return
+    const owner = this.#machine.queries.thread(execution), published = await this.surfaces.published(owner, callId)
+    if (!published) return
+    const head = await this.surfaces.head({surface: published.surface, revision: published.revision})
+    if (head.active && head.owner === owner)
+      await this.surfaces.publish(owner, `retire:${address(callId).slice(7)}`, {...head, active: false}, {surface: head.surface, revision: head.revision})
+  }
 
   constructor(machine: Machine, clock: Clock, renderers: readonly UIRenderer[] = [htmlRenderer], captured: readonly (readonly UIRenderer[])[] = []) {
     const profiles=[renderers,...captured].map(items=>{
@@ -105,14 +117,14 @@ export class UIHost {
     })
     this.#inputs = new UIInputs(machine, this.surfaces, this.#actions, clock)
     // Preserve accepted binding identities while the implementation owner moves.
-    this.instanceScope = Object.freeze({version: 'ui-publication-v1', resolve: async (root, access) => {
+    this.sessionScope = Object.freeze({version: 'ui-publication-v1', resolve: async (root, access) => {
       try {
         const context = await this.#actionContext(root)
         if (!context) return undefined
-        if (!context.publication.instanceId) throw new UIRefusal('This UI action has no attached instance')
+        if (!context.publication.threadId) throw new UIRefusal('This UI action has no attached thread')
         const action = context.publication.actions.find(action => action.name === context.interaction.action)
-        if (access === 'state' && action?.access?.state !== 'instance') throw new UIRefusal('This action has no instance state authority')
-        return {instanceId: context.publication.instanceId, source: context.interaction.source}
+        if (access === 'state' && action?.access?.state !== 'session') throw new UIRefusal('This action has no session state authority')
+        return {sessionId: machine.queries.session(context.publication.threadId), source: context.interaction.source}
       } catch (error) {
         if (error instanceof UIRefusal) return {error: error.message}
         throw error
@@ -120,14 +132,14 @@ export class UIHost {
     }})
     const bind = (definition:ToolDefinition, profile= current):Binding => ({id: definition.name,
       version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === show.name ? {port:outputPort} : {}), tool: {definition, ...(definition.name===show.name ? {content:{root:profile.content.root,get:profile.content.get.bind(profile.content),
-        retained:profiles.filter(candidate=>candidate!==profile).map(candidate=>candidate.content)}} : {}), execute: async (input, call) => {
+        retained:profiles.filter(candidate=>candidate!==profile).map(candidate=>candidate.content)}, release: (callId: string) => this.#retire(callId)} : {}), execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
         try {
           const accepted = await machine.queries.atCall(call.id), caller = machine.inspect(accepted.id)
           const receipt = caller.calls.find(item => item.id === call.id)
           if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== definition.name) throw new UIRefusal('UI publication requires an active admitted call')
-          const owner = machine.queries.first(caller.rootId)
+          const owner = machine.queries.thread(caller.id)
           if (definition.name === inspect.name) return {isError: false, content: await this.#observe(owner, input as {source?: SurfaceReference; after?: string; limit?: number})}
           if (definition.name === show.name) {
             if (!call.port || !receipt.output) throw new UIRefusal('UI output requires an explicitly connected output port')
@@ -136,7 +148,7 @@ export class UIHost {
             await call.port.emit({id:call.id,kind:'message',content:{presentation:[{...source,format:result.document.format}]}})
             return {isError:false,content:source}
           }
-          if (definition.name === update.name || definition.name === sendInstance.name) {
+          if (definition.name === update.name || definition.name === send.name) {
             const root = machine.inspect(owner)
             const context = await this.#actionContext(root)
             const action = context?.publication.actions.find(action => action.name === context.interaction.action)
@@ -151,19 +163,18 @@ export class UIHost {
                 allowanceRevision: previous.allowanceRevision ?? previous.revision}, context.interaction.source, call.signal)
               return {isError: false, content: {surface: result.surface, revision: result.revision}}
             }
-            const instanceId = context ? context.publication.instanceId : owner
-            if (!instanceId) throw new UIRefusal('This UI action has no attached instance')
-            if (context && action?.access?.input !== 'instance') throw new UIRefusal('This action has no instance input authority')
-            const receipt = await this.#actions.sendInput(context?.publication ?? {instanceId,inputExecutionId:caller.rootId}, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content,
-              source: {execution: caller.id, instance: owner, call: call.id},
-              ...(context ? {correlation: context.interaction.id} : {})},
-              context?.interaction.limits ?? machine.inspect(caller.rootId).limits, call.signal)
+            // Only a UI action carries the user's content; it goes to the thread that published it.
+            if (!context?.publication.threadId) throw new UIRefusal('machine.ui.send is bound by a published UI action, not called directly')
+            if (action?.access?.input !== 'thread') throw new UIRefusal('This action has no thread input authority')
+            const receipt = await this.#actions.sendInput(context.publication, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content,
+              source: {execution: caller.id, thread: owner, call: call.id},
+              correlation: context.interaction.id}, context.interaction.limits, call.signal)
             return {isError: false, content: receipt}
           }
           let result: Publication
           if (definition.name === unpublish.name) {
             const source = readSurface(input), previous = await this.surfaces.resolve(source)
-            if (previous.owner !== owner) throw new UIRefusal('Surface is outside this agent instance')
+            if (previous.owner !== owner) throw new UIRefusal('Surface is outside this thread')
             result = await this.surfaces.publish(owner, call.id, {...previous, active: false}, source, call.signal)
           } else throw new UIRefusal('Unknown UI operation')
           return {isError: false, content: {surface: result.surface, revision: result.revision}}
@@ -177,7 +188,7 @@ export class UIHost {
       this.#contracts.set(address(targetOf(binding)),profile.selected)
       return binding
     })
-    this.bindings=[catalogBindings[0]!,...([inspect,unpublish,update,sendInstance].map(definition=>bind(definition))),this.#actions.binding,...this.#inputs.bindings]
+    this.bindings=[catalogBindings[0]!,...([inspect,unpublish,update,send].map(definition=>bind(definition))),this.#actions.binding,...this.#inputs.bindings]
     this.retainedBindings=catalogBindings.slice(1)
     const responses=new UIResponses(machine,catalogBindings.map(targetOf),(owner,requestId)=>this.surfaces.published(owner,requestId))
     let pending: readonly {id: string; error: string}[] = []
@@ -231,15 +242,15 @@ export class UIHost {
           const actions=named.flatMap(name=>{
             const target=response.targets.find(item=>item.kind==='tool' && (item.id===name || item.definition.name===name))
             return target && machine.hasTarget(target) ? [{name,tool:target.id,uses:1,limits:{calls:1,steps:2,concurrency:1,timeout:30000},
-              ...(["machine.instance.state.read","machine.instance.state.write"].includes(name)?{access:{state:'instance' as const}}:name==="machine.instance.send"?{access:{input:'instance' as const}}:{})}] : []
+              ...(["machine.session.state.read","machine.session.state.write"].includes(name)?{access:{state:'session' as const}}:name==="machine.ui.send"?{access:{input:'thread' as const}}:{})}] : []
           })
           if(parsed.document===undefined || actions.length!==named.length)return shown
           const publication=await this.#publish(response.owner,response.inputExecutionId,response.id,{format:value.format,document:parsed.document,
             title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal,renderer,response.targets)
           return {...prose,complete:true,source:{surface:publication.surface,revision:publication.revision}}
         }
-        if (isObject(value) && value.operation === 'offers' && hasKeys(value, ['operation', 'instanceId']) && typeof value.instanceId === 'string') {
-          return {items: await this.instanceOffers(value.instanceId)}
+        if (isObject(value) && value.operation === 'offers' && hasKeys(value, ['operation', 'sessionId']) && typeof value.sessionId === 'string') {
+          return {items: await this.sessionOffers(value.sessionId)}
         }
         if (isObject(value) && value.operation === 'ag_ui') {
           if (!hasKeys(value, ['operation', 'machineId', 'generation', 'source'], ['executionId', 'after'])
@@ -247,9 +258,9 @@ export class UIHost {
           if (value.executionId !== undefined && typeof value.executionId !== 'string'
             || value.after !== undefined && (!Number.isSafeInteger(value.after) || Number(value.after) < 0)) throw new UIRefusal('Invalid AG-UI observation cursor')
           const source = readSurface(value.source), publication = await this.surfaces.resolve(source), head = await this.surfaces.head(source)
-          if (publication.events !== 'ag-ui' || !publication.instanceId || !head.active || head.revision !== source.revision)
+          if (publication.events !== 'ag-ui' || !publication.threadId || !head.active || head.revision !== source.revision)
             throw new UIRefusal('This publication has no current AG-UI observation authority')
-          return instanceEvents(machine, publication.instanceId, value.executionId as string | undefined, Number(value.after ?? 0), signal)
+          return threadEvents(machine, publication.threadId, value.executionId as string | undefined, Number(value.after ?? 0), signal)
         }
         if (isObject(value) && ['read_draft', 'write_draft', 'interactions'].includes(String(value.operation))) {
           const fields = value.operation === 'interactions' ? ['after'] : value.operation === 'write_draft' ? ['name', 'version', 'value'] : ['name']
@@ -286,10 +297,10 @@ export class UIHost {
           return this.#inspect(source, value.interactionId)
         }
         if (isObject(value) && value.operation === 'launch') {
-          if (!hasKeys(value, ['operation', 'root', 'name', 'requestId', ...(value.instanceId === undefined ? [] : ['instanceId'])]) || typeof value.root !== 'string' || typeof value.name !== 'string'
-            || value.instanceId !== undefined && typeof value.instanceId !== 'string'
+          if (!hasKeys(value, ['operation', 'root', 'name', 'requestId', ...(value.sessionId === undefined ? [] : ['sessionId'])]) || typeof value.root !== 'string' || typeof value.name !== 'string'
+            || value.sessionId !== undefined && typeof value.sessionId !== 'string'
             || typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new UIRefusal('Invalid interface launch')
-          return this.launch(value.root, value.name, value.requestId, signal, value.instanceId as string | undefined)
+          return this.launch(value.root, value.name, value.requestId, signal, value.sessionId as string | undefined)
         }
         if (!isObject(value) || !['resolve', 'mount', 'unmount', 'renew'].includes(String(value.operation))
           || !hasKeys(value, value.operation === 'resolve' ? ['operation', 'source'] : ['operation', 'source', 'mount'])) throw new UIRefusal('Unknown UI operation')
@@ -343,49 +354,49 @@ export class UIHost {
     return groups.flat()
   }
 
-  #instance(id: string) {
+  #session(id: string) {
     const initial = this.#machine.inspect(id)
-    if (initial.parentCallId !== null || initial.previousExecutionId !== undefined) throw new UIRefusal('Attach the initial root instance, not a child or continuation')
+    if (this.#machine.queries.session(id) !== id) throw new UIRefusal('Attach a session, not a thread, child or continuation')
     return initial
   }
 
-  async instanceOffers(instanceId: string) {
-    this.#instance(instanceId)
-    const current = this.#machine.inspect(this.#machine.queries.latest(instanceId)), origin = this.#machine.executionOrigin(current.id)
+  async sessionOffers(sessionId: string) {
+    this.#session(sessionId)
+    const current = this.#machine.inspect(this.#machine.queries.latest(sessionId)), origin = this.#machine.executionOrigin(current.id)
     const groups = await Promise.all(retainedExports(this.#machine.installations, {...current, ...(origin === undefined ? {} : {origin})}).map(async ({prepared: found, entry}) => {
       const {interfaces} = await this.#declared(found.root)
       return interfaces.filter(offer => offer.entry === entry.name)
-        .map(offer=>({...this.#offer(found,offer),...(offer.scope==='instance'?{instanceId}:{})}))
+        .map(offer=>({...this.#offer(found,offer),...(offer.scope==='session'?{sessionId}:{})}))
     }))
     return groups.flat()
   }
 
   // Owner API: selecting an already prepared interface grants only its recorded
-  // handlers. No routine or agent instance is fabricated just to open graphics.
-  async launch(root: string, name: string, requestId: string, signal?: AbortSignal, instanceId?: string): Promise<SurfaceReference> {
+  // handlers. No routine or session is fabricated just to open graphics.
+  async launch(root: string, name: string, requestId: string, signal?: AbortSignal, sessionId?: string): Promise<SurfaceReference> {
     if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new UIRefusal('Invalid interface launch identity')
-    const owner = `interface:${address(instanceId === undefined ? [root, name, requestId] : [root, name, requestId, instanceId]).slice(7)}`
+    const owner = `interface:${address(sessionId === undefined ? [root, name, requestId] : [root, name, requestId, sessionId]).slice(7)}`
     const prior = await this.surfaces.published(owner, 'launch')
     if (prior) { const current = await this.surfaces.head({surface: prior.surface, revision: prior.revision}); return {surface: current.surface, revision: current.revision} }
     const installation = this.#installed(root), {interfaces} = await this.#declared(root)
     const offer = interfaces.find(item => item.name === name)
     if (!offer) throw new UIRefusal('Unknown declared interface')
-    if ((offer.scope === 'instance') !== (instanceId !== undefined)) throw new UIRefusal('This interface requires its declared instance scope')
+    if ((offer.scope === 'session') !== (sessionId !== undefined)) throw new UIRefusal('This interface requires its declared session scope')
     let inputExecutionId: string | undefined
-    if (instanceId !== undefined) {
-      this.#instance(instanceId)
-      const current = this.#machine.inspect(this.#machine.queries.latest(instanceId)), origin = this.#machine.executionOrigin(current.id)
+    if (sessionId !== undefined) {
+      this.#session(sessionId)
+      const current = this.#machine.inspect(this.#machine.queries.latest(sessionId)), origin = this.#machine.executionOrigin(current.id)
       if (!retainedExports(this.#machine.installations, {...current, ...(origin === undefined ? {} : {origin})}).some(item => item.prepared.root === root && item.entry.name === offer.entry))
-        throw new UIRefusal('Interface does not belong to this exact instance binding and preparation')
+        throw new UIRefusal('Interface does not belong to this exact session binding and preparation')
       inputExecutionId = current.id
     }
     const document = this.#document(root, offer.index, offer.format)
     const actions = bindInterfaceActions(this.#machine, root, offer.actions, installation.permissions)
-    if (actions.some(action => action.access?.input) && (!instanceId || !this.#instance(instanceId).target.port?.input)) throw new UIRefusal('Interface input access requires an attached input port')
+    if (actions.some(action => action.access?.input) && (!sessionId || !this.#session(sessionId).target.port?.input)) throw new UIRefusal('Interface input access requires an attached input port')
     await this.#files(document)
     const publication = await this.surfaces.publish(owner, 'launch', {title: offer.title, fallback: offer.fallback, document, actions, active: true,
       ...(offer.events ? {events: offer.events} : {}),
-      ...(instanceId === undefined ? {} : {instanceId}), ...(inputExecutionId ? {inputExecutionId} : {})}, undefined, signal)
+      ...(sessionId === undefined ? {} : {threadId: sessionId}), ...(inputExecutionId ? {inputExecutionId} : {})}, undefined, signal)
     return {surface: publication.surface, revision: publication.revision}
   }
 
@@ -419,12 +430,12 @@ export class UIHost {
       if(!root || !item.entry)throw new UIRefusal('UI action requires an already granted Tool or an existing prepared root and entry')
       return bindInterfaceActions(this.#machine,root,[{name:item.name,entry:item.entry,uses:item.uses,limits:item.limits,...(item.access?{access:item.access}:{})}],permissions)[0]!
     }) }catch(error){throw new UIRefusal(error instanceof Error?error.message:'Invalid UI actions')}
-    if(actions.some(action=>action.access?.input) && !this.#machine.inspect(owner).target.port?.input)throw new UIRefusal('UI input access requires a publishing instance with an input port')
+    if(actions.some(action=>action.access?.input) && !this.#machine.inspect(owner).target.port?.input)throw new UIRefusal('UI input access requires a publishing thread with an input port')
     const document=await this.#prepareDocument(args,actions,renderer)
     await this.#retain(memory,{document,actions})
-    const instanceId=args.previous ? (await this.surfaces.resolve(args.previous)).instanceId : owner
+    const threadId=args.previous ? (await this.surfaces.resolve(args.previous)).threadId : owner
     return this.surfaces.publish(owner,id,{title:args.title,fallback:args.fallback,document,actions,active:true,
-      ...(instanceId?{instanceId,inputExecutionId}:{})},args.previous,signal)
+      ...(threadId?{threadId,inputExecutionId}:{})},args.previous,signal)
   }
 
   async #prepareDocument(input: DocumentInput, actions:readonly UIAction[],renderer:UIRenderer|undefined): Promise<Publication['document']> {
@@ -445,7 +456,7 @@ export class UIHost {
   }
 
   async #observe(owner: string, {source, after = '', limit = 4}: {source?: SurfaceReference; after?: string; limit?: number}): Promise<Json> {
-    const visible = (publication: Publication) => publication.owner === owner || publication.instanceId === owner
+    const visible = (publication: Publication) => publication.owner === owner || publication.threadId === owner
     if (!source) {
       if (after && !/^surface:[a-f0-9]{64}$/.test(after)) throw new UIRefusal('Invalid UI publication cursor')
       const all = (await this.surfaces.list()).filter(p => visible(p) && p.surface > after).sort((a,b) => a.surface < b.surface ? -1 : 1)
@@ -454,7 +465,7 @@ export class UIHost {
     }
     try {source = readSurface(source)} catch {throw new UIRefusal('Invalid UI surface reference')}
     const publication = await this.surfaces.resolve(source)
-    if (!visible(publication)) throw new UIRefusal('Surface is outside this agent instance')
+    if (!visible(publication)) throw new UIRefusal('Surface is outside this thread')
     const head = await this.surfaces.head(source), actions = await this.surfaces.interactions(source, after, limit)
     const content = publication.document.format === 'input' ? undefined : await this.#resources(publication.document)
     const resource = content?.resources.find(item => item.uri === content.index)

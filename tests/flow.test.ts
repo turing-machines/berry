@@ -64,7 +64,7 @@ test('transfer cannot abandon synchronous calls or widen authority; loops share 
   })
 })
 
-test('the existing instance resumes its final position and preserves queued port input across transfers',async t=>{
+test('the existing thread resumes its final position and preserves queued port input across transfers',async t=>{
   const port={input:true,output:true,limits:{messages:30,bytes:10000,pending:10}}
   const A={...node('A',()=>({state:null,consume:[],calls:[],result:done('prepared'),next:{target:'B',args:'prepared',permissions:[]}})),port}
   const B:Binding={id:'B',version:'1',definition:{name:'B',description:'Receiver',input:{},output:{}},port,
@@ -77,11 +77,11 @@ test('the existing instance resumes its final position and preserves queued port
   const id=await control.start('A',null,['B'],limits)
   await control.send(id,{id:'first',content:'one'})
   assert.deepEqual(await control.run(id),done('one'));assert.equal(control.canResume(id),true)
-  const receipt=await control.sendInstance(id,{id:'second',content:'two'},limits)
+  const receipt=await control.sendThread(id,{id:'second',content:'two'},limits)
   assert.deepEqual(await control.run(receipt.executionId),done('two'))
   assert.equal(control.view(receipt.executionId).target.id,'B')
   assert.equal(await control.value(control.view(receipt.executionId).state!),2)
-  assert.deepEqual(await control.sendInstance(id,{id:'second',content:'two'},limits),receipt)
+  assert.deepEqual(await control.sendThread(id,{id:'second',content:'two'},limits),receipt)
 })
 
 test('transfer checks the typed boundary and endpoint before running a destination', async t => {

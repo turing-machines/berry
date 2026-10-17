@@ -16,7 +16,7 @@ export type Attachments = ReturnType<typeof useAttachments>
 // dragged from the workspace: one addition after another, in order, small files
 // inline and the rest retained first, within the message's allowance. Every
 // addition ends visibly: its files are in the draft, or the composer says why
-// they are not. The draft belongs to its conversation instance.
+// they are not. The draft belongs to its conversation thread.
 export function useAttachments(conversation: Conversation) {
   const [adding, setAdding] = useState(false), [error, setError] = useState(''), [transfer, setTransfer] = useState('')
   const queue = useRef<Promise<void>>(Promise.resolve()), waiting = useRef(0)
@@ -24,8 +24,8 @@ export function useAttachments(conversation: Conversation) {
     waiting.current++; setAdding(true)
     const run = async () => {
       setError('')
-      const {instanceId, agentId} = conversation.snapshot()
-      const same = () => {const now = conversation.snapshot(); return now.status !== 'closed' && now.instanceId === instanceId && now.agentId === agentId}
+      const {threadId, agentId} = conversation.snapshot()
+      const same = () => {const now = conversation.snapshot(); return now.status !== 'closed' && now.threadId === threadId && now.agentId === agentId}
       const picked = await source()
       try {
         let inline = conversation.snapshot().draft.attachments.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
@@ -114,6 +114,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: scaled(13), paddingHorizontal: scaled(8) }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}
       {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
       {agent?.preparing && <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>Starting this agent. You can keep reading and write your message.</Text>}
+      {!!agent && 'closed' in agent && agent.closed && !agent.reason && <Text style={{color: color.secondary, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>This thread is closed. Its history is saved.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: scaled(8), gap: scaled(2)}}>
         <Text style={{color: color.secondary, fontSize: scaled(13)}}>{!agent.available
           ? 'This agent is unavailable right now. Your conversation is saved and continues when the agent is available again.'

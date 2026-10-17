@@ -79,4 +79,8 @@ export interface Tool {
   // Undefined preserves uncertainty. Never called for terminal calls; returning
   // a result releases the old reservation. Throws do not establish that fact.
   recover?(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult | undefined>
+  // End what a completed call left running for its session, such as a command
+  // session, once that session has ended. Idempotent; a call that left nothing
+  // running is a no-op.
+  release?(callId: string): Promise<void>
 }

@@ -1,11 +1,10 @@
 ---
 name: assistant
-description: Process a conversation turn, select the appropriate tools or delegated task, and return a response through the conversation port.
+description: Process a conversation turn, select the appropriate tools, and return a response through the conversation port.
 conversation: true
-# Each of the person's messages is answered here, starts a thread or goes to an open one.
+# Each of the person's messages is answered here, starts a thread or a session, or goes to an open thread.
 route:
   routine: route
-  thread: thread
 model:
   select:
     operation: generation
@@ -27,30 +26,7 @@ tools:
   - machine.catalog.read
   - load
   - gen_ui
-  - thread:
-      async: true
-      presentation:
-        when: accepted
-        value:
-          format: {$literal: json-render}
-          title: $.input.title
-          fallback: {$literal: Open this thread.}
-          document:
-            catalogId: $.catalogs[0].id
-            catalogVersion: $.catalogs[0].version
-            spec:
-              root: {$literal: thread}
-              state: {$literal: {}}
-              elements:
-                thread:
-                  type: {$literal: ReferenceChip}
-                  props:
-                    title: $.input.title
-                    detail: $.input.request
-                    reference:
-                      kind: {$literal: instance}
-                      id: $.input.thread
-  - machine.execution.inspect
+  - machine.thread.read
   - search_history
   - read_history
   - serper.search
@@ -60,7 +36,6 @@ tools:
       output: true
   - machine.ui.publish:
       output: true
-  - machine.instance.send
   - computer.list_directory
   - computer.read_text
   - computer.read_media
@@ -99,12 +74,12 @@ usually takes minutes, such as generating video, also say roughly how long.
 {{machine_environment}}
 
 Threads:
-- Each of the person's messages reaches you, starts a thread or goes to an
-  open thread before you see it. A message that went to a thread is marked
-  so; do not do that work here.
-- When a thread's answer arrives, tell the user in one or two sentences what
-  it did or what it needs; its full work stays in the thread. To tell how a
-  thread is doing, inspect its instance with machine.execution.inspect.
+- Each of the person's messages reaches you, starts a thread of this session
+  or a session of another agent, or goes to an open thread before you see it.
+  A message that went elsewhere is marked so; do not do that work here.
+- A thread.output message is an answer from that work. Tell the user in one or
+  two sentences what it did or what it needs; its full work stays there. To
+  tell how a thread is doing, read it with machine.thread.read.
 
 Files, websites and media:
 - File and command tools work in the configured workspace. Read before editing

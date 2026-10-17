@@ -19,19 +19,19 @@ input:
   required: [role, index]
   additionalProperties: false
 tools:
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.state.read
+  - machine.session.state.write
   - files.read
 ---
 import {higgsfieldClip} from './higgsfield.mjs';
 
 export default async function (input, tools, context) {
-  const saved = await tools["machine.instance.state.read"]({key: 'project'});
+  const saved = await tools["machine.session.state.read"]({key: 'project'});
   const project = saved.value;
   if (!project?.plan?.shots?.[input.index] || input.role === 'clip' && input.index !== project.shots.length)
     throw new Error('The video request does not match the original project position');
   let version = saved.version;
-  const save = async () => {version = (await tools["machine.instance.state.write"]({key: 'project', version, value: project})).version};
+  const save = async () => {version = (await tools["machine.session.state.write"]({key: 'project', version, value: project})).version};
   const result = await higgsfieldClip(tools, project, save, input, context.catalog());
   return {result, version, pending: project.pending, credits: project.higgsfieldCredits ?? 0};
 }

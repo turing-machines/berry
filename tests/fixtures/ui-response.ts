@@ -1,5 +1,5 @@
 import {ControlledGeneration} from './model-resource.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer} from '../../composition/ui-renderers.ts'
@@ -45,7 +45,7 @@ export async function uiResponseFixture(options:{text?:string;chunks?:readonly s
   const catalog=new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})]),grants=options.granted===false?['model','machine.state.write']:['model','machine.ui.publish','machine.state.write']
   let ui!:UIHost
   const code=options.answerOnly?new JavaScript():undefined
-  const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope),...stateTools(machine.state!,'user')]},2,
+  const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...sessionTools(machine,ui.sessionScope),...stateTools(machine.state!,'user')]},2,
     {load:compositionLoader(catalog,grants,code)})
   const source=(name:string)=>({path:name+'.md',content:`---
 name: ${name}

@@ -148,7 +148,7 @@ export function RetrievalPane({api, view, environment, close}: {
       return bytes
     })
     signal.throwIfAborted(); setOperation(original); setStatus(undefined)
-    const executionId = await api.invoke(original.root, original.entry, original.requestId, AbortSignal.any([signal, AbortSignal.timeout(30000)]), original.input)
+    const {executionId} = await api.invoke(original.root, original.entry, original.requestId, AbortSignal.any([signal, AbortSignal.timeout(30000)]), original.input)
     signal.throwIfAborted()
     // The immutable opening is the only saved record. Late transport receipts
     // cannot overwrite a newer draft; reopening explicitly resolves the same ID.

@@ -20,7 +20,7 @@ import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {Communication} from '../composition/communication.ts'
 import {UIHost} from '../composition/ui-host.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {machineTool} from '../composition/machine-description.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {Agents} from '../machine/agents.ts'
@@ -32,9 +32,9 @@ import type {ToolResult} from '../machine/control/tool.ts'
 import {errorDiagnostic} from '../utils/error.ts'
 import {readActivityReport} from '../machine/ports/report.ts'
 import type {ConversationSettings} from '../machine/ports/settings.ts'
-import {readSessionOperation, sessionPrompt, sessionSettings} from '../components/acp/session.ts'
+import {readACPSessionOperation, acpSessionPrompt, acpSessionSettings} from '../components/acp/session.ts'
 import {ClaudeCodeProfile, type HarnessProfile} from '../components/acp/profiles.ts'
-import type {SessionConfiguration} from '../components/acp/session.ts'
+import type {ACPSessionConfiguration} from '../components/acp/session.ts'
 import {tool as testTool} from './helpers.ts'
 import {retainFile, readFile as readRetainedFile, fileBytes} from '../machine/files.ts'
 import {readContent} from '../machine/ports/content.ts'
@@ -166,7 +166,7 @@ test('the captured text Tool keeps its complete definition, version law and Port
   assert.ok('tool' in binding)
   // The definition is the captured contract and states the continuation law;
   // changing it requires a reviewed update of the agents that captured it.
-  assert.equal(address(binding.tool.definition), 'sha256:df1dde29abc9e45d3b8601cf5dde9f45c02147e7998351b56547593311e18d3e')
+  assert.equal(address(binding.tool.definition), 'sha256:ada07a66ede88a956b376c280262e9e62e60d6dfa40ac86d6309513b3066b5c7')
   assert.equal(binding.version, address({implementation: 'acp-text-v1-sdk-1.7.0', resource: f.resource.identity, computer: f.computer.version}))
   assert.deepEqual(binding.port, {input: true, output: true, limits: {messages: 1024, bytes: 3 * 1048576, pending: 32}})
   assert.notEqual(binding.version, f.resource.sessionBinding.version)
@@ -585,9 +585,9 @@ export default async function(input,tools,context){
 })
 
 test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
-  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.instance.read"]
+  const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.session.read"]
   const supplied = Array.from({length: 80}, (_, index) => 'operation_' + index)
-  const presentation=["machine.ui.publish","machine.instance.send","machine.instance.state.read","machine.instance.state.write","machine.catalog.read"]
+  const presentation=["machine.ui.publish","machine.ui.send","machine.session.state.read","machine.session.state.write","machine.catalog.read"]
   const permissions=['acp.session','echo','beta',...supplied,...controls,...presentation]
   let ui!:UIHost, resource!: ACPResource
   const machine=await compose(new MemoryStore(),machine=>{
@@ -598,7 +598,7 @@ test('the shipped conversation delegates only its captured tools across simultan
     return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
       resource.sessionBinding,...supplied.map(name => ({id: name, version: '1', tool: {definition: {name, description: 'A complete provider schema. '.repeat(50)}, execute: async () => {throw new Error('Unrequested operation')}}})),...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
-      ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
+      ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...sessionTools(machine,ui.sessionScope)]
   },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await resource.close();await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
@@ -641,7 +641,8 @@ test('the shipped conversation delegates only its captured tools across simultan
   for(let i=0;i<1000 && !(await f.trace()).some(event=>event.type==='prompt'&&event.text==='hanging');i++)await delay(10)
   assert.ok((await f.trace()).some(event=>event.type==='prompt'&&event.text==='hanging'))
   await machine.cancel(interrupted)
-  const continued=await agents.resume(interrupted)
+  // Explicit continuation without input resumes the stopped thread.
+  const continued=await machine.resume(interrupted,{calls:128,steps:1024,concurrency:4,deadline:clock.now()+30000})
   runs.push(machine.run(continued).catch(()=>{}))
   await machine.send(continued,{id:'continue-after-stop',content:'Continue after stop'})
   for(let i=0;i<1000 && !(await f.trace()).some(event=>event.type==='prompt'&&event.text==='Continue after stop');i++)await delay(10)
@@ -655,8 +656,8 @@ test('the shipped conversation delegates only its captured tools across simultan
 async function shippedConversation(t: TestContext, prepare?: (home: string) => Promise<void>) {
   const f=await fixture(t, {interaction: true, authentication: true, workspace: true, tools: true, attachments: false}),code=new JavaScript(),runs:Promise<unknown>[]=[]
   await prepare?.(f.home)
-  const controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.instance.read"]
-  const presentation=["machine.ui.publish","machine.instance.send","machine.instance.state.read","machine.instance.state.write","machine.catalog.read"]
+  const controls=["machine.call.read","machine.call.send","machine.call.cancel","machine.user.request","machine.user.terminal","machine.ui.unpublish","machine.session.read"]
+  const presentation=["machine.ui.publish","machine.ui.send","machine.session.state.read","machine.session.state.write","machine.catalog.read"]
   const permissions=['acp.session',...controls,...presentation]
   let ui!:UIHost, resource!: ACPResource
   const machine=await compose(new MemoryStore(),machine=>{
@@ -666,7 +667,7 @@ async function shippedConversation(t: TestContext, prepare?: (home: string) => P
       keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)}, undefined, machine.retain.bind(machine))
     return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
-      resource.sessionBinding,...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
+      resource.sessionBinding,...new Communication(machine,clock,permissions).bindings,...ui.bindings,...sessionTools(machine,ui.sessionScope)]
   },4,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await resource.close();await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const source=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
@@ -870,7 +871,7 @@ test('session inspect and select/boolean changes use native declarations without
   const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
   const run = async (args: Json, id: string) => (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
-    session: string; status: string; settings: ConversationSettings; configuration: SessionConfiguration; message?: string}
+    session: string; status: string; settings: ConversationSettings; configuration: ACPSessionConfiguration; message?: string}
   const first = await run({operation: 'inspect'}, 'inspect')
   assert.equal(first.status, 'completed')
   assert.deepEqual(first.settings.options.map(item => item.id), ['engine', 'focus'])
@@ -934,7 +935,7 @@ test('explicit configuration survives process-local native settings; changed dec
   assert.ok('tool' in binding)
   await writeFile(join(f.home, 'transient-config'), '')
   const run = async (args: Json, id: string) => (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
-    settings: ConversationSettings; configuration: SessionConfiguration; status: string}
+    settings: ConversationSettings; configuration: ACPSessionConfiguration; status: string}
   const initial = await run({operation: 'inspect'}, 'initial')
   const selected = await run({operation: 'configure', session: 'initial', revision: initial.settings.revision, id: 'engine', value: 'careful'}, 'select')
   const chosen = await run({operation: 'configure', session: 'initial', revision: selected.settings.revision, configuration: selected.configuration,
@@ -975,7 +976,7 @@ for (const operation of ['prompt','inspect']) for (const foreign of [false,true]
     await assert.rejects(work,/interrupted/)
     assert.ok(channel.events.some(event=>(event.content as {type?:string}).type==='acp.update_refused'))
   } else {
-    const result=(await work).content as {text:string;settings:ConversationSettings;configuration:SessionConfiguration}
+    const result=(await work).content as {text:string;settings:ConversationSettings;configuration:ACPSessionConfiguration}
     assert.equal(result.text,operation==='prompt' ? 'Confirmed answer' : '')
     const late=channel.events.filter(event=>(event.content as {type?:string;phase?:string}).type==='acp.update'
       && (event.content as {phase?:string}).phase==='finished')
@@ -983,7 +984,7 @@ for (const operation of ['prompt','inspect']) for (const foreign of [false,true]
     if(operation==='inspect')await rm(join(f.home,'late-metadata'))
     const next = port(signal)
     const continuation=(await binding.tool.execute({operation:'prompt',session:'post-response',content:'Next'},
-      {id:'after-completion',signal,port:next.io})).content as {text:string;settings:ConversationSettings;configuration:SessionConfiguration}
+      {id:'after-completion',signal,port:next.io})).content as {text:string;settings:ConversationSettings;configuration:ACPSessionConfiguration}
     const idle = next.events.filter(event => (event.content as {type?:string;phase?:string}).type === 'acp.update'
       && (event.content as {phase?:string}).phase === 'idle'
       && (event.content as {native:{update:{sessionUpdate:string}}}).native.update.sessionUpdate !== 'available_commands_update')
@@ -1053,7 +1054,7 @@ test('text attachments preserve Unicode and use ACP text resources; invalid enco
   const text = '\ufeffBerry café 🍓\r\nSecond line\r\n', raw = Buffer.from(text).toString('base64')
   const capabilities = {promptCapabilities: {embeddedContext: true}}
   for (const mediaType of ['text/plain', 'text/markdown; charset=UTF-8', 'application/json', 'application/example+json', 'application/xml']) {
-    const result = sessionPrompt({parts: [{mediaType, raw, filename:'note.txt'}]}, capabilities)[0]!
+    const result = acpSessionPrompt({parts: [{mediaType, raw, filename:'note.txt'}]}, capabilities)[0]!
     assert.equal(result.type, 'resource')
     if (result.type !== 'resource') throw new Error('Missing embedded resource')
     assert.equal('text' in result.resource ? result.resource.text : undefined, text)
@@ -1062,23 +1063,23 @@ test('text attachments preserve Unicode and use ACP text resources; invalid enco
   }
   for (const part of [{mediaType:'text/plain',raw:'/w=='}, {mediaType:'text/plain; charset=iso-8859-1',raw},
     {mediaType:'text/plain; charset=us-ascii',raw}])
-    assert.throws(() => sessionPrompt({parts:[{text:'Never send without the attachment'},part]},capabilities), /Nothing was sent/)
+    assert.throws(() => acpSessionPrompt({parts:[{text:'Never send without the attachment'},part]},capabilities), /Nothing was sent/)
   const profile: HarnessProfile = new ClaudeCodeProfile(), blob = profile.embeddedResources.includes('blob')
   assert.equal(blob, false)
-  assert.deepEqual(sessionSettings('native', {}, capabilities, blob).attachments, ['link','text-file'])
-  assert.throws(() => sessionPrompt({parts:[{text:'Never send alone'},{mediaType:'application/pdf',raw:'JVBERg=='}]},capabilities,blob), /Nothing was sent/)
-  assert.equal(sessionPrompt({parts:[{mediaType:'text/plain',raw}]},capabilities,blob)[0]!.type, 'resource')
+  assert.deepEqual(acpSessionSettings('native', {}, capabilities, blob).attachments, ['link','text-file'])
+  assert.throws(() => acpSessionPrompt({parts:[{text:'Never send alone'},{mediaType:'application/pdf',raw:'JVBERg=='}]},capabilities,blob), /Nothing was sent/)
+  assert.equal(acpSessionPrompt({parts:[{mediaType:'text/plain',raw}]},capabilities,blob)[0]!.type, 'resource')
 })
 
 test('session content validates exact envelopes, MIME and HTTPS references before dispatch, and leaves size to the frame', () => {
   for (const content of ['', {parts: []}, {parts: [{mediaType: 'image/png', raw: 'not canonical'}]},
     {parts: [{mediaType: 'text/plain', url: 'file:///private'}]}, {parts: [{mediaType: 'text/plain', url: 'https://user:secret@example.test'}]}])
-    assert.throws(() => readSessionOperation({operation: 'prompt', content}))
+    assert.throws(() => readACPSessionOperation({operation: 'prompt', content}))
   // ACP sets no size on content: long text and a large attachment are valid prompts.
   for (const content of [{parts: [{mediaType: 'application/pdf', raw: Buffer.alloc(3 * 1048576 + 1).toString('base64')}]}, 'x'.repeat(65537)])
-    assert.equal(readSessionOperation({operation: 'prompt', content}).operation, 'prompt')
-  assert.throws(() => sessionPrompt({parts: [{text: 'Never dispatch alone'}, {mediaType: 'image/png', raw: 'YWJj'}]}, {}), /Nothing was sent/)
-  assert.deepEqual(sessionPrompt({parts: [{mediaType: 'text/plain', url: 'https://example.test'}]}, {}),
+    assert.equal(readACPSessionOperation({operation: 'prompt', content}).operation, 'prompt')
+  assert.throws(() => acpSessionPrompt({parts: [{text: 'Never dispatch alone'}, {mediaType: 'image/png', raw: 'YWJj'}]}, {}), /Nothing was sent/)
+  assert.deepEqual(acpSessionPrompt({parts: [{mediaType: 'text/plain', url: 'https://example.test'}]}, {}),
     [{type: 'resource_link', uri: 'https://example.test', name: 'Attachment', mimeType: 'text/plain'}])
 })
 
@@ -1090,7 +1091,7 @@ test('ACP v1 modes are a declared fallback; an explicit empty config list takes 
   const run = async (args: Json, id: string) => {
     assert.ok('tool' in binding)
     return (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
-      settings: ConversationSettings; configuration: SessionConfiguration; status: string}
+      settings: ConversationSettings; configuration: ACPSessionConfiguration; status: string}
   }
   const initial = await run({operation: 'inspect'}, 'mode-inspect')
   assert.deepEqual(initial.settings.options.map(option => option.id), ['mode'])
@@ -1380,7 +1381,7 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
       set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
       keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)}, undefined, machine.retain.bind(machine))
     ui = new UIHost(machine, clock)
-    return [resource.binding, resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+    return [resource.binding, resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...sessionTools(machine, ui.sessionScope)]
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   let machine = await open()
   t.after(async () => {await resource.close(); await machine.close(); await Promise.allSettled(runs); await ui.close(); await code.close()})
@@ -1430,7 +1431,7 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
   const prompts = (await f.trace()).filter(event => event.type === 'prompt')
   assert.deepEqual(prompts.map(event => event.text), ['First', 'permission', 'Third'])
   assert.equal(new Set(prompts.map(event => event.native)).size, 1)
-  assert.equal((await agents.instances()).items.length, 1)
+  assert.equal((await agents.sessions()).items.length, 1)
   await writeFile(join(f.home, 'hold-rich'), '')
   await machine.send(id, {id: 'rich', content: 'rich'})
   await waitFor(async () => (await machine.read(id, 0, 100)).records.some(record => record.content === 'Live final'))

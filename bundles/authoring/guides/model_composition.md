@@ -21,7 +21,7 @@ The children still declare their own input contracts for the changing draft
 or editing request.
 Caller data is frozen at child admission, not a live view into its future work.
 For a plan produced during work, pass it through next.input and select it in the
-following position or publish it with machine.instance.state.write and select
+following position or publish it with machine.session.state.write and select
 `$.state.plan.value` inside double braces. Readers are granted dependencies;
 their results are recorded before inference. No automatic ancestor-context
 copying takes place.
@@ -596,7 +596,7 @@ literal strings need $literal. Missing selections fail and null remains data.
 
 A routine's model context, a payload passed to another position, and persistent
 application State have different lifetimes. Use granted machine.state.read/machine.state.write or
-instance-scoped counterparts for application records across invocations.
+session-scoped counterparts for application records across invocations.
 Keep the State version returned by a read; a conflicting write requires a new
 decision. A sequence of model/Tool calls is not a transaction over external effects.
 
@@ -631,7 +631,7 @@ follow a successful next branch. Inspect what happened before proposing another
 effect. A repeated effect needs the owner's retry/idempotency contract.
 
 Human input is another interaction source. Use machine.user.request for choices
-when granted, with its output connected; the answer returns through the instance's
+when granted, with its output connected; the answer returns through the session's
 existing continuation. Use machine.ui.publish and explicit bound actions for interfaces.
 Generating an interface does not require creating another agent.
 
@@ -644,9 +644,9 @@ not invent a daemon-agent type or keep an inference loop alive merely to wait.
 An interval retains activation intent; no interval means one occurrence. Each
 occurrence has finite execution limits. Exact root/entry and optional agent
 identify its accepted source. Fresh runs can share an application State checkpoint;
-an explicit instance receives sourced timer input under its existing continuity.
-Busy instances skip background input instead of interrupting a human turn.
-machine.schedule.next allows a calling scheduled instance to inspect its own
+an explicit session receives sourced timer input under its existing continuity.
+Busy sessions skip background input instead of interrupting a human turn.
+machine.schedule.next allows a calling scheduled session to inspect its own
 version and observed now, then choose a future start without changing rights,
 input or limits. It cannot undo Pause or revive failed intent. Declare and grant
 only the schedule operations the composition needs.

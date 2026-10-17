@@ -31,7 +31,7 @@ export default async function run(session: DesktopSession) {
     await expect(composer).toBeEditable()
   })
   await page.setViewportSize({width: 1280, height: 860})
-  let instance: string | undefined, started = 0, deliveredMs: number | undefined, followUps = 0, after = 0
+  let sessionId: string | undefined, started = 0, deliveredMs: number | undefined, followUps = 0, after = 0
   let view: Execution | undefined
   // A turn ends when the builder is idle and either delivered or answered without developing.
   const finished = (mark: number) => (view: Execution) => {
@@ -54,19 +54,19 @@ export default async function run(session: DesktopSession) {
     await session.evidence.json('requests/request', {content: request})
     // The answer is what follows the conversation's last output before the request.
     const marks = new Map<string, number>()
-    for (const item of (await session.api.instances(signal)).filter(item => item.name === 'agent-builder'))
+    for (const item of (await session.api.sessions(signal)).filter(item => item.name === 'agent-builder'))
       marks.set(item.id, latest(await session.api.inspect(item.executionId, signal)))
     await session.step('Send the request', async () => {
       await page.getByRole('button', {name: 'Send', exact: true}).click()
       started = Date.now()
-      instance = await receiving(session, 'agent-builder', 'calorie tracker')
+      sessionId = await receiving(session, 'agent-builder', 'calorie tracker')
     })
-    after = marks.get(instance!) ?? 0
+    after = marks.get(sessionId!) ?? 0
   })
   const built = ask && await section('Building the agent', async () => {
     await switchTo(page, builder.title ?? builder.name)
     await expect(composer).toBeEditable()
-    view = await watch(session, instance!, finished(after),
+    view = await watch(session, sessionId!, finished(after),
       {early: 'Watch Agent Builder work for 30 seconds', later: 'Watch Agent Builder work for 2 minutes', ready: 'Wait until the agent is ready'})
     if (!view.calls.some(continuation)) {
       followUps++
@@ -76,7 +76,7 @@ export default async function run(session: DesktopSession) {
         await composer.fill(nudge)
         await page.getByRole('button', {name: 'Send', exact: true}).click()
       })
-      view = await session.step('Wait for the agent after asking again', () => session.wait(() => current(session, instance!), finished(mark)))
+      view = await session.step('Wait for the agent after asking again', () => session.wait(() => current(session, sessionId!), finished(mark)))
     }
     deliveredMs = Date.now() - started
     const status = developmentOutcome(view.calls)?.status
@@ -123,7 +123,7 @@ export default async function run(session: DesktopSession) {
       assert.ok(result.retained, 'The diary lost the entry after a reload')
     }, browser.page)
   })
-  const calls = instance ? (await session.api.calls(instance, signal, 'instances')).calls : []
+  const calls = sessionId ? (await session.api.calls(sessionId, signal, 'threads')).calls : []
   Object.assign(result, {modelCalls: calls.filter(call => call.name === 'generate').length, toolCalls: calls.filter(call => call.name !== 'generate').length,
     continuations: calls.filter(continuation).length, sections: {ask, built: !!built, listed: !!listed, used: !!used}})
   await session.evidence.json('result', result)

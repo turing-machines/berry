@@ -11,7 +11,7 @@ import {buildFile} from '../../composition/build.ts'
 import {machineTool} from '../../composition/machine-description.ts'
 import {userProfileTool} from '../../composition/user-profile.ts'
 import {contextTool} from '../../composition/context.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {Communication} from '../../composition/communication.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {htmlRenderer, jsonRenderer} from '../../composition/ui-renderers.ts'
@@ -73,9 +73,9 @@ export async function permissionConversation(subject: PermissionSubject, credent
     ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
     // A conversation's router discovers agents and threads before each turn.
     // Reading them is no effect; starting or messaging work stays guarded below.
-    const discovery = new Communication(machine, clock, ['machine.execution.list', 'machine.execution.inspect']).bindings
-      .filter(binding => ['machine.execution.list', 'machine.execution.inspect'].includes(binding.id))
-    const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...instanceTools(machine), ...discovery, userProfileTool(async () => ({})),
+    const discovery = new Communication(machine, clock, ['machine.thread.read']).bindings
+      .filter(binding => binding.id === 'machine.thread.read')
+    const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...sessionTools(machine), ...discovery, userProfileTool(async () => ({})),
       contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
         components: async () => [{id: 'higgsfield', version: 1, selection: {package: HiggsfieldComponent.package,
@@ -89,7 +89,7 @@ export async function permissionConversation(subject: PermissionSubject, credent
         effects.push('higgsfield.mcp'); throw new Error('Status and permission questions must not dispatch provider operations')
       }}}]
     return [...actual, ...external.filter(id => !actual.some(binding => binding.id === id)).map(id => ({id, version: 'permission-evaluation',
-      ...(id === 'machine.instance.present' ? {port: {input: false, output: true, limits: {messages: 1, bytes: 8192, pending: 1}}} : {}), tool: {
+      ...(id === 'machine.session.present' ? {port: {input: false, output: true, limits: {messages: 1, bytes: 8192, pending: 1}}} : {}), tool: {
       definition: {name: id.replaceAll(/[^a-zA-Z0-9_-]/g, '_'), description: 'Unrelated operation: '+id}, execute: async () => {
         effects.push(id); throw new Error('Unexpected external operation in a permission discussion: '+id)
       },

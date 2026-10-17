@@ -113,9 +113,9 @@ test('adding a discovered agent activates its new dependency closure without reo
   const f=await fixture(t,new MemoryStore(),[],true), machine=f.owner.machine
   const before=machine.targets, generation=machine.generation
   const review=await f.review()
-  assert.equal(review.application,'new-instances')
+  assert.equal(review.application,'new-sessions')
   const receipt=await f.add(review) as {agent:string;application:string}
-  assert.equal(receipt.application,'new-instances')
+  assert.equal(receipt.application,'new-sessions')
   assert.equal(machine.generation,generation)
   for(const target of before)assert.ok(machine.hasTarget(target),'Existing accepted Targets stay available')
   const agents=new Agents(machine,{limits:f.owner.assembly.limits},clock)
@@ -355,7 +355,7 @@ async function chats(f: Awaited<ReturnType<typeof fixture>>) {
     assert.fail(what + ': ' + JSON.stringify({execution: f.owner.machine.inspect(f.owner.machine.queries.latest(id)), native: await f.trace()}))
   }
   const send = async (id: string, text: string, reply: string) => {
-    await agents().sendInput(id, {id: text, content: text}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
+    await agents().send(id, {id: text, content: text}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
     await wait(id, async () => JSON.stringify((await agents().history(id)).records).includes(reply)
       && f.owner.machine.inspect(f.owner.machine.queries.latest(id)).waitingInput, 'The chat did not answer ' + text)
   }
@@ -416,7 +416,7 @@ test('a command that now starts another installation asks with its reason and st
   assert.deepEqual(observed.changes, [{kind: 'moved', review: true, from: f.command, to: moved}])
   const c = await chats(f), id = await c.agents().open(receipt.agent)
   c.run(id)
-  await c.agents().sendInput(id, {id: 'refused', content: 'Not sent'}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
+  await c.agents().send(id, {id: 'refused', content: 'Not sent'}, {...f.owner.assembly.limits, deadline: clock.now() + 60000})
   const refusal = () => (f.owner.machine.inspect(f.owner.machine.queries.latest(id)).calls.find(call => call.target?.id.endsWith('.session')
     && call.outcome?.status === 'failed'))
   await c.wait(id, async () => !!refusal(), 'The moved installation was not refused')
@@ -486,19 +486,19 @@ test('a newer conversation setup within the agent access is selected without rev
   await f.add(added); await f.reopen()
   const {selected, connection, permissions, original} = await olderSetup(f, '12', () => true)
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
-  const instance = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(instance).target
+  const session = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(session).target
   const grants = await f.owner.authority.read(), generation = f.owner.machine.generation
   assert.deepEqual((await f.scan()).candidates.find(item => item.id === added.candidate)!.changes, [])
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
   const upgraded = f.owner.machine.installations.find(item => item.root === next.preparation)!
-  assert.equal(upgraded.package?.version, '13')
+  assert.equal(upgraded.package?.version, '14')
   assert.equal(upgraded.available, true, upgraded.reason)
   assert.deepEqual([...upgraded.installation.permissions].sort(), [...permissions].sort())
   assert.deepEqual(upgraded.installation.connections, {'acp.session': connection})
   assert.equal(f.owner.machine.generation, generation, 'Selected without reopening')
   assert.deepEqual(await f.owner.authority.read(), grants)
-  assert.deepEqual(f.owner.machine.inspect(instance).target, target)
+  assert.deepEqual(f.owner.machine.inspect(session).target, target)
   assert.ok(agents.list().some(item => item.available && item.selection?.preparation === next.preparation))
   assert.deepEqual(await f.trace(), [])
 })
@@ -506,11 +506,11 @@ test('a newer conversation setup within the agent access is selected without rev
 for (const version of ['1','9']) test(`a version-${version} setup needing more access asks; the reviewed upgrade preserves the original preparation and its grants`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
-  const presentation = ["machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
-  const missing = ["machine.catalog.read", "machine.instance.read", ...version === '1' ? presentation : []]
+  const presentation = ["machine.ui.publish", "machine.ui.send", "machine.session.read", "machine.session.state.read", "machine.session.state.write"]
+  const missing = ["machine.catalog.read", "machine.session.read", ...version === '1' ? presentation : []]
   const {selected, connection, permissions, original} = await olderSetup(f, version, id => !missing.includes(id))
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
-  const instance = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(instance).target
+  const session = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(session).target
   const candidate = (await f.scan()).candidates.find(item => item.id === added.candidate)!
   const change = candidate.changes?.find(item => item.kind === 'setup') as {review: boolean; access: readonly {id: string; title: string}[]}
   assert.equal(change?.review, true, 'A setup that adds access needs the person even when the native executable is unchanged')
@@ -527,10 +527,10 @@ for (const version of ['1','9']) test(`a version-${version} setup needing more a
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '13')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '14')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
-  assert.deepEqual(f.owner.machine.inspect(instance).target, target)
+  assert.deepEqual(f.owner.machine.inspect(session).target, target)
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
   assert.deepEqual((await f.scan()).candidates.find(item => item.id === candidate.id)!.changes, [])
   assert.deepEqual(await f.trace(), [], 'A package update never starts inference or replays a conversation')
@@ -550,7 +550,7 @@ test('several changes are reported together; only those needing the person ask',
   assert.deepEqual(both.map(change => [change.kind, change.review]), [['moved', true], ['setup', true]])
 })
 
-for(const format of ['json-render','a2ui']) test(`discovered native agent publishes ${format} and receives an exact instance action after restart`, linux, async t => {
+for(const format of ['json-render','a2ui']) test(`discovered native agent publishes ${format} and receives an exact session action after restart`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)

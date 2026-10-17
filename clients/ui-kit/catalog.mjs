@@ -3,9 +3,9 @@ import {shadcnComponentDefinitions} from '@json-render/shadcn/catalog'
 
 export const catalogId='urn:berry:json-render:shadcn:1'
 export const componentDefinitions={...shadcnComponentDefinitions,
-  ReferenceChip:{description:'Open existing work in Berry. Use kind:instance for an exact public instance ID or kind:execution for an exact admitted child execution ID. Opening starts no agent or generation. Title and detail describe the reference at the time of this message; they are not live status. Files use ordinary conversation attachments, never ReferenceChip.',
+  ReferenceChip:{description:'Open existing work in Berry. Use kind:thread for an exact thread ID (a session ID names its primary thread) or kind:execution for an exact admitted child execution ID. Opening starts no agent or generation. Title and detail describe the reference at the time of this message; they are not live status. Files use ordinary conversation attachments, never ReferenceChip.',
     props:z.object({title:z.string().min(1).max(256),detail:z.string().max(65536),reference:z.discriminatedUnion('kind',[
-      z.object({kind:z.literal('instance'),id:z.string().min(1).max(512).regex(/^[A-Za-z0-9._:/-]+$/)}).strict(),
+      z.object({kind:z.literal('thread'),id:z.string().min(1).max(512).regex(/^[A-Za-z0-9._:/-]+$/)}).strict(),
       z.object({kind:z.literal('execution'),id:z.string().min(1).max(512).regex(/^[A-Za-z0-9._:/-]+$/)}).strict(),
     ])}),slots:[],events:[]}}
 export const bindingSchema={type:'object',properties:{$state:{type:'string',pattern:'^/'},$bindState:{type:'string',pattern:'^/'}},minProperties:1,maxProperties:1,additionalProperties:false}

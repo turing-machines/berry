@@ -90,7 +90,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
     const receipt = await api.resource('harnesses', signal, {action: 'add', candidate: item.id, review: value.review}) as {agent?: unknown; application?: unknown}
     if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
     signal.throwIfAborted()
-    const ready = receipt.application === 'new-instances'
+    const ready = receipt.application === 'new-sessions'
     try {if (ready) {await refresh(); await open(receipt.agent)} else if (apply) await activate(receipt.agent)}
     finally {if (!signal.aborted) {setReview(value); setAdded(receipt.agent)}}
     if (!ready && !apply) await refresh()
@@ -109,7 +109,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         <View style={{flex: 1, gap: scaled(4)}}><Text style={{color: color.ink, fontSize: scaled(18), fontWeight: font.weight.semibold}}>{added ? `${review.title} saved` : reasons.length ? `Update ${review.title}` : `${review.title} access`}</Text></View>
       </View>
       {added || reasons.length !== 1 ? <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{added
-        ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
+        ? review.application === 'new-sessions' ? 'Your agent is ready. Open its conversation to get started.'
           : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
         : reasons.length ? 'This update has several parts:' : 'Choose which Berry tools this agent can use. Your conversations and history stay as they are.'}</Text>
         : <View testID="agent-update-reason"><ChangeReason change={reasons[0]!} title={review.title} /></View>}
@@ -135,7 +135,7 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         ? `${reasons.length ? 'Confirming saves this update and reconnects' : 'Saving reconnects'} the machine, which interrupts work in progress. Your conversations, history and drafts stay here; continue in the same chats when it finishes.`
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
-        {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="forward" disabled={!!busy || !connected} onPress={() => {void open(added)}} />
+        {added ? review.application === 'new-sessions' ? <Button label="Open conversation" primary icon="forward" disabled={!!busy || !connected} onPress={() => {void open(added)}} />
           : apply ? <Button label={applying ? 'Applying update…' : 'Apply and open'} primary icon="forward" disabled={!!busy || !connected} onPress={() => run(review.candidate, async () => {await activate(added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
           : <Button label={busy ? 'Saving update…' : !reasons.length ? 'Save access' : reasons.some(change => change.kind === 'moved') ? 'Use the new version' : 'Use the new setup'}

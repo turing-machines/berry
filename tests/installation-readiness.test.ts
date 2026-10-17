@@ -28,7 +28,7 @@ async function fixture(t: TestContext, active = false, closeFailure?: RegExp, co
   const seedAgents = new Agents(seed, {limits: {calls: 4, steps: 16, concurrency: 2, timeout: 30000}}, new SystemClock())
   const original = active ? {slow: await seedAgents.start(agentId('slow', 'slow'), undefined, 'original-slow'),
     fast: await seedAgents.start(agentId('fast', 'fast'), undefined, 'original-fast')} : undefined
-  const receipt = conversation && original ? await seedAgents.sendInput(original.slow,
+  const receipt = conversation && original ? await seedAgents.send(original.slow,
     {id: 'accepted-before-restart', content: 'Original accepted input'}, retainedLimits) : undefined
   if (conversation && original) {await seed.cancel(original.slow); await seed.cancel(original.fast)}
   await seed.state!.set('fixture', 'marker', 0, 'Original retained setup')
@@ -201,9 +201,9 @@ test('HTTP admits ready work and restores its active root while another exact pr
   assert.equal(info.initializing, true)
   assert.equal(info.agents.find((item: {id: string}) => item.id === agentId('slow', 'slow')).preparing, true)
   assert.equal(info.agents.find((item: {id: string}) => item.id === agentId('fast', 'fast')).available, true)
-  const receipt = await request('/executions', {root: f.fast, entry: 'fast', requestId: 'ready-http'})
+  const receipt = await request('/sessions', {root: f.fast, entry: 'fast', requestId: 'ready-http'})
   assert.deepEqual(await f.machine.run(receipt.executionId), {status: 'completed', content: 42})
-  const publicReceipt = await request('/agents/' + encodeURIComponent(agentId('fast', 'fast')) + '/start', {requestId: 'public-ready'})
+  const publicReceipt = await request('/agents/' + encodeURIComponent(agentId('fast', 'fast')) + '/sessions', {requestId: 'public-ready'})
   assert.deepEqual(await f.machine.run(publicReceipt.executionId), {status: 'completed', content: 42})
   assert.deepEqual(await f.machine.run(f.original!.fast), {status: 'completed', content: 42})
   assert.equal(f.machine.inspect(f.original!.slow).outcome, null, 'A pending original Target cannot become a binding failure')
@@ -219,7 +219,7 @@ test('HTTP input recovers original receipts and admits a ready chat without join
   t.after(() => host.close())
   const url = await host.listen()
   const send = async (id: string, message: {id: string; content: string}, status = 200) => {
-    const response = await fetch(url + '/executions/' + encodeURIComponent(id) + '/messages', {
+    const response = await fetch(url + '/threads/' + encodeURIComponent(id) + '/messages', {
       method: 'POST', headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
       body: JSON.stringify({messages: [message]}), signal: AbortSignal.timeout(2000),
     })
@@ -235,19 +235,19 @@ test('HTTP input recovers original receipts and admits a ready chat without join
   assert.equal((await f.machine.read(accepted.executionId)).records.filter(item => item.direction === 'input').length, 1)
   assert.equal(f.loaded(), false)
   const agents = new Agents(f.machine, {limits: {calls: 4, steps: 16, concurrency: 2, timeout: 10000}}, new SystemClock())
-  assert.deepEqual(await agents.sendInput(f.original!.slow,
+  assert.deepEqual(await agents.send(f.original!.slow,
     {id: 'accepted-before-restart', content: 'Original accepted input'}, {...f.limits, deadline: 1}), f.receipt)
-  await assert.rejects(agents.sendInput(f.original!.slow,
+  await assert.rejects(agents.send(f.original!.slow,
     {id: 'expired-before-acceptance', content: 'Not accepted'}, {...f.limits, deadline: 1}), /Deadline/)
   const cancelled = new AbortController()
-  const waiting = agents.sendInput(f.original!.slow, {id: 'cancelled-before-acceptance', content: 'Not accepted'}, f.limits, cancelled.signal)
+  const waiting = agents.send(f.original!.slow, {id: 'cancelled-before-acceptance', content: 'Not accepted'}, f.limits, cancelled.signal)
   const refused = assert.rejects(waiting, /Caller left/)
   await new Promise(resolve => setImmediate(resolve))
   cancelled.abort(new Error('Caller left')); await refused
   assert.equal(f.aborted(), false, 'A caller cannot cancel the shared preparation')
   assert.equal(f.machine.queries.inputReceipt(f.original!.slow, 'cancelled-before-acceptance'), null)
   await f.machine.state!.set('fixture', 'during-input-wait', 0, 'The History writer remains available', t.signal)
-  const pending = agents.sendInput(f.original!.slow, {id: 'after-acquisition', content: 'Wait for this agent only'}, f.limits, t.signal)
+  const pending = agents.send(f.original!.slow, {id: 'after-acquisition', content: 'Wait for this agent only'}, f.limits, t.signal)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(f.machine.queries.inputReceipt(f.original!.slow, 'after-acquisition'), null)
   f.release(); await f.opening
@@ -261,7 +261,7 @@ test('an input wait cannot lend authority from an agent removed during preparati
   const f = await fixture(t, true, undefined, true)
   const agents = new Agents(f.machine, {limits: {calls: 4, steps: 16, concurrency: 2, timeout: 10000}}, new SystemClock())
   const input = {id: 'selection-removed-before-acceptance', content: 'Not accepted'}
-  const sending = agents.sendInput(f.original!.slow, input, f.limits, t.signal)
+  const sending = agents.send(f.original!.slow, input, f.limits, t.signal)
   const refused = assert.rejects(sending, /Selected agent preparation is unavailable/)
   await new Promise(resolve => setImmediate(resolve))
   const selected = f.machine.selections.find(item => item.id === 'slow')!
@@ -269,7 +269,7 @@ test('an input wait cannot lend authority from an agent removed during preparati
   f.release(); await f.opening; await refused
   assert.equal(f.machine.queries.inputReceipt(f.original!.slow, input.id), null)
   assert.equal(f.machine.queries.latest(f.original!.slow), f.original!.slow)
-  assert.deepEqual(await agents.sendInput(f.original!.slow,
+  assert.deepEqual(await agents.send(f.original!.slow,
     {id: 'accepted-before-restart', content: 'Original accepted input'}, f.limits, t.signal), f.receipt,
     'An original receipt remains observable after selection removal')
 })

@@ -8,7 +8,7 @@ import {Api} from '../clients/shared/api.ts'
 import {ActivityReports, activityRows} from '../clients/app/src/activity.ts'
 import {TranscriptWriter} from '../components/acp/transcript.ts'
 
-test('HTTP activity observes live nested and parallel calls across pages without opening test instances', async t => {
+test('HTTP activity observes live nested and parallel calls across pages without opening test sessions', async t => {
   const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
   let running = 0
   const relay = (name: string, child: string) => program(({state, results}) => state === null
@@ -37,7 +37,7 @@ test('HTTP activity observes live nested and parallel calls across pages without
     limits: {calls: 256, steps: 512, concurrency: 4, timeout: 60000}}, clock)
   const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(15000)
   t.after(async () => { gate.resolve(); await server.close() })
-  const id = await api.startAgent(hostAgentId('main'), 'nested', signal)
+  const {executionId: id} = await api.startAgent(hostAgentId('main'), 'nested', signal)
   await started.promise
   const revision = machine.revision
   const live = await api.calls(id, signal)
@@ -72,12 +72,12 @@ test('HTTP activity observes live nested and parallel calls across pages without
   assert.deepEqual(activityRows(done.calls).map(({call, depth}) => [call.id, depth]),
     rows.map(({call, depth}) => [call.id, depth]), 'Completion and failure do not move existing rows')
   const internal = await machine.start('main', undefined, permissions, {calls: 256, steps: 512, concurrency: 4, deadline: Date.now() + 60000})
-  assert.deepEqual((await api.instances(signal)).map(instance => instance.id), [id], 'Direct execution is not an opened instance')
+  assert.deepEqual((await api.sessions(signal)).map(session => session.id), [id], 'Direct execution is not an opened session')
   await machine.cancel(internal)
   assert.ok(machine.inspect(internal), 'Hidden execution remains in history')
 })
 
-test('instance activity retains every segment while execution observation stays exact', async t => {
+test('thread activity retains every segment while execution observation stays exact', async t => {
   const chat = {...program(({state, results, messages}) => state === null
     ? {state: true, consume: [], consumeMessages: messages.map(item => item.id), calls: [{target: 'echo'}]}
     : {state, consume: results.map(item => item.id), consumeMessages: messages.map(item => item.id), calls: [], wait: true}, 'chat'),
@@ -90,18 +90,18 @@ test('instance activity retains every segment while execution observation stays 
   const host = new Host(machine, {entry, token, limits: {calls: 8, steps: 16, concurrency: 1, timeout: 60000}}, clock)
   const api = new Api({url: await host.listen(), token}, fetch), signal = AbortSignal.timeout(10000)
   t.after(() => host.close())
-  const id = await api.openAgent(hostAgentId('chat'), signal)
+  const {sessionId: id} = await api.openAgent(hostAgentId('chat'), signal)
   while (!machine.inspect(id).waitingInput) {signal.throwIfAborted(); await delay(5)}
-  const original = await api.calls(id, signal, 'instances')
+  const original = await api.calls(id, signal, 'threads')
   assert.equal(original.calls.length, 1)
   await machine.cancel(id)
   const next = await machine.resume(id, {calls: 8, steps: 16, concurrency: 1, deadline: clock.now() + 60000})
-  const idle = await api.calls(id, signal, 'instances')
+  const idle = await api.calls(id, signal, 'threads')
   assert.deepEqual(idle.calls, original.calls)
   assert.equal(idle.outcome, null)
   await machine.send(next, {id: 'next-turn', content: 'Continue'})
   while (!machine.inspect(next).calls.length || !machine.inspect(next).waitingInput) {signal.throwIfAborted(); await delay(5)}
-  const all = await api.calls(id, signal, 'instances')
+  const all = await api.calls(id, signal, 'threads')
   assert.equal(all.outcome, null)
   assert.equal(all.calls.length, 2)
   assert.deepEqual(all.calls[0], original.calls[0])
@@ -109,7 +109,7 @@ test('instance activity retains every segment while execution observation stays 
   assert.equal((await api.calls(id, signal)).outcome?.status, 'cancelled')
 })
 
-test('shared Activity joins imported reports and live patches across pages and instance continuations', async t => {
+test('shared Activity joins imported reports and live patches across pages and thread continuations', async t => {
   let transcript = ''
   const chat = {...program(({state, messages}) => ({state: true, consume: [], calls: [], wait: true,
     consumeMessages: messages.map(message => message.id), updates: state === null ? [
@@ -134,9 +134,9 @@ test('shared Activity joins imported reports and live patches across pages and i
     reads.push(String(url)); return fetch(url, options)
   }), signal = AbortSignal.timeout(10000)
   t.after(() => host.close())
-  const id = await api.openAgent(hostAgentId('chat'), signal)
+  const {sessionId: id} = await api.openAgent(hostAgentId('chat'), signal)
   while (!machine.inspect(id).waitingInput) {signal.throwIfAborted(); await delay(5)}
-  const reports = new ActivityReports(), refresh = async () => {for await (const _ of reports.refresh(api, id, 'instances', signal)) {}}
+  const reports = new ActivityReports(), refresh = async () => {for await (const _ of reports.refresh(api, id, 'threads', signal)) {}}
   let revision = machine.revision
   await refresh()
   assert.deepEqual(reports.items.map(({report}) => [report.title, report.status]), [['Imported operation', 'completed'], ['Read console', 'completed'], ['Live operation', 'running']])

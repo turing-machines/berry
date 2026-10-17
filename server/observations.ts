@@ -13,7 +13,7 @@ import type {ScheduleConfiguration} from '../machine/schedules.ts'
 
 export type {CorpusView, CorpusPage, RetrievalResult}
 
-export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
+export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; threadId?: string}
 export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOffer[]; pending: {id: string; error: string}[]}
 export type ResolvedSurface = SurfaceView & {current: boolean; content?:Content; passive?: boolean; url?: string; initial?: Json; snapshot?: {spec: Json; renderer: string}; inputRequest?: InputRequest;
   inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}};
@@ -104,7 +104,7 @@ export function readUI(value: unknown): UIObservation {
   for (const surface of list(item.items, 'surfaces')) {
     readSurface({surface: surface.surface, revision: surface.revision})
     ensure(fields(surface, ['surface', 'title', 'fallback', 'format']) && integer(surface.revision) && Number(surface.revision) > 0
-      && typeof surface.active === 'boolean' && (surface.instanceId === undefined || text(surface.instanceId)), 'surface')
+      && typeof surface.active === 'boolean' && (surface.threadId === undefined || text(surface.threadId)), 'surface')
   }
   for (const pending of list(item.pending, 'pending UI interactions')) ensure(fields(pending, ['id', 'error']), 'pending UI interaction')
   if (item.offers !== undefined) readInterfaceOffers(item.offers)
@@ -168,7 +168,7 @@ export function readSchedules(value: unknown): {items: ScheduleView[]; error?: s
     ensure(fields(configuration, ['name', 'entry']) && text(root.$ref) && /^sha256:[a-f0-9]{64}$/.test(root.$ref)
       && integer(configuration.start) && ['skip', 'latest'].includes(String(configuration.missed))
       && ['interval', 'until', 'maxRuns'].every(key => configuration[key] === undefined || integer(configuration[key]) && Number(configuration[key]) > 0)
-      && ['agent', 'instance'].every(key => configuration[key] === undefined || text(configuration[key]))
+      && ['agent', 'session'].every(key => configuration[key] === undefined || text(configuration[key]))
       && ['calls', 'steps', 'concurrency', 'timeout'].every(key => integer(limits[key])), 'schedule configuration')
   }
   ensure(item.error === undefined || text(item.error), 'schedule error')

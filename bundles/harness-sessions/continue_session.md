@@ -1,6 +1,6 @@
 ---
 name: continue_session
-description: Open the exact selected native conversation and deliver the user's requested work to its existing Berry instance. The conversation owns native continuity, settings and Tools; this routine never calls the native prompt Tool. Returns the original input receipt, not a completed task.
+description: Open the exact selected native conversation and deliver the user's requested work to its existing Berry session. The conversation owns native continuity, settings and Tools; this routine never calls the native prompt Tool. Returns the original input receipt, not a completed task.
 language: javascript
 input:
   type: object
@@ -13,7 +13,7 @@ input:
   additionalProperties: false
 tools:
   - open_session: {output: true}
-  - machine.execution.send
+  - machine.thread.send
 port:
   input: false
   output: true
@@ -21,6 +21,6 @@ port:
 ---
 export default async function(input, tools) {
   const opened = await tools.open_session({source: input.source, agent: input.agent, session: input.session});
-  const delivery = await tools['machine.execution.send']({execution: opened.instance, instance: true, content: input.content});
+  const delivery = await tools['machine.thread.send']({thread: opened.session, content: input.content});
   return {...opened, delivery};
 }

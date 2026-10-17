@@ -233,7 +233,7 @@ for await (const line of createInterface({input: process.stdin})) {
       const root=/"root":"([^"]+)","entry":"a2ui_input"/.exec(description)?.[1]
       if(a2ui && !root)throw new Error('No prepared A2UI input handler advertised')
       const source=await invoke("machine.ui.publish",{format:a2ui ? 'a2ui' : 'json-render',document,title:a2ui ? 'Native A2UI form' : 'Native catalog form',fallback:'Write and send a note',
-        actions:[{name:'reply',...(a2ui ? {root,entry:'a2ui_input'} : {tool:"machine.instance.send"}),uses:1,access:{input:'instance'},limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]})
+        actions:[{name:'reply',...(a2ui ? {root,entry:'a2ui_input'} : {tool:"machine.ui.send"}),uses:1,access:{input:'thread'},limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]})
       log({type:'catalog-ui',catalog:loaded.address,source})
       update('The native form is ready.');result(prompt,{stopReason:'end_turn'})
     }

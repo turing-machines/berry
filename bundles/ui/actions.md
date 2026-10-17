@@ -1,6 +1,6 @@
 ---
 name: ui.actions
-description: Delegate instance input and document revision; retain drafts and recover UI actions across clients.
+description: Delegate thread input and document revision; retain drafts and recover UI actions across clients.
 ---
 For recoverable surface actions include `<script src="api/client.js"></script>`.
 It supplies `berryUI.pending()`, `submit(action,input,requestId)`, `retry(requestId)`,
@@ -25,19 +25,19 @@ drafts and accepted action discovery are available separately, as described belo
 Use machine state or managed backend files for application records.
 
 For data shared by one conversation and its attached graphical handlers, use
-`machine.instance.state.read({key})` and `machine.instance.state.write({key,version,value})`. Declare
-these Tools in handlers and requirements and set `access:{state:"instance"}` on
+`machine.session.state.read({key})` and `machine.session.state.write({key,version,value})`. Declare
+these Tools in handlers and requirements and set `access:{state:"session"}` on
 the relevant UI actions. The machine selects the namespace from accepted call
-provenance. No instance ID or namespace is accepted in arguments. The same key
-in another instance is different state. Shared machine.state.read/machine.state.write remain useful
+provenance. No session ID or namespace is accepted in arguments. The same key
+in another session is different state. Shared machine.state.read/machine.state.write remain useful
 when sharing is intended; prefix naming is not privacy. Host file/process grants
-remain separate. `machine.instance.read({})` is still available for stable
-`{instanceId}` and, under attached actions, `source` provenance.
+remain separate. `machine.session.read({})` is still available for stable
+`{sessionId}` and, under attached actions, `source` provenance.
 
-To send a graphical action to this instance's input, declare
-`access:{input:"instance"}` and a finite handler using
-`machine.instance.send({content: ...})`. The associated agent must have an input
-port. The Tool continues that retained instance when supported, deduplicates
+To send a graphical action to this session's input, declare
+`access:{input:"thread"}` and a finite handler using
+`machine.ui.send({content: ...})`. The associated agent must have an input
+port. The Tool continues that retained session when supported, deduplicates
 its message across successors and returns `{executionId,sequence}`. This is an
 input-delivery receipt, not the agent's reply or completion. No page-provided
 recipient and no ambient selected chat are used.
@@ -56,7 +56,7 @@ The owner resource has explicit `renew_actions` for a new finite allowance;
 the HTML bridge cannot call it. Closing UI does not cancel work.
 
 The agent can load machine.ui.inspect to discover publications attached to its original
-instance and read their retained documents, accepted actions and actual outcomes.
+session and read their retained documents, accepted actions and actual outcomes.
 It is a read operation, not an action retry or a rendering acknowledgement.
 The agent replaces its own publication using machine.ui.publish({previous:source,...});
 an attached handler uses machine.ui.update under the access described above. These are

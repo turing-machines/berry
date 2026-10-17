@@ -61,16 +61,16 @@ bounds. Unsupported protocol versions and unknown top-level fields are refused.
 This is an owner API for trusted frontends. Never embed its bearer credential in
 agent-authored pages: those use publication-bound HTML/MCP App actions instead.
 
-## Attached instance observation
+## Attached session observation
 
-A packaged offer may explicitly declare `scope: instance` and `events: ag-ui`.
-Its existing publication retains that read authority and the original instance;
+A packaged offer may explicitly declare `scope: session` and `events: ag-ui`.
+Its existing publication retains that read authority and the original session;
 an updated surface cannot change either. The HTML bridge exposes
 `berryUI.events({executionId?, after?})`, returning `{events, cursor, more}`.
-Omitting the execution selects the attached instance's latest continuation.
+Omitting the execution selects the attached session's latest continuation.
 Explicit executions must belong to that original root/continuation chain or its
 recorded children. Generation mismatch, retired publication, stale revision and
-other instances are refused. Opening, polling and reconnecting never invoke,
+other sessions are refused. Opening, polling and reconnecting never invoke,
 resume, cancel or install work. Pages receive no owner bearer credential.
 
 Both transports use one projection and the official AG-UI event validator.

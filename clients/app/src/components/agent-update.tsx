@@ -51,11 +51,11 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
   return <View style={{gap: scaled(8)}}>
     {proposal ? <>
       <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>Review updated setup</Text>
-      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{changedAccess ? 'Instructions stay the same. These permissions apply to all existing and future instances of this agent.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{changedAccess ? 'Instructions stay the same. These permissions apply to all existing and future sessions of this agent.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
       {added.map(id => <Text key={id} style={{color: color.ink}}>Allow: {id}</Text>)}
       {removed.map(id => <Text key={id} style={{color: color.ink}}>Remove access: {id}</Text>)}
       {!proposal.after.available && <Text style={{color: color.danger, lineHeight: scaled(22)}}>The new setup is not ready. Check component settings before trying again.</Text>}
-      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{changedAccess ? 'The agent uses this access from the next response in every instance. Earlier messages and accepted calls stay unchanged.' : 'New conversations use this setup. Existing conversations keep theirs until you update their connections from Agent options. Earlier history stays unchanged.'}</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{changedAccess ? 'The agent uses this access from the next response in every session. Earlier messages and accepted calls stay unchanged.' : 'New conversations use this setup. Existing conversations keep theirs until you update their connections from Agent options. Earlier history stays unchanged.'}</Text>
       <Details>
         <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>Preparation: {proposal.after.root}</Text>
         {changed.map(id => <Text key={id} selectable style={{color: color.secondary, fontSize: scaled(12)}}>Changed binding: {id}</Text>)}

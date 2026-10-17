@@ -1,9 +1,9 @@
 import {schemaDocument} from '../../machine/control/tool-definition.ts'
 import {sdkConnection, type GeminiConnection, type GeminiConnectionFactory} from './connection.ts'
 import type {ActivityHandling, Behavior, Modality, LiveConnectConfig, LiveServerMessage, UsageMetadata} from '@google/genai'
-import {SessionResource, type ModelAccess} from '../../machine/models/resource.ts'
-import type {SessionDescriptor} from '../../machine/models/descriptor.ts'
-import type {SessionInput, SessionCommand, ModelSession, SessionAudio, SessionExchange} from '../../machine/models/session.ts'
+import {ModelSessionResource, type ModelAccess} from '../../machine/models/resource.ts'
+import type {ModelSessionDescriptor} from '../../machine/models/descriptor.ts'
+import type {ModelSessionInput, ModelSessionCommand, ModelSession, ModelSessionAudio, ModelSessionExchange} from '../../machine/models/session.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {ToolResult} from '../../machine/control/tool.ts'
 import {validateInput, validateValue, type ToolDefinition} from '../../machine/control/tool-definition.ts'
@@ -24,12 +24,12 @@ const request: ToolDefinition = {name: 'open_model_session',
     required: ['instructions', 'tools', 'max_output_tokens', 'voice'], additionalProperties: false}}
 type Prepared = Readonly<{instructions: string; tools: readonly ToolDefinition[]; max_output_tokens: number; voice: string}>
 
-export class GeminiLiveResource extends SessionResource {
+export class GeminiLiveResource extends ModelSessionResource {
   static readonly endpoint = 'https://generativelanguage.googleapis.com'
   readonly definition: ToolDefinition
   readonly #connection: GeminiConnectionFactory
   readonly #content: ComponentContent
-  constructor(descriptor: SessionDescriptor, connection: string | GeminiConnectionFactory, clock: Clock, content: ComponentContent, access: ModelAccess,
+  constructor(descriptor: ModelSessionDescriptor, connection: string | GeminiConnectionFactory, clock: Clock, content: ComponentContent, access: ModelAccess,
     endpoint = GeminiLiveResource.endpoint) {
     super(descriptor, access, clock)
     if (!['turn', 'session'].includes(descriptor.session.metering) || descriptor.output_audio?.sample_rate !== 24000
@@ -44,7 +44,7 @@ export class GeminiLiveResource extends SessionResource {
     if (descriptor.session.continuation) this.definition = {...request,
       description: 'Open one audio conversation of at most 30 minutes. An admitted listen command owns input, provider VAD and ordinary caller tools. Planned GoAway may continue from a current provider checkpoint after reauthorization, at most four times; audio during the transition is retained but not submitted. Input coverage at a checkpoint is unconfirmed. No replay of audio or tool effects and no recovery after unexpected loss. Original accounting and conservative budget provisions remain distinct.'}
   }
-  prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json {
+  prepare(input: ModelSessionInput, settings: Readonly<Record<string, Json>>): Json {
     validateValue(settings, this.descriptor.settings)
     const prepared = immutable({...input, ...settings})
     this.#read(prepared)
@@ -88,7 +88,7 @@ class GeminiUse implements ModelSession {
   readonly #connection: GeminiConnection
   readonly #prepared: Prepared
   readonly #config: LiveConnectConfig
-  readonly #descriptor: SessionDescriptor
+  readonly #descriptor: ModelSessionDescriptor
   readonly #content: ComponentContent
   readonly #clock: Clock
   readonly #signal: AbortSignal
@@ -119,7 +119,7 @@ class GeminiUse implements ModelSession {
   #exited = false
   #input: Json[] = []
   #delivery: Int16Array | undefined
-  #stream: SessionAudio | undefined
+  #stream: ModelSessionAudio | undefined
   #inputTask: Promise<void> | undefined
   readonly #mediaStop = new AbortController()
   readonly #submitted = new Map<number, {audio: boolean; receipt: ReturnType<typeof Promise.withResolvers<void>>}>()
@@ -128,7 +128,7 @@ class GeminiUse implements ModelSession {
   #inputComplete = false
   #inputObservation: Json = null
   #framesSubmitted = 0
-  #live: {exchange: SessionExchange; stop: AbortController; done: ReturnType<typeof Promise.withResolvers<string>>; interrupted: boolean} | undefined
+  #live: {exchange: ModelSessionExchange; stop: AbortController; done: ReturnType<typeof Promise.withResolvers<string>>; interrupted: boolean} | undefined
   readonly #cancelledTools = new Set<string>()
   #inputSegments: Json[] = []
   #inputRetention: Promise<void> = Promise.resolve()
@@ -143,7 +143,7 @@ class GeminiUse implements ModelSession {
   #resumeTask: Promise<void> | undefined
   #resumed: ReturnType<typeof Promise.withResolvers<void>> | undefined
 
-  constructor(connection: GeminiConnectionFactory, prepared: Prepared, config: LiveConnectConfig, descriptor: SessionDescriptor,
+  constructor(connection: GeminiConnectionFactory, prepared: Prepared, config: LiveConnectConfig, descriptor: ModelSessionDescriptor,
     content: ComponentContent, clock: Clock, signal: AbortSignal, context?: Readonly<{callId: string}>) {
     this.#prepared = prepared; this.#config = config; this.#descriptor = descriptor
     this.#content = content; this.#clock = clock; this.#signal = signal
@@ -204,7 +204,7 @@ class GeminiUse implements ModelSession {
   get closed(): Promise<void> {return this.#useClosed.promise}
   async open(): Promise<void> {await this.#bounded(this.#ready.promise, 15000)}
   takeAudio(): Int16Array | undefined {const audio = this.#delivery; this.#delivery = undefined; return audio}
-  async respond(command: SessionCommand, signal: AbortSignal, audio?: CapturedAudio, stream?: SessionAudio): Promise<ToolResult> {
+  async respond(command: ModelSessionCommand, signal: AbortSignal, audio?: CapturedAudio, stream?: ModelSessionAudio): Promise<ToolResult> {
     if (this.#descriptor.session.trigger === 'voice_activity') throw new Error('This connection requires its admitted continuous listen use')
     if (stream && (this.#descriptor.input_audio?.delivery !== 'stream' || audio)) throw new Error('Streaming audio profile mismatch')
     if ('audio' in command && !stream) {
@@ -251,7 +251,7 @@ class GeminiUse implements ModelSession {
     try {return await this.#bounded(promise, 45000)}
     finally {signal.removeEventListener('abort', abort)}
   }
-  async listen(signal: AbortSignal, audio: SessionAudio, exchange: SessionExchange): Promise<ToolResult> {
+  async listen(signal: AbortSignal, audio: ModelSessionAudio, exchange: ModelSessionExchange): Promise<ToolResult> {
     if (this.#descriptor.session.trigger !== 'voice_activity' || this.#live || this.#closing || this.#failure)
       throw new Error('Continuous Gemini use is unavailable or already opened')
     signal.throwIfAborted()
@@ -316,7 +316,7 @@ class GeminiUse implements ModelSession {
       await this.#inputTask; await commands
     }
   }
-  async #captureLive(audio: SessionAudio, signal: AbortSignal): Promise<CapturedAudio> {
+  async #captureLive(audio: ModelSessionAudio, signal: AbortSignal): Promise<CapturedAudio> {
     this.#framesSubmitted = 0
     const continuing = this.#descriptor.session.continuation !== undefined
     let observed = 0, lastSequence = -1
@@ -382,7 +382,7 @@ class GeminiUse implements ModelSession {
     this.#connection.send({kind: 'realtimeInput', id, value})
     if (!audio || this.#connection.inputWindow === 1) await this.#bounded(pending.receipt.promise, 2000)
   }
-  async #sendAudio(stream: SessionAudio): Promise<void> {
+  async #sendAudio(stream: ModelSessionAudio): Promise<void> {
     this.#input = []; this.#inputComplete = false; this.#framesSubmitted = 0
     this.#inputObservation = {complete: false, reason: 'input-in-progress', frames_submitted: 0}
     await this.#submit({activityStart: {}})

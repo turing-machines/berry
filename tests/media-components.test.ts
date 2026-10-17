@@ -18,7 +18,7 @@ test('independent media components reuse machine connections, Content, Services 
   const directory = await mkdtemp(join(tmpdir(), 'berry-media-components-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  const hostTools = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace"]
+  const hostTools = ["machine.session.state.read", "machine.session.state.write", "machine.service.inspect", "machine.service.replace"]
   await writeFile(declaration, stringify({entry: null, packages: {}, capabilities: hostTools, permissions: [...hostTools], limits: {calls: 64, steps: 128, concurrency: 4, timeout: 30000}}))
   const assembly = await buildAssembly(declaration)
   const originalFetch = globalThis.fetch
@@ -50,21 +50,21 @@ test('independent media components reuse machine connections, Content, Services 
   const acquired = await channel('components').send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   await channel('components').send({id: 'review', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true, trusted: true}}, signal())
   await rm(source)
-  const reviewGrants = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'review.open']
+  const reviewGrants = ["machine.session.state.read", "machine.session.state.write", "machine.service.inspect", "machine.service.replace", 'review.open']
   await reopen()
   assert.ok(!owner.machine.targets.some(target => target.id === "computer.exec" || target.id.startsWith('gemini-media.') || target.id.startsWith('ffmpeg.')))
   const file = (await retainFile(value => owner.machine.retain(value), (async function* () {yield Buffer.from('retained-video')})(), {mediaType: 'video/mp4', filename: 'saved.mp4'})).file
   const reviewSource = await readFile(new URL('./fixtures/media-review.md', import.meta.url), 'utf8')
   const consumer = buildComposition([{path: 'open_review.md', content: reviewSource}, {path: 'show.md', content:
-    "---\nname: show\ndescription: Review an existing project\nlanguage: javascript\ntools: [machine.instance.state.write, open_review]\n---\nexport default async (input, tools) => {await tools[\"machine.instance.state.write\"]({key: \"project\", version: 0, value: input}); return tools.open_review({})}"}],
-  'show', [], ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'video.review'])
+    "---\nname: show\ndescription: Review an existing project\nlanguage: javascript\ntools: [machine.session.state.write, open_review]\n---\nexport default async (input, tools) => {await tools[\"machine.session.state.write\"]({key: \"project\", version: 0, value: input}); return tools.open_review({})}"}],
+  'show', [], ["machine.session.state.read", "machine.session.state.write", "machine.service.inspect", "machine.service.replace", 'video.review'])
   const prepared = await owner.machine.prepare(consumer, reviewGrants, {'video.review': 'review.open'})
   const limits = () => ({calls: 32, steps: 96, concurrency: 4, deadline: Date.now() + 20000})
   const id = await owner.machine.invoke(prepared, 'show', {plan: {title: 'Saved film'}, edits: [{file, seconds: 9}], shots: [], reviews: []}, limits())
   const outcome = await owner.machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const services = async () => (await channel('services').read(signal()) as any).items as any[]
-  let service = (await services()).find(item => item.instanceId === id)
+  let service = (await services()).find(item => item.sessionId === id)
   assert.equal(await (await originalFetch(service.observation.url + 'media/0.mp4')).text(), 'retained-video')
   assert.equal(submissions, 0, 'Playback needs neither a provider credential nor a process')
 
@@ -97,7 +97,7 @@ test('independent media components reuse machine connections, Content, Services 
   const restored = signal()
   for (;;) {
     restored.throwIfAborted()
-    service = (await services()).find(item => item.instanceId === id)
+    service = (await services()).find(item => item.sessionId === id)
     if (service?.status === 'running' && service.observation?.url) break
     await delay(10, undefined, {signal: restored})
   }

@@ -5,13 +5,13 @@ import {once} from 'node:events'
 import {WebSocketServer} from 'ws'
 import type {SessionProfile} from '@berry/cloud-client/gateway'
 import {createHash} from 'node:crypto'
-import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../components/gemini-live/cloud.ts'
+import {CloudGeminiLiveResource, cloudModelSessionDescriptor} from '../components/gemini-live/cloud.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {cloudSubmission} from '../adapters/models/cloud-operation.ts'
-import type {SessionEvent} from '../machine/models/session.ts'
+import type {ModelSessionEvent} from '../machine/models/session.ts'
 import type {ComponentContent} from '../components/contracts.ts'
 import {fileURLToPath} from 'node:url'
 import {compose} from '../composition/compose.ts'
@@ -97,7 +97,7 @@ async function fixture(t: TestContext, loss = false, limit = false, finalSpeech 
   http.listen(0, '127.0.0.1'); await once(http, 'listening')
   t.after(async () => {for (const socket of ws.clients) socket.terminate(); await new Promise<void>(resolve => ws.close(() => resolve())); await new Promise<void>(resolve => http.close(() => resolve()))})
   const port = http.address(); assert.ok(port && typeof port === 'object')
-  const origin = `http://127.0.0.1:${port.port}`, descriptor = cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, origin + '/api/device/models', '2026-10-08')
+  const origin = `http://127.0.0.1:${port.port}`, descriptor = cloudModelSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), profile, origin + '/api/device/models', '2026-10-08')
   const resource = new CloudGeminiLiveResource(descriptor, profile, {origin, enrollmentId, credential: async () => credential}, clock, content,
     {identity: address({origin, enrollmentId, profile: profile.revision})})
   return {resource, descriptor, retained, received, submissions, content, origin, inspected: inspected.promise, get inspections() {return inspections}, get headers() {return headers}, get connections() {return connections}, get input() {return input}}
@@ -107,7 +107,7 @@ test('Cloud Live uses one original operation and a bounded window of actual remo
   const f = await fixture(t), signal = AbortSignal.timeout(10000)
   const prepared = f.resource.prepare({instructions: 'Respond briefly.', tools: []}, f.descriptor.defaults)
   const use = await f.resource.open(prepared, signal, {callId: 'original-model-use'})
-  const events: SessionEvent[] = []
+  const events: ModelSessionEvent[] = []
   const result = await use.listen!(signal, {async capture(consume) {
     for (let sequence = 0; sequence < 64; sequence++) await consume({track: 'audio', sequence, epoch: 0, position: sequence * 480,
       receivedAt: sequence * 10, format: {encoding: 'pcm_s16le', sampleRate: 48000, channels: 1}, samples: new Int16Array(480)})

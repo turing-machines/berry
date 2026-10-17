@@ -1,6 +1,6 @@
 ---
 name: route
-description: Decide whether the person's messages to a conversation are answered in it, start a new thread with an available agent, or continue one of the conversation's open threads. Opens a new thread; it delivers nothing.
+description: Decide whether the person's messages to a conversation are answered in it, continue work it routed earlier, or start new work in a thread with this agent or in a session of another agent. Delivers the messages to where it decides; answers return as thread.output messages.
 language: javascript
 input:
   type: object
@@ -15,24 +15,22 @@ input:
       items:
         type: object
       description: The conversation's recent exchanges, oldest first, as text.
-    threads:
-      type: array
-      items:
-        type: string
-      description: The instances of this conversation's threads, latest first.
   required:
     - messages
     - recent
-    - threads
   additionalProperties: false
 output:
   type: object
 tools:
-  - machine.instance.read
-  - machine.execution.inspect
-  - machine.execution.list
+  - machine.session.read
+  - machine.session.state.read
+  - machine.session.state.write
+  - machine.thread.read
   - machine.catalog.read
-  - machine.execution.start
+  - machine.thread.spawn
+  - machine.thread.send
+  - machine.session.open
+  - machine.thread.subscribe
   - route_choice
   - agent_choice
 ---
@@ -56,42 +54,62 @@ function brief(messages, request, recent) {
   return files.length ? {parts: [{text}, ...files]} : text
 }
 
-async function agents(tools) {
-  const listed = await tools['machine.execution.list']({limit: 1})
-  const startable = listed.targets.filter(target => target.startable)
+// Public agents available now, with whether each is this conversation's own.
+async function agents(tools, own) {
   const found = []
   let cursor
   for (;;) {
     const snapshot = await tools['machine.catalog.read']({query: {path: '$.machine.agents', limit: 32, ...(cursor ? {cursor} : {})}})
     const page = snapshot.values['$.machine.agents']
-    for (const agent of page.items) {
-      const target = startable.find(target => target.target === agent.target && target.agents.includes(agent.id))
-      if (agent.status === 'available' && target) found.push({name: agent.name, title: agent.title ?? agent.name,
-        description: agent.description, destination: target.id, conversation: target.conversation, own: target.target === listed.caller.target})
-    }
+    for (const agent of page.items) if (agent.status === 'available')
+      found.push({id: agent.id, name: agent.name, title: agent.title ?? agent.name, description: agent.description,
+        conversation: agent.conversation, own: agent.id === own})
     if (!page.next) break
     if (page.next === cursor) throw new Error('Agent discovery did not advance; nothing was started.')
     cursor = page.next
   }
-  // Configured exports keep their own declared purposes; no reserved name.
-  return [...found, ...startable.filter(target => target.configured && !target.agents.length).map(target => ({name: target.name,
-    title: target.name, description: target.description, destination: target.id, conversation: target.conversation,
-    own: target.target === listed.caller.target}))]
+  return found
 }
+
+// Sessions of other agents this conversation routed work to, latest first.
+// They are independent sessions, so this conversation remembers them itself.
+const opened = 'threads.sessions'
+async function remember(tools, session) {
+  // A concurrent write by this conversation's own threads wins a race; read again.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const saved = await tools['machine.session.state.read']({key: opened})
+    const value = [session, ...(saved.value ?? []).filter(item => item !== session)].slice(0, 32)
+    if (await tools['machine.session.state.write']({key: opened, version: saved.version, value}).then(() => true, () => false)) return
+  }
+  throw new Error('The opened session could not be remembered; it keeps working and answers here.')
+}
+
+// Each settled answer of the thread, and each end of its work, returns here;
+// a new session is observed from its beginning, other work from now.
+const observe = (tools, thread, conversation, after) => tools['machine.thread.subscribe']({thread, output: true, settled: true, messages: 128,
+  ...(after === undefined ? {} : {after}), ...(conversation ? {filter: {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}} : {})})
 
 export default async function (input, tools) {
   // A thread answers what is written in it; it routes nothing further.
-  const self = await tools['machine.instance.read']({})
-  if (self.opening === 'message') return {route: 'here'}
+  const self = await tools['machine.session.read']({})
+  if (self.thread !== self.session) return {route: 'here'}
   const request = input.messages.map(textOf).join('\n\n')
+  const session = await tools['machine.thread.read']({thread: self.session, limit: 1})
   // The other agents' purposes decide too: a question about data another agent
   // keeps, or work it does, is that agent's even when it is short.
-  const available = await agents(tools)
+  const available = await agents(tools, session.agent?.id)
   const others = available.filter(item => !item.own).map(item => ({title: item.title, description: String(item.description ?? '').slice(0, 400)}))
+  // Open work this conversation routed earlier: its own threads and the
+  // sessions it opened, latest first.
+  const routed = [...self.threads.filter(item => item.thread !== self.session && !item.closed && item.status !== 'terminated').map(item => item.thread).reverse(),
+    ...(await tools['machine.session.state.read']({key: opened})).value ?? []]
+  // Status, request and recent previews follow the communication grant; no
+  // message page is needed, so another agent's own grant is not required here.
   const threads = []
-  for (const id of input.threads) {
-    const work = await tools['machine.execution.inspect']({execution: id, instance: true}).catch(() => undefined)
-    if (work?.acceptsInput) threads.push({id, title: work.agent?.title ?? work.description, status: work.status,
+  for (const id of routed) {
+    const work = await tools['machine.thread.read']({thread: id}).catch(() => undefined)
+    if (work?.acceptsInput) threads.push({id, title: work.agent?.title ?? work.description, status: work.status, conversation: work.conversation,
+      observed: work.subscriptions.some(item => item.status === 'active' || item.status === 'blocked'),
       request: work.request?.preview ?? '', recent: work.recent.slice(-4).map(item => ({direction: item.direction, preview: item.preview}))})
   }
   // Threads are compared eight at a time, latest first; the thread a batch
@@ -101,7 +119,7 @@ export default async function (input, tools) {
   for (let offset = 0; offset === 0 || offset < threads.length;) {
     const batch = chosen === null ? [] : [chosen]
     while (batch.length < 8 && offset < threads.length) batch.push(threads[offset++])
-    const choice = await tools.route_choice({request, recent: input.recent, agents: others, threads: batch.map(({id, ...thread}) => thread)})
+    const choice = await tools.route_choice({request, recent: input.recent, agents: others, threads: batch.map(({id, conversation, observed, ...thread}) => thread)})
     if (choice === 'ambiguous') return {route: 'here', notice: 'This message may continue several threads: '
       + batch.map(item => item.title).join(', ') + '. Ask the person which one they mean, in one short question.'}
     if (choice === 'here' || choice === 'new') {chosen = null; decision ??= choice; if (!threads.length) break; continue}
@@ -111,8 +129,13 @@ export default async function (input, tools) {
       + threads.map(item => item.title).join(', ') + '. Ask the person which one they mean, in one short question.'}
     chosen = batch[index]
   }
-  if (chosen) return {route: 'thread', thread: chosen.id, title: chosen.title, request: preview(request),
-    message: brief(input.messages, request, input.recent.slice(-2))}
+  if (chosen) {
+    // Answers return here while this conversation observes the thread; an
+    // observation that ended, such as at its deadline, is renewed first.
+    if (!chosen.observed) await observe(tools, chosen.id, chosen.conversation)
+    await tools['machine.thread.send']({thread: chosen.id, content: brief(input.messages, request, input.recent.slice(-2))})
+    return {route: 'thread', thread: chosen.id, title: chosen.title, request: preview(request)}
+  }
   if (decision === 'here') return {route: 'here'}
   // The previous winner competes with each following batch of eight.
   let agent = available.length === 1 ? available[0] : null
@@ -126,12 +149,18 @@ export default async function (input, tools) {
     if (!/^option_[1-8]$/.test(choice) || !batch[index]) throw new Error('The classifier selected an unavailable agent; nothing was started.')
     agent = batch[index]
   }
-  // Work no other agent fits is this conversation's own agent's, in a thread.
-  agent ??= available.find(item => item.own)
-  if (!agent) return {route: 'here', notice: 'No available agent can take this work as a thread, so do it here.'}
   const content = brief(input.messages, request, input.recent)
-  // A conversation takes its first message through its port; other work takes it as input.
-  const started = await tools['machine.execution.start']({target: agent.destination, ...(agent.conversation ? {} : {input: content})})
-  return {route: 'thread', thread: started.executionId, title: agent.title, request: preview(request),
-    ...(agent.conversation ? {message: content} : {})}
+  // Work no other agent fits is this conversation's own: a thread of this
+  // session, a sub-agent with this agent and a fresh context.
+  if (!agent || agent.own) {
+    const {thread} = await tools['machine.thread.spawn']({message: content})
+    return {route: 'thread', thread, title: session.agent?.title ?? session.description, request: preview(request)}
+  }
+  // Another agent's work runs in that agent's own session; its answers return here.
+  const started = await tools['machine.session.open']({agent: agent.id, ...(agent.conversation ? {} : {input: content})}).catch(error => ({error}))
+  if (started.error) return {route: 'here', notice: `${agent.title} could not take this work (${started.error.message ?? started.error}), so do it here.`}
+  await observe(tools, started.session, agent.conversation, 0)
+  if (agent.conversation) await tools['machine.thread.send']({thread: started.session, content})
+  await remember(tools, started.session)
+  return {route: 'thread', thread: started.session, title: agent.title, request: preview(request)}
 }

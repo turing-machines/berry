@@ -43,10 +43,10 @@ export default async function (input, tools, context) {
   const prepared = await session.api.prepare(content, ['get_state', 'set_state', 'cancel_call'], session.signal)
   await session.api.selectInstallation('release-witness', 0, prepared.root, session.signal)
   const agent = (await session.api.info(session.signal)).agents.find(item => item.title === 'Release witness')!
-  const instance = await session.api.openAgent(agent.id, session.signal)
-  await session.api.sendInput(instance, {id: 'first', content: 'seed'}, session.signal)
-  await session.wait(() => session.historyRecords(instance), rows => rows.some(row => row.direction === 'output' && JSON.stringify(row.content).includes('seeded')))
-  const originalHistory = await session.historyRecords(instance)
+  const {sessionId} = await session.api.openAgent(agent.id, session.signal)
+  await session.api.sendInput(sessionId, {id: 'first', content: 'seed'}, session.signal)
+  await session.wait(() => session.historyRecords(sessionId), rows => rows.some(row => row.direction === 'output' && JSON.stringify(row.content).includes('seeded')))
+  const originalHistory = await session.historyRecords(sessionId)
   const original = await components()
   const replacements = original.selections.flatMap(item => {
     const chosen = item.selection
@@ -88,13 +88,13 @@ export default async function (input, tools, context) {
   const review = await session.api.reviewInstallation(selected.id, selected.version, next.root, session.signal)
   await session.api.applyInstallation(selected.id, selected.version, next.root, review.review, session.signal)
   // The conversation follows its agent's new selection by itself.
-  await session.api.sendInput(instance, {id: 'second', content: 'read'}, session.signal)
-  await session.wait(() => session.historyRecords(instance), rows => rows.some(row => row.direction === 'output' && JSON.stringify(row.content).includes('original-value')))
-  const after = await session.historyRecords(instance)
+  await session.api.sendInput(sessionId, {id: 'second', content: 'read'}, session.signal)
+  await session.wait(() => session.historyRecords(sessionId), rows => rows.some(row => row.direction === 'output' && JSON.stringify(row.content).includes('original-value')))
+  const after = await session.historyRecords(sessionId)
   assert.deepEqual(after.slice(0, originalHistory.length), originalHistory)
   assert.equal((await session.api.info(session.signal)).machineId, originalMachine.machineId)
   await session.close(); await session.launch(); await session.attachLocal()
-  assert.ok((await session.api.instances(session.signal)).some(item => item.id === instance))
-  await session.evidence.json('result', {sameInstance: true, sameHistory: true, originalValueRetained: true, restarted: true,
+  assert.ok((await session.api.sessions(session.signal)).some(item => item.id === sessionId))
+  await session.evidence.json('result', {sameSession: true, sameHistory: true, originalValueRetained: true, restarted: true,
     replacedComponents: replacements.map(item => item.item.id), nativeAliasesAdded: false})
 }

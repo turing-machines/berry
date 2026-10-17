@@ -12,20 +12,14 @@ import {isObject} from '../../utils/object.ts'
 import {hostAgentLoader} from './host-agent.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer} from '../../composition/ui-renderers.ts'
-import {descriptor} from '../../adapters/json-render/catalog.ts'
 
 const port = {input: true, output: true, limits: {messages: 256, bytes: 1048576, pending: 8}}
 const response = (id: string, content: Json) => ({kind: 'message' as const, content: {type: 'response.completed', response: {id: `response:${id}`, content}}})
-// A thread's card as the Assistant's thread connection presents it: the
-// thread's agent, the request and the exact instance, in the installed catalog.
-const card = (title: string, request: string, thread: string) => ({format: 'json-render', title, fallback: 'Open this thread.',
-  document: {catalogId: descriptor.id, catalogVersion: descriptor.version,
-    spec: {root: 'thread', state: {}, elements: {thread: {type: 'ReferenceChip', props: {title, detail: request, reference: {kind: 'instance', id: thread}}}}}}})
-
 type Delegation = Readonly<{request: string; agent: string; title: string}>
 // A controlled conversation: it opens with its first words, while its first
-// turn works on any boundary given; one request starts a thread with another
-// agent and shows the thread's card; it answers anything else itself.
+// turn works on any boundary given; one request opens a session of another
+// agent and records it as the router does, so the client shows its card; it
+// answers anything else itself.
 function conversation(id: string, {opening = [], work = [], delegate}: {opening?: readonly string[]; work?: readonly CallRequest[]; delegate?: Delegation}): Binding {
   return {id, version: '1', definition: {name: id, description: `Thread pane conversation ${id}`}, port,
     resume: ({state}) => state,
@@ -35,24 +29,24 @@ function conversation(id: string, {opening = [], work = [], delegate}: {opening?
         updates: opening.map((content, index) => response(`${id}-opening-${index}`, content))}
       if (result) {
         const content = result.outcome.content
-        if (delegate && isObject(content) && typeof content.executionId === 'string') return {state, consume: [result.id],
-          calls: [{target: 'machine.ui.publish', output: true, args: card(delegate.title, delegate.request, content.executionId)}],
-          updates: [response(result.id, `Started a thread with ${delegate.title}.`)]}
+        if (delegate && isObject(content) && typeof content.session === 'string') return {state, consume: [result.id], calls: [], wait: true,
+          updates: [{kind: 'message', content: {type: 'message.routed', thread: content.session, title: delegate.title, request: delegate.request}},
+            response(result.id, `Opened ${delegate.title} for this request.`)]}
         return {state, consume: [result.id], calls: [], ...(messages.length ? {again: true} : {wait: true}),
           ...(typeof content === 'string' ? {updates: [response(result.id, content)]} : {})}
       }
       const message = messages[0]
       if (!message) return {state, consume: [], calls: [], wait: true}
       if (delegate && message.content === delegate.request) return {state, consume: [], consumeMessages: [message.id],
-        calls: [{target: 'machine.execution.start', args: {target: agentId(delegate.agent, delegate.agent), input: delegate.request}}]}
+        calls: [{target: 'machine.session.open', args: {agent: agentId(delegate.agent, delegate.agent)}}]}
       return {state, consume: [], consumeMessages: [message.id], calls: [], wait: true,
         updates: [response(message.id, `Received: ${typeof message.content === 'string' ? message.content : JSON.stringify(message.content)}`)]}
     }}
 }
 
-// Home starts a thread with Trip planner, which works until the journey
-// releases it and can start a thread of its own with Researcher. The cards are
-// published as the Assistant's thread presentation is. Nothing calls a model.
+// Home opens a session of Trip planner, which works until the journey releases
+// it and can open a session of Researcher. The cards are the records the router
+// leaves in a conversation. Nothing calls a model.
 export async function threadPaneFixture() {
   const clock = new SystemClock(), held = Promise.withResolvers<void>()
   let communication!: Communication, ui!: UIHost

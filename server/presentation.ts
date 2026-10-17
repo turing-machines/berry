@@ -6,8 +6,8 @@ import type {Service} from '../machine/services.ts'
 // Presentation declarations identify a supported interaction profile. Neither
 // a URL nor a Tool name can declare the profile or ownership of its input.
 export type InterfaceOffer = Readonly<{root: string; name: string; title: string; fallback: string; format: string;
-  target?: string; scope?: 'instance'; instanceId?: string; available: boolean; reason?: string; selection?: InstallationSelection}>
-export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & Partial<Pick<Service, 'temporary' | 'configuration'>> & Readonly<{
+  target?: string; scope?: 'session'; sessionId?: string; available: boolean; reason?: string; selection?: InstallationSelection}>
+export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'sessionId'> & Partial<Pick<Service, 'temporary' | 'configuration'>> & Readonly<{
   incarnation?: number;
   endpoint?: 'http';
   observation?: Readonly<{presentation?: string; url?: string; stdout?: string; stderr?: string; reason?: string;
@@ -23,14 +23,14 @@ export function readInterfaceOffers(value: unknown): readonly InterfaceOffer[] {
     const item = record(entry, 'interface offer')
     if (!text(item.root) || !text(item.name) || !text(item.title) || !text(item.fallback) || !text(item.format)
       || !item.root || !item.name || !item.format || typeof item.available !== 'boolean'
-      || !optional(item.target, text) || !optional(item.instanceId, text) || !optional(item.reason, text)
-      || item.scope !== undefined && item.scope !== 'instance') throw new Error('Invalid interface offer')
+      || !optional(item.target, text) || !optional(item.sessionId, text) || !optional(item.reason, text)
+      || item.scope !== undefined && item.scope !== 'session') throw new Error('Invalid interface offer')
     if (item.selection !== undefined) {
       const selection = record(item.selection, 'interface selection')
       if (!text(selection.id) || !text(selection.root) || !Number.isSafeInteger(selection.version) || Number(selection.version) < 0)
         throw new Error('Invalid interface selection')
     }
-    const identity = JSON.stringify([item.root, item.name, item.instanceId, (item.selection as {id?: string} | undefined)?.id])
+    const identity = JSON.stringify([item.root, item.name, item.sessionId, (item.selection as {id?: string} | undefined)?.id])
     if (identities.has(identity)) throw new Error('Duplicate interface offer identity')
     identities.add(identity)
   }
@@ -56,7 +56,7 @@ export function readServices(value: unknown): Readonly<{items: readonly ServiceV
   if (!Array.isArray(page.items) || !optional(page.error, text)) throw new Error('Invalid services observation')
   for (const entry of page.items) {
     const item = record(entry, 'service')
-    if (![item.id, item.name, item.driver].every(value => text(value) && !!value) || !optional(item.instanceId, text)
+    if (![item.id, item.name, item.driver].every(value => text(value) && !!value) || !optional(item.sessionId, text)
       || !optional(item.reason, text) || !optional(item.temporary, value => value === true)
       || !optional(item.incarnation, value => Number.isSafeInteger(value) && Number(value) >= 0)
       || item.endpoint !== undefined && item.endpoint !== 'http' || !['running', 'stopped'].includes(String(item.desired))

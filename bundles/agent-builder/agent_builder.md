@@ -38,7 +38,7 @@ tools:
   - handoff
   - machine.ui.publish:
       output: true
-  - machine.instance.send
+  - machine.ui.send
 port:
   input: true
   output: true

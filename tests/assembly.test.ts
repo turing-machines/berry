@@ -265,7 +265,7 @@ test('startup refuses an assembly that does not match the configured machine bef
   assert.equal(machine.executions.length, 0)
 })
 
-test('startup follows its own continuation when another instance of the same export is newer', async t => {
+test('startup follows its own continuation when another session of the same export is newer', async t => {
   const f = fixture(t)
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Independent conversation' },
     port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
@@ -277,7 +277,7 @@ test('startup follows its own continuation when another instance of the same exp
   await machine.cancel(initial)
   const limits = { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }
   const retained = await machine.resume(initial, limits)
-  const other = await machine.start('chat', undefined, [], limits, 'instance:another')
+  const other = await machine.start('chat', undefined, [], limits, 'session:another')
   await machine.cancel(other)
   const newer = await machine.resume(other, limits)
   Object.defineProperty(machine, 'executions', { get() { throw new Error('Startup must use indexed queries') } })

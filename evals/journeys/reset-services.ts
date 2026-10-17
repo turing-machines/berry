@@ -28,7 +28,7 @@ export default async function run(session: DesktopSession) {
   const grants = ['machine.service.start']
   const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [machine.service.start]\n---\nexport default (input, tools) => tools['machine.service.start'](input)`
   const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'reset_service.md', content: source}], 'reset_service', [], grants), signal), grants, signal)).root
-  const execution = await session.api.invoke(root, 'reset_service', 'reset-service-1', signal,
+  const {executionId: execution} = await session.api.invoke(root, 'reset_service', 'reset-service-1', signal,
     {name: 'Finite reset witness', command: process.execPath, args: ['-e', 'setTimeout(()=>console.log("completed once"),250)']})
   const completed = await session.wait(() => session.api.inspect(execution, signal), item => item.outcome !== null)
   assert.equal(completed.outcome!.status, 'completed')
@@ -104,7 +104,7 @@ export default async function run(session: DesktopSession) {
     assert.ok(after.agents.every(agent => agent.available), 'Reset must not invalidate a configured agent through an unused Tool')
     assert.deepEqual(after.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation})), selectedAgents)
     assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
-    assert.equal(after.machineId, before.machineId); assert.notEqual(after.home!.instanceId, before.home!.instanceId)
+    assert.equal(after.machineId, before.machineId); assert.notEqual(after.home!.sessionId, before.home!.sessionId)
     assert.equal((await services()).length, 0)
     assert.deepEqual(counts(), auth)
     // Session validation makes Home available before the account's independent
@@ -125,7 +125,7 @@ export default async function run(session: DesktopSession) {
   // retains its uncertain journal without fabricating a live cleanup handle.
   await assert.rejects(stat(join(machine, 'reset-cleanup.json')), {code: 'ENOENT'})
   await assert.rejects(stat(join(machine, 'reset-pending.json')), {code: 'ENOENT'})
-  const home = (await session.api.info(signal)).home!.instanceId
+  const home = (await session.api.info(signal)).home!.sessionId
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await connectedAccount()
@@ -133,7 +133,7 @@ export default async function run(session: DesktopSession) {
   assert.ok(reopened.agents.every(agent => agent.available))
   assert.deepEqual(reopened.agents.map(agent => ({id: agent.id, target: agent.target, preparation: agent.selection?.preparation})), selectedAgents)
   assert.deepEqual((await session.api.targets(signal)).filter(target => /^(windows-audio|ffmpeg)\./.test(target.id)), nativeTargets)
-  assert.equal(reopened.home!.instanceId, home); assert.deepEqual(counts(), auth)
+  assert.equal(reopened.home!.sessionId, home); assert.deepEqual(counts(), auth)
   await session.evidence.save('fresh-home.png', await session.page.screenshot(), 'image/png')
   await session.evidence.json('result', {durations, unacquiredServiceNotStopped: true, accountRetained: true, configurationRetained: true,
     automaticHome: true, quietReset: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true,

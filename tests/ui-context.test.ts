@@ -44,12 +44,12 @@ test('a document ignores host style values that are not plain values', () => {
 
 test('a document learns which referenced work is open beside its conversation, and only as plain references', () => {
   const page = documentWith(), appearance = {scheme: 'light', inline: true}
-  page.send(appearance, [{kind: 'instance', id: 'thread-1', extra: 'dropped'}, {kind: 'execution', id: 'run:2'}])
-  assert.deepEqual(JSON.parse(page.root.dataset.opened!), [{kind: 'instance', id: 'thread-1'}, {kind: 'execution', id: 'run:2'}])
+  page.send(appearance, [{kind: 'thread', id: 'thread-1', extra: 'dropped'}, {kind: 'execution', id: 'run:2'}])
+  assert.deepEqual(JSON.parse(page.root.dataset.opened!), [{kind: 'thread', id: 'thread-1'}, {kind: 'execution', id: 'run:2'}])
   page.send(appearance, [])
   assert.deepEqual(JSON.parse(page.root.dataset.opened!), [], 'Closing the pane clears the mark')
   page.send(appearance, [{kind: 'file', id: 'x'}])
-  page.send(appearance, [{kind: 'instance', id: '"><script>'}])
+  page.send(appearance, [{kind: 'thread', id: '"><script>'}])
   page.send(appearance, 'thread-1')
   assert.deepEqual(JSON.parse(page.root.dataset.opened!), [], 'Anything but references is ignored')
 })

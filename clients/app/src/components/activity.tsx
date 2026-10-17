@@ -18,11 +18,12 @@ import {Disclosure} from '../ui/disclosure.tsx'
 import {Value} from './value.tsx'
 
 // The journal owns call identities and parentage. This view only observes;
-// closing or switching it aborts reads without cancelling execution.
-export function Activity({api, executionId, instanceId, output, close}: {api: Api; executionId: string | undefined; instanceId?: string | undefined;
+// closing or switching it aborts reads without cancelling execution. A thread's
+// activity spans its continuations; without one, it is the execution's own.
+export function Activity({api, executionId, threadId, output, close}: {api: Api; executionId: string | undefined; threadId?: string | undefined;
   output?: {cursor: number; environment: Environment; onOpen(parts: readonly MediaPart[], index: number): void} | undefined; close?(): void}) {
   const {color, scaled} = useStyle()
-  const activityId = instanceId ?? executionId
+  const activityId = threadId ?? executionId, scope = threadId ? 'threads' : 'executions'
   const {scroll} = useAutoScroll(activityId)
   const [view, setView] = useState<Observation>()
   const [error, setError] = useState('')
@@ -39,7 +40,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
       try {
-        for await (const items of reports.refresh(api, activityId, instanceId ? 'instances' : 'executions', controller.signal)) {
+        for await (const items of reports.refresh(api, activityId, scope, controller.signal)) {
           if (controller.signal.aborted) return
           setReports(items); setReportError('')
         }
@@ -51,7 +52,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
     }
     void refresh()
     return () => {controller.abort(); clearTimeout(timer)}
-  }, [api, activityId, instanceId])
+  }, [api, activityId, scope])
   useEffect(() => {
     setRecords([]); setOutputError('')
     if (!executionId || !output) return
@@ -81,10 +82,10 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async () => {
       try {
-        const next = await api.calls(activityId, controller.signal, instanceId ? 'instances' : 'executions')
+        const next = await api.calls(activityId, controller.signal, scope)
         if (controller.signal.aborted) return
         setView(next); setError('')
-        if (next.outcome && !instanceId) return
+        if (next.outcome && !threadId) return
       } catch (error) {
         if (controller.signal.aborted) return
         setError(error instanceof Error ? error.message : 'Activity could not be refreshed')
@@ -93,7 +94,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
     }
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [api, activityId, instanceId])
+  }, [api, activityId, scope])
   const rows = activityRows(view?.calls ?? [])
   const depthWidth = rows.reduce((width, row) => Math.max(width, row.depth * 4), 0)
   const outcome = view?.outcome
@@ -137,7 +138,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
             && <Value value={call.outcome.content} />}
           {!['generate', 'classify'].includes(call.name ?? '') && activityId && <Disclosure label="Call details">
-            <CallDetails api={api} id={activityId} offset={index} call={call} scope={instanceId ? 'instances' : 'executions'} />
+            <CallDetails api={api} id={activityId} offset={index} call={call} scope={scope} />
           </Disclosure>}
         </View>
       </View>})}
@@ -147,7 +148,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
   </View>
 }
 
-function CallDetails({api, id, offset, call, scope}: {api: Api; id: string; offset: number; call: Observation['calls'][number]; scope: 'instances' | 'executions'}) {
+function CallDetails({api, id, offset, call, scope}: {api: Api; id: string; offset: number; call: Observation['calls'][number]; scope: 'threads' | 'executions'}) {
   const {color, scaled} = useStyle(), [detail, setDetail] = useState<Observation['calls'][number]>(), [error, setError] = useState('')
   useEffect(() => {
     const controller = new AbortController()

@@ -24,10 +24,10 @@ import {distribution} from './distribution.ts'
 import {buildFile} from './build.ts'
 
 const communication = ["machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish"]
-const conversationTools = ["machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write", "machine.catalog.read"]
+const conversationTools = ["machine.ui.publish", "machine.ui.send", "machine.session.read", "machine.session.state.read", "machine.session.state.write", "machine.catalog.read"]
 const capabilities = [...communication, ...conversationTools]
-const conversationVersion = '13'
-const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']
+const conversationVersion = '14'
+const previousConversationVersions = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13']
 const sessionCapabilities = {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}
 const capabilityTitles: Readonly<Record<keyof typeof sessionCapabilities, string>> = {interaction: 'Ask you questions in forms',
   authentication: 'Sign in through Berry', workspace: 'Work with files and terminals in your folder', tools: 'Use the Berry tools you allow',
@@ -278,7 +278,7 @@ export class HarnessDiscovery implements HostChannel {
     const evidence = {candidate: id, runtime: runtimeReview, configuration: config, related, request}
     if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
       throw new Error('Machine setup changed during review; review this agent again')
-    const application = this.#activate ? 'new-instances' : 'next-host-open'
+    const application = this.#activate ? 'new-sessions' : 'next-host-open'
     const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation, activation: application, conditions}, request, evidence)
     const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
       workspace: config.cwd, review: update.review, installation, permissions, access, tools: toolChoices, application}
@@ -306,7 +306,7 @@ export class HarnessDiscovery implements HostChannel {
     const {request} = prepared
     const selected = await this.#machine.selectInstallation(request.id, request.version, request.root, request.permissions, request.connections,
       {conditions: prepared.update.update.conditions, related: prepared.related})
-    if (prepared.view.application === 'new-instances') {
+    if (prepared.view.application === 'new-sessions') {
       await this.#activate!(prepared.components, signal)
       if (!this.#machine.selections.find(item => item.id === selected.id)?.preparation)
         throw new Error('The agent was saved but could not be prepared. Review its connection in Agents.')

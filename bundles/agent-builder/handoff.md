@@ -38,7 +38,7 @@ tools:
   - machine.context.read
   - machine.state.read
   - machine.state.write
-  - machine.instance.read
+  - machine.session.read
   - machine.schedule.inspect
   - machine.schedule.create
   - continue_development
@@ -60,7 +60,7 @@ export default async function (input, tools) {
   const record = {goal: point.input.goal ?? previous.goal ?? null, status: 'checkpoint', checkpoint: point,
     history: [...(Array.isArray(previous.history) ? previous.history : []), {at: input.at, event: 'handoff', call: input.call}]}
   await tools["machine.state.write"]({key, version: current.version, value: record})
-  const context = await tools["machine.instance.read"]({})
+  const context = await tools["machine.session.read"]({})
   if (typeof context.preparation !== 'string') throw new Error('This conversation does not run an installed export, so no schedule can name its root; continue with resume instead.')
   const existing = (await tools["machine.schedule.inspect"]({})).items?.find(item => item.configuration?.name === key && item.status === 'active')
   const schedule = existing ?? await tools["machine.schedule.create"]({name: key, root: context.preparation, entry: 'continue_development', input: {key},

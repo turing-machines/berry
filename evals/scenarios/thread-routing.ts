@@ -12,7 +12,7 @@ import {composeRoutines} from '../../composition/native.ts'
 import {models, describeModels} from '../../composition/models.ts'
 import {Communication, communicationNames} from '../../composition/communication.ts'
 import {machineTool} from '../../composition/machine-description.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
 import {JavaScript} from '../../adapters/code/javascript.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -54,7 +54,7 @@ export default scenario({id: 'thread-routing', version: '2', boundary: 'api', mo
     const budget = String(context.input.budgetUSD ?? '0.05')
     assert.ok(Number(budget) > 0 && Number(budget) <= 0.1)
     const clock = new SystemClock(), code = new JavaScript(), requests: Json[] = [], cases: Case[] = []
-    const grants = [...communicationNames, 'machine.catalog.read', 'machine.instance.read', 'thread-caller', modelDefaults.classification, 'route', 'route_choice', 'agent_choice', 'thread']
+    const grants = [...communicationNames, 'machine.catalog.read', 'machine.session.read', 'machine.session.state.read', 'machine.session.state.write', 'thread-caller', modelDefaults.classification, 'route', 'route_choice', 'agent_choice']
     let communication!: Communication, usage!: Usage, permissions: readonly string[] = []
     const provider = new OpenRouterComponent(), capacity = finiteReserve(describeModels([provider], [modelDefaults.classification]).models[0]!)!
     assert.ok(capacity && Number(capacity.usd) <= Number(budget), 'Worst-case classifier exposure must fit the explicit allowance')
@@ -95,11 +95,11 @@ export default scenario({id: 'thread-routing', version: '2', boundary: 'api', mo
         return response
       }, [modelDefaults.classification, 'thread-caller'], usage, [modelDefaults.classification, 'thread-caller'], [driver])
       communication = new Communication(machine, clock, grants)
-      const tools = [...communication.bindings, ...instanceTools(machine),
+      const tools = [...communication.bindings, ...sessionTools(machine),
         machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
           components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()})]
-      const caller = parseRoutine('---\nname: thread_caller\ndescription: Controlled evaluation caller\nconversation: true\nroute:\n  routine: route\n  thread: thread\nmodel:\n  select:\n    operation: generation\ntools:\n  - thread: {async: true}\nport:\n  input: true\n  output: true\n  limits: {messages: 512, bytes: 4194304, pending: 32}\n---\nAnswer briefly.')
-      const native = composeRoutines([caller, ...['route', 'route_choice', 'agent_choice', 'thread'].map(name =>
+      const caller = parseRoutine('---\nname: thread_caller\ndescription: Controlled evaluation caller\nconversation: true\nroute:\n  routine: route\nmodel:\n  select:\n    operation: generation\nport:\n  input: true\n  output: true\n  limits: {messages: 512, bytes: 4194304, pending: 32}\n---\nAnswer briefly.')
+      const native = composeRoutines([caller, ...['route', 'route_choice', 'agent_choice'].map(name =>
         parseRoutine(readFileSync('bundles/threads/' + name + '.md', 'utf8')))], catalog, tools, grants, new Map(), false, new Map(), code)
       permissions = native.routines.find(routine => routine.binding.id === 'thread_caller')!.permissions
       return [...catalog.bindings, ...tools, ...workers, ...native.bindings.filter(binding =>

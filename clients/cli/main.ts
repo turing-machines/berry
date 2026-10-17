@@ -20,15 +20,16 @@ const usage = `Usage: cli <command> [arguments]
   restore-checkpoint <archive> <directory> Restore into an absent directory
   secrets                                Inspect machine secrets and store revisions
   secret-write                           Send a Secrets mutation privately from stdin
-  info | targets | preparations | installations | instances | unresolved
+  info | targets | preparations | installations | sessions | unresolved
   admit <file-or-https-url>                Retain content without execution
   prepare <root> --permissions <JSON>      Bind exact resources and grants
   invoke <prepared-root> <export> --request-id <id> [--input <JSON>]
-  start --request-id <id> [--input <JSON>]  Invoke the configured machine entry
+  start --request-id <id> [--input <JSON>]  Start the configured machine entry as a session
+  thread <thread> | interrupt <thread> | close <thread>
   inspect <execution> | calls <execution> | wait <execution> [--timeout <ms>]
   read <port> [--after <cursor>] | send <port> --request-id <id> --input <JSON>
   resource <name> [--input <JSON>]         Observe or operate a host resource
-  value <address> | resume <execution> | cancel <execution>
+  value <address>
   select <id> <version> <content-or-prepared-root|null>
   reconcile <call> <reason>                Record an explicit owner decision
   export <file> [root] [--max-bytes <n>] [--max-values <n>]
@@ -38,7 +39,9 @@ build discovers Tool contracts from that machine when connected, or from
 --catalog @targets.json offline (the output of targets). No work is started.
 pack/admit accept --format bundle|skill|agent-plugin, --package <JSON>,
 and --integrity sha256:<hex>. Skill releases require package name and version.
-JSON arguments may be @file. Invocations return a durable receipt immediately.
+JSON arguments may be @file. invoke and start return a durable session receipt
+immediately. interrupt stops a thread's current turn; close ends the thread, and
+closing a session's primary thread ends the session.
 Reuse request IDs after lost acknowledgements. Waiting never cancels machine work.`
 
 const abort = new AbortController()
@@ -60,8 +63,9 @@ try {
     }
     const command = args.shift() ?? ''
     const arity: Record<string, readonly number[]> = {build: [2], 'build-assembly': [2], pack: [2], restore: [2], checkpoint: [3], 'restore-checkpoint': [2], secrets: [0], 'secret-write': [0], info: [0], targets: [0],
-      preparations: [0], installations: [0], instances: [0], unresolved: [0], admit: [1], prepare: [1], invoke: [2], start: [0],
-      inspect: [1], calls: [1], wait: [1], read: [1], send: [1], resource: [1], value: [1], resume: [1], cancel: [1], select: [3], reconcile: [2], export: [1, 2]}
+      preparations: [0], installations: [0], sessions: [0], unresolved: [0], admit: [1], prepare: [1], invoke: [2], start: [0],
+      thread: [1], interrupt: [1], close: [1],
+      inspect: [1], calls: [1], wait: [1], read: [1], send: [1], resource: [1], value: [1], select: [3], reconcile: [2], export: [1, 2]}
     if (!arity[command]?.includes(args.length)) throw new Error(usage)
     const offline = ['build', 'build-assembly', 'pack', 'restore', 'checkpoint', 'restore-checkpoint'].includes(command)
     const allowed = [...(!offline || command === 'build' ? ['--url'] : []),
@@ -157,7 +161,7 @@ try {
         case 'targets': result = await api.targets(signal); break
         case 'preparations': result = await api.preparations(signal); break
         case 'installations': result = await api.installations(signal); break
-        case 'instances': result = await api.instances(signal); break
+        case 'sessions': result = await api.sessions(signal); break
         case 'unresolved': result = await api.unresolved(signal); break
         case 'admit':
           result = {root: await api.admit(await acquire(), signal)}; break
@@ -166,15 +170,16 @@ try {
           if (!Array.isArray(permissions) || permissions.some(value => typeof value !== 'string')) throw new Error('Specify --permissions as a JSON string array')
           result = await api.prepare(id, permissions as string[], signal); break
         }
-        case 'invoke': result = {executionId: await api.invoke(id, args[1]!, requestId(), signal, json('--input'))}; break
-        case 'start': result = {executionId: await api.start(requestId(), signal, json('--input'))}; break
+        case 'invoke': result = await api.invoke(id, args[1]!, requestId(), signal, json('--input')); break
+        case 'start': result = await api.start(requestId(), signal, json('--input')); break
+        case 'thread': result = await api.thread(id, signal); break
+        case 'interrupt': result = await api.interrupt(id, signal); break
+        case 'close': result = await api.close(id, signal); break
         case 'inspect': result = await api.inspect(id, signal); break
         case 'calls': result = await api.calls(id, signal); break
         case 'read': result = await api.read(id, Number(options.get('--after') ?? 0), signal); break
         case 'resource': result = await api.resource(id, signal, json('--input')); break
         case 'value': result = await api.value(id, signal); break
-        case 'resume': result = {executionId: await api.resume(id, signal)}; break
-        case 'cancel': result = await api.cancel(id, signal); break
         case 'reconcile': await api.reconcile(id, args[1]!, signal); result = await api.unresolved(signal); break
         case 'send': {
           const content = json('--input')

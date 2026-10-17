@@ -87,13 +87,13 @@ tools:
   - load
   - machine.state.read
   - machine.state.write
-  - machine.instance.state.read
+  - machine.session.state.read
   - machine.package.inspect
   - machine.preparation.inspect
   - machine.execution.observe
   - computer.inspect_directory
   - machine.package.check
-  - machine.execution.list
+  - machine.thread.read
   - machine.service.inspect
   - machine.schedule.inspect
   - machine.service.start
@@ -188,7 +188,7 @@ again as one script with browser.run_code rather than click by click.
 
 Use exact identities from receipts: machine.service.inspect,
 machine.schedule.inspect, computer.inspect_directory (digests of the files a
-service runs), machine.execution.list and machine.execution.observe, which waits
+service runs), machine.thread.read for a session and machine.execution.observe, which waits
 up to 30 seconds for active work. Do not sleep to pass time. When a journey needs
 a sample input such as a photo, get one small public sample once and reuse it.
 An uncertain effect needs observation, never a repeated mutation. If your own

@@ -2,7 +2,7 @@ import {client, RequestError, type ClientConnection, type ClientRequestMethod, t
   type ClientNotificationMethod, type ClientNotificationHandlersByMethod, type InitializeResponse} from '@agentclientprotocol/sdk'
 import type {ACPTransport} from './transport.ts'
 import type {ACPToolBridge} from './mcp.ts'
-import type {SessionMetadata} from './session.ts'
+import type {ACPSessionMetadata} from './session.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
 // One native process connection. Per-call handlers are replaced only after the
@@ -20,7 +20,7 @@ export class ACPConnection {
   #uses = 0
   #connection: ClientConnection | undefined
   initialized?: InitializeResponse
-  metadata: SessionMetadata = {}
+  metadata: ACPSessionMetadata = {}
   commands?: Json
   native?: string
   mcp?: ACPToolBridge

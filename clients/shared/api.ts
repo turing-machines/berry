@@ -5,13 +5,26 @@ import {MediaType} from '../../utils/media-type.ts'
 import {connection as readConnection, hostedConnection, type Connection} from './connection.ts'
 export type {Connection} from './connection.ts'
 import type { Json } from '../../machine/memory/value.ts'
-import {parse, immutable, readMachineInfo, readInstallations, readInstances, readExecutionStatus, readHistoryPage, readPage, readObservation,
-  type Page, type Execution, type ExecutionStatus, type HistoryPage, type Observation, type Instance,
+import {parse, immutable, readMachineInfo, readInstallations, readSessions, readThread, readExecutionStatus, readHistoryPage, readPage, readObservation,
+  type Page, type Execution, type ExecutionStatus, type HistoryPage, type Observation, type Session, type Thread,
   type MachineInfo, type Preparation, type BundleInspection, type Target,
   type InstallationSelection, type InstallationReview, type UnresolvedCall} from '../../server/protocol.ts'
 
-export type {Page, Execution, ExecutionStatus, HistoryPage, Observation, Agent, Instance, Home, PendingAgent, PendingInstallation,
+export type {Page, Execution, ExecutionStatus, HistoryPage, Observation, Agent, Session, Thread, Home, PendingAgent, PendingInstallation,
   MachineInfo, Preparation} from '../../server/protocol.ts'
+
+// A thread as a session listing shows it: a session, which is its primary
+// thread, or one of the threads inside a session.
+export type ThreadView = Thread['threads'][number]
+
+// An accepted opening: the session it opened and that session's first
+// execution. Retrying the same request returns the same receipt.
+export type SessionReceipt = Readonly<{sessionId: string; executionId: string}>
+const sessionReceipt = (value: unknown): SessionReceipt => {
+  const item = value as {sessionId?: unknown; executionId?: unknown} | null
+  if (typeof item?.sessionId !== 'string' || !item.sessionId || typeof item.executionId !== 'string' || !item.executionId) throw new Error('Invalid session receipt')
+  return {sessionId: item.sessionId, executionId: item.executionId}
+}
 
 const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((resolve, reject) => {
   signal.throwIfAborted()
@@ -254,10 +267,9 @@ export class Api {
   async installations(signal: AbortSignal): Promise<readonly InstallationSelection[]> {
     return readInstallations(await this.#json('/installations', signal))
   }
-  async invoke(root: string, entry: string, requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
-    const value = await this.#json('/executions', signal, {root, entry, requestId, ...(input === undefined ? {} : {input})}) as {executionId?: unknown}
-    if (typeof value.executionId !== 'string') throw new Error('Invalid invocation receipt')
-    return value.executionId
+  // Starts an explicit prepared export as a new session.
+  async invoke(root: string, entry: string, requestId: string, signal: AbortSignal, input?: Json): Promise<SessionReceipt> {
+    return sessionReceipt(await this.#json('/sessions', signal, {root, entry, requestId, ...(input === undefined ? {} : {input})}))
   }
   async value(address: string, signal: AbortSignal): Promise<Json> {
     return await this.#json(`/values/${encodeURIComponent(address)}`, signal) as Json
@@ -268,10 +280,9 @@ export class Api {
   async reconcile(id: string, reason: string, signal: AbortSignal): Promise<void> {
     await this.#json(`/calls/${encodeURIComponent(id)}/reconcile`, signal, {reason})
   }
-  async start(requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
-    const value = await this.#json('/executions', signal, {requestId, ...(input === undefined ? {} : {input})}) as {executionId: string}
-    if (typeof value.executionId !== 'string') throw new Error('Invalid invocation receipt')
-    return value.executionId
+  // Starts the machine's configured entry as a new session.
+  async start(requestId: string, signal: AbortSignal, input?: Json): Promise<SessionReceipt> {
+    return sessionReceipt(await this.#json('/sessions', signal, {requestId, ...(input === undefined ? {} : {input})}))
   }
   async *export(root: string | undefined, signal: AbortSignal, allowance?: {bytes: number; values: number}): AsyncGenerator<Uint8Array> {
     const query = allowance ? `?bytes=${allowance.bytes}&values=${allowance.values}` : ''
@@ -389,26 +400,29 @@ export class Api {
   async info(signal: AbortSignal): Promise<MachineInfo> {
     return readMachineInfo(await this.#json('/machine', signal))
   }
-  async openAgent(id: string, signal: AbortSignal, input?: Json): Promise<string> {
-    const value = await this.#json(`/agents/${encodeURIComponent(id)}/open`, signal, input === undefined ? {} : {input}) as { executionId?: unknown }
-    if (typeof value.executionId !== 'string') throw new Error('Invalid conversation receipt')
-    return value.executionId
+  // Opens the agent's default conversation session, or finds it open.
+  async openAgent(id: string, signal: AbortSignal, input?: Json): Promise<SessionReceipt> {
+    return sessionReceipt(await this.#json(`/agents/${encodeURIComponent(id)}/open`, signal, input === undefined ? {} : {input}))
   }
-  async instances(signal: AbortSignal): Promise<readonly Instance[]> {
-    const items: Instance[] = []
+  // Opens a new session of the agent.
+  async startAgent(id: string, requestId: string, signal: AbortSignal, input?: Json): Promise<SessionReceipt> {
+    return sessionReceipt(await this.#json(`/agents/${encodeURIComponent(id)}/sessions`, signal, {requestId, ...(input === undefined ? {} : {input})}))
+  }
+  async sessions(signal: AbortSignal): Promise<readonly Session[]> {
+    const items: Session[] = []
     let after = 0
     for (;;) {
-      const page = readInstances(await this.#json(`/instances?after=${after}&limit=128`, signal))
-      if (page.cursor < after || page.more && page.cursor <= after) throw new Error('Invalid instance listing')
+      const page = readSessions(await this.#json(`/sessions?after=${after}&limit=128`, signal))
+      if (page.cursor < after || page.more && page.cursor <= after) throw new Error('Invalid session listing')
       items.push(...page.items)
       if (!page.more) return immutable(items)
       after = page.cursor
     }
   }
-  async startAgent(id: string, requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
-    const value = await this.#json(`/agents/${encodeURIComponent(id)}/start`, signal, { requestId, ...(input === undefined ? {} : {input}) }) as { instanceId?: unknown }
-    if (typeof value.instanceId !== 'string') throw new Error('Invalid instance receipt')
-    return value.instanceId
+  async thread(id: string, signal: AbortSignal): Promise<Thread> {
+    const thread = readThread(await this.#json(`/threads/${encodeURIComponent(id)}`, signal))
+    if (thread.id !== id) throw new Error('Thread observation belongs to another thread')
+    return thread
   }
   async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<InstallationSelection> {
     const review = await this.reviewInstallation(id, version, root, signal)
@@ -527,11 +541,6 @@ export class Api {
     }
   }
 
-  async resume(id: string, signal: AbortSignal): Promise<string> {
-    const value = await this.#json(`/executions/${encodeURIComponent(id)}/resume`, signal, {}) as { executionId?: unknown }
-    if (typeof value.executionId !== 'string') throw new Error('Invalid continuation receipt')
-    return value.executionId
-  }
   async read(id: string, after: number, signal: AbortSignal): Promise<Page> {
     return readPage(await this.#json(`/ports/${encodeURIComponent(id)}?after=${after}&limit=128`, signal))
   }
@@ -543,17 +552,14 @@ export class Api {
     if (status.id !== id) throw new Error('Execution observation belongs to another target')
     return status
   }
-  async workspace(id: string, signal: AbortSignal): Promise<Instance> {
-    const value=await this.#json(`/executions/${encodeURIComponent(id)}/workspace`,signal)
-    return readInstances({items:[value],cursor:1,more:false}).items[0]!
-  }
-  async history(id: string, signal: AbortSignal, options: {before?: number; after?: number; around?: number; pending?: string} = {}): Promise<HistoryPage> {
+  // The conversation of a thread across its continuations.
+  async history(threadId: string, signal: AbortSignal, options: {before?: number; after?: number; around?: number; pending?: string} = {}): Promise<HistoryPage> {
     const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)]))
-    const page = readHistoryPage(await this.#json(`/executions/${encodeURIComponent(id)}/history?${query}`, signal))
-    if (page.execution.instanceId !== id) throw new Error('Conversation history belongs to another instance')
+    const page = readHistoryPage(await this.#json(`/threads/${encodeURIComponent(threadId)}/history?${query}`, signal))
+    if (page.execution.threadId !== threadId) throw new Error('Conversation history belongs to another thread')
     return page
   }
-  async calls(id: string, signal: AbortSignal, scope: 'executions' | 'instances' = 'executions'): Promise<Observation> {
+  async calls(id: string, signal: AbortSignal, scope: 'executions' | 'threads' = 'executions'): Promise<Observation> {
     const calls: Observation['calls'][number][] = []
     let after = 0
     for (;;) {
@@ -565,27 +571,35 @@ export class Api {
       after = page.cursor
     }
   }
-  async callDetails(id: string, offset: number, callId: string, signal: AbortSignal, scope: 'executions' | 'instances' = 'executions'): Promise<Observation['calls'][number]> {
+  async callDetails(id: string, offset: number, callId: string, signal: AbortSignal, scope: 'executions' | 'threads' = 'executions'): Promise<Observation['calls'][number]> {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid call position')
     const page = readObservation(await this.#json(`/${scope}/${encodeURIComponent(id)}/calls?after=${offset}&limit=1&details=true`, signal))
     const call = page.calls[0]
     if (page.executionId !== id || page.calls.length !== 1 || call?.id !== callId) throw new Error('Activity changed. Reopen the call details.')
     return call
   }
-  async cancel(id: string, signal: AbortSignal): Promise<Execution> {
-    return await this.#json(`/executions/${encodeURIComponent(id)}/cancel`, signal, {}) as Execution
+  // Stops the thread's current turn; the thread stays open for input.
+  async interrupt(threadId: string, signal: AbortSignal): Promise<ExecutionStatus> {
+    return this.#threadChange(threadId, 'interrupt', signal)
   }
-  async interrupt(id: string, signal: AbortSignal): Promise<Execution> {
-    return await this.#json(`/executions/${encodeURIComponent(id)}/interrupt`, signal, {}) as Execution
+  // Ends the thread for good: a session's primary thread ends every thread of the session.
+  async close(threadId: string, signal: AbortSignal): Promise<ExecutionStatus> {
+    return this.#threadChange(threadId, 'close', signal)
+  }
+  async #threadChange(threadId: string, action: 'interrupt' | 'close', signal: AbortSignal): Promise<ExecutionStatus> {
+    const status = readExecutionStatus(await this.#json(`/threads/${encodeURIComponent(threadId)}/${action}`, signal, {}))
+    if (status.threadId !== threadId) throw new Error('Thread observation belongs to another thread')
+    return status
   }
   async send(id: string, message: { id: string; content: Json }, signal: AbortSignal): Promise<void> {
     const value = await this.#json(`/ports/${encodeURIComponent(id)}/messages`, signal, { messages: [message] }) as { sequences?: unknown }
     if (!Array.isArray(value.sequences) || value.sequences.length !== 1 || !Number.isSafeInteger(value.sequences[0])) throw new Error('Invalid message receipt')
   }
-  async sendInput(id: string, message: {id: string; content: Json}, signal: AbortSignal): Promise<{executionId: string; sequence: number}> {
-    const value = await this.#json(`/executions/${encodeURIComponent(id)}/messages`, signal, {messages: [message]}) as {executionId?: unknown; sequence?: unknown}
+  // Input to any thread of a public session; the thread continues when it can.
+  async sendInput(threadId: string, message: {id: string; content: Json}, signal: AbortSignal): Promise<{executionId: string; sequence: number}> {
+    const value = await this.#json(`/threads/${encodeURIComponent(threadId)}/messages`, signal, {messages: [message]}) as {executionId?: unknown; sequence?: unknown}
     if (typeof value.executionId !== 'string' || !value.executionId || !Number.isSafeInteger(value.sequence) || Number(value.sequence) < 1)
-      throw new Error('Invalid execution input receipt')
+      throw new Error('Invalid thread input receipt')
     return {executionId: value.executionId, sequence: Number(value.sequence)}
   }
 

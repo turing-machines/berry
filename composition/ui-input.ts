@@ -12,7 +12,7 @@ import type {SurfaceReference} from '../machine/ui/content.ts'
 import {isObject, hasKeys} from '../utils/object.ts'
 import type {UIActions} from './ui-actions.ts'
 
-const request: ToolDefinition = {name:'machine.user.request',description:'Ask the user one question, present a bounded form, or request consent to open an HTTPS link. A question supplies question, options [{id,label}], multiple and allowText; empty options require allowText:true. A form or link supplies kind, title, message and fields or url. Forms collect non-sensitive values only, never credentials. Link acceptance records consent, not authentication success. Finish this turn after requesting. Requires an explicitly forwarded output Port; one validated answer returns only to this instance. No separate UI publication is needed.',input:{oneOf:[inputRequestSchema,interactionRequestSchema]},output:{type:'object'}}
+const request: ToolDefinition = {name:'machine.user.request',description:'Ask the user one question, present a bounded form, or request consent to open an HTTPS link. A question supplies question, options [{id,label}], multiple and allowText; empty options require allowText:true. A form or link supplies kind, title, message and fields or url. Forms collect non-sensitive values only, never credentials. Link acceptance records consent, not authentication success. Finish this turn after requesting. Requires an explicitly forwarded output Port; one validated answer returns only to this thread. No separate UI publication is needed.',input:{oneOf:[inputRequestSchema,interactionRequestSchema]},output:{type:'object'}}
 const respond: ToolDefinition = {name:'machine.user.respond',visibility:'contextual',description:'Deliver the single validated answer of its admitted host-owned question, form, link or terminal publication. Host action only; no recipient argument.',input:{oneOf:[inputAnswerSchema,interactionAnswerSchema]},output:{type:'object'}}
 const terminal: ToolDefinition = {name:'machine.user.terminal',description:'Present an already admitted, task-scoped interactive terminal for the user. Supply kind: terminal, title, message, channel and use. The host channel owns the original process and input lease; this document cannot launch or replay a process. Terminal input goes directly to its host, never through this conversation or saved form drafts. The user may finish, decline or cancel.',input:terminalRequestSchema,output:{type:'object'}}
 
@@ -33,28 +33,28 @@ export class UIInputs {
         if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id!==definition.name) throw new UIRefusal('Input requires an active admitted call')
         const owner=machine.queries.first(caller.rootId), root=machine.inspect(owner)
         if (definition.name!==respond.name) {
-          if (!root.target.port?.input || root.requestId?.startsWith('ui:')) throw new UIRefusal('Request input from an agent instance with an input port')
+          if (!root.target.port?.input || root.requestId?.startsWith('ui:')) throw new UIRefusal('Request input from a session thread with an input port')
           if(!call.port || !receipt.output)throw new UIRefusal('Input controls require an explicitly connected output port')
           const question=definition.name===request.name && isObject(input) && 'question' in input ? readInputRequest(input) : readInteractionRequest(input,definition.name===terminal.name), memory=new Memory()
           if(definition.name===terminal.name && (!('kind' in question) || question.kind!=='terminal'))throw new UIRefusal('Terminal publication requires an existing terminal reference')
           const {deadline,...budget}=machine.inspect(caller.rootId).limits
           const limits={...budget,timeout:Math.max(1,deadline-clock.now())}
-          // This capability delegates only one answer to the requesting instance.
+          // This capability delegates only one answer to the requesting thread.
           // Granting the request authorizes this narrow host-owned action;
           // the model cannot select a recipient or arbitrary Tool through it.
           const target=respond.name
-          const action=actions.bind({name:'answer',tool:target,uses:1,limits,access:{input:'instance'}},[target],memory)
+          const action=actions.bind({name:'answer',tool:target,uses:1,limits,access:{input:'thread'}},[target],memory)
           await machine.admit(exportBundle(memory,memory.put([action.root])))
           const title='question' in question ? question.question.slice(0,200) : question.title
           const publication=await surfaces.publish(owner,call.id,{title,fallback:'question' in question ? question.question : question.message,
-            document:{format:'input',content:{version:'question' in question ? 'input-v1' : definition.name===terminal.name ? 'terminal-v1' : 'interaction-v1',request:question}},actions:[action],active:true,instanceId:owner,inputExecutionId:caller.rootId},undefined,call.signal)
+            document:{format:'input',content:{version:'question' in question ? 'input-v1' : definition.name===terminal.name ? 'terminal-v1' : 'interaction-v1',request:question}},actions:[action],active:true,threadId:owner,inputExecutionId:caller.rootId},undefined,call.signal)
           const source={surface:publication.surface,revision:publication.revision}
           await call.port.emit({id:call.id,kind:'message',content:{presentation:[{...source,format:'input'}]}})
           return {isError:false,content:source}
         }
         const context=root.requestId?.startsWith('ui:') ? await surfaces.context(root.requestId) : undefined
         if (!context || context.interaction.target!==root.target.id || context.interaction.action!=='answer'
-          || context.publication.actions[0]?.access?.input!=='instance' || !context.publication.instanceId) throw new UIRefusal('Answer requires its accepted input publication')
+          || context.publication.actions[0]?.access?.input!=='thread' || !context.publication.threadId) throw new UIRefusal('Answer requires its accepted input publication')
         const source=context.interaction.source
         let content: Json
         if (isObject(context.publication.document.content) && context.publication.document.content.version!=='input-v1') {
@@ -66,7 +66,7 @@ export class UIInputs {
             labels:value.selected.map(id=>question.options.find(option=>option.id===id)!.label)}}
         }
         const delivered=await actions.sendInput(context.publication,{id:context.interaction.id,content,
-          source:{execution:caller.id,instance:owner,call:call.id},correlation:context.interaction.id},context.interaction.limits,call.signal)
+          source:{execution:caller.id,thread:owner,call:call.id},correlation:context.interaction.id},context.interaction.limits,call.signal)
         return {isError:false,content:delivered}
       } catch(error) {
         if (error instanceof UIRefusal) return {isError:true,content:{error:error.message}}

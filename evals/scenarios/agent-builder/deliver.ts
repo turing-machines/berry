@@ -73,7 +73,7 @@ export async function deliver(context: TrialContext, driver: MachineDriver, conv
 export async function openBuilder(context: TrialContext, driver: MachineDriver): Promise<string> {
   const agent = (await driver.api.info(context.signal)).agents.find(item => item.name === 'agent-builder')
   assert.ok(agent)
-  const conversation = await driver.api.openAgent(agent.id, context.signal)
+  const {executionId: conversation} = await driver.api.openAgent(agent.id, context.signal)
   driver.track(conversation)
   return conversation
 }

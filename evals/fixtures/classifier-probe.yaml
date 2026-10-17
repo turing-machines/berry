@@ -14,11 +14,12 @@ limits:
 capabilities:
   - machine.context.read
   - machine.catalog.read
-  - machine.execution.list
-  - machine.execution.start
-  - machine.execution.send
-  - machine.execution.subscribe
-  - machine.execution.inspect
+  - machine.session.read
+  - machine.session.open
+  - machine.thread.spawn
+  - machine.thread.send
+  - machine.thread.subscribe
+  - machine.thread.read
   - machine.ui.publish
   - machine.package.select
 packages:

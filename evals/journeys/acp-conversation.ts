@@ -10,7 +10,7 @@ export default async function run(session: DesktopSession) {
   const reload = async () => {
     // Wait for the restored workspace's initial observation before navigating;
     // the shell taskbar can mount while that connection is still opening.
-    const ready = page.waitForResponse(response => new URL(response.url()).pathname === '/instances' && response.ok())
+    const ready = page.waitForResponse(response => new URL(response.url()).pathname === '/sessions' && response.ok())
     await page.reload()
     await (await ready).finished()
   }
@@ -187,8 +187,8 @@ export default async function run(session: DesktopSession) {
   await expect(liveMedia.locator('audio')).toHaveCount(1)
   await expect(liveMedia.getByTestId('file-attachment')).toHaveCount(1)
   await session.evidence.save('native-live-media.png', await page.screenshot(), 'image/png')
-  const instance = (await session.api.instances(session.signal)).find(item => item.name === 'conversation')!
-  assert.ok(instance)
+  const opened = (await session.api.sessions(session.signal)).find(item => item.name === 'conversation')!
+  assert.ok(opened)
   await send('permission')
   // A permission is a plain question answered by choosing; only once-options are offered.
   const permission = page.getByTestId('input-request').filter({hasText: 'Allow Independent ACP peer to do this?'}).last()
@@ -266,10 +266,10 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText(/^Reply 16: Your previous turn was interrupted before it finished/)).toBeVisible({timeout: 30000})
   await expect(page.getByRole('button', {name: 'Continue here', exact: true})).toHaveCount(0)
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Keep this draft across a reload')
-  const instances = (await session.api.instances(session.signal)).filter(item => item.name === 'conversation')
-  assert.equal(instances.length, 1); assert.equal(instances[0]!.id, instance.id)
-  await session.evidence.json('result', {sameInstance: instances[0]!.id === instance.id, restoredDraft: true, continued: true, form:true, catalogUI:true, a2ui:true, largePermission:true, activity: true, liveMedia: true})
-  await session.evidence.json('conversation', await session.api.history(instance.id, session.signal))
+  const sessions = (await session.api.sessions(session.signal)).filter(item => item.name === 'conversation')
+  assert.equal(sessions.length, 1); assert.equal(sessions[0]!.id, opened.id)
+  await session.evidence.json('result', {sameSession: sessions[0]!.id === opened.id, restoredDraft: true, continued: true, form:true, catalogUI:true, a2ui:true, largePermission:true, activity: true, liveMedia: true})
+  await session.evidence.json('conversation', await session.api.history(opened.id, session.signal))
   await session.evidence.save('after.png', await page.screenshot(), 'image/png')
   await reload()
   await open()
@@ -278,7 +278,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Keep this draft across a reload')
   await expect(page.getByRole('button', {name: 'Send', exact: true})).toBeEnabled()
   await send('Next task', 'Reply 17: Next task')
-  const later = (await session.api.instances(session.signal)).filter(item => item.name === 'conversation')
-  assert.deepEqual(later.map(item => item.id), [instance.id])
-  await session.evidence.json('recovery', {retained: instance.id, instances: later.map(item => item.id), sameNativeSession: true, restoredDraft: true})
+  const later = (await session.api.sessions(session.signal)).filter(item => item.name === 'conversation')
+  assert.deepEqual(later.map(item => item.id), [opened.id])
+  await session.evidence.json('recovery', {retained: opened.id, sessions: later.map(item => item.id), sameNativeSession: true, restoredDraft: true})
 }

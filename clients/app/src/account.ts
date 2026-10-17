@@ -20,6 +20,11 @@ export function useAccount(api: Api | undefined, enabled: boolean) {
     return () => {if (api && operation.current?.api === api) operation.current.controller.abort()}
   }, [api])
   const act = useCallback(async (input: Json) => {
+    // Public sign-in choices are an optional observation, as for a browser
+    // account: their delay or failure neither occupies account mutation nor
+    // reports a failed action.
+    if (api && input && typeof input === 'object' && 'action' in input && input.action === 'providers')
+      return api.resource('account', AbortSignal.timeout(60000), input).catch(() => undefined)
     if (!api || selected.current !== api || operation.current?.api === api && !operation.current.controller.signal.aborted) return
     if (input && typeof input === 'object' && 'action' in input && input.action === 'billing-refresh') setBillingRefresh(value => value + 1)
     if (input && typeof input === 'object' && 'action' in input && input.action === 'disconnect') setSigningOut(true)

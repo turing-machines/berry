@@ -26,9 +26,9 @@ function useRoot(){
   return value
 }
 
-// A referenced instance shows its agent, its current state and when it last
-// changed, read again often while it works, and now and then otherwise, since
-// a later message may set it working again.
+// Referenced work shows its agent, its state in the one thread status and when
+// it last changed, read again often while it works, and now and then otherwise,
+// since a later message may set it working again.
 function Reference({props}){
   const [error,setError]=React.useState(''),[described,setDescribed]=React.useState(null)
   const {title,detail,reference}=props
@@ -42,7 +42,7 @@ function Reference({props}){
       berryUI.describeReference(reference).then(value=>{
         if(!active)return
         setDescribed(value)
-        timer=setTimeout(read,value.status==='working'?4000:20000)
+        timer=setTimeout(read,value.status?.working?4000:20000)
       }).catch(()=>{})
     }
     read()

@@ -100,11 +100,11 @@ async function fixture(t: TestContext, count = 2, attachments = true) {
   const configuration = readACPConfiguration({runtime, cwd: workspace, home, session: {interaction: true, authentication: true, workspace: true, tools: true, attachments}, timeouts: {setup: 30, work: 30, human: 30}})
   const history = await History.open(new MemoryStore(), () => 'native-sessions'), state = new State(history), files = new Workspace(workspace), clock = new SystemClock()
   const computers: LocalComputerResource[] = [], resources: ACPResource[] = []
-  const open = (approved = true, component = 'acp', sessions = true, instance = 'instance:opening') => {
+  const open = (approved = true, component = 'acp', sessions = true, thread = 'thread:opening') => {
     const computer = new LocalComputerResource('computer', Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && ['PATH', 'SystemRoot', 'TEMP', 'TMP'].includes(key))) as Record<string, string>,
       clock, undefined, undefined, join(root, 'owners'), files, approved ? [project] : [])
     const resource = new ACPResource(component, computer, configuration, workspace, state, undefined, clock, files, history.retain.bind(history),
-      {scope: address({profile: home}), sessions, origin: async call => ({instance, execution: 'execution:' + call})})
+      {scope: address({profile: home}), sessions, origin: async call => ({thread, execution: 'execution:' + call})})
     computers.push(computer); resources.push(resource); return resource
   }
   const resource = open(), memory = {get: history.value.bind(history)}
@@ -232,7 +232,7 @@ test('another caller cannot prompt an opened conversation; known refusal leaves 
   const f = await fixture(t), original = ((await f.list()).content as Page).items[0]!.session, end = signal()
   await tool(f.resource.sessionBinding).execute({operation: 'open', native: original, tools: []},
     {id: 'original-owner', signal: end, port: channel(end).port, memory: f.memory})
-  const state = await f.state.get('sessions', 'original-owner'), foreign = f.open(true, 'acp', true, 'another-instance')
+  const state = await f.state.get('sessions', 'original-owner'), foreign = f.open(true, 'acp', true, 'another-thread')
   const refused = await tool(foreign.binding).execute({text: 'Do not dispatch', session: 'original-owner'},
     {id: 'foreign-prompt', signal: end, port: channel(end).port})
   assert.equal(refused.isError, true)
@@ -256,7 +256,7 @@ test('selected native conversation loads inert history and continues the origina
   assert.deepEqual(entries.map(entry => [entry.role, entry.text]), [['user', 'Same original question'], ['assistant', 'Same original answer']])
   assert.equal((await f.trace()).some(item => ['session/new', 'session/prompt'].includes(item.method)), false)
   const resolved = await tool(f.resource.sessionsBinding).execute({operation: 'resolve', native: original}, {id: 'resolve', signal: end, memory: f.memory})
-  assert.equal((resolved.content as {instance: string}).instance, 'instance:opening')
+  assert.equal((resolved.content as {thread: string}).thread, 'thread:opening')
   await f.resource.close()
   const next = f.open(), resumed = await tool(next.sessionBinding).execute({operation: 'prompt', session: 'opening', content: 'Next task', tools: []}, {id: 'next', signal: end, port: channel(end).port})
   assert.match((resumed.content as {text: string}).text, /after 2 retained messages: Next task/)
@@ -344,24 +344,24 @@ test('authored Home routines discover, open and present one exact original nativ
   assert.equal((await f.trace()).some(item => item.method === 'session/new'), false)
   await f.machine.send(f.id, {id: 'open-user', content: 'Open the selected one'})
   await wait(() => f.openings.length === 1)
-  const opened = f.openings[0] as {instance: string; presentation: {published: boolean}}
+  const opened = f.openings[0] as {session: string; presentation: {published: boolean}}
   assert.equal(opened.presentation.published, true)
-  await wait(async () => (await f.machine.read(opened.instance)).records.some(item => item.direction === 'output' && (item.content as any)?.type === 'conversation.history'))
-  const presentation = f.machine.executions.flatMap(item => item.calls).find(item => item.target?.id === 'machine.instance.present')!
+  await wait(async () => (await f.machine.read(opened.session)).records.some(item => item.direction === 'output' && (item.content as any)?.type === 'conversation.history'))
+  const presentation = f.machine.executions.flatMap(item => item.calls).find(item => item.target?.id === 'machine.session.present')!
   const output = (await f.machine.read(presentation.id)).records.find(item => item.direction === 'output')!.content as any
-  assert.equal(output.trigger.instance, f.id); assert.equal(output.trigger.message, 'open-user'); assert.equal(output.destination.id, opened.instance)
+  assert.equal(output.trigger.thread, f.id); assert.equal(output.trigger.message, 'open-user'); assert.equal(output.destination.id, opened.session)
   await f.machine.send(f.id, {id: 'reopen-user', content: 'Open the selected one again'})
   await wait(() => f.openings.length === 2)
-  assert.equal((f.openings[1] as any).instance, opened.instance)
+  assert.equal((f.openings[1] as any).session, opened.session)
   assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 1)
   assert.equal((await f.trace()).some(item => ['session/new', 'session/prompt'].includes(item.method)), false)
-  await f.machine.send(opened.instance, {id: 'continue-native', content: 'Keep working'})
-  await wait(async () => (await f.machine.read(opened.instance)).records.some(item => JSON.stringify(item.content).includes('after 3 retained messages: Keep working')))
+  await f.machine.send(opened.session, {id: 'continue-native', content: 'Keep working'})
+  await wait(async () => (await f.machine.read(opened.session)).records.some(item => JSON.stringify(item.content).includes('after 3 retained messages: Keep working')))
   const prompts = (await f.trace()).filter(item => item.method === 'session/prompt')
   assert.equal(prompts.length, 1); assert.equal(prompts[0].params.sessionId, 'outside-berry')
 })
 
-test('Home continuation delivers the task to the selected instance and its original native session once', async t => {
+test('Home continuation delivers the task to the selected session and its original native session once', async t => {
   const f = await harnessSessionMachine()
   const host = new Host(f.machine, {token: 'controlled-session-token-'.repeat(2), entry: f.entry, executionId: f.id, limits: f.limits}, f.clock, [f.ui.resource])
   t.after(async () => {await host.close(); await f.close()})
@@ -376,11 +376,11 @@ test('Home continuation delivers the task to the selected instance and its origi
   await wait(() => f.requests.length === 2 && f.machine.inspect(f.id).status === 'idle')
   await f.machine.send(f.id, {id: 'continue-user', content: 'Continue selected'})
   await wait(() => f.openings.length === 1)
-  const opened = f.openings[0] as {instance: string; delivery: {accepted: boolean; messageId: string}}
+  const opened = f.openings[0] as {session: string; delivery: {accepted: boolean; messageId: string}}
   assert.equal(opened.delivery.accepted, true)
   await wait(async () => (await f.trace()).some(item => item.method === 'session/prompt'))
-  await wait(() => f.machine.inspect(opened.instance).status === 'idle')
-  const input = (await f.machine.read(opened.instance)).records.find(item => item.id === opened.delivery.messageId)
+  await wait(() => f.machine.inspect(opened.session).status === 'idle')
+  const input = (await f.machine.read(opened.session)).records.find(item => item.id === opened.delivery.messageId)
   assert.equal(input?.content, 'Finish the original task')
   const prompts = (await f.trace()).filter(item => item.method === 'session/prompt')
   assert.equal(prompts.length, 1); assert.equal(prompts[0].params.sessionId, 'outside-berry')
@@ -416,7 +416,7 @@ test('load-only replay retains one unchanged snapshot and pre-discovery associat
   const native = ((await f.list()).content as Page).items[0]!.session
   await f.state.set('sessions', 'historical-call', 0, {implementation: f.resource.sessionBinding.version, native: 'native-0', pending: null, owner: 'historical-call', processes: []})
   const resolved = await tool(f.resource.sessionsBinding).execute({operation: 'resolve', native}, {id: 'old-lookup', signal: end, memory: f.memory})
-  assert.equal((resolved.content as any).session, 'historical-call'); assert.equal((resolved.content as any).instance, 'instance:opening')
+  assert.equal((resolved.content as any).session, 'historical-call'); assert.equal((resolved.content as any).thread, 'thread:opening')
   assert.equal((await tool(f.resource.sessionBinding).execute({operation: 'open', native, tools: []}, {id: 'duplicate-old', signal: end, memory: f.memory, port: channel(end).port})).isError, true)
   const observed = await tool(f.resource.sessionBinding).execute({operation: 'inspect', session: 'historical-call', tools: []}, {id: 'old-inspect', signal: end, port: channel(end).port})
   assert.equal(observed.isError, false)

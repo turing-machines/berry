@@ -44,11 +44,15 @@ export async function agentWorkspaceFixture() {
       const result = results[0]
       if (result) {
         const receipt = result.outcome.content
-        if (isObject(receipt) && typeof receipt.executionId === 'string') return {state: {peer: receipt.executionId},
-          consume: [result.id], calls: [{target: "machine.execution.subscribe", args: {execution: receipt.executionId, output: true, settled: true, messages: 1,
-            filter: {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}}},
-            {target: "machine.ui.publish", output: true, args: chip('Site workshop', 'Create the cinematic website', {kind: 'instance', id: saved.peer ?? receipt.executionId})}],
+        const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
+        // A new session is observed from its beginning; continued work is
+        // observed from now, before the message that continues it is sent.
+        if (isObject(receipt) && typeof receipt.session === 'string') return {state: {peer: receipt.session},
+          consume: [result.id], calls: [{target: "machine.thread.subscribe", args: {thread: receipt.session, after: 0, output: true, settled: true, messages: 1, filter}},
+            {target: "machine.ui.publish", output: true, args: chip('Site workshop', 'Create the cinematic website', {kind: 'thread', id: receipt.session})}],
           updates: [response(result.id, 'Delegated. Open the linked workspace to follow progress.')]}
+        if (isObject(receipt) && typeof receipt.subscriptionId === 'string' && saved.continuing) return {state: {peer: saved.peer as string},
+          consume: [result.id], calls: [{target: "machine.thread.send", args: {thread: saved.peer!, content: 'Revise the website'}}]}
         return {state: saved, consume: [result.id], calls: [], ...(messages.length ? {again: true} : {wait: true})}
       }
       const message = messages[0]
@@ -58,11 +62,11 @@ export async function agentWorkspaceFixture() {
         return {state: saved, consume: [], consumeMessages: [message.id], calls: [], wait: true,
           updates: [response(message.id, 'The delegated work has answered.')]}
       }
-      const again = message.content === 'Continue website' && typeof saved.peer === 'string'
-      if (message.content === 'Delegate website' || again) return {state: saved, consume: [], consumeMessages: [message.id],
-        calls: [{target: again ? "machine.execution.send" : "machine.execution.start", args: again
-          ? {execution: saved.peer!, instance: true, content: 'Revise the website'}
-          : {target: agentId('maker', 'maker'), input: 'Create the cinematic website'}}]}
+      if (message.content === 'Continue website' && typeof saved.peer === 'string') return {state: {peer: saved.peer, continuing: true}, consume: [],
+        consumeMessages: [message.id], calls: [{target: "machine.thread.subscribe", args: {thread: saved.peer, output: true, settled: true, messages: 1,
+          filter: {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}}}]}
+      if (message.content === 'Delegate website') return {state: saved, consume: [], consumeMessages: [message.id],
+        calls: [{target: "machine.session.open", args: {agent: agentId('maker', 'maker'), input: 'Create the cinematic website'}}]}
       if (message.content === 'Show media') return {state: saved, consume: [], consumeMessages: [message.id],calls: [],wait:true,
         updates: [response(message.id, {parts:[{text:'[Provider page](https://example.test/original-job)'},
           {url:'https://media.example.test/original.mp4',mediaType:'video/mp4',filename:'original.mp4'}]})]}

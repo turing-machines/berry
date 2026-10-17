@@ -12,12 +12,12 @@ input:
   required: [title, text, at, lateBy]
   additionalProperties: false
 output: {type: object}
-tools: [machine.instance.read, machine.schedule.create]
+tools: [machine.session.read, machine.schedule.create]
 ---
 export default async function (input, tools) {
   if (!input.title.trim() || input.title.length > 128 || !input.text.trim() || input.text.length > 8192)
     throw new Error('A reminder requires a title of 1..128 characters and text of 1..8192 characters.')
-  const context = await tools["machine.instance.read"]({})
+  const context = await tools["machine.session.read"]({})
   if (typeof context.preparation !== 'string') throw new Error('Scheduling requires this assistant to run from its exact prepared installation.')
   return tools["machine.schedule.create"]({name: input.title, root: context.preparation, entry: 'remind', input: {title: input.title, text: input.text},
     start: input.at, interval: input.lateBy, until: input.at + input.lateBy, maxRuns: 1, missed: 'latest',

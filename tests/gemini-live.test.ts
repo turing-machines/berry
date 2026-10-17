@@ -147,7 +147,7 @@ function livePort(onEvent: (event: any) => void) {
     async receive() {return inputs.shift() ?? (pending = Promise.withResolvers<Message>()).promise}}
   return {io, send}
 }
-const command = (id: string, value: Json): Message => ({id, content: value, source: {execution: 'caller', instance: 'root', call: id + '-call'}})
+const command = (id: string, value: Json): Message => ({id, content: value, source: {execution: 'caller', thread: 'root', call: id + '-call'}})
 const request = (tools: readonly typeof lookup[] = []) => ({instructions: 'Read the code and speak it briefly.', tools})
 
 for (const mode of ['conversation', 'conversation-late-event', 'conversation-loss', 'conversation-no-checkpoint', 'conversation-revoked', 'conversation-resume-cancel']) test(`${mode} retains one admitted use without replay across a planned continuation or loss`, async t => {

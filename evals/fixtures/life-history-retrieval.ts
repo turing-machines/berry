@@ -36,16 +36,16 @@ export async function lifeRetrieval(signal: AbortSignal, progress: (event: Recor
   }
   let f = await open()
   try {
-    const instances = new Map<string, string>(), positions = new Map<string, string>()
-    for (const source of lifeSources) instances.set(source.id, await f.machine.start('notes', null, [], {calls: 8, steps: 2048, concurrency: 1, deadline: Date.now() + 600000}))
+    const sessions = new Map<string, string>(), positions = new Map<string, string>()
+    for (const source of lifeSources) sessions.set(source.id, await f.machine.start('notes', null, [], {calls: 8, steps: 2048, concurrency: 1, deadline: Date.now() + 600000}))
     // Interleave sources, then append the last note to each after startup catchup.
     const send = async (position: number) => {
       for (const source of lifeSources) {
         signal.throwIfAborted()
-        const record = groups.get(source.id)![position], instance = instances.get(source.id)!
+        const record = groups.get(source.id)![position], session = sessions.get(source.id)!
         if (!record || position >= groups.get(source.id)!.length - 1) continue
-        await f.machine.send(instance, {id: record.id, content: record.text})
-        positions.set(instance + ':' + position, record.id)
+        await f.machine.send(session, {id: record.id, content: record.text})
+        positions.set(session + ':' + position, record.id)
       }
     }
     for (let position = 0; position < 119; position++) await send(position)
@@ -59,7 +59,7 @@ export async function lifeRetrieval(signal: AbortSignal, progress: (event: Recor
         if (!f.search.status.running) return
         if (Date.now() >= nextReport || Date.now() >= deadline) {
           let indexed = 0
-          for (const id of instances.values()) indexed += Number(((await f.machine.state!.get('machine.history-search.sources', historySourceKey('berry', id))).value as any)?.rows ?? 0)
+          for (const id of sessions.values()) indexed += Number(((await f.machine.state!.get('machine.history-search.sources', historySourceKey('berry', id))).value as any)?.rows ?? 0)
           progress({phase: 'indexing', indexed, elapsedMs: performance.now() - started, rss: process.memoryUsage().rss})
           nextReport = Date.now() + 10000
         }
@@ -69,9 +69,9 @@ export async function lifeRetrieval(signal: AbortSignal, progress: (event: Recor
     }
     await settle()
     for (const source of lifeSources) {
-      const group = groups.get(source.id)!, record = group.at(-1)!, instance = instances.get(source.id)!
-      await f.machine.send(instance, {id: record.id, content: record.text})
-      positions.set(instance + ':' + (group.length - 1), record.id)
+      const group = groups.get(source.id)!, record = group.at(-1)!, session = sessions.get(source.id)!
+      await f.machine.send(session, {id: record.id, content: record.text})
+      positions.set(session + ':' + (group.length - 1), record.id)
     }
     await settle()
     const indexedMs = performance.now() - started
@@ -123,14 +123,14 @@ export async function lifeRetrieval(signal: AbortSignal, progress: (event: Recor
     for (const record of probes) assert.ok((await query(record.text)).hits.some(hit => hit.id === record.id), record.id)
     const queryProjectionReads = projectionReads
     assert.equal(queryProjectionReads, 0, 'The default parsed cache must avoid projection IO for this measured corpus')
-    const denied = new Set(lifeSources.filter(source => source.base === 'travel').map(source => instances.get(source.id)!))
+    const denied = new Set(lifeSources.filter(source => source.base === 'travel').map(source => sessions.get(source.id)!))
     const hidden = await query('Porto Casa Lume PL-4821', denied)
     assert.equal(hidden.scanned, 9600); assert.ok(hidden.hits.every(hit => !byId.get(hit.id)?.source.startsWith('travel')))
     const page = await f.search.search('cycle', 16, permitted, signal)
     assert.ok(page.cursor)
     // Append preserves the cursor's observed prefix and discloses newer history.
-    const instance = instances.get('reflection')!
-    await f.machine.send(instance, {id: 'incremental', content: '2026-10-01 — New original: orchid followup after the thousand-note archive.'})
+    const session = sessions.get('reflection')!
+    await f.machine.send(session, {id: 'incremental', content: '2026-10-01 — New original: orchid followup after the thousand-note archive.'})
     await settle()
     const continued = await f.search.search(undefined, 16, permitted, signal, page.cursor!)
     assert.equal(continued.coverage.newer, true)
@@ -143,7 +143,7 @@ export async function lifeRetrieval(signal: AbortSignal, progress: (event: Recor
     await f.machine.close(); f = await open()
     let originalReads = 0
     const originalsRefs = new Set<string>()
-    for (const id of instances.values()) {
+    for (const id of sessions.values()) {
       let after = 0
       for (;;) {
         const page = f.machine.queries.messageReferences(id, after, undefined, 32)

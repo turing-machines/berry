@@ -68,7 +68,7 @@ export default async function run(session: DesktopSession) {
 
     await session.step('Open the long conversation at its end', async () => {
       await history(page)
-      await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open /}).click()
+      await page.getByTestId('session-' + f.long).getByRole('button', {name: /^Open /}).click()
       await expect(composer).toBeEditable()
       await expect.poll(atEnd, {timeout: 15000}).toBe(true)
     })

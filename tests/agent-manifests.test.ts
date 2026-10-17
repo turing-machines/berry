@@ -8,9 +8,8 @@ import {stringify} from 'yaml'
 import {compose} from '../composition/compose.ts'
 import {buildFile} from '../composition/build.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../composition/assembly.ts'
-import {Agents} from '../machine/agents.ts'
+import {Agents, sessionRequest} from '../machine/agents.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
-import {address} from '../machine/memory/value.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {packageBundle, packageContent, type AgentDeclarations} from '../machine/package.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
@@ -24,7 +23,7 @@ import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import {Client} from '../clients/app/src/client.ts'
 
-const limits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
+const limits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}, {timeout, ...budget} = limits
 const clock = new TestClock()
 const declarations: AgentDeclarations = {
   writer: {title: 'Writing Desk', description: 'Draft and revise your writing.', entry: 'flow'},
@@ -73,15 +72,15 @@ test('finite public agents start through the shared client only when their accep
   await client.launch(needsInput.id)
   assert.equal(machine.executions.length, 0, 'The generic empty-input action cannot invent required arguments')
   await client.launch(action.id)
-  const instance = client.snapshot().instanceId!
-  assert.ok(instance)
-  assert.deepEqual(await machine.run(instance), {status: 'completed', content: 'Controlled result'})
-  assert.equal(new Agents(machine, {limits}, current).instance(instance).conversation, false)
-  await client.selectInstance(instance)
-  assert.equal(client.snapshot().instanceId, instance)
+  const session = client.snapshot().threadId!
+  assert.ok(session)
+  assert.deepEqual(await machine.run(session), {status: 'completed', content: 'Controlled result'})
+  assert.equal(new Agents(machine, {limits}, current).session(session).conversation, false)
+  await client.selectSession(session)
+  assert.equal(client.snapshot().threadId, session, 'A launched session is selected as its primary thread')
   assert.equal(client.conversation, undefined, 'A finite action never creates a conversation or draft owner')
   assert.deepEqual(client.snapshot().execution?.outcome, {status: 'completed', content: 'Controlled result'})
-  assert.ok((await machine.read(instance)).records.some(record => record.direction === 'output'), 'Finite output remains in its original Port')
+  assert.ok((await machine.read(session)).records.some(record => record.direction === 'output'), 'Finite output remains in its original Port')
   assert.equal(machine.executions.length, 1, 'Returning to the retained view does not repeat the finite action')
 })
 
@@ -102,8 +101,8 @@ test('manifest agents sharing a callable retain separate names and exact metadat
   for (const id of [oldWriter, oldPlanner]) assert.deepEqual(await machine.run(id), {status: 'completed', content: 'Controlled result'})
   assert.deepEqual(machine.inspect(oldWriter).origin, {preparation: reference(first), agent: 'writer', selection: 'desk'})
   assert.deepEqual(machine.inspect(oldPlanner).origin, {preparation: reference(first), agent: 'planner', selection: 'desk'})
-  assert.equal(agents.instance(oldWriter).name, 'writer')
-  assert.equal(agents.instance(oldPlanner).title, 'Project Planner')
+  assert.equal(agents.session(oldWriter).name, 'writer')
+  assert.equal(agents.session(oldPlanner).title, 'Project Planner')
 
   const revised: AgentDeclarations = {...declarations, writer: {...declarations.writer!, title: 'Writing Studio', description: 'Write and publish clear documents.'}}
   const second = await machine.prepare(bundle(revised), [])
@@ -116,9 +115,9 @@ test('manifest agents sharing a callable retain separate names and exact metadat
   assert.equal(agents.list().find(agent => agent.name === 'writer')!.title, 'Writing Studio')
   const newWriter = await agents.start(writer!.id, undefined, 'new-writer')
   await machine.run(newWriter)
-  assert.equal(agents.instance(oldWriter).title, 'Writing Desk', 'Historical work never borrows metadata from the current selection')
-  assert.equal(agents.instance(oldWriter).description, declarations.writer!.description)
-  assert.equal(agents.instance(newWriter).title, 'Writing Studio')
+  assert.equal(agents.session(oldWriter).title, 'Writing Desk', 'Historical work never borrows metadata from the current selection')
+  assert.equal(agents.session(oldWriter).description, declarations.writer!.description)
+  assert.equal(agents.session(newWriter).title, 'Writing Studio')
   assert.equal(await agents.start(writer!.id, undefined, 'old-writer'), oldWriter, 'A lost opening receipt retains its original provenance after an update')
 
   const renamed = await machine.prepare(bundle({writer: {...revised.writer!, entry: 'dispatch'}}, 'dispatch'), [])
@@ -127,8 +126,8 @@ test('manifest agents sharing a callable retain separate names and exact metadat
   assert.notEqual(agents.list()[0]!.target, writer!.target)
   const renamedWriter = await agents.start(writer!.id, undefined, 'renamed-writer')
   await machine.run(renamedWriter)
-  assert.equal(agents.instance(renamedWriter).name, 'writer')
-  assert.equal(agents.instance(oldPlanner).title, 'Project Planner', 'Removing one declaration retains its earlier work')
+  assert.equal(agents.session(renamedWriter).name, 'writer')
+  assert.equal(agents.session(oldPlanner).title, 'Project Planner', 'Removing one declaration retains its earlier work')
   await machine.selectInstallation('desk', selected.version, null)
   assert.deepEqual(agents.list(), [])
   assert.equal(await agents.start(writer!.id, undefined, 'old-writer'), oldWriter)
@@ -137,8 +136,8 @@ test('manifest agents sharing a callable retain separate names and exact metadat
   machine = await compose(new MemoryStore(), [], 2, {load, clock, bundle: snapshot})
   agents = new Agents(machine, {limits}, clock)
   assert.deepEqual(agents.list(), [])
-  assert.equal((await agents.instances()).items.length, 4)
-  assert.deepEqual([oldWriter, oldPlanner, newWriter, renamedWriter].map(id => agents.instance(id).title),
+  assert.equal((await agents.sessions()).items.length, 4)
+  assert.deepEqual([oldWriter, oldPlanner, newWriter, renamedWriter].map(id => agents.session(id).title),
     ['Writing Desk', 'Project Planner', 'Writing Studio', 'Writing Studio'])
   assert.deepEqual(await machine.export(), snapshot, 'Reopening does not rewrite historical provenance or reselect removed agents')
 })
@@ -158,7 +157,7 @@ test('callable libraries and configured technical entries never implicitly publi
   assert.deepEqual(await machine.run(execution), {status: 'completed', content: 'Controlled result'})
 })
 
-test('a retained opening without origin resumes with its exact export grants when preparations share a target', async t => {
+test('a retained opening without origin continues with its exact export grants when preparations share a target', async t => {
   const capabilities: Binding[] = ['read', 'write'].map(id => ({id, version: '1', tool: {
     definition: {name: id, description: 'Controlled capability'}, execute: async () => ({isError: false, content: null}),
   }}))
@@ -179,7 +178,7 @@ test('a retained opening without origin resumes with its exact export grants whe
   assert.notEqual(broad, narrow)
   assert.equal(machine.installations[0]!.installation.exports[0]!.target, machine.installations[1]!.installation.exports[0]!.target)
   const opened = await machine.invoke(narrow, 'flow', undefined, {...limits, deadline: clock.now() + limits.timeout},
-    `instance:${address('retained-opening-without-origin').slice(7)}`)
+    sessionRequest('retained-opening-without-origin'))
   assert.deepEqual(await machine.run(opened), {status: 'completed', content: 'Original result'})
   const initial = machine.inspect(opened)
   assert.equal(initial.origin, undefined)
@@ -189,9 +188,10 @@ test('a retained opening without origin resumes with its exact export grants whe
   machine = await compose(new MemoryStore(), capabilities, 1, {load: foreign, clock, bundle: snapshot})
   assert.deepEqual(machine.installations[0]!.installation.exports[0]!.permissions, ['read', 'write'], 'The broader preparation remains first in retained acceptance order')
   const agents = new Agents(machine, {limits}, clock)
-  assert.equal(agents.instance(opened).available, true)
-  assert.equal(agents.instance(opened).title, 'Shared technical flow', 'An opening without provenance retains its recorded technical metadata')
-  const resumed = await agents.resume(opened)
+  assert.equal(agents.session(opened).available, true)
+  assert.equal(agents.session(opened).title, 'Shared technical flow', 'An opening without provenance retains its recorded technical metadata')
+  const {executionId: resumed} = await agents.send(opened, {id: 'continue', content: 'Continue the retained work.'},
+    {...budget, deadline: clock.now() + timeout})
   assert.deepEqual(machine.inspect(resumed).permissions, ['read'], 'Finding the same target in another preparation must not widen the original grants')
   assert.deepEqual(machine.inspect(resumed).target, initial.target, 'Continuation retains the exact accepted binding, not only its target ID')
   assert.equal(machine.inspect(resumed).previousExecutionId, opened)
@@ -254,7 +254,7 @@ test('machine startup selects one package without a separate agent ID', async t 
   const agents = new Agents(opened.machine, {entry: opened.assembly.entry, executionId, limits}, new SystemClock())
   assert.equal(agents.list().length, 1)
   assert.equal(agents.list()[0]!.executionId, executionId)
-  assert.equal(agents.instance(executionId).title, 'Writing Desk')
+  assert.equal(agents.session(executionId).title, 'Writing Desk')
   assert.equal(agents.entry, agents.list()[0]!.id)
   writeFileSync(path, stringify({...definition, entry: 'test/desk#writer'}))
   await assert.rejects(buildAssembly(path), /without a separate agent id/)
@@ -278,7 +278,7 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   const original = opened.machine.inspect(initial)
   let agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: initial}, new SystemClock())
   const publicId = agents.entry!
-  assert.deepEqual(agents.home, {agentId: publicId, installation: 'test/desk', instanceId: initial})
+  assert.deepEqual(agents.home, {agentId: publicId, installation: 'test/desk', sessionId: initial})
   assert.equal(agents.list().length, 1)
   assert.equal(await startAssembly(opened.machine, opened.assembly, Date.now() + limits.timeout), initial,
     'Even an ended startup is retained; reopening never replaces its conversation')
@@ -292,7 +292,7 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   const resumed = await startAssembly(opened.machine, opened.assembly, Date.now())
   assert.equal(resumed, initial)
   agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: resumed!}, new SystemClock())
-  assert.equal(agents.home!.instanceId, initial)
+  assert.equal(agents.home!.sessionId, initial)
   assert.equal(agents.entry, publicId)
   assert.deepEqual(opened.machine.inspect(initial), original, 'No accepted target, grants, outcome or provenance changed')
   assert.equal(opened.machine.executions.length, 1)
@@ -306,7 +306,7 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: retained!}, new SystemClock())
   assert.equal(agents.entry, undefined)
   assert.deepEqual(agents.list(), [])
-  assert.deepEqual(agents.home, {agentId: publicId, installation: 'test/desk', instanceId: initial})
+  assert.deepEqual(agents.home, {agentId: publicId, installation: 'test/desk', sessionId: initial})
   assert.deepEqual(opened.machine.inspect(initial), original)
 })
 
@@ -323,7 +323,7 @@ test('a pending agent declaration remain inspectable and an explicit removal sur
   const status = new Agents(opened.machine, {limits}, clock)
   assert.deepEqual(status.pending()[0]!.agents.map(item => item.title), ['Writing Desk'])
   const home = new Agents(opened.machine, {entrySelection: opened.assembly.entrySelection!, startup: true, limits}, clock).home!
-  assert.equal(home.instanceId, undefined)
+  assert.equal(home.sessionId, undefined)
   assert.equal(home.agentId, status.pending()[0]!.agents.find(item => item.name === 'desk')!.id,
     'Pending Home names the configured public agent, without another authored ID')
   assert.deepEqual(opened.machine.executions, [])

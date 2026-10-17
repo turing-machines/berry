@@ -62,7 +62,7 @@ export type Service = Readonly<{
   restarts?: number
   incarnation?: number
   replaces?: string
-  instanceId?: string
+  sessionId?: string
   component?: Readonly<{id: string; version: number}>
   desired: 'running' | 'stopped'
   status: 'starting' | 'running' | 'stopped' | 'completed' | 'failed' | 'unknown'
@@ -98,7 +98,7 @@ const mayLive = (record: Service) => ['starting', 'running', 'unknown'].includes
 // opened for one call, keeps that meaning as a temporary use.
 function retainedService(value: unknown): Service {
   if (!isObject(value) || !hasKeys(value, ['id', 'name', 'driver', 'binding', 'configuration', 'desired', 'status'],
-      ['temporary', 'restarts', 'incarnation', 'reason', 'result', 'replaces', 'instanceId', 'component', 'restore', 'restart'])
+      ['temporary', 'restarts', 'incarnation', 'reason', 'result', 'replaces', 'sessionId', 'component', 'restore', 'restart'])
     || value.temporary !== undefined && value.temporary !== true
     || value.restore !== undefined && typeof value.restore !== 'boolean' || value.restart !== undefined && !isObject(value.restart)
     || [value.restarts, value.incarnation].some(number => number !== undefined && (!Number.isSafeInteger(number) || Number(number) < 0))
@@ -107,7 +107,7 @@ function retainedService(value: unknown): Service {
     || !['starting', 'running', 'stopped', 'completed', 'failed', 'unknown'].includes(String(value.status))
     || value.reason !== undefined && typeof value.reason !== 'string'
     || value.replaces !== undefined && (typeof value.replaces !== 'string' || !value.replaces || value.replaces === value.id)
-    || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId)
+    || value.sessionId !== undefined && (typeof value.sessionId !== 'string' || !value.sessionId)
     || value.component !== undefined && (!isObject(value.component) || !hasKeys(value.component, ['id', 'version'])
       || typeof value.component.id !== 'string' || !value.component.id || !Number.isSafeInteger(value.component.version) || Number(value.component.version) < 1)) throw new Error('Invalid retained service')
   const {restore, restart: _retired, ...current} = value
@@ -367,7 +367,7 @@ export class Services {
 
   // A start admits a service, which then stays desired until it is stopped.
   // A temporary use belongs to the starter's session and is never restarted.
-  async start(name: string, driverName: string, configuration: Json, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component'], replace?: string, binding?: string, temporary = false): Promise<Service> {
+  async start(name: string, driverName: string, configuration: Json, requestId: string, signal?: AbortSignal, sessionId?: string, component?: Service['component'], replace?: string, binding?: string, temporary = false): Promise<Service> {
     configuration = immutable(configuration)
     component = component === undefined ? undefined : immutable(component)
     await this.open()
@@ -380,10 +380,10 @@ export class Services {
       if (!driver) throw new Error('Unknown service driver')
       const prior = this.#records.find(record => record.id === id)
       this.#checkComponent(component)
-      if (instanceId !== undefined && !instanceId.trim()) throw new Error('Invalid service instance identity')
+      if (sessionId !== undefined && !sessionId.trim()) throw new Error('Invalid service session identity')
       const definition = { name, driver: driverName, binding: driver.version, configuration, ...(temporary || driver.temporary ? {temporary: true as const} : {}),
         ...(replace === undefined ? {} : {replaces: replace}),
-        ...(instanceId === undefined ? {} : {instanceId}), ...(component === undefined ? {} : {component}) }
+        ...(sessionId === undefined ? {} : {sessionId}), ...(component === undefined ? {} : {component}) }
       if (prior) {
         const { id: _, desired: __, status: ___, reason: ____, result: _____, restarts: ______, incarnation: _______, ...original } = prior
         if (address(original) !== address(definition)) throw new Error('Service request identity was already used with another definition')

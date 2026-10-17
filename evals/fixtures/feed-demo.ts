@@ -3,7 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {ControlledGeneration} from '../../tests/fixtures/model-resource.ts'
 import {compose} from '../../composition/compose.ts'
 import {compositionLoader} from '../../composition/native.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer, htmlRenderer, a2uiRenderer} from '../../composition/ui-renderers.ts'
 import {Host} from '../../composition/host.ts'
@@ -56,7 +56,7 @@ export async function feedDemo(options: {token: string; clientOrigin?: string; r
   let ui!: UIHost
   const machine = await compose(new MemoryStore(), machine => {
     ui = new UIHost(machine, clock, [jsonRenderer, htmlRenderer, a2uiRenderer])
-    return [...catalog.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...stateTools(machine.state!, 'user'),
+    return [...catalog.bindings, ...ui.bindings, ...sessionTools(machine, ui.sessionScope), ...stateTools(machine.state!, 'user'),
       {id: 'demo_check', version: '1', tool: {definition: {name: 'demo_check', title: 'Демонстрационная проверка', description: 'Локальная проверка искусственных данных.', input: {type: 'object', properties: {}, additionalProperties: false}},
         async execute(_input, call) {
           await call.port!.emit({id: 'demo-report', kind: 'message', content: {type: 'activity.report', id: 'demo-report', title: 'Проверка демонстрационного проекта', status: 'completed',
@@ -98,7 +98,7 @@ This is a local synthetic UI showcase. Never call an external provider.`}], 'mai
     clock.advance()
     const minimum = requests + responses.length
     queue.push(...responses)
-    await agents.sendInput(id, {id: 'seed-' + requests, content: input}, {...limits, deadline: clock.now() + limits.timeout})
+    await agents.send(id, {id: 'seed-' + requests, content: input}, {...limits, deadline: clock.now() + limits.timeout})
     await settle(minimum)
   }
   const tool = (name: string, args: Json, text = ''): GenerationResult => ({...completed(text), status: 'tool_calls', calls: [{id: `demo-call-${requests}`, name, args}]})

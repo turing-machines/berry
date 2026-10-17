@@ -15,7 +15,7 @@ export type HarnessChange = Readonly<{review: boolean} & (
   | {kind: 'setup'; access: readonly Readonly<{id: string; title: string}>[]})>
 export type HarnessCandidateView = Readonly<{id: string; title: string; description: string; icons?: readonly Icon[]; location: string; path: string; installed?: string; pending?: boolean; changes?: readonly HarnessChange[]}>
 export type HarnessSnapshot = Readonly<{contract: 'harnesses-v1'; observedAt: number | null; attemptedAt: number | null; scanning: boolean; candidates: readonly HarnessCandidateView[]; unavailable: readonly string[]; incomplete: boolean}>
-export type HarnessReview = Readonly<{candidate: string; title: string; location: string; path: string; workspace: string; review: string; installation: string; permissions: readonly string[]; application: 'next-host-open' | 'new-instances'; operation?: 'add' | 'update';
+export type HarnessReview = Readonly<{candidate: string; title: string; location: string; path: string; workspace: string; review: string; installation: string; permissions: readonly string[]; application: 'next-host-open' | 'new-sessions'; operation?: 'add' | 'update';
   changes?: readonly HarnessChange[]; access?: readonly string[]; tools?: readonly Readonly<{id: string; title: string; description: string}>[] }>
 
 export function readHarnesses(value: unknown): HarnessSnapshot {
@@ -36,7 +36,7 @@ export function readHarnesses(value: unknown): HarnessSnapshot {
 
 export function readHarnessReview(value: unknown): HarnessReview {
   const data = record(value, 'detected-agent review')
-  if (!['next-host-open', 'new-instances'].includes(String(data.application)) || !['candidate', 'title', 'location', 'path', 'workspace', 'review', 'installation'].every(key => text(data[key]))
+  if (!['next-host-open', 'new-sessions'].includes(String(data.application)) || !['candidate', 'title', 'location', 'path', 'workspace', 'review', 'installation'].every(key => text(data[key]))
     || !strings(data.permissions, 272) || data.operation !== undefined && !['add', 'update'].includes(String(data.operation))
     || data.changes !== undefined && !changes(data.changes)
     || data.access !== undefined && (!strings(data.access, 256) || new Set(data.access).size !== data.access.length)

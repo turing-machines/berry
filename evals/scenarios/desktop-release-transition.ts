@@ -4,7 +4,7 @@ import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 import {prepareDesktop} from '../windows/platform.ts'
 
-export default scenario({id: 'desktop-release-transition', version: '1', boundary: 'desktop', modelMode: 'controlled',
+export default scenario({id: 'desktop-release-transition', version: '2', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 240000, evidenceBytes: 33554432,
   description: 'An actual predecessor profile upgrades component contracts and host catalog through public owners, retains its conversation and shared State, and survives restart.',
   async run(context) {
@@ -14,10 +14,10 @@ export default scenario({id: 'desktop-release-transition', version: '1', boundar
     const desktop = await DesktopDriver.open(context, {credentials: [], previous})
     await desktop.run('evals/journeys/desktop-release-transition.ts')
   },
-  graders: [{id: 'retained-release', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'retained-release', version: '2', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, unknown>>('desktop/result')
-    for (const key of ['sameInstance','sameHistory','originalValueRetained','restarted']) assert.equal(result[key], true)
+    for (const key of ['sameSession','sameHistory','originalValueRetained','restarted']) assert.equal(result[key], true)
     assert.equal(result.nativeAliasesAdded, false)
-    return {status: 'pass', explanation: 'Public component, configuration, permission, preparation and continuation owners retain the same instance, original evidence and State through an actual packaged replacement and restart.', evidence: ['desktop/result']}
+    return {status: 'pass', explanation: 'Public component, configuration, permission, preparation and continuation owners retain the same session, original evidence and State through an actual packaged replacement and restart.', evidence: ['desktop/result']}
   }}],
 })

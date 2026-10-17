@@ -46,7 +46,7 @@ test('reviewed bundle updates retain two agents, original outcomes, application 
   assert.deepEqual(Object.keys(review.agents.before).sort(), ['assistant', 'journal'])
   assert.deepEqual(Object.keys(review.agents.after), ['assistant'])
   assert.deepEqual(review.packages, {before: {name: 'test/personal', version: '1'}, after: {name: 'test/personal', version: '2'}})
-  assert.equal(review.update.activation, 'new-instances')
+  assert.equal(review.update.activation, 'new-sessions')
   assert.equal(review.update.machineId, machine.id)
   assert.equal(review.bindings.added.length, 1)
   assert.equal(review.bindings.removed.length, 1)
@@ -54,7 +54,7 @@ test('reviewed bundle updates retain two agents, original outcomes, application 
   assert.equal(selected.preparation, second)
   assert.deepEqual(initial.map(id => machine.inspect(id)), executions)
   assert.deepEqual(await machine.state!.get('user', 'notes'), data)
-  assert.equal((await agents.instances()).items.length, 2)
+  assert.equal((await agents.sessions()).items.length, 2)
   const remove = {id: 'personal', version: selected.version, root: null}
   await machine.updateInstallation(remove, (await machine.reviewInstallation(remove)).review)
   const snapshot = await machine.export()

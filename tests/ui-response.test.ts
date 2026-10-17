@@ -18,7 +18,7 @@ async function output(f:Awaited<ReturnType<typeof uiResponseFixture>>,id:string,
 
 test('model-authored reference chips use ordinary recorded Gen UI output and carry no invocation authority', async t => {
   const spec = {root: 'chip', state: {}, elements: {chip: {type: 'ReferenceChip', props: {
-    title: 'A user-installed agent', detail: 'Continue reading the existing task', reference: {kind: 'instance', id: 'machine/execution/42'},
+    title: 'A user-installed agent', detail: 'Continue reading the existing task', reference: {kind: 'thread', id: 'machine/execution/42'},
   }}}}
   const text = 'Task accepted.\n```spec\n' + Object.entries(spec).map(([key, value]) => JSON.stringify({op: 'add', path: '/' + key, value})).join('\n') + '\n```'
   const f = await uiResponseFixture({text}); t.after(f.close)

@@ -6,7 +6,7 @@ import type {Target} from '../machine/control/call.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {UIRefusal, type UIAction, type Interaction, type Publication} from '../machine/ui/surfaces.ts'
-import {InstanceInputRefusal} from '../machine/control/control.ts'
+import {ThreadInputRefusal} from '../machine/control/control.ts'
 import type {Message} from '../machine/ports/port.ts'
 import type {Limits} from '../machine/control/limits.ts'
 import {InvocationAccess} from '../machine/invocation-authority.ts'
@@ -52,17 +52,17 @@ export class UIActions {
 
   // The publication points into accepted History, which owns the ceiling.
   // A stable conversation ID or the currently selected agent is not authority.
-  async sendInput(publication: Pick<Publication, 'instanceId' | 'inputExecutionId'>, message: Message, limits: Limits, signal?: AbortSignal) {
-    const {instanceId} = publication
-    if (!instanceId) throw new UIRefusal('This UI action has no attached instance')
-    const executionId = publication.inputExecutionId ?? instanceId
-    if (this.#machine.queries.first(executionId) !== instanceId) throw new UIRefusal('UI input authority belongs to another instance')
+  async sendInput(publication: Pick<Publication, 'threadId' | 'inputExecutionId'>, message: Message, limits: Limits, signal?: AbortSignal) {
+    const {threadId} = publication
+    if (!threadId) throw new UIRefusal('This UI action has no attached thread')
+    const executionId = publication.inputExecutionId ?? threadId
+    if (this.#machine.queries.thread(executionId) !== threadId) throw new UIRefusal('UI input authority belongs to another thread')
     const captured = this.#machine.inspect(executionId)
     if (captured.parentCallId !== null || !captured.target.port?.input) throw new UIRefusal('UI input authority requires its publishing root')
     try {
-      return await this.#machine.sendInstance(instanceId, message, limits, signal, {permissions: captured.permissions, conditions: []})
+      return await this.#machine.sendThread(threadId, message, limits, signal, {permissions: captured.permissions, conditions: []})
     } catch (error) {
-      if (error instanceof InstanceInputRefusal) throw new UIRefusal(error.message)
+      if (error instanceof ThreadInputRefusal) throw new UIRefusal(error.message)
       throw error
     }
   }

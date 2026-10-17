@@ -45,41 +45,41 @@ test('history is automatically indexed, searched, verified and continued without
   const original = await run('read_history', {history: result.hits[0].metadata.source.history, original: result.hits[0].metadata.source})
   assert.equal(original.items.length, 1); assert.equal(original.items[0].text, result.hits[0].text)
   assert.equal((await f.trace()).filter(item => item.method === 'session/load').length, 2, 'Exact source verification never replays native history')
-  assert.equal((await f.agents.instances()).items.length, 1, 'Reading, indexing and searching do not open conversations')
+  assert.equal((await f.agents.sessions()).items.length, 1, 'Reading, indexing and searching do not open conversations')
   const opened = await run('open_history', {history: result.hits[0].metadata.source.history})
   const reopened = await run('open_history', {history})
-  assert.equal(reopened.instance, opened.instance)
+  assert.equal(reopened.session, opened.session)
   const trace = await f.trace()
   assert.equal(trace.some(item => ['session/new', 'session/prompt'].includes(item.method)), false)
   assert.equal(f.requests.length, 0, 'The deterministic pipeline spends no inference')
 
   for (let attempt = 0; attempt < 100; attempt++) {
-    if ((await f.machine.read(opened.instance)).records.some(item => item.direction === 'output' && (item.content as any)?.type === 'conversation.history')) break
+    if ((await f.machine.read(opened.session)).records.some(item => item.direction === 'output' && (item.content as any)?.type === 'conversation.history')) break
     await delay(50)
   }
-  const berry = await run('read_history', {history: {execution: opened.instance}})
+  const berry = await run('read_history', {history: {thread: opened.session}})
   const narrowed = await f.machine.prepare(library, f.grants.filter(name => name !== 'acp.session'))
-  const hidden = await f.machine.invoke(narrowed, 'read_history', {history: {execution: opened.instance}},
+  const hidden = await f.machine.invoke(narrowed, 'read_history', {history: {thread: opened.session}},
     {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
   assert.notEqual((await f.machine.run(hidden)).status, 'completed', 'Original Berry reads use the actual caller ceiling, not the host catalog')
   assert.ok(berry.items.every((item: any) => typeof item.title === 'string' && item.title.length > 0))
   assert.equal(berry.items.filter((item: any) => item.text.includes('original')).length, 2, JSON.stringify(berry))
   assert.equal(new Set(berry.items.map((item: any) => item.document)).size, berry.items.length, 'Imported transcript messages have distinct passage identities')
-  const unchanged = await run('read_history', {history: {execution: opened.instance}, ...berry.checkpoint})
+  const unchanged = await run('read_history', {history: {thread: opened.session}, ...berry.checkpoint})
   assert.equal(unchanged.items.length, 0)
-  await f.machine.send(opened.instance, {id: 'continue-source', content: 'Keep the original decision'})
+  await f.machine.send(opened.session, {id: 'continue-source', content: 'Keep the original decision'})
   for (let attempt = 0; attempt < 200; attempt++) {
-    if ((await f.machine.read(opened.instance)).records.some(item => (item.content as any)?.response?.content?.includes('Keep the original decision'))) break
+    if ((await f.machine.read(opened.session)).records.some(item => (item.content as any)?.response?.content?.includes('Keep the original decision'))) break
     await delay(50)
   }
-  const appended = await run('read_history', {history: {execution: opened.instance}, ...berry.checkpoint})
+  const appended = await run('read_history', {history: {thread: opened.session}, ...berry.checkpoint})
   assert.ok(appended.items.some((item: any) => item.role === 'user' && item.text === 'Keep the original decision'))
   assert.ok(appended.items.some((item: any) => item.role === 'assistant' && item.text.includes('Continued Original project')), JSON.stringify(appended))
-  const existing = await run('open_history', {history: {execution: opened.instance}})
-  assert.equal(existing.instance, opened.instance)
+  const existing = await run('open_history', {history: {thread: opened.session}})
+  assert.equal(existing.thread, opened.session)
   await f.communication.history.caughtUp()
   const automatic = await run('search_history', {query: 'Keep the original decision'})
-  assert.ok(automatic.hits.some((hit: any) => hit.metadata.source.history.execution === opened.instance && hit.text.includes('Keep the original decision')))
+  assert.ok(automatic.hits.some((hit: any) => hit.metadata.source.history.thread === opened.session && hit.text.includes('Keep the original decision')))
 
   const denied = await f.machine.prepare(library, f.grants.filter(name => name !== 'acp.history'))
   const deniedId = await f.machine.invoke(denied, 'read_history', {history}, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
@@ -95,31 +95,31 @@ test('original message reads reject unrelated values and retained prefix paging 
   const notes = await f.machine.prepare(packageBundle(buildComposition([{path: 'notes.md', content: '---\nname: notes\ndescription: Original notes\nlanguage: javascript\nconversation: true\nport: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}\n---\nexport default async (input, tools, context) => {for (;;) await context.receive();}'}], 'notes'),
     {name: 'test/notes', version: '1'}, {notes: {entry: 'notes', title: 'Notes', description: 'Original notes'}}), [])
   await f.machine.selectInstallation('notes', 0, notes)
-  const instance = await f.machine.invoke(notes, 'notes', undefined, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
-  const source = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read original history\nlanguage: javascript\ntools: [machine.execution.read]\n---\nexport default (input, tools) => tools["machine.execution.read"](input);'}], 'read', [], f.grants)
+  const session = await f.machine.invoke(notes, 'notes', undefined, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
+  const source = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read original history\nlanguage: javascript\ntools: [machine.thread.read]\n---\nexport default (input, tools) => tools["machine.thread.read"](input);'}], 'read', [], f.grants)
   const root = await f.machine.prepare(source, f.grants)
   const run = async (input: Json) => {
     const id = await f.machine.invoke(root, 'read', input, {calls: 128, steps: 512, concurrency: 2, deadline: Date.now() + 30000})
     return f.machine.run(id)
   }
-  await f.machine.send(instance, {id: 'first', content: 'First original note'})
-  const first = await run({execution: instance, limit: 1})
+  await f.machine.send(session, {id: 'first', content: 'First original note'})
+  const first = await run({thread: session, limit: 1})
   assert.equal(first.status, 'completed', JSON.stringify(first)); const page = first.content as any
   assert.ok(page.records.length)
-  const exact = await run({execution: instance, record: {position: page.records[0].position, read: {value: page.records[0].content}}})
+  const exact = await run({thread: session, record: {position: page.records[0].position, read: {value: page.records[0].content}}})
   assert.equal(exact.status, 'completed')
-  const read = f.communication.bindings.find(binding => binding.id === 'machine.execution.read')!
+  const read = f.communication.bindings.find(binding => binding.id === 'machine.thread.read')!
   assert.ok('tool' in read)
   const record = {position: page.records[0].position, read: {value: page.records[0].content}}
-  assert.doesNotThrow(() => validateInput(read.tool.definition, {execution: instance, record}))
+  assert.doesNotThrow(() => validateInput(read.tool.definition, {thread: session, record}))
   for (const pagination of [{limit: 8}, {after: 0}, {until: page.until}])
-    assert.throws(() => validateInput(read.tool.definition, {execution: instance, record, ...pagination}), InvalidParams,
+    assert.throws(() => validateInput(read.tool.definition, {thread: session, record, ...pagination}), InvalidParams,
       'The published schema must reject mixing an exact value with message pagination before dispatch')
   const unrelated = {$ref: await f.machine.retain('Unrelated private content')}
-  const denied = await run({execution: instance, record: {position: page.records[0].position, read: {value: unrelated}}})
+  const denied = await run({thread: session, record: {position: page.records[0].position, read: {value: unrelated}}})
   assert.notEqual(denied.status, 'completed')
-  await f.machine.send(instance, {id: 'second', content: 'Second original note'})
-  const frozen = await run({execution: instance, after: page.cursor, until: page.until})
+  await f.machine.send(session, {id: 'second', content: 'Second original note'})
+  const frozen = await run({thread: session, after: page.cursor, until: page.until})
   assert.equal(frozen.status, 'completed'); assert.equal((frozen.content as any).until, page.until)
   assert.ok((frozen.content as any).total > page.until)
 })

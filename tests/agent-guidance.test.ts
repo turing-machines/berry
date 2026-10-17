@@ -32,7 +32,7 @@ for (const subject of permissionSubjects) test(`the actual ${subject} works with
   const json = index.formats.find((format: any) => format.format === 'json-render')
   assert.doesNotMatch(JSON.stringify(content.get(json.catalogs[0].content.$ref)), /AgentPermissions/)
   await host.listen()
-  await f.agents.sendInput(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
+  await f.agents.send(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
   for (let i = 0; i < 1000 && !f.machine.inspect(f.id).outcome && (!requests.length || f.machine.inspect(f.id).status !== 'idle'); i++) await delay(5)
   assert.equal(requests.length, 1, JSON.stringify({status: f.machine.inspect(f.id).status, outcome: f.machine.inspect(f.id).outcome}))
   const prompt = requests[0].messages.find((message: any) => message.role === 'system').content
@@ -49,7 +49,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   let requests = 0
   const text = 'Choose access.\n```spec\n'+[
     {op: 'add', path: '/root', value: 'access'}, {op: 'add', path: '/state', value: {}},
-    {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:"machine.instance.send",input:{content:'Chosen in UI'}}}}}
+    {op: 'add', path: '/elements/access', value: action ? {type:'Button',props:{label:'Send'},on:{press:{action:'submit',params:{action:"machine.ui.send",input:{content:'Chosen in UI'}}}}}
       : {type: 'Text', props: {text: 'Website imagery', variant: 'body'}}},
   ].map(value => JSON.stringify(value)).join('\n')+'\n```'
   const f = await permissionConversation('agent-builder', 'controlled-unused', '2', new JavaScript(), async () => {
@@ -61,7 +61,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   const host = new Host(f.machine, {limits: f.limits, entry: f.entry, executionId: f.id, token: 'controlled-dynamic-ui-output-token'}, f.clock)
   t.after(async () => {await host.close(); await f.close()})
   await host.listen()
-  await f.agents.sendInput(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
+  await f.agents.send(f.id, {id: 'status', content: 'Хигсфилд подключен к тебе?'}, {...f.limits, deadline: Date.now()+30000})
   for (let i = 0; i < 1000 && !f.machine.inspect(f.id).outcome && (!requests || f.machine.inspect(f.id).status !== 'idle'); i++) await delay(5)
   assert.equal(requests, 1)
   assert.ok(!f.machine.inspect(f.id).calls.some(call => ['machine.ui.publish','load_tool'].includes(call.target?.definition.name ?? '')))
@@ -72,7 +72,7 @@ for(const action of [false,true]) test(`a captured UI grant admits one streamed 
   assert.ok(isObject(result) && isObject(result.source), 'A dynamic captured UI grant must publish its valid inline response')
   const publication=await f.ui.surfaces.resolve(result.source as unknown as {surface:string;revision:number})
   assert.equal(publication.actions.length,action?1:0)
-  if(action) assert.equal(publication.actions[0]!.definition.name,"machine.instance.send")
+  if(action) assert.equal(publication.actions[0]!.definition.name,"machine.ui.send")
   assert.deepEqual(f.effects, [])
   assert.equal(requests, 1, 'Projection must not resume the model')
 })

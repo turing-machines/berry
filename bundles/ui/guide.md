@@ -37,7 +37,7 @@ above. Never write files, build an agent or start a service to ask a question.
 
 Additional capabilities, loaded only when needed:
 - Existing-agent packaging and launcher offers: [[ui.packaging]]
-- Explicit instance input, document revisions and drafts: [[ui.actions]]
+- Explicit thread input, document revisions and drafts: [[ui.actions]]
 - MCP App integration: [[ui.mcp_app]]
 - External frontend using AG-UI: [[ui.ag_ui]]
 

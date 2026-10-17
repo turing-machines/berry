@@ -2,9 +2,9 @@ import type {Storage} from '../../shared/storage.ts'
 import {ObservableState, snapshot} from '../../shared/state.ts'
 import {readClientState} from './client-storage.ts'
 import type {Service} from '../../../machine/services.ts'
-import {instanceAttention, type Attention, type OfferReference} from './presentation.ts'
+import {threadAttention, type Attention, type OfferReference} from './presentation.ts'
 import {serviceRecipient, type ServiceView} from '../../../server/presentation.ts'
-import type {Instance} from '../../../server/protocol.ts'
+import type {Session} from '../../../server/protocol.ts'
 
 // Services owns liveness; saved open preferences cannot revive a terminated
 // service. An unconfirmed termination still needs a visible observation.
@@ -18,35 +18,37 @@ export function serviceHasView(service: Pick<Service, 'status'>): boolean {
 // build left its half-made site in the taskbar beside "Nothing was installed".
 export function serviceJoins(service: ServiceView, installed: ReadonlySet<string>): boolean {
   const agent = serviceRecipient(service)
-  return !service.instanceId && !service.temporary && serviceHasView(service) && (agent === undefined || installed.has(agent))
+  return !service.sessionId && !service.temporary && serviceHasView(service) && (agent === undefined || installed.has(agent))
 }
 
-// A conversation joins the taskbar by itself unless another conversation's work
-// opened it: that work stays with the conversation that handed it over, whose
-// reference opens it, and the person opening it is what puts it in the taskbar.
-export function instanceJoins(instance: Pick<Instance, 'opening'>): boolean {
-  return instance.opening !== 'message'
+// A session joins the taskbar by itself unless another session's work opened
+// it: that work stays with the conversation that delegated it, whose card opens
+// it, and the person opening it is what puts it in the taskbar.
+export function sessionJoins(session: Pick<Session, 'opening'>): boolean {
+  return session.opening !== 'delegation'
 }
 
-// An open agent whose work stopped after the person last looked at it, while
+// An open session whose work stopped after the person last looked at it, while
 // they look elsewhere, asks for them; looking at it again clears that.
-export function unseenAttention(item: Instance, seen: Readonly<Record<string, number>> | undefined, watched: ReadonlySet<string>): Attention | undefined {
+export function unseenAttention(item: Session, seen: Readonly<Record<string, number>> | undefined, watched: ReadonlySet<string>): Attention | undefined {
   const revision = seen?.[item.id]
-  return watched.has(item.id) || revision === undefined || item.revision <= revision ? undefined : instanceAttention(item)
+  return watched.has(item.id) || revision === undefined || item.revision <= revision ? undefined : threadAttention(item)
 }
 
-// An open agent's first observation is its baseline. A watched agent is seen
-// as it stands once its work stops; running work records nothing.
-export function seenRevisions(items: readonly Instance[], seen: Readonly<Record<string, number>> | undefined, watched: ReadonlySet<string>): Record<string, number> {
+// An open session's first observation is its baseline. A watched session is
+// seen as it stands once its work stops; running work records nothing.
+export function seenRevisions(items: readonly Session[], seen: Readonly<Record<string, number>> | undefined, watched: ReadonlySet<string>): Record<string, number> {
   const next: Record<string, number> = {}
   for (const item of items) {
     const revision = seen?.[item.id]
-    if (revision === undefined || watched.has(item.id) && revision !== item.revision && instanceAttention(item)) next[item.id] = item.revision
+    if (revision === undefined || watched.has(item.id) && revision !== item.revision && threadAttention(item)) next[item.id] = item.revision
   }
   return next
 }
 
 export type InterfaceChoice = {kind: 'offer'; reference: OfferReference} | {kind: 'service'; id: string} | null
+// The companion is the thread, or the technical execution, shown beside the
+// conversation; a companion without a kind is a thread.
 export type InterfaceView = Readonly<{open: boolean; choice?: InterfaceChoice; companion?: string; companionKind?: 'execution'}>
 // Seen is the History revision of an open agent that the person last looked at.
 type Saved = Readonly<{closed: readonly string[]; opened: readonly string[]; interfaces?: Readonly<Record<string, InterfaceView>>; seen?: Readonly<Record<string, number>>}>
@@ -65,15 +67,15 @@ function readInterfaceView(value: unknown): InterfaceView {
   if (choice.kind === 'offer' && 'reference' in choice && choice.reference && typeof choice.reference === 'object') {
     const reference = choice.reference as Record<string, unknown>
     if (['root', 'name', 'format'].every(key => typeof reference[key] === 'string')
-      && ['instanceId', 'target', 'selectionId'].every(key => reference[key] === undefined || typeof reference[key] === 'string')
-      && (reference.scope === undefined || reference.scope === 'instance'))
+      && ['sessionId', 'target', 'selectionId'].every(key => reference[key] === undefined || typeof reference[key] === 'string')
+      && (reference.scope === undefined || reference.scope === 'session'))
       return {...base, choice: {kind: 'offer', reference: reference as OfferReference}}
   }
   throw new Error('Invalid saved interface choice')
 }
 
 // These are presentation preferences only. Launch receipts remain the source of
-// instances/resources; closing a view never stops work or changes installation.
+// sessions/resources; closing a view never stops work or changes installation.
 export class Views extends ObservableState<Snapshot> {
   readonly #storage: Storage
   readonly #key: string
@@ -88,7 +90,7 @@ export class Views extends ObservableState<Snapshot> {
         const text = this.#origin ? await readClientState(this.#storage, this.#key, this.#origin) : await this.#storage.read(this.#key)
         const saved: unknown = text === null ? [] : JSON.parse(text)
         // Older clients retained only closed views. Adopt that preference without
-        // treating every finished historical instance as an open application.
+        // treating every finished historical session as an open application.
         const value = Array.isArray(saved) ? {closed: saved, opened: []} : saved
         if (!value || typeof value !== 'object' || !('closed' in value) || !('opened' in value)
           || !Array.isArray(value.closed) || !Array.isArray(value.opened)

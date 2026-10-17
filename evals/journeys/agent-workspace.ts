@@ -56,11 +56,11 @@ export async function runWorkspace(session: DesktopSession, children: boolean) {
       assert.equal(session.app.windows().length, windows)
     })
     if(!children) assert.equal((await f.ui.surfaces.list()).length,1,'Files use the common gallery; only the work reference publishes UI')
-    const instances = (await f.agents.instances()).items.length
+    const sessions = (await f.agents.sessions()).items.length
     const counts = 'counts' in f ? f.counts() : {starts: f.starts(), notices: 0}
-    assert.deepEqual({...counts, instances, errors}, children ? {starts: 2, notices: 0, instances: 1, errors: []} : {starts: 1, notices: 1, instances: 2, errors: []})
+    assert.deepEqual({...counts, sessions, errors}, children ? {starts: 2, notices: 0, sessions: 1, errors: []} : {starts: 1, notices: 1, sessions: 2, errors: []})
     await session.evidence.save('workspace-history.bundle', await f.machine.export(), 'application/json')
-    await session.evidence.json('result', {...counts, instances, modelCalls: 0, errors})
+    await session.evidence.json('result', {...counts, sessions, modelCalls: 0, errors})
   } finally {
     try {await session.capture()} finally {
       await session.close()

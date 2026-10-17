@@ -30,7 +30,7 @@ export default async function run(session: DesktopSession) {
     const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'service_witness.md', content: source}], 'service_witness', [], grants), signal), grants, signal)).root
     let sequence = 0
     const call = async (operation: string, args: Json) => {
-      const id = await session.api.invoke(root, 'service_witness', 'service-check-' + ++sequence, signal, {operation, args})
+      const {executionId: id} = await session.api.invoke(root, 'service_witness', 'service-check-' + ++sequence, signal, {operation, args})
       const execution = await session.wait(() => session.api.inspect(id, signal), value => value.outcome !== null)
       assert.equal(execution.outcome!.status, 'completed', JSON.stringify(execution.outcome))
       return execution.outcome!.content as unknown as Service

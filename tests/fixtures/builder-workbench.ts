@@ -23,7 +23,7 @@ export async function builderWorkbenchFixture(runtime?: CodeRuntime, options: Wo
     develop: (_round, _text, request) => {
       const results = modelCalls(request.messages).messages.filter((message: any) => message.role === 'tool')
       if (!results.length) return {call: 'computer.write_text', args: {path: 'sample/program/index.html', content: page}}
-      if (results.length === 1) return {call: 'machine.service.serve', args: {name: 'Sample site', root, index: 'file:///index.html', scope: 'instance'}}
+      if (results.length === 1) return {call: 'machine.service.serve', args: {name: 'Sample site', root, index: 'file:///index.html', scope: 'session'}}
       return {answer: {...candidate({id: 'sample', version: 0, root}) as object, services: [JSON.parse(results[1].content).id]}}
     },
     verify: async () => {

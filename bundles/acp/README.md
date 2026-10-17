@@ -15,7 +15,7 @@ ACP parsers belong in the shared client.
 Install the reviewed `berry/acp@2` component as `acp` and retain an explicit
 machine ceiling for `acp.converse`, `machine.call.read`, `machine.call.send`, `machine.call.cancel`,
 `machine.user.request`, `machine.user.terminal`, `machine.ui.unpublish`,
-`machine.ui.publish`, `machine.instance.send`, `machine.instance.read`, `machine.instance.state.read` and `machine.instance.state.write` before preparing
+`machine.ui.publish`, `machine.ui.send`, `machine.session.read`, `machine.session.state.read` and `machine.session.state.write` before preparing
 this bundle, connecting its abstract `acp.session` name to the exact `acp.converse`
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
@@ -40,7 +40,7 @@ accepted historical preparations. It does not rewrite an existing conversation.
 Version 6 retains a public invocation's initial input in the ordinary conversation
 queue. After the settings inspection it sends that input once through the same
 native prompt path as subsequent Port messages. Opening an empty conversation
-still performs no inference. This lets ordinary `machine.execution.start` deliver the
+still performs no inference. This lets ordinary `machine.session.open` deliver the
 first routed request without a second send or a harness-specific routing branch.
 
 The native session receives its captured `load` and UI Tool definitions over the
@@ -52,17 +52,17 @@ inline-spec producer does not attest arbitrary ACP text. JSON printed in a text
 response confers no rendering or action authority.
 
 Canonical Berry action names remain distinct from an MCP client's invocation
-prefix. The composition advertises both the direct `machine.instance.send` shape
+prefix. The composition advertises both the direct `machine.ui.send` shape
 and its existing prepared `a2ui_input` export. The latter accepts A2UI's action
 envelope and sends only `message.action.context.content` to the original attached
-instance. It is a finite handler with explicit input access, not another agent,
+session. It is a finite handler with explicit input access, not another agent,
 renderer, registry or implicit protocol conversion. The exact prepared root comes
-from `machine.instance.read`; it is provenance, never additional authority.
+from `machine.session.read`; it is provenance, never additional authority.
 
-Forms may bind `machine.instance.send` with explicit instance input access. Their
-actions retain the original instance, exact Tool Target, allowance and request
+Forms may bind `machine.ui.send` with explicit thread input access. Their
+actions retain the original session, exact Tool Target, allowance and request
 receipt through ordinary UIActions/Surfaces and Control. State tools retain only
-this instance's data. Neither rendering nor reopening a form invokes inference.
+this session's data. Neither rendering nor reopening a form invokes inference.
 The shared renderer's existing placement limits apply: local desktop and explicitly
 same-device web routes render catalog documents; remote hosting and native mobile
 renderer delivery require their own qualification. This is not a claim of full
@@ -120,7 +120,7 @@ question cannot be published, it is posted as plain text with numbered options.
 Other messages during a turn wait for the next turn.
 Version 5 offers an explicit `conversation.restart` input when native continuity
 is unavailable: a peer that cannot restore sessions, or cleanup that could not be
-confirmed. It keeps the Berry instance, messages and unsent draft, and prepares
+confirmed. It keeps the Berry session, messages and unsent draft, and prepares
 a fresh native session without repeating the interrupted request. The old claim
 stays unresolved in its original State/History; no native continuity is invented.
 Restart uses the ordinary durable outbox, including delivery and acknowledgment

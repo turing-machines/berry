@@ -1,5 +1,5 @@
 import type {Storage} from '../../shared/storage.ts'
-import {Api, ApiError, TransportError, type Agent, type MachineInfo, type Instance, type ExecutionStatus, type Home, type PendingInstallation} from '../../shared/api.ts'
+import {Api, ApiError, TransportError, type Agent, type MachineInfo, type Session, type ThreadView, type Execution, type ExecutionStatus, type Home, type PendingInstallation} from '../../shared/api.ts'
 import {destination, type Destination} from '../../shared/destination.ts'
 import {openDestination} from '../../shared/opening.ts'
 import {ObservableState} from '../../shared/state.ts'
@@ -20,8 +20,9 @@ export type Snapshot = Readonly<{
   resources?: readonly string[]
   agents?: readonly Agent[]
   pending?: readonly PendingInstallation[]
-  instances?: readonly Instance[]
-  instanceId?: string | undefined
+  sessions?: readonly Session[]
+  // The thread on view: a session's primary thread, or a thread inside it.
+  threadId?: string | undefined
   agentId?: string | undefined
   executionId?: string | undefined
   execution?: ExecutionStatus | undefined
@@ -30,17 +31,31 @@ export type Snapshot = Readonly<{
   entry?: string | undefined
   home?: Home | undefined
   error?: string | undefined
-  work?: Instance | undefined
+  // Technical work opened by its execution: observed, never written to.
+  work?: Execution | undefined
 }>
 
-export function selectedAgent(state: Snapshot): Agent | Instance | undefined {
-  return state.work ?? state.instances?.find(instance => instance.id === state.instanceId)
-    ?? state.agents?.find(agent => agent.id === state.agentId)
+export function findThread(sessions: readonly Session[] | undefined, id: string | undefined): ThreadView | undefined {
+  if (id === undefined) return undefined
+  for (const session of sessions ?? []) {
+    if (session.id === id) return session
+    const thread = session.threads.find(item => item.id === id)
+    if (thread) return thread
+  }
+  return undefined
+}
+
+export function selectedThread(state: Snapshot): ThreadView | undefined {
+  return findThread(state.sessions, state.threadId)
+}
+
+export function selectedAgent(state: Snapshot): Agent | ThreadView | undefined {
+  return selectedThread(state) ?? (state.work ? undefined : state.agents?.find(agent => agent.id === state.agentId))
 }
 
 export function selectedHome(state: Snapshot): boolean {
-  return state.home?.instanceId !== undefined ? state.instanceId === state.home.instanceId
-    : state.home?.agentId !== undefined && !state.instanceId && state.agentId === state.home.agentId
+  return state.home?.sessionId !== undefined ? state.threadId === state.home.sessionId
+    : state.home?.agentId !== undefined && !state.threadId && state.agentId === state.home.agentId
 }
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
@@ -128,59 +143,65 @@ export class Client extends ObservableState<Snapshot> {
       if (this.state.machineId && this.state.machineId !== info.machineId)
         throw new Error('Connected machine identity changed; open the intended machine explicitly')
       verified = true
-      let instances = await this.#api.instances(lifetime.signal)
+      let sessions = await this.#api.sessions(lifetime.signal)
       await this.#writes.catch(() => {})
       lifetime.signal.throwIfAborted()
+      const machine = {status: 'connected' as const, machineId: info.machineId, generation: info.generation, revision: info.revision,
+        resettable: info.resettable, initializing: info.initializing === true, resources: info.resources ?? [], entry: info.entry, home: info.home,
+        agents: info.agents, pending: info.pending ?? []}
+      if (this.#work) {
+        const work = await this.#api.inspect(this.#work, lifetime.signal), execution = await this.#api.status(this.#work, lifetime.signal)
+        lifetime.signal.throwIfAborted()
+        await this.#detach()
+        this.publish({...machine, sessions, threadId: undefined, agentId: undefined, executionId: work.id, execution, work, selecting: false})
+        log.emit('info', 'connection.ready', {machineId: info.machineId, generation: info.generation, executionId: work.id, durationMs: log.elapsed(started)})
+        void this.#observeAgents(lifetime.signal)
+        return
+      }
       const scope = this.#scope(info.machineId)
-      const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.instanceId : undefined)
+      const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.sessionId : undefined)
         ?? await readClientState(this.#storage, `${scope}/selected-agent`, this.#api.url) ?? info.entry
       lifetime.signal.throwIfAborted()
-      let instance = this.#work ? await this.#api.workspace(this.#work,lifetime.signal) : instances.find(item => item.id === selected)
-      const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.id === instance.agentId : agent.id === selected)
-      if (requested && !instance && !listed) throw new Error('Agent instance was not found')
-      instance ??= instances.find(item => item.id === listed?.instanceId)
-      const agent: Agent | undefined = instance ? {...instance, id: instance.agentId ?? listed?.id ?? instance.id,
-        ...(listed?.instanceId === instance.id ? {instanceId: instance.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
+      let thread = findThread(sessions, selected)
+      const listed = info.agents.find(agent => thread ? agent.sessionId === thread.id || agent.id === thread.agentId : agent.id === selected)
+      if (requested && !thread && !listed) throw new Error('Thread was not found')
+      thread ??= findThread(sessions, listed?.sessionId)
+      const agent: Agent | undefined = thread ? {...thread, id: thread.agentId ?? listed?.id ?? thread.id,
+        ...(listed?.sessionId === thread.id ? {sessionId: thread.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
       if (!agent) {
         await this.#detach()
         this.#selected = undefined
-        this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision,
-          resettable: info.resettable, initializing: info.initializing === true, resources: info.resources ?? [], entry: info.entry, home: info.home,
-          agents: info.agents, pending: info.pending ?? [], instances, instanceId: undefined, agentId: undefined, executionId: undefined,
-          execution: undefined, selecting: false})
+        this.publish({...machine, sessions, threadId: undefined, agentId: undefined, executionId: undefined,
+          execution: undefined, work: undefined, selecting: false})
         log.emit('info', 'connection.ready', {machineId: info.machineId, generation: info.generation, durationMs: log.elapsed(started)})
         void this.#observeAgents(lifetime.signal)
         return
       }
-      let id = instance?.executionId ?? (agent.conversation ? agent.executionId ?? (open && agent.available ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined)
-      if (id && !instance) {
-        instances = await this.#api.instances(lifetime.signal)
-        instance = instances.find(item => item.executionId === id || item.id === id)
-        if (!instance) {
-          const observed = await this.#api.status(id, lifetime.signal)
-          instance = instances.find(item => item.id === observed.instanceId)
-        }
-        if (!instance) throw new Error('Opened agent instance was not found; no draft or pending input was moved')
-        id = instance.executionId
+      // An agent's default conversation is a session; opening it here creates
+      // it when the person asked to open it and it does not exist yet.
+      if (!thread && agent.conversation && (agent.sessionId || open && agent.available)) {
+        const opened = agent.sessionId ?? (await this.#api.openAgent(agent.id, lifetime.signal)).sessionId
+        sessions = await this.#api.sessions(lifetime.signal)
+        thread = findThread(sessions, opened)
+        if (!thread) throw new Error('Opened session was not found; no draft or pending input was moved')
       }
+      const id = thread?.executionId
       lifetime.signal.throwIfAborted()
       const previous = this.#conversation?.snapshot()
-      const adoptingHome = this.#viewId === 'main' && !this.#expected && !this.#work && !previous?.instanceId
-        && previous?.agentId === info.home?.agentId && instance?.id !== undefined && instance.id === info.home?.instanceId
+      const adoptingHome = this.#viewId === 'main' && !this.#expected && !previous?.threadId
+        && previous?.agentId === info.home?.agentId && thread?.id !== undefined && thread.id === info.home?.sessionId
       const reuse = agent.conversation && previous?.machineId === info.machineId && previous.generation === info.generation
-        && previous.agentId === agent.id && (previous.instanceId === instance?.id || !previous.instanceId && (open || adoptingHome))
+        && previous.agentId === agent.id && (previous.threadId === thread?.id || !previous.threadId && (open || adoptingHome))
       if (!reuse) await this.#conversation?.flush()
       lifetime.signal.throwIfAborted()
-      this.#selected = instance?.id ?? agent.id
+      this.#selected = thread?.id ?? agent.id
       await this.#write(`${scope}/selected-agent`, this.#selected)
       lifetime.signal.throwIfAborted()
       if (!reuse) await this.#detach()
       lifetime.signal.throwIfAborted()
       // A conversation's History/authentication can take longer than the
       // machine connection. Keep other agents and navigation usable meanwhile.
-      this.publish({status: 'connected', machineId: info.machineId, generation: info.generation, revision: info.revision, resettable: info.resettable, initializing: info.initializing === true,
-        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, pending: info.pending ?? [], instances,
-        instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined,work:this.#work?instance:undefined})
+      this.publish({...machine, sessions, threadId: thread?.id, agentId: agent.id, executionId: id, execution: undefined, work: undefined})
       if (agent.conversation) {
         const conversation: Conversation = this.#conversation ?? new Conversation(this.#api, this.#storage, this.#identity, this.#viewId, async () => {
           if (this.#conversation !== conversation) return
@@ -196,7 +217,7 @@ export class Client extends ObservableState<Snapshot> {
             this.publish({execution: state.execution, executionId: state.executionId})
         })
         await conversation.connect({machineId: info.machineId, generation: info.generation, agent,
-          ...(instance ? {instance} : {}), opened: open && selected === agent.id || adoptingHome, startup: agent.id === info.entry})
+          ...(thread ? {thread} : {}), opened: open && selected === agent.id || adoptingHome, startup: agent.id === info.entry})
         lifetime.signal.throwIfAborted()
       } else {
         if (id) this.publish({execution: await this.#api.status(id, lifetime.signal)})
@@ -225,8 +246,8 @@ export class Client extends ObservableState<Snapshot> {
     await this.connect(true)
   }
 
-  async selectInstance(id: string): Promise<void> {
-    if (this.state.resetting || !this.state.instances?.some(item => item.id === id)) return
+  async selectSession(id: string): Promise<void> {
+    if (this.state.resetting || !this.state.sessions?.some(item => item.id === id)) return
     this.#selected = id
     this.#work = undefined
     this.publish({selecting: true})
@@ -234,8 +255,8 @@ export class Client extends ObservableState<Snapshot> {
   }
 
   async selectHome(): Promise<void> {
-    const id = this.state.home?.instanceId
-    if (id && id !== this.state.instanceId) await this.selectInstance(id)
+    const id = this.state.home?.sessionId
+    if (id && id !== this.state.threadId) await this.selectSession(id)
     else if (!id && this.state.home?.agentId && this.state.home.agentId !== this.state.agentId)
       await this.select(this.state.home.agentId)
   }
@@ -243,7 +264,7 @@ export class Client extends ObservableState<Snapshot> {
   async openHome(): Promise<void> {
     const home = this.state.home
     if (this.state.status !== 'connected' || this.state.resetting || this.state.selecting
-      || home?.instanceId || !home?.agentId) return
+      || home?.sessionId || !home?.agentId) return
     await this.select(home.agentId)
     await this.refreshAgents()
   }
@@ -258,15 +279,15 @@ export class Client extends ObservableState<Snapshot> {
       const requestId = await readClientState(this.#storage, key, this.#api.url) || this.#identity()
       await this.#write(key, requestId)
       signal.throwIfAborted()
-      const instance = await this.#api.startAgent(id, requestId, signal)
+      const {sessionId} = await this.#api.startAgent(id, requestId, signal)
       signal.throwIfAborted()
-      this.#selected = instance
+      this.#selected = sessionId
       this.#work = undefined
       this.publish({selecting: true})
       await this.connect()
       // Clear only after selection is durable; an interrupted acknowledgement
       // or reconnect reuses the same idempotent start request.
-      if (this.state.instanceId === instance) await this.#write(key, '')
+      if (this.state.threadId === sessionId) await this.#write(key, '')
     } catch (error) {
       if (!signal.aborted) this.publish({ error: errorText(error) })
     } finally { this.publish({ launching: false }) }
@@ -307,7 +328,7 @@ export class Client extends ObservableState<Snapshot> {
         lifetime.abort()
         throw new Error('Connected machine identity or generation changed; reconnect to verify the destination')
       }
-      const instances = await this.#api.instances(signal)
+      const sessions = await this.#api.sessions(signal)
       signal.throwIfAborted()
       // Restoration may expose an agent before its existing Home is ready.
       // Adopt only that same unopened launcher, retaining its Conversation and
@@ -315,18 +336,22 @@ export class Client extends ObservableState<Snapshot> {
       // A view that connected while the machine was still installing its agents
       // has nothing selected; it opens Home once the machine publishes it.
       const launcher = this.#conversation?.snapshot(), unselected = !this.#selected && !this.#conversation
-      const unopenedHome = launcher && !launcher.instanceId && launcher.agentId === info.home?.agentId
+      const unopenedHome = launcher && !launcher.threadId && launcher.agentId === info.home?.agentId
         && this.#selected === launcher.agentId && !launcher.sending && !launcher.pending
       if (this.#viewId === 'main' && !this.#expected && !this.#work && (unselected || unopenedHome)
-        && (info.home?.instanceId ? instances.some(instance => instance.id === info.home!.instanceId && instance.available)
+        && (info.home?.sessionId ? sessions.some(session => session.id === info.home!.sessionId && session.available)
           : unselected && info.agents.some(agent => agent.id === info.home?.agentId && agent.available))) {
         await this.connect()
         return
       }
-      this.publish({revision: info.revision, initializing: info.initializing === true, agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
-      const selected = this.#work ? await this.#api.workspace(this.#work,signal) : instances.find(item => item.id === this.state.instanceId)
-      signal.throwIfAborted()
-      if(this.#work)this.publish({work:selected})
+      this.publish({revision: info.revision, initializing: info.initializing === true, agents: info.agents, pending: info.pending ?? [], sessions, entry: info.entry, home: info.home, resources: info.resources ?? []})
+      if (this.#work) {
+        const execution = await this.#api.status(this.#work, signal)
+        signal.throwIfAborted()
+        this.publish({execution})
+        return
+      }
+      const selected = findThread(sessions, this.state.threadId)
       if (selected) {
         if (this.#conversation) await this.#conversation.update(selected)
         else {
@@ -340,7 +365,7 @@ export class Client extends ObservableState<Snapshot> {
     }
   }
 
-  // Instances may be opened by another agent or client while this client
+  // Sessions may be opened by another agent or client while this client
   // is observing. Observation cannot start work, select a view or change its draft.
   async #observeAgents(signal: AbortSignal): Promise<void> {
     let failures = 0
@@ -356,6 +381,20 @@ export class Client extends ObservableState<Snapshot> {
         if (!retryable(error)) {this.publish({error: errorText(error)}); return}
       }
       await pause(Math.min(500 * 2 ** Math.min(failures++, 6), 30_000), signal).catch(() => {})
+    }
+  }
+
+  // Ends the thread on view for good: a session's primary thread ends every
+  // thread of the session. Its history stays.
+  async closeThread(): Promise<void> {
+    const id = this.state.threadId
+    if (!id || this.state.status !== 'connected' || this.state.resetting) return
+    const signal = this.#lifetime.signal
+    try {
+      await this.#api.close(id, signal)
+      await this.refreshAgents()
+    } catch (error) {
+      if (!signal.aborted) this.publish({error: errorText(error)})
     }
   }
 
@@ -412,7 +451,7 @@ export class Client extends ObservableState<Snapshot> {
       await this.#writes.catch(() => {})
       const scope = this.#scope(machineId!)
       const keys = new Set([scope, ...(this.state.agents ?? []).map(agent => `${scope}/agents/${agent.id}`),
-        ...(this.state.instances ?? []).map(instance => `${scope}/instances/${instance.id}`)])
+        ...(this.state.sessions ?? []).flatMap(session => [session, ...session.threads]).map(thread => `${scope}/threads/${thread.id}`)])
       for (const key of keys) await this.#storage.write(key, JSON.stringify({draft: {text: '', attachments: []}}))
       await this.#storage.write(`${scope}/selected-agent`, '')
       this.#selected = undefined

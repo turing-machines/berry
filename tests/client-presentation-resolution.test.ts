@@ -9,7 +9,7 @@ import {Api} from '../clients/shared/api.ts'
 import {readComponentViews, readInterfaceOffers} from '../server/presentation.ts'
 
 const offer = {root:'original-preparation', name:'editor', title:'Editor', fallback:'Saved content', format:'html', available:true,
-  target:'exact-target', scope:'instance' as const, instanceId:'initial-instance'}
+  target:'exact-target', scope:'session' as const, sessionId:'initial-session'}
 
 test('an open selection reads changed owner availability and cannot inherit a replacement', () => {
   const selected = offerReference(offer)
@@ -18,7 +18,7 @@ test('an open selection reads changed owner availability and cannot inherit a re
   assert.equal(fresh.title, unavailable.title)
   assert.equal(offerUnavailable(fresh,browser,true), unavailable.reason)
   assert.equal(resolveOffer([],selected),undefined)
-  for (const changed of [{root:'replacement'}, {target:'other-target'}, {format:'mcp-app'}, {instanceId:'other-instance'}]) {
+  for (const changed of [{root:'replacement'}, {target:'other-target'}, {format:'mcp-app'}, {sessionId:'other-session'}]) {
     assert.equal(resolveOffer(readInterfaceOffers([{...offer,...changed}]),selected),undefined)
   }
   const {scope:_, ...unscoped}=offer
@@ -41,8 +41,8 @@ test('client format support narrows the owner without poisoning another optional
   assert.match(offerUnavailable(items[2]!,native,true)!,/does not support/)
   assert.equal(offerUnavailable(items[2]!,browser,true),undefined)
   assert.match(offerUnavailable({...offer,available:false},browser,true)!,/unavailable/)
-  const {instanceId:_, ...unattached}=offer
-  assert.match(offerUnavailable(unattached,browser,true)!,/agent instance/)
+  const {sessionId:_, ...unattached}=offer
+  assert.match(offerUnavailable(unattached,browser,true)!,/session of this agent/)
   assert.equal(publicationUnavailable('input',native,false),undefined, 'Native questions need no loopback site')
   assert.match(publicationUnavailable('html',native,false)!,/machine device/)
 })

@@ -1,5 +1,5 @@
 import type {Machine} from '../machine/machine.ts'
-import {Logger} from '../utils/log.ts'
+import {Logger, logError} from '../utils/log.ts'
 import {Services, ServiceRefusal, captureServiceDriver, type Service} from '../machine/services.ts'
 import {ServiceConnections} from './service-connections.ts'
 import {recipientSchema, type Recipient} from '../machine/endpoint.ts'
@@ -12,7 +12,7 @@ import {hasKeys, isObject} from '../utils/object.ts'
 import type {HostChannel} from '../server/channel.ts'
 import {HTTPError} from '../server/request.ts'
 import {Refusal} from '../adapters/workspace/workspace.ts'
-import {resolveInstance, type InstanceScope} from './instance.ts'
+import {resolveSession, type SessionScope} from './session.ts'
 import {InvocationRefusal} from '../machine/invocation-authority.ts'
 import {processIOBytes, processProtocol} from '../components/computer/service.ts'
 import {retiredInput, type HostedServiceDriver} from '../machine/service-driver.ts'
@@ -68,7 +68,7 @@ export class Hosting {
   readonly scheduleResource: HostChannel
   readonly delegated: (grants: readonly string[], captured?: Json) => Promise<DelegatedBindings>
 
-  constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
+  constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], sessionScope?: SessionScope,
     selected?: (owner: NonNullable<Service['component']>) => boolean, log = Logger.silent()) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
     drivers = drivers.map(captureDriver)
@@ -109,16 +109,16 @@ export class Hosting {
       try {validateInput(definition, input)}
       catch (error) {return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}}
       call.signal.throwIfAborted()
-      const configuration = input as {name: string; scope?: 'instance'}
-      let instanceId: string | undefined = previous?.instanceId
+      const configuration = input as {name: string; scope?: 'session'}
+      let sessionId: string | undefined = previous?.sessionId
       let prepared: Json
       // Reuse driver validation before admission. This phase has no launch or
       // journal effect; failures during service admission still propagate.
       try {
-        if (configuration.scope === 'instance') {
-          const context = await resolveInstance(machine, call.id, previous ? "machine.service.replace" : definition.name, 'context', instanceScope)
+        if (configuration.scope === 'session') {
+          const context = await resolveSession(machine, call.id, previous ? "machine.service.replace" : definition.name, 'context', sessionScope)
           if ('error' in context) throw new Error(context.error)
-          instanceId = context.instanceId
+          sessionId = context.session
         }
         prepared = driver.prepare ? await driver.prepare(input as Json, call) : input as Json
         await driver.validate(prepared)
@@ -126,13 +126,13 @@ export class Hosting {
         call.signal.throwIfAborted()
         return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
       }
-      const record = await this.services.start(configuration.name, driver.name, prepared, call.id, call.signal, instanceId, undefined, previous?.id, driver.version)
+      const record = await this.services.start(configuration.name, driver.name, prepared, call.id, call.signal, sessionId, undefined, previous?.id, driver.version)
       // The readiness of a declared HTTP interface is part of the receipt.
       const live = record.status === 'running' ? await this.services.read(record.id).catch(() => undefined) : undefined
       const ready = isObject(live) && typeof live.ready === 'boolean' ? {ready: live.ready} : {}
       return {isError: record.status !== 'running', content: {...record, ...ready}}
     }
-    const startConfiguration = (definition: ToolDefinition, driver: HostedServiceDriver) => ({implementation: 'hosting-v1', definition, driver: driver.version, ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
+    const startConfiguration = (definition: ToolDefinition, driver: HostedServiceDriver) => ({implementation: 'hosting-v1', definition, driver: driver.version, ...(sessionScope ? {sessionScope: sessionScope.version} : {})})
     const start = (definition: ToolDefinition, driver: HostedServiceDriver): Binding => ({id: definition.name,
       version: address(startConfiguration(definition, driver)),
       tool: {definition, ...(driver.delegation ? {delegation: driver.delegation} : {}), observe: callId => {
@@ -166,7 +166,7 @@ export class Hosting {
     // Suppliers finish activation in any order; the identity names their set.
     const replacementConfiguration = (drivers: readonly HostedServiceDriver[]) => ({implementation: 'service-replacement-v1', definition: replacement,
       drivers: drivers.map(driver => ({name: driver.name, version: driver.version})).toSorted((left, right) => left.name < right.name ? -1 : 1),
-      ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
+      ...(sessionScope ? {sessionScope: sessionScope.version} : {})})
     const replace = (drivers: readonly HostedServiceDriver[]): Binding =>
       ({id: replacement.name, version: address(replacementConfiguration(drivers)),
         tool: {definition: replacement,
@@ -242,7 +242,7 @@ export class Hosting {
       control("machine.schedule.update", 'Replace future schedule configuration using its exact ID and current version from machine.schedule.inspect. Supply the complete configuration and a future start. Counts and accepted work are retained; maxRuns must exceed already admitted occurrences. A paused schedule stays paused. The calling execution must cover the new recipient grants. No current execution is cancelled or retargeted.',
         {id: {type: 'string'}, version: {type: 'string'}, configuration: scheduleDefinition.input!}, ['id', 'version', 'configuration'],
         (input, call) => this.schedules.update(input.id as string, input.version as string, input.configuration as ScheduleConfiguration, call.id, {kind: 'call', call: call.id}, call.signal)),
-      control("machine.schedule.next", 'Inspect or choose the next wake of a schedule owned by this calling agent instance and its exact prepared export. With no start, return its configuration, current version and observed Unix millisecond clock as now; id is required only when this instance owns several schedules. With start, supply that observed version and a future Unix millisecond time. Only timing changes: input, recurrence, rights, expiry, run count and execution limits stay fixed. This cannot change another instance\'s schedule or resume paused/failed intent. A completed one-shot may choose another wake within its original bounds.',
+      control("machine.schedule.next", 'Inspect or choose the next wake of a schedule owned by this calling session and its exact prepared export. With no start, return its configuration, current version and observed Unix millisecond clock as now; id is required only when this session owns several schedules. With start, supply that observed version and a future Unix millisecond time. Only timing changes: input, recurrence, rights, expiry, run count and execution limits stay fixed. This cannot change another session\'s schedule or resume paused/failed intent. A completed one-shot may choose another wake within its original bounds.',
         {id: {type: 'string'}, version: {type: 'string'}, start: {type: 'integer', minimum: 0}}, [],
         (input, call) => this.schedules.next(input, {kind: 'call', call: call.id}, call.signal)),
       control("machine.schedule.authorize", 'Authorize future occurrences of one retained schedule using the calling execution\'s own resource grants. Its exact prepared export, input, timing and existing admission receipts stay unchanged. This can restore a legacy schedule with no recorded authority; it cannot grant a more privileged recipient or replay accepted work. Inspect the schedule and its execution outcomes before authorizing its exact ID.',
@@ -261,7 +261,24 @@ export class Hosting {
           }
         }}},
     ]
-    this.resource = {name: 'services', open: async () => { await this.services.open(); await this.connections.open() }, close: async () => { try { await this.connections.close() } finally { await this.services.close() } },
+    // A service attached to a session lives while the session is open: its
+    // close stops the service, as a process's exit ends what it owns.
+    const attached = new Map<string, string>(), unwatch: (() => void)[] = []
+    let reaping = Promise.resolve()
+    const track = (item: Service) => item.desired === 'running' && item.sessionId !== undefined ? attached.set(item.id, item.sessionId) : attached.delete(item.id)
+    const reap = () => {
+      for (const [id, session] of attached) if (machine.inspect(machine.queries.latest(session)).closed) {
+        attached.delete(id)
+        reaping = reaping.then(() => this.services.stop(id)).then(() => {}, error => { if (machine.available) log.emit('warn', 'services.session-close', logError(error)) })
+      }
+    }
+    this.resource = {name: 'services', open: async () => {
+        await this.services.open(); await this.connections.open()
+        for (const item of await this.services.list() as Service[]) track(item)
+        unwatch.push(this.services.watch(track), machine.watch(error => { if (!error) reap() }))
+        reap()
+      },
+      close: async () => { for (const stop of unwatch.splice(0)) stop(); await reaping; try { await this.connections.close() } finally { await this.services.close() } },
       endpoint: (id, signal) => this.services.endpoint(id, signal),
       read: async () => ({items: await this.services.list(), io: this.connections.observations(), ...(this.services.error ? {error: this.services.error} : {})}),
       send: async (value, signal) => {

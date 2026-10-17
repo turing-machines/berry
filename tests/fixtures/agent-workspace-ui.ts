@@ -23,7 +23,7 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   const frame = feed.frameLocator('iframe[title="Site workshop"]')
   const refused = await frame.getByTestId('catalog-reference').evaluate(async () => {
     const ui = (window as unknown as {berryUI: {openReference(reference: unknown): Promise<unknown>}}).berryUI
-    try {await ui.openReference({kind: 'instance', id: 'missing-instance'}); return 'unexpected navigation'}
+    try {await ui.openReference({kind: 'thread', id: 'missing-thread'}); return 'unexpected navigation'}
     catch (error) {return error instanceof Error ? error.message : String(error)}
   })
   expect(refused).toContain('unavailable')

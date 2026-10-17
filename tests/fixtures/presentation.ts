@@ -1,4 +1,4 @@
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import { compose } from '../../composition/compose.ts'
 import type {UIRenderer} from '../../composition/ui-renderers.ts'
 import { UIHost } from '../../composition/ui-host.ts'
@@ -67,8 +67,8 @@ export async function presentationFixture(store: Store = new MemoryStore(), rend
     }}
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock, renderers)
-    return [publisher, ...ui.bindings,...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user')]
-  }, 2, {load: compositionLoader(new ModelCatalog([]), ["machine.state.read", "machine.state.write", "machine.ui.publish", "machine.ui.unpublish", "machine.instance.read"], code)})
+    return [publisher, ...ui.bindings,...sessionTools(machine,ui.sessionScope), ...stateTools(machine.state!, 'user')]
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ["machine.state.read", "machine.state.write", "machine.ui.publish", "machine.ui.unpublish", "machine.session.read"], code)})
   const sources = [{path: 'save.md', content: `---
 name: save
 description: Save a note in durable machine state.

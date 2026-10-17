@@ -33,26 +33,26 @@ export class AdmissionClosed extends Error {
   constructor() {super('Machine admission is closed for host shutdown')}
 }
 
-// A known refusal before any instance input is committed. Transport/storage
+// A known refusal before any thread input is committed. Transport/storage
 // failures remain unclassified and must not be reported as safe refusals.
-export class InstanceInputRefusal extends Error {}
+export class ThreadInputRefusal extends Error {}
 
-export class InstanceBusy extends Error {
-  constructor() {super('Instance is busy; conditional background input was not admitted')}
+export class ThreadBusy extends Error {
+  constructor() {super('Thread is busy; conditional background input was not admitted')}
 }
 
 export class Control {
   readonly #log: Logger
-  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'owner' | 'activity' | 'events' | 'messages' | 'messageReferences' | 'recentMessages' | 'inputReceipt'>>
+  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'thread' | 'session' | 'threads' | 'observe' | 'atCall' | 'owner' | 'activity' | 'events' | 'messages' | 'messageReferences' | 'recentMessages' | 'inputReceipt'>>
   readonly #history: History
   readonly #clock: Clock
   readonly #bindings: Bindings
   readonly #executions: Executions
-  readonly #active = new Set<string>()
   readonly #usage = new Map<string, { calls: number; steps: number }>()
   readonly #inFlight = new Map<string, AbortController>()
   readonly #computing = new Map<string, { execution: ExecutionView; retained: Retained; computed?: () => Step }>()
   readonly #unresolved = new Set<string>()
+  readonly #released = new Set<string>()
   readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
   readonly #subscriptions = new Subscriptions()
   readonly #unwatchBindings: () => void
@@ -71,7 +71,8 @@ export class Control {
     this.#clock = clock
     const queries = this.#executions = new Executions(history, clock, signal => this.#next(signal))
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
-      first: queries.first.bind(queries), latest: queries.latest.bind(queries), observe: queries.observe.bind(queries),
+      first: queries.first.bind(queries), latest: queries.latest.bind(queries), thread: queries.thread.bind(queries),
+      session: queries.session.bind(queries), threads: queries.threads.bind(queries), observe: queries.observe.bind(queries),
       atCall: queries.atCall.bind(queries), owner: queries.owner.bind(queries), activity: queries.activity.bind(queries), events: queries.events.bind(queries),
       messages: queries.messages.bind(queries), messageReferences: queries.messageReferences.bind(queries), recentMessages: queries.recentMessages.bind(queries), inputReceipt: queries.inputReceipt.bind(queries) })
     this.#capacity = capacity
@@ -85,7 +86,7 @@ export class Control {
     try {await control.#restore()}
     catch (error) {control.#log.emit('error', 'control.restore', {...logError(error), outcome: 'failed', durationMs: log.elapsed(started)}); throw error}
     control.#log.emit('info', 'control.restore', {outcome: 'completed', durationMs: log.elapsed(started), revision: history.revision,
-      generation: history.generation, active: control.#active.size, pending: control.#unresolved.size, capacity})
+      generation: history.generation, active: control.#executions.active.size, pending: control.#unresolved.size, capacity})
     return control
   }
 
@@ -228,24 +229,24 @@ export class Control {
     })
   }
 
-  // Deliver to an explicit initial root through its existing continuation chain.
-  // Search retained port receipts before selecting/resuming work: a lost reply
-  // must never turn one input into another message on a later continuation.
-  async sendInstance(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal,
+  // Deliver to a thread through its existing continuation chain. Search
+  // retained port receipts before selecting/resuming work: a lost reply must
+  // never turn one input into another message on a later continuation.
+  async sendThread(threadId: string, message: Message, limits: Limits, signal?: AbortSignal,
     admission?: Readonly<{permissions?: readonly string[]; target?: Target; idle?: boolean; check(transaction: Transaction): void | Promise<void>}>): Promise<Readonly<{executionId: string; sequence: number}>> {
-    const held = immutable(message), allowance = immutable(limits), ceiling = admission?.permissions && immutable(admission.permissions), check = admission?.check.bind(admission)
+    const held = immutable(message), given = immutable(limits), ceiling = admission?.permissions && immutable(admission.permissions), check = admission?.check.bind(admission)
     const target = admission?.target && immutable(admission.target), idle = admission?.idle
     validateMessage(held, false)
     return this.#history.transaction(async transaction => {
       this.#available()
       signal?.throwIfAborted()
-      const initial = this.view(instanceId)
-      if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new InstanceInputRefusal('Instance input requires an initial root with an input port')
-      let id = instanceId
+      const initial = this.view(threadId)
+      if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new ThreadInputRefusal('Thread input requires a thread with an input port')
+      let id = threadId
       for (;;) {
         const execution = this.view(id), prior = execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id)
         if (prior) {
-          if (prior.content !== address(held.content) || address(messageProvenance(prior)) !== address(messageProvenance(held))) throw new Error('Conflicting instance message identity')
+          if (prior.content !== address(held.content) || address(messageProvenance(prior)) !== address(messageProvenance(held))) throw new Error('Conflicting thread message identity')
           return {executionId: id, sequence: prior.sequence}
         }
         const next = this.#executions.next(id)
@@ -254,15 +255,19 @@ export class Control {
       }
       await check?.(transaction)
       const latest = this.view(id)
-      if (target && address(latest.target) !== address(target)) throw new InstanceInputRefusal('Instance input binding changed')
-      if (idle && executionStatus(latest) === 'running') throw new InstanceBusy()
+      if (latest.closed) throw new ThreadInputRefusal('Thread is closed')
+      if (target && address(latest.target) !== address(target)) throw new ThreadInputRefusal('Thread input binding changed')
+      if (idle && executionStatus(latest) === 'running') throw new ThreadBusy()
       // Retained observers and actions keep their original ceiling. A trusted
       // owner may explicitly admit input under the current conversation grant;
-      // merely following a stable instance ID never broadens old authority.
+      // merely following a stable thread ID never broadens old authority.
       if (latest.permissions.some(permission => !(ceiling ?? initial.permissions).includes(permission)))
-        throw new InstanceInputRefusal('Instance input binding or authority changed')
-      validateLimits(allowance, this.#clock.now())
-      if (latest.outcome) id = await this.#resume(transaction, id, allowance)
+        throw new ThreadInputRefusal('Thread input binding or authority changed')
+      validateLimits(given, this.#clock.now())
+      // Work that another execution's message continues spends that
+      // execution's allowance; only a host's own input brings a fresh one.
+      if (latest.outcome) id = await this.#resume(transaction, id, given, undefined, undefined,
+        held.source && 'execution' in held.source ? this.view(held.source.execution).allowance : undefined)
       signal?.throwIfAborted()
       const sequence = (await this.#messages(transaction, id, [held], 'input'))[0]!
       await this.#deliverInput(transaction, id)
@@ -308,13 +313,32 @@ export class Control {
     }, options.signal, after).stream
   }
 
+  // A new thread: the primary thread of a new session, or one spawned inside
+  // the session of its parent thread.
   async start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json,
     admission?: Readonly<{signal?: AbortSignal; check(transaction: Transaction): void | Promise<void>}>): Promise<string> {
     const held = immutable({ permissions, limits, ...(origin === undefined ? {} : {origin}) })
     const value = input === undefined ? undefined : immutable(input)
     const check = admission?.check.bind(admission), signal = admission?.signal
-    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId, held.origin,
+    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId, held.origin, undefined,
       async transaction => {signal?.throwIfAborted(); await check?.(transaction); signal?.throwIfAborted()}))
+  }
+
+  // An execution spawns a thread in its own thread's session. The thread runs
+  // that thread's agent under its grant and draws on the allowance the spawning
+  // work runs under: a session's threads share one budget, as a process's
+  // threads share its resources.
+  spawn(callerId: string, requestId: string, admission?: Readonly<{signal?: AbortSignal; check(transaction: Transaction, permissions: readonly string[]): void | Promise<void>}>): Promise<string> {
+    const check = admission?.check.bind(admission), signal = admission?.signal
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      const caller = this.view(callerId), parent = this.#executions.thread(callerId)
+      const spawner = this.view(this.#executions.latest(parent)), target = spawner.position?.target ?? spawner.target
+      if (!target.port?.input) throw new Error('Only a thread with an input port can spawn threads')
+      const permissions = executionPermissions(spawner)
+      return this.#start(transaction, target.id, undefined, permissions, this.view(caller.allowance).limits, requestId, undefined, parent,
+        async transaction => {signal?.throwIfAborted(); await check?.(transaction, permissions); signal?.throwIfAborted()}, caller.allowance)
+    })
   }
 
   async resume(id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{
@@ -334,7 +358,7 @@ export class Control {
   }
 
   async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json,
-    check?: (transaction: Transaction) => Promise<void>): Promise<string> {
+    parentThreadId?: string, check?: (transaction: Transaction) => Promise<void>, allowance?: string): Promise<string> {
     this.#available()
     const target = this.#bindings.get(targetId)?.target
     if (!target || target.kind !== 'step') throw new Error('Startup requires a configured step binding')
@@ -346,6 +370,7 @@ export class Control {
         const execution = this.view(prior)
         if (address(execution.target) !== address(target) || execution.input !== (input === undefined ? null : address(input))
           || address(execution.permissions) !== address(permissions) || (execution.origin === undefined) !== (origin === undefined)
+          || execution.parentThreadId !== parentThreadId
           || address(execution.origin ?? null) !== address(origin ?? null)
           || (['calls', 'steps', 'concurrency'] as const).some(key => execution.limits[key] !== limits[key])) {
           throw new Error('Conflicting start request identity')
@@ -362,14 +387,17 @@ export class Control {
     const id = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [{ type: 'execution.started', executionId: id, at: now, target, input: input === undefined ? null : address(input),
       rootId: id, parentCallId: null, permissions, limits,
-      ...(requestId === undefined ? {} : { requestId }), ...(origin === undefined ? {} : {origin}) }], input === undefined ? [] : [input])
+      ...(requestId === undefined ? {} : { requestId }), ...(origin === undefined ? {} : {origin}),
+      ...(parentThreadId === undefined ? {} : {parentThreadId}), ...(allowance === undefined ? {} : {allowance}) }], input === undefined ? [] : [input])
     return id
   }
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string; resetState?: true; input?: Json}>): Promise<string> {
+  async #resume(transaction: Transaction, id: string, given: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json; expected?: string; resetState?: true; input?: Json}>,
+    allowance?: string): Promise<string> {
     this.#available()
+    const limits = allowance === undefined ? given : this.view(allowance).limits
     const previous = this.view(id)
     const existing = this.#executions.next(id)
     if (existing) {
@@ -422,7 +450,7 @@ export class Control {
       ...(idleUpdate ? [{type: 'execution.completed' as const, executionId: id, at, outcome}] : []),
       { type: 'execution.started', executionId: next, at, target: binding.target, input: inputRef,
         rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits,
-        ...(replacement?.resetState ? {resetState: true as const} : {}),
+        ...(allowance === undefined ? {} : {allowance}), ...(replacement?.resetState ? {resetState: true as const} : {}),
         ...(replacement ? {origin: replacement.origin} : {}) },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
     ], [...content.values, ...(input === undefined ? [] : [input]), state])
@@ -436,7 +464,7 @@ export class Control {
     if (selected && (!!selected.port?.input !== !!target.port?.input || !!selected.port?.output !== !!target.port?.output))
       throw new Error('Updated continuation requires the same port directions')
     const binding = selected ? this.#bindings.get(selected) : this.#bindings.get(target) ?? (replacement ? this.#bindings.get(target.id) : undefined)
-    if (previous.parentCallId !== null || !previous.target.port?.input || !binding?.target.port?.input
+    if (previous.parentCallId !== null || previous.closed || !previous.target.port?.input || !binding?.target.port?.input
       || 'tool' in binding.implementation || !binding.implementation.resume) return undefined
     return {target: binding.target, resume: binding.implementation.resume}
   }
@@ -452,7 +480,7 @@ export class Control {
 
   async #pump(): Promise<void> {
     this.#available()
-    for (const id of [...this.#active]) {
+    for (const id of [...this.#executions.active]) {
       await this.#history.transaction(async transaction => {
         this.#available()
         let execution = this.#execution(id)
@@ -489,7 +517,7 @@ export class Control {
         else if (execution.ready) await this.#advance(transaction, execution.view, program)
       })
     }
-    for (const id of [...this.#active]) {
+    for (const id of [...this.#executions.active]) {
       // A waiting execution's planned calls wait with it. Dispatching them would
       // act for a program this host does not hold; refusing them would record
       // this host's absence of a Tool as the call's outcome.
@@ -509,7 +537,7 @@ export class Control {
           if (!this.#admits(execution, admitted)) return false
           admitted = true
           await this.#dispatch(transaction, execution, call, args)
-          if (this.#active.delete(id)) this.#active.add(id)
+          this.#executions.requeue(id)
           return true
         })
         // A later call cannot overtake a blocked earlier call merely because an
@@ -530,7 +558,7 @@ export class Control {
       // change during it is never lost.
       const pass = new AbortController()
       signal?.addEventListener('abort', () => pass.abort(), {once: true, signal: pass.signal})
-      const deadline = Math.min(...[...this.#active].map(active => this.view(active).limits.deadline))
+      const deadline = Math.min(...[...this.#executions.active].map(active => this.view(active).limits.deadline))
       void until(this.#clock, deadline, pass.signal).then(() => pass.abort(), () => {})
       const next = this.#next(pass.signal)
       try {
@@ -560,6 +588,32 @@ export class Control {
       this.#available()
       if (!this.view(id).outcome) await this.#finishTree(transaction, id, { status: 'cancelled', content: 'Execution cancelled; external effects may remain unresolved' })
     })
+  }
+
+  // Closing a thread ends its current work and every later input. Closing a
+  // session's primary thread closes the session, each of its threads with it;
+  // any other thread closes alone, as threads it spawned belong to the session.
+  closeThread(id: string): Promise<void> {
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      if (this.#executions.thread(id) !== id) throw new Error('Close requires a thread ID')
+      const at = this.#clock.now(), events: Event[] = []
+      await this.#closeEvents(this.view(id).parentThreadId === undefined ? this.#executions.threads(id) : [id],
+        {status: 'cancelled', content: 'Thread closed; external effects may remain unresolved'}, events, at)
+      if (!events.length) return
+      await this.#commit(transaction, events)
+      for (const event of events) if (event.type === 'call.completed') this.#inFlight.get(event.callId)?.abort()
+    })
+  }
+
+  async #closeEvents(threads: readonly string[], outcome: Outcome, events: Event[], at: number): Promise<void> {
+    for (const thread of threads) {
+      const latest = this.view(this.#executions.latest(thread))
+      if (latest.closed || events.some(event => event.type === 'thread.closed' && event.executionId === latest.id)) continue
+      if (!latest.outcome && !events.some(event => event.type === 'execution.completed' && event.executionId === latest.id))
+        await this.#terminationEvents(latest, outcome, events, at)
+      events.push({type: 'thread.closed', executionId: latest.id, at})
+    }
   }
 
   // A response and its background work have different lifetimes. The binding
@@ -683,7 +737,7 @@ export class Control {
       if (this.#quiescing) return true
       this.#available()
       if (this.#inFlight.size || this.#computing.size || this.#unresolved.size) return false
-      for (const id of this.#active) if (executionStatus(this.view(id)) !== 'idle') return false
+      for (const id of this.#executions.active) if (executionStatus(this.view(id)) !== 'idle') return false
       if (!releasable()) return false
       this.#quiescing = true
       return true
@@ -1150,6 +1204,12 @@ export class Control {
       else events.push({type: 'call.completed', executionId: execution.id, callId: call.id, at, outcome, observed: false})
     }
     this.#completionEvents(execution, await this.#checkpoint(execution, outcome), events, at)
+    // A session lives while its primary thread can continue. Its end closes the
+    // session's other threads, as a process's exit ends all of its threads.
+    const thread = this.#executions.first(execution.id)
+    if (execution.parentCallId === null && this.view(thread).parentThreadId === undefined && !this.#continuation(execution))
+      await this.#closeEvents(this.#executions.threads(thread).filter(id => id !== thread),
+        {status: 'cancelled', content: 'Session ended; external effects may remain unresolved'}, events, at)
   }
 
   async #checkpoint(execution: ExecutionView, outcome: Outcome): Promise<Outcome> {
@@ -1205,8 +1265,25 @@ export class Control {
         ...(event.type === 'execution.stepped' ? {count: event.calls.length} : {}),
         ...(event.type === 'call.retrying' ? {delayMs: event.delay_ms, mode: event.mode ?? 'execute'} : {}),
       }))
-    this.#log.emit('debug', 'control.capacity', {active: this.#active.size, pending: this.#unresolved.size,
+    this.#log.emit('debug', 'control.capacity', {active: this.#executions.active.size, pending: this.#unresolved.size,
       count: this.#inFlight.size, capacity: this.#capacity})
+    for (const session of new Set(frozen.flatMap(event => event.type === 'thread.closed' ? [this.#executions.session(event.executionId)] : [])))
+      if (!this.#released.has(session) && this.view(this.#executions.latest(session)).closed)
+        void this.#release(session).catch(error => this.#log.emit('warn', 'control.release-failed', {session, ...logError(error)}))
+  }
+
+  // What the calls of a closed session left running ends with it, as its
+  // services do. Work that merely finished keeps what it published for later
+  // use. A host that stops first leaves each such effect to its own fixed
+  // lifetime; durable services are reconciled by Hosting.
+  async #release(session: string): Promise<void> {
+    this.#released.add(session)
+    for (const thread of this.#executions.threads(session)) for (const callId of this.#executions.threadCalls(thread)) {
+      const call = this.view(this.#executions.owner(callId)!).calls.find(item => item.id === callId)
+      const binding = call?.outcome && call.target ? this.#bindings.get(call.target) : undefined
+      if (!binding || address(binding.target) !== address(call!.target!) || !('tool' in binding.implementation)) continue
+      await binding.implementation.tool.release?.(callId).catch(error => this.#log.emit('warn', 'control.release-failed', {callId, ...logError(error)}))
+    }
   }
 
   // Forward only explicitly connected output. Source and destinations commit
@@ -1232,7 +1309,7 @@ export class Control {
         const port = owner.ports[owner.id]!
         const message: PortRecord = { ...source.message, id: `${source.portId}/output/${source.message.sequence}`,
           sequence: (sequences.get(owner.id) ?? port.records.length) + 1,
-          source: source.message.source ?? { execution: source.executionId, instance: execution.rootId, call: callId } }
+          source: source.message.source ?? { execution: source.executionId, thread: this.#executions.thread(source.executionId), call: callId } }
         // Full quota validation follows in #prepare, before any append.
         sequences.set(owner.id, message.sequence)
         source = { type: 'port.message', executionId: owner.id, portId: owner.id, at: event.at, message }
@@ -1256,6 +1333,19 @@ export class Control {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
         if (event.resetState !== undefined && (event.resetState !== true || event.previousExecutionId === undefined)) throw new Error('State reset requires an explicit continuation')
         if (event.origin !== undefined && event.parentCallId !== null) throw new Error('Only a root execution may declare origin')
+        if (event.parentThreadId !== undefined) {
+          const parent = changed.get(event.parentThreadId)?.view ?? this.#executions.get(event.parentThreadId)?.view
+          if (event.parentCallId !== null || event.previousExecutionId !== undefined || !parent || parent.parentCallId !== null
+            || parent.previousExecutionId !== undefined || this.view(this.#executions.latest(parent.id)).closed) throw new Error('A thread is spawned by an open thread')
+        }
+        // A root draws on another allowance only as a spawned thread of the same
+        // session or as a continuation that another execution's message causes.
+        if (event.parentCallId === null && event.allowance !== undefined && event.allowance !== event.executionId) {
+          const owner = changed.get(event.allowance)?.view ?? this.#executions.get(event.allowance)?.view
+          if (!owner || owner.allowance !== owner.id || event.parentThreadId === undefined && event.previousExecutionId === undefined
+            || event.parentThreadId !== undefined && this.#executions.session(owner.id) !== this.#executions.session(event.parentThreadId))
+            throw new Error('A root draws only on an existing allowance of its own session or of the work that continues it')
+        }
         if (event.previousExecutionId !== undefined) {
           const previous = changed.get(event.previousExecutionId)?.view ?? this.#executions.get(event.previousExecutionId)?.view
           if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null
@@ -1293,14 +1383,12 @@ export class Control {
     this.#executions.publish(events, changed, sequence)
     for (const event of events) {
       if (event.type === 'execution.started') {
-        this.#active.add(event.executionId)
         if ((event.allowance ?? event.rootId) === event.executionId) this.#usage.set(event.executionId, { calls: 0, steps: 0 })
       } else if (event.type === 'execution.stepped') {
         const usage = this.#usage.get(this.view(event.executionId).allowance)!
         usage.steps++
         usage.calls += event.calls.length
       } else if (event.type === 'execution.completed') {
-        this.#active.delete(event.executionId)
         this.#computing.delete(event.executionId)
       } else if (event.type === 'call.recovering' || event.type === 'call.retrying') {
         this.#usage.get(this.view(event.executionId).allowance)!.calls++

@@ -45,7 +45,7 @@ export interface ComponentInputs {
 
 // Read the original public instance of an accepted call to this component.
 // This is provenance, not authority to send input or read conversation content.
-export type ComponentOrigin = (callId: string) => Promise<Readonly<{instance: string; execution: string}>>
+export type ComponentOrigin = (callId: string) => Promise<Readonly<{thread: string; execution: string}>>
 
 // Host implementations receive the operations they use, never the Machine
 // facade. State collections and input receipt identities are component-scoped.

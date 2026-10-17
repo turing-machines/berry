@@ -1,6 +1,6 @@
 ---
 name: a2ui_input
-description: Submit the text from an A2UI form action to its explicitly attached conversation. Requires instance input access; this handler never chooses a recipient.
+description: Submit the text from an A2UI form action to its explicitly attached conversation. Requires thread input access; this handler never chooses a recipient.
 language: javascript
 input:
   type: object
@@ -22,10 +22,10 @@ input:
               properties:
                 content: {type: string}
     metadata: {type: object}
-tools: [machine.instance.send]
+tools: [machine.ui.send]
 ---
 export default async function(input, tools) {
   const content = input.message.action.context.content;
   if (!content.trim() || content.length > 65536) throw new Error('A form reply requires nonempty text within the conversation allowance');
-  return await tools["machine.instance.send"]({content});
+  return await tools["machine.ui.send"]({content});
 }

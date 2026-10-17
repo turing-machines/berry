@@ -4,7 +4,7 @@ import {MachineDriver} from '../drivers/machine.ts'
 import {trajectory} from '../graders/trajectory.ts'
 
 export default scenario({
-  id: 'resident-isolation', version: '1', description: 'Ten independent resident instances retain context and deduplicate port delivery across reopening.',
+  id: 'resident-isolation', version: '1', description: 'Ten independent resident sessions retain context and deduplicate port delivery across reopening.',
   boundary: 'api', modelMode: 'none', timeoutMs: 120000, evidenceBytes: 33554432,
   async run(context) {
     const driver = await MachineDriver.open(context, 'evals/fixtures/resident.yaml')

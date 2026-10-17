@@ -5,7 +5,7 @@ export {addUSD, subtractUSD, atLeastUSD} from '../money.ts'
 
 // Admission estimate only: this is never substituted for reported quantities
 // or an invoice. The original descriptor supplies both capacity and tariffs.
-export function sessionReserve(descriptor: ModelDescriptor, usage?: unknown): string | undefined {
+export function modelSessionReserve(descriptor: ModelDescriptor, usage?: unknown): string | undefined {
   if (descriptor.funding === 'account-quota') return undefined
   if (descriptor.operation !== 'generation' || descriptor.interaction !== 'session' || descriptor.session.budget !== 'conservative') return undefined
   const rates = descriptor.pricing

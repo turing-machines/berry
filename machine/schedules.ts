@@ -8,14 +8,14 @@ import {Logger} from '../utils/log.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {agentId, canAccessExecution, selectedAgentEntries} from './agents.ts'
 import {retainedExports} from './installations.ts'
-import {InstanceBusy} from './control/control.ts'
+import {ThreadBusy} from './control/control.ts'
 
 export const scheduleDefinition: ToolDefinition = {
   name: "machine.schedule.create", description: 'Schedule bounded work from an installed public export. Omit interval for one occurrence; supply interval for recurring work until paused or an optional bound is reached. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
   input: {type: 'object', properties: {
     name: {type: 'string', description: 'Nonempty user-facing schedule name, at most 128 characters. The returned schedule ID, not this label, identifies it for inspection or pause.'}, root: {type: 'string', description: 'Exact available prepared root exporting the scheduled routine. Copy it from preparation; a content root or filesystem path does not identify the accepted binding.'}, entry: {type: 'string', description: 'Exact public export name in that prepared root.'}, input: {description: 'Exact JSON input passed to every occurrence. It must match the selected export schema; no automatic interpolation or per-occurrence rewriting is performed.'},
     agent: {type: 'string', description: 'Optional public agent ID from the installed-agent catalog. It must declare this exact root and entry. Occurrences retain that agent identity and respect its current grants; source selection never silently retargets existing intent.'},
-    instance: {type: 'string', description: 'Optional initial instance ID. Deliver the fixed input to this instance instead of starting fresh work. It must retain this exact prepared export. Busy instances skip the occurrence; human work is never interrupted. A live instance keeps its existing finite allowance. The schedule limits apply when an ordinary supported continuation is needed.'},
+    session: {type: 'string', description: 'Optional session ID. Deliver the fixed input to this session instead of starting fresh work. It must retain this exact prepared export. A busy session skips the occurrence; human work is never interrupted. A live session keeps its existing finite allowance. The schedule limits apply when an ordinary supported continuation is needed.'},
     start: {type: 'integer', minimum: 0, description: 'First occurrence as Unix time in milliseconds.'},
     interval: {type: 'integer', minimum: 1000, description: 'Milliseconds between recurring occurrences. Omit for a single occurrence at start.'},
     until: {type: 'integer', minimum: 1, description: 'Optional exclusive end of admission, as Unix time in milliseconds. Omission keeps recurring intent enabled until explicitly paused; each execution still has a finite deadline.'},
@@ -25,7 +25,7 @@ export const scheduleDefinition: ToolDefinition = {
   }, required: ['name', 'root', 'entry', 'start', 'missed', 'limits'], additionalProperties: false}, output: {type: 'object'},
 }
 export type ScheduleConfiguration = Readonly<{
-  name: string; root: string; entry: string; input?: Json; agent?: string; instance?: string
+  name: string; root: string; entry: string; input?: Json; agent?: string; session?: string
   start: number; interval?: number; until?: number; maxRuns?: number; missed: 'skip' | 'latest'
   limits: {calls: number; steps: number; concurrency: number; timeout: number}
 }>
@@ -219,12 +219,12 @@ export class Schedules {
     const receipt = await this.receipt(source.call)
     if (receipt !== undefined) return receipt
     const {caller} = await this.#access.caller(source), machine = this.#machine
-    const instance = machine.queries.first(caller.rootId), root = machine.inspect(caller.rootId), origin = machine.executionOrigin(root.id)
+    const session = machine.queries.session(caller.id), root = machine.inspect(caller.rootId), origin = machine.executionOrigin(root.id)
     const exports = retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})
     const candidates = this.#items.filter(item => (input.id === undefined || item.id === input.id)
-      && (item.configuration.instance === instance || item.executionId !== undefined && machine.queries.first(item.executionId) === instance)
+      && (item.configuration.session === session || item.executionId !== undefined && machine.queries.session(item.executionId) === session)
       && exports.some(entry => entry.prepared.root === item.configuration.root.$ref && entry.entry.name === item.configuration.entry))
-    if (candidates.length !== 1) throw new InvocationRefusal('Choose one schedule owned by this calling instance and its exact prepared export')
+    if (candidates.length !== 1) throw new InvocationRefusal('Choose one schedule owned by this calling session and its exact prepared export')
     const item = candidates[0]!
     if (input.start === undefined) {
       if (input.version !== undefined) throw new InvocationRefusal('A schedule version is supplied together with a new start time')
@@ -255,9 +255,9 @@ export class Schedules {
         if (!Number.isSafeInteger(at + config.limits.timeout) || config.interval !== undefined && next <= at) {
           await this.#save({...item, status: 'failed', reason: 'Schedule time exceeds representable clock bounds'}); continue
         }
-        const previous = config.instance ?? item.executionId
+        const previous = config.session ?? item.executionId
         const busy = previous && this.#machine.inspect(this.#machine.queries.latest(previous))
-        if (busy && (config.instance ? busy.status === 'running' : !busy.outcome) || missed > 0 && config.missed === 'skip') {
+        if (busy && (config.session ? busy.status === 'running' : !busy.outcome) || missed > 0 && config.missed === 'skip') {
           await this.#save({...item, next, skipped: item.skipped + missed + 1, status: config.interval === undefined ? 'completed' : 'active'}); continue
         }
         item = await this.#save({...item, pending: at, next, skipped: item.skipped + missed})
@@ -303,16 +303,16 @@ export class Schedules {
       }
       const within = receipt ? undefined : await this.#access.verify(config.root.$ref, config.entry, item.authority)
       this.#lifetime.signal.throwIfAborted()
-      const executionId = receipt ?? (config.instance === undefined
+      const executionId = receipt ?? (config.session === undefined
         ? await this.#machine.invoke(config.root.$ref, config.entry, config.input,
           {...limits, deadline: at + timeout}, requestId, item.origin, this.#lifetime.signal, within)
-        : (await this.#machine.sendInstance(config.instance, {id: requestId, content: config.input!, source: {schedule: item.id, at}},
-          {...limits, deadline: at + timeout}, this.#lifetime.signal, this.#instance(config))).executionId)
+        : (await this.#machine.sendThread(config.session, {id: requestId, content: config.input!, source: {schedule: item.id, at}},
+          {...limits, deadline: at + timeout}, this.#lifetime.signal, this.#session(config))).executionId)
       const {pending: _, ...settled} = item
       return await this.#save({...settled, runs: item.runs + 1, executionId, status: config.interval === undefined ? 'completed' : 'active'})
     } catch (error) {
       if (!this.#machine.available) throw error
-      if (error instanceof InstanceBusy) {
+      if (error instanceof ThreadBusy) {
         const {pending: _, ...settled} = item
         return this.#save({...settled, skipped: item.skipped + 1, status: config.interval === undefined ? 'completed' : 'active'})
       }
@@ -332,8 +332,8 @@ export class Schedules {
   }
 
   #receipt(item: Schedule): string | undefined {
-    return item.configuration.instance === undefined ? this.#machine.queries.request(this.#request(item))
-      : this.#machine.queries.inputReceipt(item.configuration.instance, this.#request(item))?.executionId
+    return item.configuration.session === undefined ? this.#machine.queries.request(this.#request(item))
+      : this.#machine.queries.inputReceipt(item.configuration.session, this.#request(item))?.executionId
   }
 
   async #authorize(configuration: ScheduleConfiguration, source: InvocationSource): Promise<InvocationAuthority> {
@@ -341,26 +341,26 @@ export class Schedules {
     const entry = installation?.installation.exports.find(item => item.name === configuration.entry)
     if (!installation?.available || !entry) throw new InvocationRefusal(`Schedule export is unavailable: root=${configuration.root}, entry=${configuration.entry}. Choose an available prepared root and an exact public export from its inspection; scheduling does not build or prepare missing content.`)
     const authority = await this.#access.authorize(configuration.root, configuration.entry, source)
-    if (configuration.instance === undefined) validateInput(installation.installation.bindings.find(item => item.id === entry.target)!.definition, configuration.input)
+    if (configuration.session === undefined) validateInput(installation.installation.bindings.find(item => item.id === entry.target)!.definition, configuration.input)
     else {
-      this.#instance({...configuration, root: reference(configuration.root)})
+      this.#session({...configuration, root: reference(configuration.root)})
       if (source.kind !== 'host') {
         const {caller, permissions: grants} = await this.#access.caller(source)
-        if (!canAccessExecution(this.#machine, this.#machine.inspect(configuration.instance), {caller, grants}))
-          throw new InvocationRefusal('Schedule instance is outside caller grants')
+        if (!canAccessExecution(this.#machine, this.#machine.inspect(configuration.session), {caller, grants}))
+          throw new InvocationRefusal('Schedule session is outside caller grants')
       }
     }
     return authority
   }
 
-  #instance(configuration: Schedule['configuration']) {
-    const id = configuration.instance!, machine = this.#machine
+  #session(configuration: Schedule['configuration']) {
+    const id = configuration.session!, machine = this.#machine
     const initial = machine.inspect(id), current = machine.inspect(machine.queries.latest(id)), origin = machine.executionOrigin(current.id)
     const retained = retainedExports(machine.installations, {...current, ...(origin === undefined ? {} : {origin})})
       .find(item => item.prepared.root === configuration.root.$ref && item.entry.name === configuration.entry)
     if (configuration.input === undefined || initial.parentCallId !== null || initial.previousExecutionId !== undefined
       || !initial.target.port?.input || !retained?.prepared.available || current.outcome && !machine.canResume(current.id))
-      throw new InvocationRefusal('Schedule instance requires an initial input-capable root, exact available preparation, explicit input and supported continuation')
+      throw new InvocationRefusal('Schedule session requires an input-capable primary thread, exact available preparation, explicit input and supported continuation')
     return {permissions: current.permissions, target: current.target, idle: true, conditions: []}
   }
 

@@ -31,6 +31,10 @@ export type ExecutionView = Readonly<{
   origin?: Json
   previousExecutionId?: string
   resetState?: true
+  // A thread spawned inside a session: the thread that spawned it.
+  parentThreadId?: string
+  // The thread ends here: its latest execution takes no input or continuation.
+  closed?: true
   position?: Readonly<{target: Target; input: string | null; permissions: readonly string[]; offset: number}>
 }>
 
@@ -70,6 +74,7 @@ export class Execution {
       ...(start.origin === undefined ? {} : {origin: start.origin}),
       ...(start.previousExecutionId === undefined ? {} : { previousExecutionId: start.previousExecutionId }),
       ...(start.resetState ? {resetState: true as const} : {}),
+      ...(start.parentThreadId === undefined ? {} : {parentThreadId: start.parentThreadId}),
     } : start)
     if (replay) {
       this.#replayCalls = new Map(this.#view.calls.map((call, index) => [call.id, index]))
@@ -125,6 +130,11 @@ export class Execution {
         throw new Error('Reconciliation requires an unreconciled terminal Tool call')
       this.#view = this.#snapshot({ ...current, calls: this.#replaceCall(index,
         { ...call, reconciliation: { at: event.at, reason: event.reason } }) })
+      return
+    }
+    if (event.type === 'thread.closed') {
+      if (current.parentCallId !== null || current.closed) throw new Error('Only an open thread can close')
+      this.#view = this.#snapshot({...current, closed: true})
       return
     }
     if (event.type === 'call.observed') {

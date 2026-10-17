@@ -26,7 +26,7 @@ const descriptor:GenerationDescriptor={connection:'model',version:'1',provider:'
   settings:{type:'object',properties:{max_output_tokens:{type:'integer'}},additionalProperties:false},defaults:{max_output_tokens:2048},
   pricing:null,source:'Original UI answer continuation regression',observed_at:'2026-10-13'}
 export const uiContinuationLimits={calls:64,steps:192,concurrency:2,timeout:240000}
-export const uiContinuationGrants=['model','machine.user.request','machine.ui.publish','machine.instance.send','continue_work']
+export const uiContinuationGrants=['model','machine.user.request','machine.ui.publish','machine.ui.send','continue_work']
 const response=(text:string):GenerationResult=>({status:'completed',text,calls:[],continuation:null,usage:null,metadata:null})
 const source=(version:number)=>packageBundle(buildComposition([{path:'main.md',content:`---
 name: main
@@ -45,14 +45,14 @@ language: javascript
 export default () => ${version}
 `},{path:'deliver.md',content:`---
 name: deliver
-description: Send the admitted action to its attached instance.
+description: Send the admitted action to its attached thread.
 language: javascript
-tools: [machine.instance.send]
+tools: [machine.ui.send]
 ---
-export default (input, tools) => tools['machine.instance.send'](input)
+export default (input, tools) => tools['machine.ui.send'](input)
 `}],'main',['deliver'],uiContinuationGrants,[],[{uri:'ui://form/index.html',mimeType:'text/html;profile=mcp-app',blob:Buffer.from('<!doctype html><title>Attached form</title>').toString('base64')}],
-[{name:'control',entry:'main',scope:'instance',events:'ag-ui',title:'Attached form',fallback:'Input through the same owner',format:'mcp-app',index:'ui://form/index.html',
-  actions:[{name:'answer',entry:'deliver',access:{input:'instance'},uses:1,limits:{calls:4,steps:16,concurrency:1,timeout:60000}}]}]),{name:'test/ui-continuation',version:'1'},
+[{name:'control',entry:'main',scope:'session',events:'ag-ui',title:'Attached form',fallback:'Input through the same owner',format:'mcp-app',index:'ui://form/index.html',
+  actions:[{name:'answer',entry:'deliver',access:{input:'thread'},uses:1,limits:{calls:4,steps:16,concurrency:1,timeout:60000}}]}]),{name:'test/ui-continuation',version:'1'},
  {assistant:{entry:'main',title:'UI continuation',description:'Updated-source UI answer witness'}})
 
 export async function genUIContinuationFixture(store:string|MemoryStore=new MemoryStore()) {
@@ -77,7 +77,7 @@ export async function genUIContinuationFixture(store:string|MemoryStore=new Memo
   const invoke=(name:string,args:Json)=>({...response(''),status:'tool_calls' as const,calls:[{id:'call-'+requests.length,name,args}]})
   const warm=async()=>{
     queue.push(response('Original task retained'))
-    await agents.sendInput(id,{id:'initial',content:'Make the requested site'},{...uiContinuationLimits,deadline:clock.now()+uiContinuationLimits.timeout})
+    await agents.send(id,{id:'initial',content:'Make the requested site'},{...uiContinuationLimits,deadline:clock.now()+uiContinuationLimits.timeout})
     await idle(1)
   }
   return {machine,ui,agents,clock,requests,effects,limits:uiContinuationLimits,get id(){return id},idle,warm,
@@ -96,7 +96,7 @@ export async function genUIContinuationFixture(store:string|MemoryStore=new Memo
     },
     ask:async(args:Json=tracedQuestion,tool='machine.user.request')=>{
       const count=requests.length;queue.push(invoke(tool,args),response('Choose an option in the form'))
-      await agents.sendInput(id,{id:'ask-'+count,content:'Ask the user now'},{...uiContinuationLimits,deadline:clock.now()+uiContinuationLimits.timeout})
+      await agents.send(id,{id:'ask-'+count,content:'Ask the user now'},{...uiContinuationLimits,deadline:clock.now()+uiContinuationLimits.timeout})
       await idle(count+2)
       const publication=(await ui.surfaces.list()).filter(p=>p.owner===id).sort((a,b)=>a.request.localeCompare(b.request)).at(-1)!
       assert.ok(publication,JSON.stringify(machine.inspect(machine.queries.latest(id)).calls.filter(c=>c.target?.id===tool).map(c=>c.outcome)));return{surface:publication.surface,revision:publication.revision}

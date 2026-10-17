@@ -51,7 +51,7 @@ try {
         contract: 'berry-cloud-account-v1', origin: cloud, phase: 'connected', message: 'Connected', busy: false, accountId, machineId,
         hosted: {contract: 'berry-hosted-account-v1', origin: cloud, accountId, machineId}, access: {until: Date.now() + 240000}})
       if (path === prefix + '/machine') {await machine.promise; return send({machineId, generation: 1, resettable: false, agents: [], resources: []})}
-      if (path === prefix + '/instances') return send({items: [], cursor: 0, more: false})
+      if (path === prefix + '/sessions') return send({items: [], cursor: 0, more: false})
       errors.push('Unexpected protocol request: ' + method + ' ' + path)
       return send({error: 'unexpected fixture route'}, 404)
     })

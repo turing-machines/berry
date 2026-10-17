@@ -1,19 +1,19 @@
-import type {Instance} from '../../shared/api.ts'
+import type {ExecutionStatus, Thread} from '../../shared/api.ts'
 import type {InterfaceOffer, ServiceView} from '../../../server/presentation.ts'
 import type {InstalledComponentView} from '../../../machine/ui/components.ts'
-import type {ReferenceStatus} from './ui/reference-status.ts'
+import type {ThreadStatus} from './ui/thread-status.ts'
 
 // Selections retain identity and admitted semantics, never mutable availability
 // or display metadata. A replacement with the same name cannot inherit a view.
-export type OfferReference = Pick<InterfaceOffer, 'root' | 'name' | 'instanceId' | 'target' | 'scope' | 'format'> & Readonly<{selectionId?: string}>
+export type OfferReference = Pick<InterfaceOffer, 'root' | 'name' | 'sessionId' | 'target' | 'scope' | 'format'> & Readonly<{selectionId?: string}>
 export function offerReference(offer: InterfaceOffer): OfferReference {
-  const {root, name, instanceId, target, scope, format} = offer
-  return {root, name, format, ...(instanceId === undefined ? {} : {instanceId}),
+  const {root, name, sessionId, target, scope, format} = offer
+  return {root, name, format, ...(sessionId === undefined ? {} : {sessionId}),
     ...(target === undefined ? {} : {target}), ...(scope === undefined ? {} : {scope}),
     ...(offer.selection ? {selectionId: offer.selection.id} : {})}
 }
 export function resolveOffer(items: readonly InterfaceOffer[], selected: OfferReference): InterfaceOffer | undefined {
-  return items.find(item => item.root === selected.root && item.name === selected.name && item.instanceId === selected.instanceId
+  return items.find(item => item.root === selected.root && item.name === selected.name && item.sessionId === selected.sessionId
     && item.target === selected.target && item.scope === selected.scope && item.format === selected.format
     && item.selection?.id === selected.selectionId)
 }
@@ -38,7 +38,7 @@ export function publicationUnavailable(format: string, formats: readonly string[
 }
 export function offerUnavailable(offer: InterfaceOffer, formats: readonly string[], sameHost: boolean): string | undefined {
   if (!offer.available) return offer.reason ?? 'This interface is unavailable.'
-  if (offer.scope === 'instance' && !offer.instanceId) return 'Open an agent instance to use this interface.'
+  if (offer.scope === 'session' && !offer.sessionId) return 'Open a session of this agent to use this interface.'
   return publicationUnavailable(offer.format, formats, sameHost)
 }
 
@@ -59,40 +59,41 @@ export function serviceUnavailable(service: ServiceView, sameHost: boolean, host
   return url ? siteUnavailable(url, sameHost || hosted && service.endpoint === 'http' && service.incarnation !== undefined) : 'This service has no interface address.'
 }
 
-// What an agent's work asks of the person: an answer while it waits for one,
-// or a look at its result once it stops. Work in progress, and work whose
-// state is unconfirmed, asks nothing. A conversation between turns waits for
-// its next message; only other work waiting there waits on the person.
+// The one presentation of a thread's state, read from the server's single
+// projection: the taskbar, the window bar, thread cards and History all name a
+// thread by it. A conversation between turns takes the next message, and a
+// thread waiting on other threads still works, so only other work that waits
+// for input asks the person. Unknown is a recorded binding that is unavailable
+// now: the state cannot be read, not an interruption.
+type StatusSource = Pick<Thread, 'status' | 'outcome' | 'waitingInput' | 'conversation' | 'available' | 'closed' | 'preparing'>
+const outcomeLabels: Readonly<Record<Exclude<NonNullable<Thread['outcome']>['status'], 'completed'>, string>> = {cancelled: 'Stopped', failed: 'Failed',
+  deadline: 'Time limit reached', unknown: 'Result unconfirmed'}
+export function threadStatus(item: StatusSource): ThreadStatus {
+  if (item.preparing) return {label: 'Starting'}
+  if (item.status === 'unknown') return {label: 'Status unavailable', problem: true}
+  if (item.closed) return {label: 'Closed'}
+  if (!item.available) return {label: 'Needs attention', problem: true}
+  if (item.status === 'running') return {label: 'Working', working: true}
+  const outcome = item.outcome?.status
+  if (outcome && outcome !== 'completed') return {label: outcomeLabels[outcome], ...(outcome === 'cancelled' ? {} : {problem: true as const})}
+  if (item.status === 'terminated') return {label: 'Finished'}
+  return {label: item.waitingInput && !item.conversation ? 'Needs your input' : 'Ready'}
+}
+// A technical execution has no binding of its own to lose: it works, waits,
+// or has its outcome, and is named as a thread in that state is.
+export function executionStatus(execution: ExecutionStatus, conversation: boolean): ThreadStatus {
+  return threadStatus({status: execution.outcome ? 'terminated' : execution.status === 'running' ? 'running' : 'idle', outcome: execution.outcome,
+    waitingInput: execution.waitingInput, conversation, available: true, ...(execution.closed ? {closed: true as const} : {})})
+}
+
+// What a thread asks of the person once it changed while they looked
+// elsewhere: an answer while it waits for one, even beside work still under
+// way, or a look at its result once its turn ends. Work in progress, starting
+// or whose state cannot be read asks nothing.
 export type Attention = Readonly<{label: string; problem?: boolean}>
-export function instanceAttention(item: Instance): Attention | undefined {
+export function threadAttention(item: StatusSource): Attention | undefined {
   if (item.status === 'unknown' || item.preparing) return undefined
   if (item.waitingInput && (item.status === 'running' || !item.conversation)) return {label: 'Needs your input'}
-  if (item.status === 'running') return undefined
-  const outcome = item.outcome?.status
-  return outcome === 'failed' || outcome === 'deadline' || outcome === 'unknown' ? {label: instanceStatus(item), problem: true}
-    : {label: outcome === 'cancelled' ? 'Stopped' : 'Finished'}
-}
-
-export function instanceStatus(item: Instance) {
-  if (item.preparing) return 'Starting'
-  if (!item.available) return 'Needs attention'
-  if (item.status === 'unknown') return 'Status unavailable'
-  if (item.status === 'running') return 'Running'
-  if (item.outcome && item.outcome.status !== 'completed')
-    return {cancelled: 'Stopped', failed: 'Failed', deadline: 'Time limit reached', unknown: 'Result unconfirmed'}[item.outcome.status]
-  // A conversation always takes the next message; only other work waits on the person.
-  if (item.status === 'idle') return item.waitingInput && !item.conversation ? 'Waiting for you' : 'Ready'
-  return 'Finished'
-}
-
-// Referenced work, such as a thread, as its card and its pane name it. A
-// conversation that asked the person finishes its turn as one that answered
-// does, and waiting for input coexists with work still under way, so neither
-// tells that a question is open: both read as their execution state.
-export function referenceStatus(item: Pick<Instance, 'status' | 'outcome'>): ReferenceStatus {
-  if (item.status === 'running') return 'working'
-  if (item.status === 'idle') return 'ready'
-  if (item.status === 'unknown') return 'unknown'
-  const outcome = item.outcome?.status
-  return outcome === 'completed' ? 'done' : outcome === 'cancelled' ? 'stopped' : 'failed'
+  const status = threadStatus(item)
+  return status.working ? undefined : status.label === 'Ready' ? {label: 'Finished'} : status
 }

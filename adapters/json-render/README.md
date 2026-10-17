@@ -46,7 +46,7 @@ finite profile's bounds and validates each complete snapshot using `readDocument
 Ordinary JSON prose and quoted examples are not a second document language.
 
 `ReferenceChip` is an installed catalog component. Its `reference` names an
-existing public instance or carries a standard non-text Part (retained file,
+existing public session or carries a standard non-text Part (retained file,
 HTTPS URL or inline base64). The ordinary `readContent` codec validates media
 metadata, canonical bytes and credential-free HTTPS URLs before publication
 and at the client opening boundary. Remote URLs are not retained files. It uses the
@@ -54,9 +54,9 @@ same visual leaf as attachment chips, and the enclosing Surface handles opening
 through the shared workspace/viewer. There is no delegation strip, call poller,
 agent-name branch or separate chip protocol in message content. A chip occupies
 its original output position in the conversation, including after reopening.
-Its title/detail are authored message data, not live execution status. Instance
+Its title/detail are authored message data, not live execution status. Session
 existence and the current machine generation are checked before navigation;
-opening cannot invoke Tools, send input or create an instance. Content `$ref`
+opening cannot invoke Tools, send input or create an session. Content `$ref`
 objects remain literal data; validation does not dereference them. Drafts, preview
 inertness and historical publication rules are unchanged.
 
@@ -72,7 +72,7 @@ original response text. A changed catalog fails rather than silently rebinding i
 Partial snapshots render in an opaque, inert iframe with no bridge, storage or
 network. Actions become available only in the completed retained publication.
 Inline `submit.params.action` names an already granted Tool with one use, one
-call, two steps and a 30-second timeout. Instance state/input Tools retain source
+call, two steps and a 30-second timeout. Session state and thread input Tools retain source
 attachment. Repeated actions, prepared handlers and explicit revision replacement
 use the Tool producer's declared limits instead.
 
@@ -96,8 +96,8 @@ For an explicit Tool document, pass this JSON value with `format: json-render`:
 
 The publisher must bind `save` to a granted Tool or existing prepared handler
 whose input accepts that object. This example's domain handler owns persistence;
-editing a field writes only renderer state. Instance State needs the ordinary
-`access.state: instance` delegation. UI declarations confer no permissions.
+editing a field writes only renderer state. Session State needs the ordinary
+`access.state: session` delegation. UI declarations confer no permissions.
 An unbound declared action is refused before publication. Local state operations
 do not invoke the machine. A question returning one answer to its agent still
 uses `machine.user.request`, which emits its controls directly through an explicitly

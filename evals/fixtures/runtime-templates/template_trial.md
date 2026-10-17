@@ -6,13 +6,13 @@ input:
   type: object
 tools:
   - make_plan
-  - machine.instance.state.write
+  - machine.session.state.write
   - draft
   - check
 ---
 export default async function(input, tools) {
   const plan = await tools.make_plan(input.marker)
-  await tools["machine.instance.state.write"]({key: 'plan', version: 0, value: plan})
+  await tools["machine.session.state.write"]({key: 'plan', version: 0, value: plan})
   const text = await tools.draft('Return the shared marker.')
   const decision = await tools.check(text)
   return {text, decision}

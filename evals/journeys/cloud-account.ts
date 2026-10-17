@@ -23,6 +23,8 @@ export default async function run(session: DesktopSession) {
     name: 'account-evaluation', value: 'unused-controlled-account-key', uses: ['model:openrouter'], hint: 'Unused isolated account witness'})
   await session.api.resource('components', session.signal, {id: router.id, version: router.version,
     selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'account-evaluation'}}})
+  // The cloud cannot list its sign-in choices on the next launch.
+  service.state.unavailable = '/api/auth/providers'
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
   const noInference = async (phase: string) => {
     const usage = await session.api.resource('usage', session.signal) as {completed: number; outstanding: number; unknown: number; pending: number}
@@ -64,8 +66,11 @@ export default async function run(session: DesktopSession) {
     await expect(target.getByRole('button', {name: 'Continue to Home', exact: true})).toHaveCount(0)
   }
   const protectedRequests: string[] = []
+  // The account's own observation shares the machine's observation stream.
   const observe = (request: {url(): string}) => {
-    if (request.url().startsWith(session.api.url + '/') && new URL(request.url()).pathname !== '/resources/account') protectedRequests.push(new URL(request.url()).pathname)
+    const url = new URL(request.url())
+    if (request.url().startsWith(session.api.url + '/') && url.pathname !== '/resources/account'
+      && !(url.pathname === '/observations' && url.searchParams.get('topics') === 'resources/account')) protectedRequests.push(url.pathname + url.search)
   }
   page.on('request', observe)
   await page.reload(); await expect(page.getByTestId('account-entry')).toBeVisible(); await hidden()
@@ -91,8 +96,12 @@ export default async function run(session: DesktopSession) {
     await page.keyboard.press('Escape'); await expect(avatar).toBeFocused()
   }
   await expect(page.getByTestId('account-entry')).toBeVisible()
-  await expect(page.getByRole('button', {name: 'Continue with Apple', exact: true})).toHaveCount(0)
-  await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeEnabled()
+  // Sign-in choices are an optional observation: when the cloud cannot list
+  // them, no failed action is reported and email sign-in stays available.
+  await expect(page.getByRole('button', {name: 'Continue with Email', exact: true})).toBeEnabled()
+  await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toHaveCount(0)
+  await expect(page.getByText('The action was not confirmed', {exact: false})).toHaveCount(0)
+  service.state.unavailable = ''
   await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
   await resize({width: 390, height: 760})
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth > innerWidth), {timeout: 5000}).toBe(false)
@@ -271,7 +280,7 @@ export default async function run(session: DesktopSession) {
   const reopened = await read()
   assert.equal(reopened.accountId, connected.accountId); assert.equal(reopened.enrollmentId, before.enrollmentId)
   assert.equal((await session.api.info(session.signal)).machineId, info.machineId)
-  assert.equal((await session.api.info(session.signal)).home?.instanceId, info.home?.instanceId)
+  assert.equal((await session.api.info(session.signal)).home?.sessionId, info.home?.sessionId)
   assert.deepEqual(service.state.errors, []); assert.equal(service.state.hosted, 0)
   const observed = JSON.stringify([reopened, await session.api.resource('secrets', session.signal)])
   for (const secret of [service.state.session, service.state.key, password, newPassword]) assert.ok(!observed.includes(secret))
@@ -279,6 +288,7 @@ export default async function run(session: DesktopSession) {
   // runtime loopback proof, account custody and ordinary workspace are real.
   await session.api.resource('account', session.signal, {action: 'disconnect'})
   await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeEnabled()
+  await expect(page.getByRole('button', {name: 'Continue with Apple', exact: true})).toHaveCount(0)
   await session.app.evaluate(({shell}) => {
     ;(globalThis as any).berrySocialOriginal = shell.openExternal
     shell.openExternal = async (url: string) => {;(globalThis as any).berrySocialOpening = url}
@@ -331,7 +341,7 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'Home', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
   assert.equal((await read()).enrollmentId, before.enrollmentId)
-  assert.equal((await session.api.info(session.signal)).home?.instanceId, info.home?.instanceId)
+  assert.equal((await session.api.info(session.signal)).home?.sessionId, info.home?.sessionId)
   const beforeReset = await session.api.info(session.signal), accountBeforeReset = await read()
   const setupBeforeReset = await session.api.resource('components', session.signal) as ComponentSnapshot
   const secretsBeforeReset = await session.api.resource('secrets', session.signal) as SecretsSnapshot
@@ -380,7 +390,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual({signups: service.state.signups, signins: service.state.signins, logouts: service.state.logouts, rotations: service.state.rotations}, mutations)
   assert.deepEqual(service.mail.machines, machines)
   assert.equal((await session.api.info(session.signal)).machineId, beforeReset.machineId)
-  assert.notEqual((await session.api.info(session.signal)).home?.instanceId, beforeReset.home?.instanceId)
+  assert.notEqual((await session.api.info(session.signal)).home?.sessionId, beforeReset.home?.sessionId)
   await session.evidence.save('after-machine-reset.png', await page.screenshot(), 'image/png')
   await noInference('after-reset')
   await session.evidence.json('reopened', {phase: reopened.phase, machineId: reopened.machineId,

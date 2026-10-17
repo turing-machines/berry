@@ -19,7 +19,7 @@ type CachedRow = {version: number; value: Row; documents: ReturnType<typeof lexi
 type Scan = {epoch: string; cursor?: Reference; items: {session: Reference; cwd: string; title?: string; updatedAt?: string}[];
   next?: Reference; complete: boolean; due: number; error?: string}
 type Prefix = {key: string; epoch: string; rows: number}
-export type HistorySelection = Readonly<{execution: string} | {source: string; session: Reference; agent?: string}>
+export type HistorySelection = Readonly<{thread: string} | {source: string; session: Reference; agent?: string}>
 type Snapshot = {type: 'history-search.snapshot'; machine: string; generation: number; query: string; history?: HistorySelection; revision: number; pending: boolean; sources: Prefix[]}
 export type HistorySearchCursor = {snapshot: Reference; after: {score: number; id: string}}
 export type HistorySearchAccess = (source: Readonly<Pick<Source, 'kind' | 'identity' | 'history'>>) => Promise<Record<string, Json> | undefined>
@@ -27,12 +27,12 @@ const rowKey = (source: string, epoch: string, ordinal: number) => source + ':' 
 function selectHistory(value: unknown): HistorySelection {
   const identifier = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && value.length <= 1024 && value.isWellFormed()
   if (isObject(value)) {
-    if (identifier(value.execution) && Object.keys(value).every(key => key === 'execution')) return {execution: value.execution}
+    if (identifier(value.thread) && Object.keys(value).every(key => key === 'thread')) return {thread: value.thread}
     if (identifier(value.source) && isObject(value.session) && isReference(value.session as Json) && (value.agent === undefined || identifier(value.agent))
       && Object.keys(value).every(key => ['source', 'session', 'agent'].includes(key)))
       return {source: value.source, session: value.session as Reference}
   }
-  throw new Error('History selection requires an original Berry instance or native source and session')
+  throw new Error('History selection requires an original Berry thread or native source and session')
 }
 
 // A platform-owned projection of original public exchanges. No public corpus
@@ -178,8 +178,8 @@ export class HistorySearch {
       signal.throwIfAborted()
       if (execution.parentCallId !== null || execution.previousExecutionId || !execution.target.port) continue
       const key = historySourceKey('berry', execution.id), held = await state.get(heads, key)
-      let source = (held.value ?? {kind: 'berry', identity: execution.id, history: {execution: execution.id},
-        title: execution.id, after: 0, progress: 0, rows: 0, epoch: address([machine.id, machine.generation, execution.id]), complete: true, observed: 0}) as Source
+      let source: Source = {...(held.value ?? {kind: 'berry', identity: execution.id,
+        title: execution.id, after: 0, progress: 0, rows: 0, epoch: address([machine.id, machine.generation, execution.id]), complete: true, observed: 0}) as Source, history: {thread: execution.id}}
       if (source.due && source.due > this.#clock.now()) continue
       try {
         await this.#warm(key, source)
@@ -314,8 +314,8 @@ export class HistorySearch {
     if (typeof query !== 'string' || !query.trim() || !query.isWellFormed() || Buffer.byteLength(query) > 8192
       || !Number.isInteger(limit) || limit < 1 || limit > 16) throw new Error('A bounded query or returned cursor and result limit are required')
     let pending = false, changed = false, scopeChanged = false
-    const matches = (source: Pick<Source, 'kind' | 'history'>) => !selection || ('execution' in selection
-      ? source.kind === 'berry' && source.history.execution === selection.execution
+    const matches = (source: Pick<Source, 'kind' | 'history'>) => !selection || ('thread' in selection
+      ? source.kind === 'berry' && source.history.thread === selection.thread
       : source.kind === 'native' && source.history.source === selection.source
         && source.history.session !== undefined && isReference(source.history.session) && source.history.session.$ref === selection.session.$ref)
     // Coverage includes sources not indexed yet. Otherwise startup could present
@@ -324,14 +324,14 @@ export class HistorySearch {
       if (execution.parentCallId !== null || execution.previousExecutionId || !execution.target.port) continue
       const total = machine.queries.messageReferences(execution.id, 0, undefined, 1).total
       if (!total) continue
-      const source = {kind: 'berry' as const, identity: execution.id, history: {execution: execution.id}}
+      const source = {kind: 'berry' as const, identity: execution.id, history: {thread: execution.id}}
       if (!matches(source)) continue
       if (!await access(source)) continue
       const saved = (await state.get(heads, historySourceKey('berry', execution.id))).value as Source | null
       pending ||= !saved || saved.after < total || !!saved.error
     }
     for (const owner of this.#sources()) {
-      if (selection && ('execution' in selection || selection.source !== owner.id)) continue
+      if (selection && ('thread' in selection || selection.source !== owner.id)) continue
       if (!await access({kind: 'native', identity: owner.identity, history: {source: owner.id}})) continue
       const scan = (await state.get(scans, historySourceKey('native-owner', owner.identity))).value as Scan | null
       pending ||= !scan || !scan.complete || !!scan.error || !!scan.items.length || !!scan.next
@@ -344,7 +344,7 @@ export class HistorySearch {
         const source = (await state.get(heads, key)).value as Source | null
         if (!source || !matches(source) || !active(source) || !await access(source)) continue
         pending ||= !source.complete || !!source.error || source.progress > 0 || (source.kind === 'native' ? source.after === 0
-          : source.after < machine.queries.messageReferences(String(source.history.execution), 0, undefined, 1).total)
+          : source.after < machine.queries.messageReferences(String(source.history.thread), 0, undefined, 1).total)
         sources.push({key, epoch: source.epoch, rows: source.rows})
         if (sources.length > 4096) throw new Error('History search source limit exceeded')
       }
@@ -409,7 +409,7 @@ export class HistorySearch {
       await current(hit.prefix)
       if (!await access(hit.owner)) {scopeChanged = true; continue}
       const source = hit.metadata.source as Record<string, Json>, history = source.history as Record<string, Json>
-      const root = history.execution ? machine.queries.messageReferences(String(history.execution), Number(source.position), undefined, 1).records[0] : undefined
+      const root = history.thread ? machine.queries.messageReferences(String(history.thread), Number(source.position), undefined, 1).records[0] : undefined
       const transcript = typeof source.transcript === 'string' ? reference(source.transcript) : undefined
       const page = await readHistoryValue({get: ref => machine.value(ref)}, root ? reference(root.record.content) : transcript!,
         {value: reference(String(source.value)), path: source.path as (string | number)[], offset: Number(source.startByte), limit: Math.max(4, Number(source.endByte) - Number(source.startByte))}, transcript)

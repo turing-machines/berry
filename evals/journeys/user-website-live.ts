@@ -46,7 +46,7 @@ export default async function run(session: DesktopSession, input: Input) {
   await api.applyInstallation(selection.id, selection.version, captured.root, review.review, signal, admitted)
   await session.close(); await session.launch(); await session.attachLocal(); api = session.api
   await allAgents(session.page)
-  const before = new Set((await api.instances(signal)).map(item => item.id))
+  const before = new Set((await api.sessions(signal)).map(item => item.id))
   const manage = session.page.getByRole('button', {name: 'Manage Assistant', exact: true})
   const reconnect = session.page.getByRole('button', {name: 'Reconnect workspace', exact: true})
   await expect(manage.or(reconnect)).toBeVisible()
@@ -61,17 +61,17 @@ export default async function run(session: DesktopSession, input: Input) {
   await session.page.getByRole('button', {name: 'New conversation with Assistant', exact: true}).click()
   const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
-  const instance = (await api.instances(signal)).find(item => item.name === 'assistant' && !before.has(item.id))!
-  assert.ok(instance)
-  await session.evidence.json('request', {instance: instance.id, execution: instance.executionId, request: input.request, answer: input.answer})
+  const created = (await api.sessions(signal)).find(item => item.name === 'assistant' && !before.has(item.id))!
+  assert.ok(created)
+  await session.evidence.json('request', {instance: created.id, execution: created.executionId, request: input.request, answer: input.answer})
   await composer.fill(input.request)
   await session.page.getByRole('button', {name: 'Send', exact: true}).click()
   let answered = false, last = '', idleAt = 0
   const answeredQuestions = new Set<string>()
-  const observed = new Set([instance.executionId])
+  const observed = new Set([created.executionId])
   for (;;) {
     signal.throwIfAborted()
-    const current = (await api.instances(signal)).find(item => item.id === instance.id)!
+    const current = (await api.sessions(signal)).find(item => item.id === created.id)!
     const view = await api.inspect(current.executionId, signal)
     observed.add(view.id)
     const signature = JSON.stringify([view.id, view.waitingInput, view.outcome, view.calls.map(call => [call.id, call.outcome?.status])])

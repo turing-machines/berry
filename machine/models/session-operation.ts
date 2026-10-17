@@ -1,15 +1,15 @@
 import {immutable} from '../memory/value.ts'
 import type {Tool, ToolResult} from '../control/tool.ts'
 import type {ModelAccounting} from './accounting.ts'
-import type {SessionResource} from './resource.ts'
-import {readSessionCommand, type ModelSession, type SessionAudio} from './session.ts'
+import type {ModelSessionResource} from './resource.ts'
+import {readModelSessionCommand, type ModelSession, type ModelSessionAudio} from './session.ts'
 import {readGeneration} from './generation.ts'
 import type {AudioAttachment, AudioAttachments, CapturedAudio} from '../audio-attachment.ts'
 
 // The existing catalog projects one bounded invocation over the opened use.
 // Each response is admitted by an ordinary sender call and metered by Usage.
 // The invocation occupies one Tool slot for its declared finite lifetime.
-export function sessionOperation(resource: SessionResource, accounting?: ModelAccounting, attachments?: AudioAttachments): Tool {
+export function modelSessionOperation(resource: ModelSessionResource, accounting?: ModelAccounting, attachments?: AudioAttachments): Tool {
   const open = resource.open.bind(resource), authorize = resource.authorize.bind(resource)
   const descriptor = resource.descriptor, clock = resource.clock, definition = immutable(resource.definition)
   return {definition, execute: async (args, call) => {
@@ -23,7 +23,7 @@ export function sessionOperation(resource: SessionResource, accounting?: ModelAc
     }, () => {})
     let session: ModelSession | undefined, attachment: AudioAttachment | undefined, responses = 0, emitted = 0
     const sources = new Set<string>()
-    let stream: SessionAudio | undefined
+    let stream: ModelSessionAudio | undefined
     const denied = (): ToolResult => ({isError: true, content: {error: {type: 'connection_unavailable',
       message: 'The original model access is unavailable. No further response was dispatched; restore access or prepare a new connection explicitly.'}, responses}})
     try {
@@ -39,7 +39,7 @@ export function sessionOperation(resource: SessionResource, accounting?: ModelAc
       await wait(call.port.emit({id: 'session:ready', kind: 'progress', content: {type: 'session.ready', observation: session.ready}}))
       const receive = async (cancel = signal) => {
         const message = await interrupted(wait(call.port!.receive()), cancel)
-        const command = readSessionCommand(message.content)
+        const command = readModelSessionCommand(message.content)
         if (!message.source || !('call' in message.source) || sources.has(message.source.call)) throw new Error('Each session command requires a distinct admitted sender call')
         sources.add(message.source.call)
         return {message: {...message, source: message.source}, command}

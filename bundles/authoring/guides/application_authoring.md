@@ -5,8 +5,8 @@ description: Application interfaces, process IO, persistent data and observable 
 Use gen_ui to load installed interface guidance when needed. Conversation and
 graphical UI are independent optional interfaces. Ordinary rendering requires
 no inference. The common WorkArea owns title and window actions; do not repeat
-them in the page. Declare an interface offer; scope:instance explicitly binds
-instance authority. A source export alone does not attach an interface.
+them in the page. Declare an interface offer; scope:session explicitly binds
+session authority. A source export alone does not attach an interface.
 
 Ordinary HTTP servers run as process services. Use machine.service.start for continuing
 processes, exec for finite commands and temporary checks. A service is kept
@@ -183,7 +183,7 @@ recovery; restarting a process does not replay lost in-memory Promises safely.
 Retain the admitted executionId beside the application's own request identity
 and terminal result. Make that correlation inspectable through the application's
 ordinary diagnostic/data interface without exposing credentials. A request can
-then be investigated without rerunning it; machine.execution.list and machine.execution.observe
+then be investigated without rerunning it; machine.thread.read and machine.execution.observe
 provide the corresponding permitted machine observations.
 
 ```javascript
@@ -230,17 +230,17 @@ cancellation policy. Do not resend an uncertain request under a new identity.
 
 The manifest interfaces field follows the shared InterfaceOffer contract. The index names a retained
 resource URI. The associated entry and action entries must be public callable
-exports. scope: instance requires entry and attaches to that exact instance;
+exports. scope: session requires entry and attaches to that exact session;
 otherwise the offer is standalone. Export association alone is not attachment.
-Actions name finite handlers with explicit uses and limits. Instance state/input
+Actions name finite handlers with explicit uses and limits. Session state and thread input
 or publication updates require the corresponding access declaration and granted
 Tools. Conversation plus a declared interface uses the common auxiliary dock;
 a UI-only application uses the main region. No second title/header is needed.
 Use gen_ui for the installed renderer's bridge contract before writing an offer.
 To attach an HTTP service view, the application's own invocation calls serve or
-machine.service.start with scope: instance. The machine resolves that admitted call's
-stable instance; input never supplies an arbitrary instance ID. Conversation uses
-the auxiliary dock and a graphical-only instance uses the whole workspace. Omit
+machine.service.start with scope: session. The machine resolves that admitted call's
+stable session; input never supplies an arbitrary session ID. Conversation uses
+the auxiliary dock and a graphical-only session uses the whole workspace. Omit
 scope for independent services, including builder-owned tests. Attachment grants
 no new capabilities and does not couple stopping the service to closing its view.
 

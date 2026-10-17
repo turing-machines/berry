@@ -101,8 +101,8 @@ export default async function run(session: DesktopSession) {
     await session.evidence.json(`requests/${item.name}`, {content: item.text})
     // The answer is what follows the conversation's last record before the question.
     const marks = new Map<string, Mark>()
-    for (const instance of (await session.api.instances(signal)).filter(instance => instance.name === 'assistant'))
-      marks.set(instance.id, marked(await session.api.inspect(instance.executionId, signal)))
+    for (const assistant of (await session.api.sessions(signal)).filter(assistant => assistant.name === 'assistant'))
+      marks.set(assistant.id, marked(await session.api.inspect(assistant.executionId, signal)))
     await session.step(names.send, async () => {
       await main.getByRole('button', {name: 'Send', exact: true}).click()
       item.sentAt = Date.now()
@@ -185,11 +185,11 @@ export default async function run(session: DesktopSession) {
   // The evidence comes from the machine's own records: the home conversation,
   // its thread deliveries and every conversation of the inventory agent.
   const records = home ? await session.historyRecords(home) : []
-  const calls: Calls = home ? (await session.api.calls(home, signal, 'instances')).calls : []
-  const instances = (await session.api.instances(signal)).filter(item => item.name === agent)
-  const work = await Promise.all(instances.map(async item => ({id: item.id, records: await session.historyRecords(item.id),
-    calls: (await session.api.calls(item.id, signal, 'instances')).calls})))
-  const owner = instances.length === 1 ? instances[0]!.id : null
+  const calls: Calls = home ? (await session.api.calls(home, signal, 'threads')).calls : []
+  const sessions = (await session.api.sessions(signal)).filter(item => item.name === agent)
+  const work = await Promise.all(sessions.map(async item => ({id: item.id, records: await session.historyRecords(item.id),
+    calls: (await session.api.calls(item.id, signal, 'threads')).calls})))
+  const owner = sessions.length === 1 ? sessions[0]!.id : null
   // The first delivery to a thread starts it; a later one to the same thread continues it.
   const routes = calls.filter(call => call.name === 'thread').map((call, index, all) => {
     const thread = isObject(call.args) ? text(call.args.thread) : null
@@ -214,7 +214,7 @@ export default async function run(session: DesktopSession) {
   const result = {
     agent: {name: listed.name, title, installation: installation.id, preparation: installation.preparation, permissions: installation.permissions},
     sections: {requested, routed: !!routed, followed: !!followed, opened}, answers, routes,
-    instances: instances.map(item => item.id),
+    instances: sessions.map(item => item.id),
     work: work.map(conversation => ({instance: conversation.id, inputs: conversation.records.filter(record => record.direction === 'input').length,
       outputs: conversation.records.filter(record => record.direction === 'output' && record.kind === 'message').length,
       modelCalls: conversation.calls.filter(call => call.name === 'generate').length})),

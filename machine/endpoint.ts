@@ -29,12 +29,14 @@ export class Endpoint {
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #scope: string
+  readonly #endpoint: string
   readonly #target: string
   readonly recipient: Recipient
 
   constructor(machine: Machine, clock: Clock, scope: string, recipient: Recipient) {
     if (!isObject(recipient) || !hasKeys(recipient, 'execution' in recipient ? ['execution'] : ['root', 'entry', 'limits'])) throw new Error('Choose an execution or an installed export recipient: supply exactly {execution} or exactly {root,entry,limits}. The execution form addresses an existing open input port; the export form requires an exact prepared root and complete calls/steps/concurrency/timeout limits. Do not combine fields from both forms.')
-    this.#machine = machine; this.#clock = clock; this.#scope = `input:${address(scope).slice(7, 39)}:`
+    if (typeof scope !== 'string' || !scope || scope.length > 256) throw new Error('An endpoint scope is a nonempty string of at most 256 characters')
+    this.#machine = machine; this.#clock = clock; this.#scope = `input:${address(scope).slice(7, 39)}:`; this.#endpoint = scope
     this.recipient = immutable(recipient)
     if ('execution' in recipient) {
       const target = machine.inspect(recipient.execution)
@@ -53,12 +55,15 @@ export class Endpoint {
     }
   }
 
+  // What an endpoint admits is outside content, never the person's: it states
+  // this endpoint as its source and cannot claim another.
   async accept(message: Message): Promise<Readonly<{ executionId: string; sequence?: number }>> {
     validateMessage(message, false)
+    if (message.source !== undefined) throw new Error('An endpoint states its own provenance')
     const id = this.#scope + address(message.id).slice(7)
     const target = this.recipient
     if ('execution' in target) return {executionId: target.execution,
-      sequence: await this.#machine.send(target.execution, {id, content: message.content})}
+      sequence: await this.#machine.send(target.execution, {id, content: message.content, source: {endpoint: this.#endpoint}})}
     const {timeout, ...limits} = target.limits
     return {executionId: await this.#machine.invoke(target.root, target.entry, message.content,
       {...limits, deadline: this.#clock.now() + timeout}, id)}

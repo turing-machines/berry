@@ -15,7 +15,7 @@ import { setup, limits } from './helpers.ts'
 import { compactUntil, summaryInput } from '../machine/context/compaction.ts'
 import { Context } from '../machine/context/context.ts'
 import {references} from '../machine/memory/memory.ts'
-import {sessionPrompt} from '../components/acp/session.ts'
+import {acpSessionPrompt} from '../components/acp/session.ts'
 
 const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const image = { parts: [{ text: 'Read this chart.' }, { mediaType: 'image/png', raw: 'AAAA' }] }
@@ -32,7 +32,7 @@ test('retained file parts preserve Content edges and present explicit unobserved
     assert.equal(JSON.parse(projected[1]!.text).recorded_media.file.$ref, part.file.$ref)
     assert.match(projected[1]!.text, /not a recognition result/)
   }
-  assert.equal(sessionPrompt(value, {})[1]!.type, 'text')
+  assert.equal(acpSessionPrompt(value, {})[1]!.type, 'text')
   for (const malformed of [{...part, raw: 'AAAA'}, {...part, url: 'https://example.test'}, {...part, bytes: -1},
     {...part, file: {$ref: 'not-content'}}, {...part, file: {...part.file, access: true}}]) {
     assert.throws(() => readContent({parts: [malformed]}), /Invalid retained file/)
@@ -49,7 +49,7 @@ test('a data part is content a model and an agent read as its JSON text, never a
   assert.equal(isMediaPart(part), false)
   // A model that reads only text reads it; no provider receives a part it has no form for.
   for (const compile of [openrouter, anthropic]) assert.deepEqual(compile(value, ['text']), [{type: 'text', text: 'Rename this'}, {type: 'text', text: encode(data)}])
-  assert.deepEqual(sessionPrompt(value, {})[1], {type: 'text', text: encode(data)})
+  assert.deepEqual(acpSessionPrompt(value, {})[1], {type: 'text', text: encode(data)})
   for (const malformed of [{data, raw: 'AAAA'}, {data, filename: 'annotation.json'}, {data, mediaType: 'not a media type'}])
     assert.throws(() => readContent({parts: [malformed]}))
 })

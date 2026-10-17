@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {compose} from '../composition/compose.ts'
 import {loadComposition} from '../composition/native.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {buildComposition} from '../native/build.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
@@ -27,14 +27,14 @@ test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
   sources.push({path: 'witness.md', content: `---
 name: witness
-description: Create, inspect and continue one exact film inside its original instance.
+description: Create, inspect and continue one exact film inside its original session.
 language: javascript
-tools: [video_studio, revise_shot, machine.instance.state.read]
+tools: [video_studio, revise_shot, machine.session.state.read]
 ---
 export default async (input, tools) => {
   let first = null, error = null, continued = null, recoveryError = null, revised = null;
   try {first = await tools.video_studio(input)} catch (failure) {error = String(failure)}
-  const held = (await tools["machine.instance.state.read"]({key: 'project'})).value;
+  const held = (await tools["machine.session.state.read"]({key: 'project'})).value;
   if (error && held) {
     try {continued = await tools.video_studio({brief: input.brief, resume: true})} catch (failure) {recoveryError = String(failure)}
   }
@@ -114,7 +114,7 @@ export default async (input, tools) => {
         list: () => names.map(name => ({name: 'higgsfield/' + name, selection: name, definition: definition(name)})),
         resolve: (name, selected) => names.includes(name) ? {definition: selected, execute: async args => ({isError: false, content: await provider(name, args)})} : undefined,
       }}}
-    const bindings = [...instanceTools(machine), higgsfieldJobs(mcp, clock),
+    const bindings = [...sessionTools(machine), higgsfieldJobs(mcp, clock),
       ...(scenario === 'missing-upload' ? [] : [tool("web.upload", input => {
         assert.ok(input.file.$ref)
         if (['unknown-upload', 'recovered-upload', 'mismatched-upload'].includes(scenario)

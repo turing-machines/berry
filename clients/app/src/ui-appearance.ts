@@ -1,11 +1,10 @@
 import {createContext, useContext, useMemo} from 'react'
 import {useStyle} from './ui/style.tsx'
-import type {UIReference} from './ui-reference.ts'
+import type {OpenedReference} from './ui-reference.ts'
 
 // The work a conversation shows beside itself, by the references that opened
 // it. Documents in that conversation receive it as berry.ui.context/1's
 // `opened`, so a card can say its work is open. Presentation only.
-export type OpenedReference = Exclude<UIReference, {kind: 'file'}>
 export const OpenedReferences = createContext<readonly OpenedReference[]>([])
 export const useOpenedReferences = () => useContext(OpenedReferences)
 

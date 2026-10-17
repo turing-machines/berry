@@ -7,7 +7,7 @@ import {runInput,event,textEvents,TextProjection} from '../adapters/ag-ui/protoc
 import type {Event} from '../machine/control/events.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {textEvidence} from '../machine/context/evidence.ts'
-import {executionEvidence} from '../machine/agents.ts'
+import {executionEvidence, sessionRequest} from '../machine/agents.ts'
 import {utf8Length} from '../utils/utf8.ts'
 
 function evidence(value: Json, limit = 65536): Json {
@@ -68,13 +68,13 @@ async function project(machine: Machine, record: Event, threadId: string, runId:
 
 // Authority is checked by the publication owner before reaching this reader.
 // Cursors are existing journal positions; reconnecting reads, never invokes.
-export async function instanceEvents(machine: Machine, instanceId: string, executionId: string | undefined, after: number, signal: AbortSignal) {
-  const id = executionId ?? machine.queries.latest(instanceId), view = machine.inspect(id)
-  if (machine.queries.first(view.rootId) !== instanceId) throw Error('Execution is outside this attached instance')
+export async function threadEvents(machine: Machine, threadId: string, executionId: string | undefined, after: number, signal: AbortSignal) {
+  const id = executionId ?? machine.queries.latest(threadId), view = machine.inspect(id)
+  if (machine.queries.thread(view.id) !== threadId) throw Error('Execution is outside this attached thread')
   const page = await machine.queries.events(id, {after, limit: 8, signal})
-  const events = (await Promise.all(page.events.map(record => project(machine, record, instanceId, id)))).flat()
+  const events = (await Promise.all(page.events.map(record => project(machine, record, threadId, id)))).flat()
   const children = view.calls.filter(call => call.childId).slice(-32).map(call => ({callId: call.id, executionId: call.childId!, name: call.target?.definition.name ?? null}))
-  events.push(event({type: 'ACTIVITY_SNAPSHOT', messageId: `execution:${id}`, activityType: 'execution', metadata: {berry: {executionId: id, event: 'observation'}}, content: {executionId: id, instanceId, entry: view.target.definition.name,
+  events.push(event({type: 'ACTIVITY_SNAPSHOT', messageId: `execution:${id}`, activityType: 'execution', metadata: {berry: {executionId: id, event: 'observation'}}, content: {executionId: id, threadId, entry: view.target.definition.name,
     status: view.status, waitingInput: view.waitingInput, input: evidence(view.input === null ? null : await machine.value(view.input)),
     ...(view.position ? {position: {name: view.position.target.definition.name, target: view.position.target.id}} : {}),
     outcome: view.outcome === null ? null : evidence(await machine.outcome(view.outcome)), children,
@@ -93,7 +93,7 @@ export function agUI(machine:Machine,agents:Agents):HostChannel {
     send:async(value,signal)=>{
       if(!isObject(value) || !hasKeys(value,['operation','runId','target','threadId']) || value.operation!=='cancel'
         || typeof value.target!=='string' || typeof value.threadId!=='string' || typeof value.runId!=='string')throw Error('Expected an explicit AG-UI run cancellation')
-      const request=`instance:${address([value.target,identity(value.target,value.threadId,value.runId)]).slice(7)}`
+      const request=sessionRequest([value.target,identity(value.target,value.threadId,value.runId)])
       const id=machine.queries.request(request)
       if(!id)throw Error('Unknown AG-UI run')
       signal.throwIfAborted();await machine.cancel(id)
@@ -104,7 +104,7 @@ export function agUI(machine:Machine,agents:Agents):HostChannel {
       const input=runInput(value)
       const {threadId,runId,target}=input
       const selected=agents.list().find(item=>item.id===target)
-      const accepted=machine.queries.request(`instance:${address([target,identity(target,threadId,runId)]).slice(7)}`)
+      const accepted=machine.queries.request(sessionRequest([target,identity(target,threadId,runId)]))
       if(!accepted && (!selected || selected.conversation))throw Error('AG-UI requires an explicitly selected finite public export')
       signal.throwIfAborted()
       const id=await agents.start(target,input.input,identity(target,threadId,runId))

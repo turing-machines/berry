@@ -20,6 +20,7 @@ import {readResolvedSurface, type ResolvedSurface} from '../../../../server/obse
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {catalogAction} from '../ui-catalog-actions.ts'
+import type {OpenedReference} from '../ui-reference.ts'
 import {ReferenceChip} from '../ui/reference-chip.tsx'
 import {CollectionIcon} from '../ui/collection.tsx'
 import {AgentChip} from './agent-icon.tsx'
@@ -31,7 +32,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 // History is inert. A captured catalog document without callable actions may
 // render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source: presented, identity, onInstance, onOpen, onPresent, owner, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: PresentedSurface; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void
+export function Surface({api, source: presented, identity, onReference, onOpen, onPresent, owner, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: PresentedSurface; identity(): string; onReference?: ((reference: OpenedReference) => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void
   onPresent?: ((title: string) => void) | undefined; owner?: Readonly<{title: string; icons?: readonly Icon[] | undefined; open(): void}> | undefined
   autoOpen?: () => boolean; onReady?:(()=>void)|undefined; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
   const style = useStyle(), {color, scaled, radius, font} = style
@@ -75,9 +76,9 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
   }, [outbox, refresh])
   const bridge = useCallback(async (command: unknown) => {
     if (historical) throw new Error('This is a saved version. Use the latest card to act.')
-    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onInstance, onFile})
+    const catalog = catalogAction(command, {api, source, opened, value, machine: machine.current, current: () => machine.current, onReference, onFile})
     return catalog ?? dispatch(command)
-  }, [dispatch, api, opened, value?.format, value?.current, value?.instanceId, source, onInstance, onFile, historical])
+  }, [dispatch, api, opened, value?.format, value?.current, source, onReference, onFile, historical])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {

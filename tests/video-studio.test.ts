@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {compose} from '../composition/compose.ts'
 import {composeRoutines} from '../composition/native.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {parseRoutine} from '../native/parse.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -19,7 +19,7 @@ for (const scenario of [
   const source = await readFile(new URL('../bundles/video-studio/main.md', import.meta.url), 'utf8')
   const revision = await readFile(new URL('../bundles/video-studio/revise_shot.md', import.meta.url), 'utf8')
   const inspectEdit = await readFile(new URL('../bundles/video-studio/inspect_edit.md', import.meta.url), 'utf8')
-  const witness = '---\nname: witness\ndescription: Create and explicitly revise one existing scene in the same conversation instance.\nlanguage: javascript\ntools: [video_studio, revise_shot]\n---\nexport default async (input, tools) => {const result = await tools.video_studio(input); const manual = await tools.revise_shot({index: 0, instruction: "Adjust only the first scene"}); return {...result, manual}}'
+  const witness = '---\nname: witness\ndescription: Create and explicitly revise one existing scene in the same session.\nlanguage: javascript\ntools: [video_studio, revise_shot]\n---\nexport default async (input, tools) => {const result = await tools.video_studio(input); const manual = await tools.revise_shot({index: 0, instruction: "Adjust only the first scene"}); return {...result, manual}}'
   const renders: any[] = [], generations: string[] = [], clipSeconds: number[] = []
   const seconds = scenario.durations.reduce((sum, duration) => sum + duration, 0)
   const plan = {title: 'Witness', style: 'Style', character: 'Character', music: 'Music',
@@ -31,7 +31,7 @@ for (const scenario of [
       tool: {definition: {name, description: 'Controlled composition witness'}, execute: async input => ({isError: false, content: await execute(input)})}})
     const asset = async (kind: string) => {generations.push(kind); return {assets: [{file: {$ref: await machine.retain(kind + generations.length)}}]}}
     const bindings = [
-      ...instanceTools(machine),
+      ...sessionTools(machine),
       tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
       tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('plan_film', input => {assert.equal(input.durationSeconds, seconds); return plan}),

@@ -13,9 +13,20 @@ import {validateInput} from './control/tool-definition.ts'
 import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
 
-export type InstanceOpening = 'startup' | 'conversation' | 'instance' | 'message' | 'schedule'
-export const instanceOpening = (requestId: string | undefined): InstanceOpening =>
-  (/^(startup|conversation|instance|message|schedule):/.exec(requestId ?? '')?.[1] ?? 'startup') as InstanceOpening
+// How a session was opened, recorded in its primary thread's start receipt:
+// the host's startup, an agent's default conversation, an explicit new session,
+// work another session delegated to it, or a schedule.
+export type SessionOpening = 'startup' | 'conversation' | 'session' | 'delegation' | 'schedule'
+export const sessionOpening = (requestId: string | undefined): SessionOpening | undefined =>
+  /^startup:\d+$/.test(requestId ?? '') ? 'startup'
+    : /^(conversation|session|delegation|schedule):[a-f0-9]{64}$/.exec(requestId ?? '')?.[1] as SessionOpening | undefined
+export const sessionRequest = (key: Json, opening: 'session' | 'delegation' = 'session') => `${opening}:${address(key).slice(7)}`
+
+// One status rule for every thread, read from its latest execution: work in
+// progress, waiting for input, or ended; ended work that can take input again
+// waits too. A thread whose binding is unavailable has an unknown state.
+export const threadStatus = (latest: ExecutionView & Readonly<{status: 'running' | 'idle' | string}>, available: boolean, continuable: boolean) =>
+  !latest.outcome ? latest.status as 'running' | 'idle' : !available ? 'unknown' as const : continuable ? 'idle' as const : 'terminated' as const
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 export const conversationRequest = (agent: string, input?: Json) => `conversation:${address(input === undefined ? agent : [agent, input]).slice(7)}`
@@ -64,9 +75,12 @@ export function selectedAgentEntries(machine: Machine): ReadonlyMap<string, List
 }
 
 export type WorkScope = Readonly<{caller: ExecutionView; grants: readonly string[]; configured?: readonly Entry[] | undefined}>
+// Work is accessible by its session: threads of one session share it, and
+// another session is reached through its primary thread's agent.
 export function canAccessExecution(machine: Machine, view: ExecutionView, scope: WorkScope): boolean {
-  if (machine.queries.first(view.rootId) === machine.queries.first(scope.caller.rootId)) return true
-  let root = machine.inspect(view.rootId)
+  const session = machine.queries.session(view.id)
+  if (session === machine.queries.session(scope.caller.id)) return true
+  let root = machine.inspect(machine.queries.latest(session))
   for (;;) {
     const origin = machine.executionOrigin(root.id)
     const configured = scope.configured?.some(entry => scope.grants.includes(entry.target) && entry.target === root.target.id
@@ -74,7 +88,7 @@ export function canAccessExecution(machine: Machine, view: ExecutionView, scope:
     if (!configured && !retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})
       .some(({prepared}) => prepared.installation.permissions.every(permission => scope.grants.includes(permission)))) return false
     // Context includes earlier public exchanges. Narrowing a later preparation
-    // must not disclose the earlier instance's more privileged history.
+    // must not disclose the earlier session's more privileged history.
     if (!root.previousExecutionId) return true
     root = machine.inspect(root.previousExecutionId)
   }
@@ -82,7 +96,7 @@ export function canAccessExecution(machine: Machine, view: ExecutionView, scope:
 
 export function executionAccess(machine: Machine, view: ExecutionView, scope: WorkScope): 'context' | 'metadata' | undefined {
   if (canAccessExecution(machine, view, scope)) return 'context'
-  const root = machine.inspect(view.rootId), origin = machine.executionOrigin(root.id)
+  const root = machine.inspect(machine.queries.session(view.id)), origin = machine.executionOrigin(root.id)
   // A public declaration establishes observability, never conversation or
   // command authority. Technical roots cannot infer this role from their name.
   return retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})
@@ -100,17 +114,20 @@ export function executionEvidence(value: Json, limit = 1024) {
 export async function describeExecution(machine: Machine, view: ExecutionView,
   options: Readonly<{context?: boolean; configured?: readonly Entry[] | undefined; access?: 'context' | 'metadata'}> = {}) {
   const {configured, access = 'context'} = options, context = options.context !== false && access === 'context'
-  const instance = machine.queries.first(view.rootId), activity = machine.queries.activity(view.id)
+  const thread = machine.queries.thread(view.id), session = machine.queries.session(view.id), activity = machine.queries.activity(view.id)
   const input = view.parentCallId === null ? activity.input : view.input
-  const root = machine.inspect(view.rootId), origin = machine.executionOrigin(root.id)
+  const root = machine.inspect(session), origin = machine.executionOrigin(root.id)
   const retained = retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})[0]
   const agent = retained?.agent
   const recent = context ? machine.queries.recentMessages(view.id) : []
   const calls = [...view.calls.filter(call => !call.outcome), ...view.calls.filter(call => call.outcome).reverse()]
-  return {executionId: view.id, instance, rootExecutionId:view.rootId,parentCallId: view.parentCallId,
+  return {executionId: view.id, thread, session, ...(thread === session ? {} : {parentThreadId: machine.inspect(thread).parentThreadId}),
+    rootExecutionId: view.rootId, parentCallId: view.parentCallId,
     parentExecutionId:view.parentCallId===null?null:machine.queries.owner(view.parentCallId)??null,
-    target: view.target.id, description: view.target.definition.description, status: machine.inspect(view.id).status,
-    waitingInput: view.waitingInput,
+    target: view.target.id, description: view.target.definition.description,
+    status: view.parentCallId === null ? threadStatus(machine.inspect(view.id), machine.hasTarget(view.target), machine.hasTarget(view.target) && machine.canResume(view.id))
+      : machine.inspect(view.id).status,
+    waitingInput: view.waitingInput, ...(view.closed ? {closed: true} : {}),
     calls: {items: calls.slice(0, 8).map(call => ({id: call.id, name: call.target?.definition.name ?? null,
       status: call.outcome?.status ?? (call.childId ? machine.inspect(call.childId).status : call.dispatched ? 'running' : 'accepted'),
       async: call.async === true, childExecutionId: call.childId})), total: calls.length, complete: calls.length <= 8},
@@ -130,12 +147,14 @@ export async function describeWork(machine: Machine, scope: WorkScope, query: Ex
   const page = machine.queries.list({roots: true, reverse: true, limit: 32, ...query})
   const items = []
   for (const view of page.items) {
+    // Work is listed by session; a session's threads are read through it.
+    if (machine.queries.thread(view.id) !== machine.queries.session(view.id)) continue
     const access = executionAccess(machine, view, scope)
     if (access) items.push(await describeExecution(machine, view, {context, configured: scope.configured, access}))
   }
   return {...page, items,
     scope: 'Public agent activity and accessible work, in bounded reverse admission order. Metadata-only items omit requests, messages and results and cannot be commanded. Call lists prefer open calls and may be incomplete. Private technical roots are excluded.',
-    caller: {execution: scope.caller.id, instance: machine.queries.first(scope.caller.rootId), target: machine.inspect(scope.caller.rootId).target.id}}
+    caller: {execution: scope.caller.id, thread: machine.queries.thread(scope.caller.id), session: machine.queries.session(scope.caller.id), target: machine.inspect(scope.caller.rootId).target.id}}
 }
 export type Configuration = Readonly<{
   entry?: PublicEntry | undefined
@@ -189,8 +208,9 @@ export function startupExecution(machine: Machine, configuration: Pick<Configura
   return retained === undefined ? undefined : machine.queries.latest(retained)
 }
 
-// Public exports, instances and their interfaces are projections, not another
-// registry. An instance is the initial root plus its explicit continuations.
+// Public exports, sessions and their threads are projections, not another
+// registry. A thread is its first root plus its explicit continuations; a
+// session is its primary thread and the threads spawned inside it.
 export class Agents {
   readonly #machine: Machine
   readonly #clock: Clock
@@ -237,8 +257,8 @@ export class Agents {
   get home() {
     if (!this.#configuration.startup && !this.#configuration.executionId) return undefined
     const executionId = this.#startup()
-    const instanceId = executionId === undefined ? undefined : this.#machine.queries.first(executionId)
-    const origin = instanceId === undefined ? undefined : this.#machine.inspect(instanceId).origin
+    const sessionId = executionId === undefined ? undefined : this.#machine.queries.first(executionId)
+    const origin = sessionId === undefined ? undefined : this.#machine.inspect(sessionId).origin
     const selected = this.#configuration.entrySelection
     const pending = selected && this.pending().find(item => item.id === selected.id)?.agents
     const publicId = isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
@@ -246,7 +266,7 @@ export class Agents {
         : pending?.length === 1 ? pending[0]!.id : undefined)
     return { ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(this.#configuration.entrySelection ? {installation: this.#configuration.entrySelection.id} : {}),
-      ...(instanceId === undefined ? {} : {instanceId}) }
+      ...(sessionId === undefined ? {} : {sessionId}) }
   }
 
   #startup(): string | undefined {
@@ -285,7 +305,7 @@ export class Agents {
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
         ...(entry.preparing ? {preparing: entry.preparing} : {}),
         ...(!entry.conversation ? {acceptsEmptyInput: entry.acceptsEmptyInput} : {}),
-        conversation: entry.conversation === true, ...(executionId ? { executionId, instanceId: this.#machine.queries.first(executionId) } : {}) }
+        conversation: entry.conversation === true, ...(executionId ? { executionId, sessionId: this.#machine.queries.first(executionId) } : {}) }
     })
   }
 
@@ -295,16 +315,16 @@ export class Agents {
         title: declaration.title, description: declaration.description, ...(declaration.icons === undefined ? {} : {icons: declaration.icons})}))}))
   }
 
-  #opened(execution: ExecutionView): boolean {
-    if (execution.parentCallId !== null || execution.previousExecutionId !== undefined) return false
+  // A public session is a primary thread opened through a recorded public
+  // opening. Threads spawned inside it belong to it and are not sessions.
+  #opened(execution: ExecutionView): SessionOpening | undefined {
+    if (execution.parentCallId !== null || execution.previousExecutionId !== undefined || execution.parentThreadId !== undefined) return undefined
     const startup = this.#configuration.executionId
-    return startup !== undefined && this.#machine.queries.first(startup) === execution.id
-      // The accepted opening survives a missing or removed startup selection.
-      // The current host pointer is not the owner of retained work membership.
-      || /^startup:\d+$/.test(execution.requestId ?? '')
-      || /^(conversation|instance|message):[a-f0-9]{64}$/.test(execution.requestId ?? '')
-      || /^schedule:[a-f0-9]{64}$/.test(execution.requestId ?? '')
-        && retainedExports(this.#machine.installations, execution).some(item => item.agent !== undefined)
+    // The accepted opening survives a missing or removed startup selection.
+    // The current host pointer is not the owner of retained work membership.
+    if (startup !== undefined && this.#machine.queries.first(startup) === execution.id) return 'startup'
+    const opening = sessionOpening(execution.requestId)
+    return opening === 'schedule' && !retainedExports(this.#machine.installations, execution).some(item => item.agent !== undefined) ? undefined : opening
   }
 
   #retained(initial: ExecutionView) {
@@ -326,7 +346,7 @@ export class Agents {
         ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
     if (origin !== undefined) {
-      // Provenance still says what the instance is, such as a conversation,
+      // Provenance still says what the session is, such as a conversation,
       // when its exact binding or grant is no longer supplied. It lends no
       // grant: a conversation continues by following its agent.
       const declared = openingDeclaration(this.#machine.installations, origin)
@@ -340,9 +360,9 @@ export class Agents {
       welcome: undefined, icons: undefined, available: this.#machine.hasTarget(initial.target)} : undefined
   }
 
-  instance(id: string) {
-    const initial = this.#machine.inspect(id)
-    if (!this.#opened(initial)) throw new Error('Unknown public agent instance')
+  session(id: string) {
+    const initial = this.#machine.inspect(id), opening = this.#opened(initial)
+    if (!opening) throw new Error('Unknown public session')
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
     const entry = this.#retained(execution)
     const definition: Pick<AgentDeclaration, 'description' | 'welcome'> & {name: string; title?: string} = entry ?? initial.target.definition
@@ -352,22 +372,17 @@ export class Agents {
     // A conversation belongs to its agent: when its own recorded program is no
     // longer supplied, its next input continues it on the agent's current one.
     const agent = entry?.conversation && publicId !== undefined ? this.#public().get(publicId) : undefined
-    const follows = entry?.available !== true && agent?.available === true
+    const follows = !execution.closed && entry?.available !== true && agent?.available === true
     const available = entry?.available === true || follows
     const preparing = entry?.available !== true && (agent ? agent.preparing === true : !!entry && 'preparing' in entry && entry.preparing === true)
     const continuable = available && (follows || this.#machine.canResume(execution.id))
     const unavailable = (agent ? agent.reason : entry && 'reason' in entry ? entry.reason : undefined)
       ?? (entry?.conversation && !agent ? 'This agent is no longer installed' : 'Recorded agent binding is unavailable')
     // Other open work is not ended by its missing binding; it continues once
-    // the same binding is available again, or after it is stopped.
+    // the same binding is available again, or after it is closed.
     const reason = preparing ? undefined : !available ? execution.outcome || agent || entry?.conversation && publicId !== undefined ? unavailable : 'Open work waits until its recorded binding is available again: ' + unavailable
-      : execution.outcome && !continuable ? 'This instance has finished and does not support continuation' : undefined
+      : execution.outcome && !continuable ? 'This session has ended' : undefined
     const activity = this.#machine.queries.activity(id)
-    // Interface metadata never decides lifetime. A continuing binding can wait
-    // between bounded executions; outcome still describes the last work only.
-    const status = !execution.outcome ? execution.status as 'running' | 'idle'
-      : !available ? 'unknown' as const
-      : continuable ? 'idle' as const : 'terminated' as const
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
       ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(definition.title === undefined ? {} : {title: definition.title}),
@@ -375,66 +390,74 @@ export class Agents {
       executionId: execution.id, conversation: entry?.conversation === true,
       ...(preparing ? {preparing: true as const} : {}),
       ...(reason === undefined ? {} : {reason}),
-      startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
-      // How the conversation was opened: the host's startup, the person's client,
-      // a message from another conversation's work, or a schedule.
-      opening: instanceOpening(initial.requestId),
+      startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision, opening,
       acceptsInput: available && (execution.outcome ? continuable : execution.target.port?.input === true),
-      available, status, outcome: execution.outcome, waitingInput: execution.waitingInput })
+      available, status: threadStatus(execution, available, continuable), outcome: execution.outcome, waitingInput: execution.waitingInput,
+      ...(execution.closed ? {closed: true as const} : {}) })
   }
 
-  async describe(id: string) {
-    const instance = this.instance(id), input = this.#machine.queries.activity(id).input
-    const outcome = instance.outcome ? await this.#machine.outcome(instance.outcome) : null
-    if (input === null) return {...instance, outcome, preview: ''}
+  // A thread of a public session. The primary thread is the session itself;
+  // a spawned thread continues on its own binding, never following an agent.
+  thread(id: string) {
+    const machine = this.#machine, initial = machine.inspect(id)
+    if (machine.queries.thread(id) !== id) throw new Error('Unknown thread')
+    if (initial.parentThreadId === undefined) return {...this.session(id), sessionId: id}
+    const sessionId = machine.queries.session(id), session = this.session(sessionId)
+    const execution = machine.inspect(machine.queries.latest(id)), activity = machine.queries.activity(id)
+    const available = machine.hasTarget(execution.target), continuable = available && machine.canResume(execution.id)
+    const reason = execution.closed ? 'This thread is closed' : !available ? 'Recorded binding is unavailable'
+      : execution.outcome && !continuable ? 'This thread has ended' : undefined
+    return immutable({id, sessionId, parentThreadId: initial.parentThreadId, target: initial.target.id, ...(reason === undefined ? {} : {reason}),
+      name: session.name, ...(session.title === undefined ? {} : {title: session.title}), description: session.description,
+      ...(session.agentId === undefined ? {} : {agentId: session.agentId}), ...(session.icons === undefined ? {} : {icons: session.icons}),
+      executionId: execution.id, conversation: !!execution.target.port?.output,
+      startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
+      acceptsInput: available && (execution.outcome ? continuable : execution.target.port?.input === true),
+      available, status: threadStatus(execution, available, continuable), outcome: execution.outcome, waitingInput: execution.waitingInput,
+      ...(execution.closed ? {closed: true as const} : {}) })
+  }
+
+  async #preview(id: string) {
+    const input = this.#machine.queries.activity(id).input
+    if (input === null) return ''
     // History owns bounded value caching; the projection retains no growing
     // inventory of every input ever visited in the work list.
     const value = await this.#machine.value(input)
     const brief = (text: string) => text.slice(0, 512).replace(/\s+/g, ' ').trim().slice(0, 200)
-    let preview: string
-    if (typeof value === 'string') preview = brief(value)
-    else if (isObject(value) && Array.isArray(value.parts)) {
-      preview = brief(value.parts.slice(0, 8).map(part => isObject(part)
-        ? typeof part.text === 'string' ? brief(part.text)
-          : typeof part.mediaType === 'string' ? `[${brief(typeof part.filename === 'string' ? part.filename : part.mediaType)}]` : ''
-        : '').filter(Boolean).join(' '))
-    } else {
-      // Structured input is opaque application data. Do not stringify media
-      // bytes or guess a task title from arbitrary nested fields; it has no
-      // textual preview, so clients name the work by its agent.
-      preview = Array.isArray(value) || isObject(value) ? '' : String(value)
-    }
-    return {...instance, outcome, preview}
+    if (typeof value === 'string') return brief(value)
+    if (isObject(value) && Array.isArray(value.parts)) return brief(value.parts.slice(0, 8).map(part => isObject(part)
+      ? typeof part.text === 'string' ? brief(part.text)
+        : typeof part.mediaType === 'string' ? `[${brief(typeof part.filename === 'string' ? part.filename : part.mediaType)}]` : ''
+      : '').filter(Boolean).join(' '))
+    // Structured input is opaque application data. Do not stringify media
+    // bytes or guess a task title from arbitrary nested fields; it has no
+    // textual preview, so clients name the work by its agent.
+    return Array.isArray(value) || isObject(value) ? '' : String(value)
   }
 
-  async instances(after = 0, limit = 64, target?: string) {
+  async describe(id: string) {
+    const thread = this.thread(id)
+    return {...thread, outcome: thread.outcome ? await this.#machine.outcome(thread.outcome) : null, preview: await this.#preview(id),
+      // A session lists all of its threads; a thread, those it spawned.
+      threads: await Promise.all(this.#machine.queries.threads(thread.sessionId).filter(item => item !== id
+        && (thread.sessionId === id || this.#machine.inspect(item).parentThreadId === id)).map(async item => {
+        const child = this.thread(item)
+        return {...child, outcome: child.outcome ? await this.#machine.outcome(child.outcome) : null, preview: await this.#preview(item)}
+      }))}
+  }
+
+  async sessions(after = 0, limit = 64, target?: string) {
     const page = this.#machine.queries.list({ roots: true, after, limit, ...(target === undefined ? {} : { target }) })
     return { ...page, items: await Promise.all(page.items.filter(execution => this.#opened(execution))
       .map(execution => this.describe(execution.id))) }
   }
 
   async history(id: string, options: Parameters<Machine['queries']['messages']>[1] = {}, pending?: string) {
-    this.instance(id)
+    this.thread(id)
     const execution = await this.#machine.status(this.#machine.queries.latest(id))
     const page = await this.#machine.queries.messages(id, options)
     return {...page, execution,
       ...(pending === undefined ? {} : {receipt: this.#machine.queries.inputReceipt(id, pending)})}
-  }
-
-  // A workspace projects an execution without registering a public agent or
-  // opening another instance. Roots and children share the client view.
-  async workspace(id: string) {
-    const machine=this.#machine, view=machine.inspect(id)
-    if(view.parentCallId===null && this.#opened(machine.inspect(machine.queries.first(id))))return this.describe(machine.queries.first(id))
-    const state=await machine.status(id), activity=machine.queries.activity(id)
-    return {id:view.id,target:view.target.id,name:view.target.definition.name,
-      ...(view.target.definition.title ? {title:view.target.definition.title}:{}),description:view.target.definition.description,
-      executionId:view.id,conversation:!!view.target.port?.output,available:machine.hasTarget(view.target),
-      startedAt:activity.startedAt,updatedAt:activity.updatedAt,revision:activity.revision,
-      preview:view.input===null?'':encode(executionEvidence(await machine.value(view.input))),
-      acceptsInput:!view.outcome && !!view.target.port?.input && machine.hasTarget(view.target),
-      status:view.outcome ? 'terminated' as const : state.status==='idle'?'idle' as const:'running' as const,
-      outcome:state.outcome,waitingInput:view.waitingInput}
   }
 
   async #accepted(target: string, signal?: AbortSignal) {
@@ -456,8 +479,8 @@ export class Agents {
     return { ...budget, deadline: this.#clock.now() + timeout }
   }
 
-  // The default conversation-opening policy reuses one chain. Explicit instance
-  // creation below is independent of this UI policy and of interface support.
+  // The default conversation-opening policy reuses one session. Explicit
+  // session creation below is independent of this UI policy and of interfaces.
   async open(target: string, input?: Json, signal?: AbortSignal): Promise<string> {
     // Reopening the retained view requires no implementation acquisition.
     // Only a genuinely new opening joins this selected preparation's loading.
@@ -471,12 +494,12 @@ export class Agents {
     return this.#machine.queries.latest(await openConversation(this.#machine, target, entry, input, this.#limits(), signal))
   }
   async start(target: string, input: Json | undefined, requestId: string, signal?: AbortSignal): Promise<string> {
-    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid instance request ID')
-    const request = `instance:${address([target, requestId]).slice(7)}`
+    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid session request ID')
+    const request = sessionRequest([target, requestId])
     const accepted = this.#machine.queries.request(request)
     if (accepted !== undefined) {
       const initial = this.#machine.inspect(this.#machine.queries.first(accepted))
-      if (initial.input !== (input === undefined ? null : address(input))) throw new Error('Instance request ID was already used with different input')
+      if (initial.input !== (input === undefined ? null : address(input))) throw new Error('Session request ID was already used with different input')
       return initial.id
     }
     const entry = await this.#accepted(target, signal)
@@ -486,26 +509,15 @@ export class Agents {
     if (!this.entry) throw new Error('No default entry is selected; invoke an explicit prepared export')
     return this.start(this.entry, input, requestId, signal)
   }
-  async resume(id: string, signal?: AbortSignal): Promise<string> {
-    const instanceId = this.#machine.queries.first(id)
-    await this.#readyInstance(instanceId, signal)
-    if (await this.follow(instanceId)) return this.#machine.queries.latest(instanceId)
-    const entry = this.#retained(this.#machine.inspect(id))
-    this.instance(instanceId)
-    if (!entry || !this.#machine.canResume(id)) throw new Error('Instance does not support continuation')
-    if (!entry.available) throw new Error('Agent is unavailable')
-    return this.#machine.resume(id, this.#limits(), entry.permissions)
-  }
-
   // The successor of a conversation's last segment on its agent's current
   // preparation and grant. A program that accepts the retained state carries
   // it; one that supports only a fresh start keeps the conversation's history
   // and begins its state again.
-  #continuation(instanceId: string, executionId: string, preparation: string) {
+  #continuation(sessionId: string, executionId: string, preparation: string) {
     const machine = this.#machine, state = machine.state
-    this.instance(instanceId)
-    const previous = machine.inspect(executionId), initial = machine.inspect(instanceId)
-    if (!state || machine.queries.first(executionId) !== instanceId || !previous.outcome && previous.status !== 'idle'
+    this.session(sessionId)
+    const previous = machine.inspect(executionId), initial = machine.inspect(sessionId)
+    if (!state || machine.queries.first(executionId) !== sessionId || !previous.outcome && previous.status !== 'idle'
       || previous.parentCallId !== null || !previous.target.port?.input) throw new Error('Stop the current response before this conversation continues')
     const origin = initial.origin
     if (!isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') throw new Error('Conversation has no retained public agent identity')
@@ -523,7 +535,7 @@ export class Agents {
     const carried = before !== undefined && address(before.installation.composition) === address(after.installation.composition)
       || address(target) === address(previous.target) || machine.supportsSourceUpdate(target)
     if (!carried && !machine.supportsSourceUpdate(target, true)) throw new Error('This conversation cannot continue on its agent\'s current program')
-    const next = machine.queries.latest(instanceId)
+    const next = machine.queries.latest(sessionId)
     if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; continue from its latest execution')
     return {previous, target, fresh: !carried, permissions: exportGrant(after, entry, machine.targets),
       origin: {preparation: reference(preparation), agent: origin.agent, selection: origin.selection}}
@@ -534,24 +546,24 @@ export class Agents {
   // either differs from its last segment: a new release, changed access or a
   // program the machine no longer supplies. Running work keeps the grant and
   // program it was admitted with until it ends.
-  async follow(instanceId: string): Promise<boolean> {
+  async follow(sessionId: string): Promise<boolean> {
     const machine = this.#machine
-    const owned = await machine.agentPermissions.read(instanceId)
+    const owned = await machine.agentPermissions.read(sessionId)
     if (!owned) return false
     const {previous, desired, selection, agent} = owned
-    if (!desired.available || previous.status === 'running') return false
+    if (!desired.available || previous.status === 'running' || previous.closed) return false
     const origin = machine.executionOrigin(previous.id)
     const current = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
     const entry = desired.installation.exports.find(item => item.name === desired.agents[agent]!.entry)
     if (current?.root === desired.root && entry && address([...previous.permissions].sort()) === address(exportGrant(desired, entry, machine.targets))) return false
-    const selected = this.#continuation(instanceId, previous.id, desired.root)
+    const selected = this.#continuation(sessionId, previous.id, desired.root)
     await machine.updateContinuation(previous.id, selected.target, selected.permissions, selected.origin, this.#limits(),
       [{namespace: settingsNamespace, key: selection.id, version: selection.version}], selected.fresh)
     return true
   }
 
-  async #follow(instanceId: string): Promise<void> {
-    try {await this.follow(instanceId)}
+  async #follow(sessionId: string): Promise<void> {
+    try {await this.follow(sessionId)}
     catch (error) {
       // Input and another selection can win the transaction; the next idle
       // boundary follows again. A closing machine stops here.
@@ -559,28 +571,32 @@ export class Agents {
     }
   }
 
-  async sendInput(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal) {
+  // Input to a thread of a public session. A session's primary thread first
+  // follows its agent at this idle boundary; a spawned thread keeps its own.
+  async send(threadId: string, message: Message, limits: Limits, signal?: AbortSignal) {
     const held = immutable({message, limits}), machine = this.#machine
     validateMessage(held.message, false)
-    this.instance(instanceId)
+    const thread = this.thread(threadId)
     // Receipt recovery has no implementation dependency. Control validates the
     // original bytes and provenance before considering current access or work.
-    if (machine.queries.inputReceipt(instanceId, held.message.id))
-      return machine.sendInstance(instanceId, held.message, held.limits, signal)
+    if (machine.queries.inputReceipt(threadId, held.message.id))
+      return machine.sendThread(threadId, held.message, held.limits, signal)
     validateLimits(held.limits, this.#clock.now())
-    await this.#readyInstance(instanceId, signal)
-    await this.#follow(instanceId)
+    if (thread.sessionId === threadId) {
+      await this.#readySession(threadId, signal)
+      await this.#follow(threadId)
+    }
     signal?.throwIfAborted()
-    const permissions = machine.inspect(machine.queries.latest(instanceId)).permissions
-    return machine.sendInstance(instanceId, held.message, held.limits, signal, {permissions, conditions: []})
+    const permissions = machine.inspect(machine.queries.latest(threadId)).permissions
+    return machine.sendThread(threadId, held.message, held.limits, signal, {permissions, conditions: []})
   }
 
-  async #readyInstance(instanceId: string, signal?: AbortSignal): Promise<void> {
+  async #readySession(sessionId: string, signal?: AbortSignal): Promise<void> {
     const machine = this.#machine
-    this.instance(instanceId)
-    const previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
+    this.session(sessionId)
+    const previous = machine.inspect(machine.queries.latest(sessionId)), origin = machine.executionOrigin(previous.id)
     const applied = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
-    const desired = (await machine.agentPermissions.read(instanceId))?.desired
+    const desired = (await machine.agentPermissions.read(sessionId))?.desired
     const pending = new Set([applied, desired].flatMap(item => item?.preparing ? [item.root] : []))
     await Promise.all([...pending].map(root => machine.readyPreparation(root, signal)))
     signal?.throwIfAborted()
@@ -631,7 +647,7 @@ export class Agents {
     return shipped
   }
 
-  // Every opened conversation follows its agent when the machine opens or a
+  // Every opened session follows its agent when the machine opens or a
   // selection changes, so none waits for input to move to its current program.
   async followSelections(): Promise<void> {
     const machine = this.#machine

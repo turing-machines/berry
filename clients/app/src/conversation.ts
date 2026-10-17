@@ -1,5 +1,5 @@
 import type {Storage} from '../../shared/storage.ts'
-import { Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type HistoryPage, type Page } from '../../shared/api.ts'
+import { Api, ApiError, TransportError, type Agent, type ExecutionStatus, type HistoryPage, type Page, type ThreadView } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation, type PresentedSurface} from '../../../machine/ui/content.ts'
 import { isMediaPart, modality, readContent, type Part } from '../../../machine/ports/content.ts'
@@ -37,9 +37,16 @@ type Saved = Readonly<{ generation?: number; executionId?: string | undefined; d
 export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: ActivityReport} | {question: PresentedSurface})>
 // An activity message (AG-UI's role "activity") is the one account of that work:
 // every step in the order it happened, never the assistant's answer.
-// A message another conversation sent here names its sender: it is not the person's.
+// A message another thread sent here names its sender thread: it is not the person's.
+// Work this conversation handed to a thread of its session, or to a session of
+// another agent, stands where it was handed over; what that thread answers
+// comes back as its answer, never as the person's message.
+export type ThreadCard = Readonly<{thread: string; title: string; request: string}>
+export type ThreadAnswer = Readonly<{thread: string; content: Json; status?: NonNullable<ExecutionStatus['outcome']>['status']}>
 export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource; sender?: string}>
   | Readonly<{role: 'activity'; content: readonly ActivityEntry[]}>
+  | Readonly<{role: 'thread'; content: ThreadCard}>
+  | Readonly<{role: 'answer'; content: ThreadAnswer}>
   | Readonly<{role: 'history'; content: Reference; notice?: string}>
   | Readonly<{role: 'navigation'; content: Navigation}>
   | Readonly<{role: 'scheduled'; content: Json}>)
@@ -70,8 +77,8 @@ export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string
   generation?: number
-  agent?: Agent | Instance
-  instanceId?: string | undefined
+  agent?: Agent | ThreadView
+  threadId?: string | undefined
   selecting?: boolean
   agentId?: string | undefined
   executionId?: string | undefined
@@ -95,7 +102,7 @@ export type Snapshot = Readonly<{
 }>
 
 export type ConversationContext = Readonly<{machineId: string; generation: number; agent: Agent;
-  instance?: Instance; opened: boolean; startup: boolean}>
+  thread?: ThreadView; opened: boolean; startup: boolean}>
 
 // A conversation works exactly while it owes the person something: a message
 // being sent, or a running execution that has not said it waits or only
@@ -132,11 +139,31 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : '
 const retryable = (error: unknown) => error === undefined || error instanceof TypeError || error instanceof TransportError
   || error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
   || error instanceof ApiError && (error.status === 408 || error.status === 429 || error.status >= 500)
+// A routed card: the thread this conversation's message went to, a thread of
+// this session or another agent's session, whose ID is its primary thread's.
+function threadCard(content: Json): ThreadCard | undefined {
+  if (!isObject(content) || content.type !== 'message.routed' || typeof content.thread !== 'string' || !content.thread
+    || typeof content.title !== 'string' || typeof content.request !== 'string') return undefined
+  return {thread: content.thread, title: content.title, request: content.request}
+}
 const completed = (value: Json): { id: string; content: Json } | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('type' in value) || value.type !== 'response.completed' || !('response' in value)) return undefined
   const response = value.response
   if (!response || typeof response !== 'object' || Array.isArray(response) || !('id' in response) || typeof response.id !== 'string' || !Object.hasOwn(response, 'content')) return undefined
   return response as { id: string; content: Json }
+}
+// An answer another thread sent here: its output, or its end, delivered as
+// input from that thread.
+function threadAnswer(record: Page['records'][number]): ThreadAnswer | undefined {
+  const content = record.content
+  if (!record.source || !('thread' in record.source) || !isObject(content) || typeof content.thread !== 'string') return undefined
+  if (content.type === 'thread.output' && Object.hasOwn(content, 'value')) {
+    const value = content.value as Json
+    return {thread: content.thread, content: completed(value)?.content ?? value}
+  }
+  if (content.type === 'thread.completed' && Object.hasOwn(content, 'value') && typeof content.status === 'string'
+    && ['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(content.status))
+    return {thread: content.thread, content: content.value as Json, status: content.status as NonNullable<ThreadAnswer['status']>}
 }
 const pause = (milliseconds: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   signal.throwIfAborted()
@@ -236,7 +263,7 @@ export class Conversation extends ObservableState<Snapshot> {
   }
 
   async claimNavigation(messageId: string, navigation: Navigation): Promise<boolean> {
-    if (!this.#livePresentations.has(messageId) || navigation.trigger.instance !== this.state.instanceId
+    if (!this.#livePresentations.has(messageId) || navigation.trigger.thread !== this.state.threadId
       || this.#submittedHere !== navigation.trigger.message || this.#saved.navigated?.includes(navigation.call)) return false
     // Persist the claim before navigation; replay or a second observer cannot
     // turn a retained publication into another automatic workspace switch.
@@ -281,31 +308,32 @@ export class Conversation extends ObservableState<Snapshot> {
     catch (error) {if (error instanceof ApiError && error.status === 404) return false; throw error}
   }
 
-  async #belongs(executionId: string, instanceId: string, signal: AbortSignal): Promise<boolean> {
-    try { return (await this.#api.status(executionId, signal)).instanceId === instanceId }
+  async #belongs(executionId: string, threadId: string, signal: AbortSignal): Promise<boolean> {
+    try { return (await this.#api.status(executionId, signal)).threadId === threadId }
     catch (error) { if (error instanceof ApiError && error.status === 404) return false; throw error }
   }
 
-  async #draft(scope: string, agent: Agent, instance: Instance | undefined, generation: number, signal: AbortSignal,
+  // A draft belongs to its thread; before a session opens, to its agent's launcher.
+  async #draft(scope: string, agent: Agent, thread: ThreadView | undefined, generation: number, signal: AbortSignal,
     opened: boolean, startup: boolean): Promise<{key: string; saved: Saved; transferred?: string}> {
-    const launcher = `${scope}/agents/${agent.id}`, key = instance ? `${scope}/instances/${instance.id}` : launcher
+    const launcher = `${scope}/agents/${agent.id}`, key = thread ? `${scope}/threads/${thread.id}` : launcher
     if (key === this.#key) return {key, saved: await this.#current(this.#saved, generation, signal) ? this.#saved : {draft: empty}}
     const text = await readClientState(this.#storage, key, this.#api.url)
     signal.throwIfAborted()
     if (text !== null) {
       const saved = this.#decode(text)
       if (!await this.#current(saved, generation, signal)) return {key, saved: {draft: empty}}
-      if (instance && saved.executionId !== undefined && !await this.#belongs(saved.executionId, instance.id, signal))
-        throw new Error('Saved conversation belongs to another instance; its draft and pending input were not changed')
+      if (thread && saved.executionId !== undefined && !await this.#belongs(saved.executionId, thread.id, signal))
+        throw new Error('Saved conversation belongs to another thread; its draft and pending input were not changed')
       return {key, saved}
     }
-    for (const source of instance ? [launcher, scope] : startup ? [scope] : []) {
+    for (const source of thread ? [launcher, scope] : startup ? [scope] : []) {
       const original = source === this.#key ? JSON.stringify(this.#saved) : await readClientState(this.#storage, source, this.#api.url)
       signal.throwIfAborted()
       if (original === null) continue
       let saved = this.#decode(original)
       if (!await this.#current(saved, generation, signal)) continue
-      const belongs = instance ? saved.executionId !== undefined ? await this.#belongs(saved.executionId, instance.id, signal)
+      const belongs = thread ? saved.executionId !== undefined ? await this.#belongs(saved.executionId, thread.id, signal)
         : source === launcher && opened : saved.executionId === undefined
       signal.throwIfAborted()
       if (!belongs) continue
@@ -320,7 +348,7 @@ export class Conversation extends ObservableState<Snapshot> {
   async connect(context = this.#context): Promise<void> {
     if (!context) throw new Error('Conversation has no verified destination')
     const retained = this.state.machineId === context.machineId && this.state.generation === context.generation
-      && this.state.agentId === context.agent.id && this.state.instanceId === context.instance?.id && !!this.state.history
+      && this.state.agentId === context.agent.id && this.state.threadId === context.thread?.id && !!this.state.history
     context = this.#context = immutable(context)
     clearTimeout(this.#bookmarkTimer)
     if (this.#bookmarkTimer !== undefined) void this.#save().catch(error => this.publish({error: errorText(error)}))
@@ -335,15 +363,15 @@ export class Conversation extends ObservableState<Snapshot> {
     while (!lifetime.signal.aborted) try {
       await this.#writes.catch(() => {})
       lifetime.signal.throwIfAborted()
-      const {machineId, generation, agent, instance, opened, startup} = context
-      const scope = this.#scope(machineId), id = instance?.executionId ?? agent.executionId
-      const held = await this.#draft(scope, agent, instance, generation, lifetime.signal, opened, startup)
+      const {machineId, generation, agent, thread, opened, startup} = context
+      const scope = this.#scope(machineId), id = thread?.executionId ?? agent.executionId
+      const held = await this.#draft(scope, agent, thread, generation, lifetime.signal, opened, startup)
       lifetime.signal.throwIfAborted()
       const saved = held.key === this.#key && await this.#current(this.#saved, generation, lifetime.signal) ? this.#saved : held.saved
       this.#key = held.key
       this.#saved = {...saved, generation, executionId: id}
       if (!retained) {this.#cursor = 0; this.#previewId = undefined; this.#previewSource = undefined}
-      this.publish({machineId, generation, agent: instance ?? agent, instanceId: instance?.id, agentId: agent.id, executionId: id,
+      this.publish({machineId, generation, agent: thread ?? agent, threadId: thread?.id, agentId: agent.id, executionId: id,
         ...(!retained ? {execution: undefined, messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewEntry: undefined, previewSource:undefined, history: undefined} : {}), anchor: this.#saved.anchor,
         selecting: false, draft: this.#saved.draft, pending: this.#saved.pending, sending: false})
       await this.#save()
@@ -351,8 +379,8 @@ export class Conversation extends ObservableState<Snapshot> {
       if (held.transferred) await this.#write(held.transferred, JSON.stringify({draft: empty, generation}))
       lifetime.signal.throwIfAborted()
       if (id) {
-        if (instance && retained && this.hasNewer) this.publish({execution:await this.#api.status(id,lifetime.signal)})
-        else if (instance) await this.#history(lifetime.signal, retained ? {after:this.#position} : this.#saved.anchor ? {around: this.#saved.anchor.position} : {})
+        if (thread && retained && this.hasNewer) this.publish({execution:await this.#api.status(id,lifetime.signal)})
+        else if (thread) await this.#history(lifetime.signal, retained ? {after:this.#position} : this.#saved.anchor ? {around: this.#saved.anchor.position} : {})
         else this.publish({execution: await this.#api.status(id, lifetime.signal)})
         lifetime.signal.throwIfAborted()
       }
@@ -366,28 +394,28 @@ export class Conversation extends ObservableState<Snapshot> {
 
   // The connection owner supplies fresh identity/availability observations.
   // Only this conversation decides how to preserve its current reading window.
-  async update(instance: Instance): Promise<void> {
+  async update(thread: ThreadView): Promise<void> {
     while (this.#advancing) await this.#advancing
-    const advancing = Promise.resolve().then(() => this.#update(instance))
+    const advancing = Promise.resolve().then(() => this.#update(thread))
     this.#advancing = advancing
     try {await advancing}
     finally {if (this.#advancing === advancing) this.#advancing = undefined}
   }
 
-  async #update(instance: Instance): Promise<void> {
-    if (!this.#context || instance.id !== this.state.instanceId || this.state.status === 'closed') return
-    if (this.state.agent && 'revision' in this.state.agent && instance.revision < this.state.agent.revision) return
-    this.publish({agent: immutable(instance)})
-    if (instance.executionId === this.state.executionId && this.state.execution) {
-      // Instance refresh and Port output project the same Control execution.
+  async #update(thread: ThreadView): Promise<void> {
+    if (!this.#context || thread.id !== this.state.threadId || this.state.status === 'closed') return
+    if (this.state.agent && 'revision' in this.state.agent && thread.revision < this.state.agent.revision) return
+    this.publish({agent: immutable(thread)})
+    if (thread.executionId === this.state.executionId && this.state.execution) {
+      // Thread refresh and Port output project the same Control execution.
       // Becoming idle need not emit a message, so a Port cursor alone cannot
-      // keep execution status current.
+      // keep execution status current. Without an outcome a thread runs or idles.
       this.publish({execution: {...this.state.execution,
-        status: instance.outcome?.status ?? (instance.status === 'terminated' ? 'unknown' : instance.status),
-        outcome: instance.outcome, waitingInput: instance.waitingInput}})
+        status: thread.outcome?.status ?? (thread.status === 'running' ? 'running' : 'idle'),
+        outcome: thread.outcome, waitingInput: thread.waitingInput, ...(thread.closed ? {closed: true as const} : {})}})
     }
-    if (instance.executionId === this.state.executionId || this.state.sending || this.state.selecting || this.state.loadingHistory) return
-    this.#context = immutable({...this.#context, instance})
+    if (thread.executionId === this.state.executionId || this.state.sending || this.state.selecting || this.state.loadingHistory) return
+    this.#context = immutable({...this.#context, thread})
     if (!this.hasNewer) {
       // A continuation changes admission, not the conversation or its viewport.
       // Catch up the existing journal window without clearing mounted messages.
@@ -400,7 +428,7 @@ export class Conversation extends ObservableState<Snapshot> {
       await this.#save()
     }
     else {
-      const signal = this.#lifetime.signal, execution = await this.#api.status(instance.executionId, signal)
+      const signal = this.#lifetime.signal, execution = await this.#api.status(thread.executionId, signal)
       signal.throwIfAborted()
       this.publish({execution, executionId: execution.id})
     }
@@ -486,7 +514,7 @@ export class Conversation extends ObservableState<Snapshot> {
 
   async configure(id: string, value: string | boolean): Promise<void> {
     const state = this.state, settings = state.settings
-    if (!settings?.revision || state.pending || state.sending || !state.instanceId || this.hasNewer) return
+    if (!settings?.revision || state.pending || state.sending || !state.threadId || this.hasNewer) return
     const option = settings.options.find(option => option.id === id)
     if (!option || (option.type === 'boolean' ? typeof value !== 'boolean' : !option.choices.some(choice => choice.value === value))) return
     await this.#submit({type: 'conversation.configure', revision: settings.revision, id, value})
@@ -514,17 +542,17 @@ export class Conversation extends ObservableState<Snapshot> {
     if (['new-conversation', 'blocked-session'].includes(this.state.settings?.recovery ?? '')) return
     if (['restart-session', 'reconnect-session'].includes(this.state.settings?.recovery ?? '') && !readConversationRestart(change ?? this.#saved.pending?.content)) return
     if ('acceptsInput' in agent && !agent.acceptsInput) {
-      this.publish({error: agent.reason ?? 'This instance cannot accept input'})
+      this.publish({error: agent.reason ?? 'This thread cannot accept input'})
       return
     }
-    if (!this.state.instanceId) {
+    if (!this.state.threadId) {
       const sent = message ?? this.#saved.draft
       if (!this.#saved.pending && !sent.text.trim() && !sent.attachments.length && !sent.reply) return
-      // Opening selects the same instance-owned draft path used by every other
+      // Opening selects the same thread-owned draft path used by every other
       // entry point before any message identity is persisted or dispatched.
       this.publish({selecting: true})
       const opened = await this.#open()
-      if (opened?.snapshot().instanceId && opened.snapshot().agentId === this.state.agentId) await opened.send(message)
+      if (opened?.snapshot().threadId && opened.snapshot().agentId === this.state.agentId) await opened.send(message)
       return
     }
     const signal = this.#lifetime.signal
@@ -549,9 +577,9 @@ export class Conversation extends ObservableState<Snapshot> {
       // Persist the original identity before sending; an acknowledgement may be lost.
       await this.#save()
       signal.throwIfAborted()
-      // Control finds the original input receipt across the whole instance
+      // Control finds the original input receipt across the whole thread
       // before deciding whether a genuinely new input needs continuation.
-      const receipt = await this.#api.sendInput(this.state.instanceId!, {id:pending.id,content:pending.content}, signal)
+      const receipt = await this.#api.sendInput(this.state.threadId!, {id:pending.id,content:pending.content}, signal)
       signal.throwIfAborted()
       if (receipt.executionId !== id) {
         this.#stream?.abort()
@@ -582,24 +610,20 @@ export class Conversation extends ObservableState<Snapshot> {
     } finally { if (!signal.aborted) this.publish({ sending: false }) }
   }
 
-  cancel(): Promise<void> {return this.#stop('cancel')}
-  // Stop ends what the conversation works on for the person: a response being
-  // written first; once only work it awaits remains, such as another agent's, that.
-  stop(): Promise<void> {return this.#stop(this.state.execution?.waitingInput ? 'cancel' : 'interrupt')}
-
-  async #stop(operation: 'cancel' | 'interrupt'): Promise<void> {
-    const id = this.state.executionId
+  // Stop ends the thread's current turn; the thread stays open for the next message.
+  async stop(): Promise<void> {
+    const id = this.state.threadId
     if (!id) return
     const signal = this.#lifetime.signal
     try {
-      const execution = await this.#api[operation](id, signal)
+      const execution = await this.#api.interrupt(id, signal)
       signal.throwIfAborted()
-      this.publish({ execution: await this.#api.status(execution.id, signal) })
+      this.publish({execution})
     } catch (error) { if (!signal.aborted) this.publish({ error: errorText(error) }) }
   }
 
   async #history(signal: AbortSignal, options: {around?: number; after?: number}): Promise<void> {
-    const id = this.state.instanceId
+    const id = this.state.threadId
     if (!id) return
     const pending = this.#saved.pending
     const first = await this.#api.history(id, signal, {...options, ...(pending ? {pending: pending.id} : {})})
@@ -703,6 +727,7 @@ export class Conversation extends ObservableState<Snapshot> {
       const report = record.kind === 'message' && record.direction === 'output' && readActivityReport(record.content)
       const question = record.kind === 'message' && record.direction === 'output' && !response ? askedQuestion(record.content) : undefined
       const navigation = record.kind === 'message' && record.direction === 'output' && readNavigation(record.content)
+      const card = record.kind === 'message' && record.direction === 'output' && (!record.source || sourceExecution === executionId) ? threadCard(record.content) : undefined
       const transcript = record.kind === 'message' && record.direction === 'output' && isObject(record.content) && record.content.type === 'conversation.history'
         && isReference(record.content.transcript as Json) ? record.content.transcript as Reference : undefined
       const offered = record.kind === 'message' && record.direction === 'output'
@@ -715,13 +740,14 @@ export class Conversation extends ObservableState<Snapshot> {
         && isObject(record.content) && record.content.type === 'response.interrupted'
       if (record.direction === 'input') {
         if (settings) settings = {...settings, revision: null}
-        const notification = record.source && record.correlation?.startsWith('observe:')
-          && record.content && typeof record.content === 'object' && 'type' in record.content
-          && ['execution.output', 'execution.completed'].includes(String(record.content.type))
-        if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content) && !questionResponse(record.content)) {
-          const sender = record.source && 'instance' in record.source && record.source.instance !== this.state.instanceId ? record.source.instance : undefined
-          const message:MessageView={id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content,
-            ...(sender ? {sender} : {})}
+        const answer = threadAnswer(record)
+        if (!readConversationConfigure(record.content) && !readConversationRestart(record.content) && !questionResponse(record.content)) {
+          // Another thread's message, or outside content an endpoint admitted, is not the person's.
+          const sender = record.source && 'thread' in record.source && record.source.thread !== this.state.threadId ? record.source.thread
+            : record.source && 'endpoint' in record.source ? record.source.endpoint : undefined
+          const message: MessageView = answer ? {id: record.id, at: record.at, position, role: 'answer', content: answer}
+            : {id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content,
+              ...(sender ? {sender} : {})}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message
           // A delivered message starts the conversation's next turn: the previous
@@ -732,6 +758,8 @@ export class Conversation extends ObservableState<Snapshot> {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.publish({ error: errorText(error) }))
         }
+      } else if (card) {
+        messages.push({id: record.id, at: record.at, position, role: 'thread', content: card})
       } else if (transcript) {
         if (!messages.some(message => message.role === 'history' && message.content.$ref === transcript.$ref)) messages.push({id: record.id, at: record.at, position, role: 'history', content: transcript})
       } else if (navigation) {

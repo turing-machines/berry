@@ -28,8 +28,13 @@ export function Schedules({api, state, environment, items, connected}: {
     setBusy(item.id); setError('')
     const signal = AbortSignal.any([lifetime.current.signal, AbortSignal.timeout(30000)])
     try {
-      if (action === 'stop') await api.cancel(item.executionId!, signal)
-      else await api.resource('schedules', signal, {action, id: item.id})
+      if (action === 'stop') {
+        // A run in its own session ends with that session; a run that continues
+        // an existing session stops only its turn, and the session stays open.
+        const {threadId} = await api.status(item.executionId!, signal)
+        if (item.configuration.session) await api.interrupt(threadId, signal)
+        else await api.close(threadId, signal)
+      } else await api.resource('schedules', signal, {action, id: item.id})
     } catch (reason) {if (!lifetime.current.signal.aborted) setError(reason instanceof Error ? reason.message : 'Schedule change failed')}
     finally {if (!lifetime.current.signal.aborted) setBusy(undefined)}
   }
@@ -54,7 +59,7 @@ export function Schedules({api, state, environment, items, connected}: {
       <StatusLabel label={{active: 'Scheduled', paused: 'Paused', completed: 'No more runs planned', failed: 'Needs attention'}[item.status]} attention={!!item.reason} />
       {item.status === 'active' && <Text style={{color: color.secondary}}>Next: {new Date(item.next).toLocaleString()}</Text>}
       <Text style={{color: color.secondary}}>{item.runs} accepted · {item.skipped} skipped{item.configuration.maxRuns === undefined ? '' : ` · limit ${item.configuration.maxRuns}`}</Text>
-      <Text style={{color: color.secondary, fontSize: scaled(12)}}>{item.configuration.instance ? 'Continues the same instance; busy turns are skipped.' : 'Each occurrence starts fresh work.'} Accepted work may still be running or may have failed; open its activity to see the result.</Text>
+      <Text style={{color: color.secondary, fontSize: scaled(12)}}>{item.configuration.session ? 'Continues the same session; busy turns are skipped.' : 'Each occurrence starts a new session.'} Accepted work may still be running or may have failed; open its activity to see the result.</Text>
       {!!item.reason && <Notice>{item.reason}</Notice>}
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         <Button label={item.status === 'paused' ? 'Resume' : 'Pause'} accessibilityLabel={`${item.status === 'paused' ? 'Resume' : 'Pause'} ${item.configuration.name}`}
@@ -64,8 +69,10 @@ export function Schedules({api, state, environment, items, connected}: {
         {item.executionId && <Button label="Last execution" accessibilityLabel={`Activity for ${item.configuration.name}`} icon="activity" onPress={() => setActivity(item.executionId)} />}
       </View>
       {item.executionId && <Details label={`Execution controls for ${item.configuration.name}`}>
-        <Text style={{color: color.secondary}}>Pause stops future admissions. Stop last execution cancels that accepted work separately; external effects may already have happened.</Text>
-        <Button label="Stop last execution" disabled={!connected || !!busy} icon="stop" onPress={() => {void command(item, 'stop')}} />
+        <Text style={{color: color.secondary}}>{item.configuration.session
+          ? 'Pause stops future admissions. Stop last run stops its turn in the session separately; external effects may already have happened.'
+          : 'Pause stops future admissions. Stop last run closes its session separately; external effects may already have happened.'}</Text>
+        <Button label="Stop last run" disabled={!connected || !!busy} icon="stop" onPress={() => {void command(item, 'stop')}} />
       </Details>}
     </View>)}
     {!items.length && <CollectionEmpty icon="schedule" title="Nothing scheduled" description="Choose an installed agent and when it should run." />}
@@ -82,8 +89,8 @@ function ScheduleEditor({api, state, environment, item, connected, close}: {
   const agents = (state.agents ?? []).filter(agent => agent.available && agent.selection?.preparation)
   const [agentId, setAgentId] = useState(initial?.agent ?? agents[0]?.id ?? '')
   const selected = agents.find(agent => agent.id === agentId)
-  const [instance, setInstance] = useState(initial?.instance ?? '')
-  const instances = (state.instances ?? []).filter(value => value.agentId === agentId && value.acceptsInput)
+  const [session, setSession] = useState(initial?.session ?? '')
+  const sessions = (state.sessions ?? []).filter(value => value.agentId === agentId && value.acceptsInput)
   const [name, setName] = useState(initial?.name ?? '')
   const [input, setInput] = useState(initial?.input === undefined ? '' : typeof initial.input === 'string' ? initial.input : JSON.stringify(initial.input, null, 2))
   const [json, setJson] = useState(initial?.input !== undefined && typeof initial.input !== 'string')
@@ -120,11 +127,11 @@ function ScheduleEditor({api, state, environment, item, connected, close}: {
         }
         const wait = number(delay, 'Start delay', 60000)
         if (wait < 1000) throw new Error('Choose a start delay of at least one second')
-        const payload: Json | undefined = json ? JSON.parse(input) as Json : input || instance ? input : undefined
+        const payload: Json | undefined = json ? JSON.parse(input) as Json : input || session ? input : undefined
         const until = end.trim() ? Date.parse(end) : undefined
         if (until !== undefined && (!Number.isSafeInteger(until) || !/(Z|[+-]\d{2}:\d{2})$/i.test(end.trim()))) throw new Error('End time must include a date, time and timezone, such as 2026-10-14T09:00:00Z')
         const configuration: ScheduleConfiguration = {name: name.trim() || selected?.title || 'Background work', root: root!, entry: entry!,
-          ...(agentId ? {agent: agentId} : {}), ...(instance ? {instance} : {}), ...(payload === undefined ? {} : {input: payload}),
+          ...(agentId ? {agent: agentId} : {}), ...(session ? {session} : {}), ...(payload === undefined ? {} : {input: payload}),
           start: Date.now() + wait, ...(repeat ? {interval: number(interval, 'Interval', 60000)} : {}),
           ...(maximum.trim() ? {maxRuns: number(maximum, 'Total run limit')} : {}), ...(until === undefined ? {} : {until}), missed,
           limits: {calls: number(calls, 'Calls'), steps: number(steps, 'Steps'), concurrency: number(concurrency, 'Concurrency'), timeout: number(timeout, 'Timeout', 1000)}}
@@ -142,17 +149,17 @@ function ScheduleEditor({api, state, environment, item, connected, close}: {
   return <Dialog title={item ? 'Edit schedule' : 'Schedule an agent'} wide close={close}>
     {!item && <><Text style={{color: color.secondary}}>Agent</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>
       {agents.map(agent => <Button key={agent.id} label={agent.title ?? agent.name} selected={agent.id === agentId} disabled={locked}
-        onPress={() => {setAgentId(agent.id); setInstance('')}} />)}</View>
+        onPress={() => {setAgentId(agent.id); setSession('')}} />)}</View>
       {!agents.length && <Notice>No installed agent is ready. Configure an agent before scheduling it.</Notice>}
       <Text style={{color: color.secondary}}>Context</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>
-        <Button label="Fresh run" selected={!instance} disabled={locked} onPress={() => setInstance('')} />
-        {instances.map(value => <Button key={value.id} label={`Continue: ${value.preview || value.title || value.name}`} selected={instance === value.id} disabled={locked} onPress={() => setInstance(value.id)} />)}
+        <Button label="Fresh run" selected={!session} disabled={locked} onPress={() => setSession('')} />
+        {sessions.map(value => <Button key={value.id} label={`Continue: ${value.preview || value.title || value.name}`} selected={session === value.id} disabled={locked} onPress={() => setSession(value.id)} />)}
       </View></>}
-    {instance && <Text style={{color: color.secondary}}>This shares an existing instance. Busy turns are skipped. A live execution keeps its accepted limits; the limits below apply when continuing after it ends.</Text>}
+    {session && <Text style={{color: color.secondary}}>This shares an existing session. Busy turns are skipped. A live execution keeps its accepted limits; the limits below apply when continuing after it ends.</Text>}
     {field('Schedule name', name, setName)}
     <View style={{flexDirection: 'row', gap: scaled(6)}}><Button label="Text input" selected={!json} disabled={locked} onPress={() => setJson(false)} />
       <Button label="JSON input" selected={json} disabled={locked} onPress={() => setJson(true)} /></View>
-    <TextField label="Input for each run" accessibilityLabel="Input for each run" value={input} onChangeText={setInput} editable={!locked} multiline description="Use the input this agent expects. Fresh runs may accept no input; an existing instance receives a message." />
+    <TextField label="Input for each run" accessibilityLabel="Input for each run" value={input} onChangeText={setInput} editable={!locked} multiline description="Use the input this agent expects. Fresh runs may accept no input; an existing session receives a message." />
     {field('Start in minutes', delay, setDelay, 'Measured from saving this change. Existing work keeps its original deadline.')}
     <View style={{flexDirection: 'row', gap: scaled(6)}}><Button label="Once" selected={!repeat} disabled={locked} onPress={() => setRepeat(false)} />
       <Button label="Repeat" selected={repeat} disabled={locked} onPress={() => setRepeat(true)} /></View>

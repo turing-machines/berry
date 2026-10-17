@@ -15,7 +15,7 @@ export default async function run(session: DesktopSession) {
   assert.equal(initial.agents.length, 2, 'Use the fixture provider credential to prepare both defaults without inference')
   await session.evidence.json('initial', initial)
   await page.getByRole('button', {name: 'Home', exact: true}).click()
-  const home = initial.home!.instanceId!
+  const home = initial.home!.sessionId!
   assert.ok(home, 'The machine opens its configured startup before the client connects')
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await expect(page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
@@ -33,7 +33,7 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('agents-light.png', await page.screenshot(), 'image/png')
   await page.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
-  const first = await session.wait(() => session.api.instances(session.signal), items => items.length === 2)
+  const first = await session.wait(() => session.api.sessions(session.signal), items => items.length === 2)
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained navigation draft')
   await allAgents(page)
   await page.getByRole('button', {name: 'Manage Agent Builder', exact: true}).click()
@@ -42,7 +42,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual((await session.api.info(session.signal)).agents.map(item => item.selection), initial.agents.map(item => item.selection), 'Checking an update never selects it')
   await page.getByRole('button', {name: 'Cancel agent update', exact: true}).click()
   await page.getByRole('button', {name: 'New conversation with Agent Builder', exact: true}).click()
-  const opened = await session.wait(() => session.api.instances(session.signal), items => items.length === 3)
+  const opened = await session.wait(() => session.api.sessions(session.signal), items => items.length === 3)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')
   await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
     await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
@@ -52,11 +52,11 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText(/\/execution\/|sha256:/)).toHaveCount(0)
   await expect(page.getByRole('button', {name: /in new window$/})).toHaveCount(0)
   const existing = first.find(item => item.name === 'agent-builder')!
-  await page.getByTestId('instance-' + existing.id).getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
+  await page.getByTestId('session-' + existing.id).getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   await page.reload()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
-  assert.equal((await session.api.info(session.signal)).home!.instanceId, home)
+  assert.equal((await session.api.info(session.signal)).home!.sessionId, home)
   await switchTo(page, 'Agent Builder 1')
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   const positions = ['left', 'top', 'right', 'bottom'] as const
@@ -116,7 +116,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   const source = "---\nname: reminder\ndescription: Publish one literal reminder for the notification UI witness.\nlanguage: javascript\ntools: [machine.notification.publish]\n---\nexport default (_, tools) => tools[\"machine.notification.publish\"]({title: \"Navigation reminder\", text: \"A retained notification.\"})"
   const preparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'reminder.md', content: source}], 'reminder', [], ["machine.notification.publish"]), session.signal), ["machine.notification.publish"], session.signal)
-  const noticeExecution = await session.api.invoke(preparation.root, 'reminder', 'navigation-reminder', session.signal)
+  const {executionId: noticeExecution} = await session.api.invoke(preparation.root, 'reminder', 'navigation-reminder', session.signal)
   const noticeResult = await session.wait(() => session.api.inspect(noticeExecution, session.signal), item => !!item.outcome)
   assert.equal(noticeResult.outcome!.status, 'completed')
   const retained = [...opened.map(item => item.id), noticeExecution]
@@ -137,18 +137,18 @@ export default async function run(session: DesktopSession) {
   await expect(bell).toHaveCount(0)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
   await session.evidence.json('notifications', await session.api.resource('notifications', session.signal))
-  assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), retained, 'Navigation adds no instance beyond the explicit notification witness')
+  assert.deepEqual((await session.api.sessions(session.signal)).map(item => item.id), retained, 'Navigation adds no session beyond the explicit notification witness')
   await history(page)
   // History offers search once it holds more than four items; a fifth,
   // explicit witness brings it.
-  await expect(page.getByTestId('instance-' + noticeExecution)).toBeVisible()
+  await expect(page.getByTestId('session-' + noticeExecution)).toBeVisible()
   await expect(page.getByRole('textbox', {name: 'Search history', exact: true})).toHaveCount(0)
   const note = "---\nname: note\ndescription: Finish one literal note for the History search witness.\nlanguage: javascript\ntools: []\n---\nexport default () => \"Navigation note\""
   const notePreparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'note.md', content: note}], 'note', [], []), session.signal), [], session.signal)
-  const noteExecution = await session.api.invoke(notePreparation.root, 'note', 'navigation-note', session.signal)
+  const {executionId: noteExecution} = await session.api.invoke(notePreparation.root, 'note', 'navigation-note', session.signal)
   assert.equal((await session.wait(() => session.api.inspect(noteExecution, session.signal), item => !!item.outcome)).outcome!.status, 'completed')
   retained.push(noteExecution)
-  await expect(page.getByTestId('instance-' + noteExecution)).toBeVisible()
+  await expect(page.getByTestId('session-' + noteExecution)).toBeVisible()
   await page.getByRole('textbox', {name: 'Search history', exact: true}).fill('not a saved conversation')
   await expect(page.getByText('No matching history', {exact: true})).toBeVisible()
   await page.getByRole('button', {name: 'Show all history', exact: true}).click()
@@ -156,7 +156,7 @@ export default async function run(session: DesktopSession) {
   await history(page)
   await page.getByRole('button', {name: 'Tools', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Open Browser', exact: true})).toBeVisible()
-  await expect(page.locator('[data-testid^="instance-"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid^="session-"]')).toHaveCount(0)
   await page.evaluate(() => {
     const Original = window.ResizeObserver, pending: (() => void)[] = []
     window.ResizeObserver = class extends Original {
@@ -205,7 +205,7 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('agents-dark.png', await page.screenshot(), 'image/png')
   const second = opened.find(item => item.id !== home && item.id !== existing.id)!
   await history(page)
-  await page.getByTestId('instance-' + second.id).getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
+  await page.getByTestId('session-' + second.id).getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   // Destinations, two open conversations and the account do not fit 360 pixels.
   await page.setViewportSize({width: 360, height: 800})
   for (const position of positions) {
@@ -241,7 +241,7 @@ export default async function run(session: DesktopSession) {
   await moveTaskbar('bottom')
   await page.setViewportSize({width: 1280, height: 900})
 
-  // Remove only this trial's provider. The original instances keep their exact
+  // Remove only this trial's provider. The original sessions keep their exact
   // accepted resources; the client must explain the unavailable state truthfully.
   const components = await session.api.resource('components', session.signal) as ComponentSnapshot
   const provider = components.selections.find(item => item.id === 'openrouter')!, selected = provider.selection!
@@ -249,8 +249,8 @@ export default async function run(session: DesktopSession) {
     selection: {package: selected.package.id, revision: selected.package.revision, enabled: false,
       ...(selected.configuration === undefined ? {} : {configuration: selected.configuration})}})
   await session.close(); await session.launch(); await session.attachLocal()
-  const reopened = await session.api.instances(session.signal)
-  assert.equal((await session.api.info(session.signal)).home!.instanceId, home, 'An unavailable provider does not replace Home')
+  const reopened = await session.api.sessions(session.signal)
+  assert.equal((await session.api.info(session.signal)).home!.sessionId, home, 'An unavailable provider does not replace Home')
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
   await expect(session.page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
   assert.deepEqual(reopened.map(item => item.id), retained)
@@ -259,7 +259,7 @@ export default async function run(session: DesktopSession) {
   assert.ok(unavailable.reason)
   await session.evidence.json('unavailable', unavailable)
   await history(session.page)
-  const row = session.page.getByTestId('instance-' + existing.id)
+  const row = session.page.getByTestId('session-' + existing.id)
   await expect(row.getByText('Needs attention', {exact: true})).toBeVisible()
   await expect(session.page.getByText(unavailable.reason!, {exact: true})).toHaveCount(0)
   await expect(session.page.getByText(/\/execution\/|sha256:/)).toHaveCount(0)
@@ -291,9 +291,9 @@ export default async function run(session: DesktopSession) {
   await session.page.getByRole('button', {name: 'Remove Agent Builder', exact: true}).click()
   await session.page.getByRole('button', {name: 'Confirm removal', exact: true}).click()
   await session.wait(() => session.api.info(session.signal), info => info.agents.length === 1)
-  assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), retained)
+  assert.deepEqual((await session.api.sessions(session.signal)).map(item => item.id), retained)
   assert.equal((await session.api.info(session.signal)).machineId, initial.machineId)
   let inferenceCalls = 0
-  for (const instance of opened) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
-  await session.evidence.json('result', {home: true, homeInstance: home, taskbar: true, utilitiesAfterViews: true, directSwitching: true, overflow: true, notificationOverlay: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, historySearch: true, narrowLayout: true, inferenceCalls})
+  for (const {executionId} of opened) inferenceCalls += (await session.api.inspect(executionId, session.signal)).calls.length
+  await session.evidence.json('result', {home: true, homeSession: home, taskbar: true, utilitiesAfterViews: true, directSwitching: true, overflow: true, notificationOverlay: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactSessions: true, removalConfirmed: true, historyRetained: true, historySearch: true, narrowLayout: true, inferenceCalls})
 }

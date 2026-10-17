@@ -19,11 +19,11 @@ export function Home({state, pendingAgents, retry, open}: {
   const pending = pendingAgents.find(agent => state.home?.agentId ? agent.id === state.home.agentId : agent.installation === state.home?.installation)
   const selected = state.agents?.find(agent => agent.id === state.home?.agentId)
   const settled = state.status === 'connected' && !state.selecting && !state.resetting
-  const ready = settled && !state.error && !state.home?.instanceId && !!selected?.available && !!selected.conversation
+  const ready = settled && !state.error && !state.home?.sessionId && !!selected?.available && !!selected.conversation
   useEffect(() => {if (ready) open()}, [ready])
   const name = selected ? displayName(selected) : pending?.title ?? 'Your assistant'
   // A retained conversation that did not open, or an agent the machine could not start.
-  const failure = !settled ? undefined : state.home?.instanceId ? 'Your conversation couldn’t open. It is safe; try again to open it.'
+  const failure = !settled ? undefined : state.home?.sessionId ? 'Your conversation couldn’t open. It is safe; try again to open it.'
     : state.error || !selected && !pending && !state.initializing ? `${name} couldn’t start. Try again; it opens here as soon as it starts.` : undefined
   return <View testID="home" style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: scaled(24), gap: scaled(16)}}>
     <AgentIcon name={name} icons={selected?.icons ?? pending?.icons} size={56} />

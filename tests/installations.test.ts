@@ -633,11 +633,11 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const agents = new Agents(machine, configuration, clock)
   assert.deepEqual(machine.selections, [], 'binding a built artifact for execution does not install it')
   assert.equal(agents.list().some(agent => agent.name === 'created'), false)
-  const started = machine.executions.filter(execution => execution.requestId?.startsWith('instance:'))
+  const started = machine.executions.filter(execution => execution.requestId?.startsWith('session:'))
   assert.equal(started.length, 1)
   assert.equal(started[0]!.outcome?.status, 'completed')
   assert.deepEqual(started[0]!.permissions, ['model'])
-  assert.equal((await agents.instances()).items.find(item => item.id === started[0]!.id)?.name, 'created')
+  assert.equal((await agents.sessions()).items.find(item => item.id === started[0]!.id)?.name, 'created')
   assert.equal(machine.inspect(id).calls.some(call => ["machine.package.prepare", "machine.package.select"].includes(call.target?.id ?? '')), false)
   assert.ok(machine.inspect(id).calls.some(call => call.target?.id === "machine.package.build" && call.dispatched))
   const before = machine.revision
@@ -662,7 +662,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.deepEqual(await reopened.outcome(reopened.inspect(id).outcome!), outcome)
   assert.equal(reopened.installations.length, 2)
   const reopenedAgents = new Agents(reopened, configuration, clock)
-  assert.equal((await reopenedAgents.instances()).items[0]!.id, started[0]!.id)
+  assert.equal((await reopenedAgents.sessions()).items[0]!.id, started[0]!.id)
   assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
   const install = tools(reopened).find(binding => binding.id === "machine.package.select")!
   assert.ok('tool' in install)
@@ -670,7 +670,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(installed.isError, false)
   assert.deepEqual((installed.content as {agents: string[]}).agents, ['created'], 'a prepared root reports all declared public agents')
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
-  assert.equal((await reopenedAgents.instances()).items.length, 1, 'installation starts no new work')
+  assert.equal((await reopenedAgents.sessions()).items.length, 1, 'installation starts no new work')
   // A package declaring agents must select its exact accepted preparation.
   // The raw composition remains reusable technical content without public identity.
   const content = await install.tool.execute({id: 'created-content', version: 0, root: created.installation.package!.$ref}, {id: 'publish-content', signal: new AbortController().signal})
@@ -750,7 +750,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(removed.isError, false)
   assert.deepEqual((removed.content as {agents: string[]}).agents, [])
   assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
-  assert.equal(reopenedAgents.instance(started[0]!.id).outcome?.status, 'completed', 'removal retains the uninstalled instance and outcome')
+  assert.equal(reopenedAgents.session(started[0]!.id).outcome?.status, 'completed', 'removal retains the uninstalled session and outcome')
   const next = await reopened.invoke(created.root, 'created', 'Again', liveLimits())
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Created agent result.' })
 })

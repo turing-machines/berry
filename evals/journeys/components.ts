@@ -83,7 +83,7 @@ export default async function run(session: DesktopSession) {
   const audioSource = '---\nname: audio_sources\ndescription: Enumerate packaged audio inputs without opening a microphone\nlanguage: javascript\ntools: [windows-audio.devices]\n---\nexport default (_, tools) => tools["windows-audio.devices"]({})'
   const audioContent = await session.api.admit(buildComposition([{path: 'audio_sources.md', content: audioSource}], 'audio_sources', [], ['windows-audio.devices']), session.signal)
   const audioPrepared = await session.api.prepare(audioContent, ['windows-audio.devices'], session.signal)
-  const audioExecution = await session.api.invoke(audioPrepared.root, 'audio_sources', 'component-audio-sources', session.signal)
+  const {executionId: audioExecution} = await session.api.invoke(audioPrepared.root, 'audio_sources', 'component-audio-sources', session.signal)
   const audioObserved = await session.wait(() => session.api.inspect(audioExecution, session.signal), value => value.outcome !== null)
   assert.equal(audioObserved.outcome?.status, 'completed')
   assert.deepEqual(audioObserved.calls.map(call => call.target?.definition.name), ['windows-audio.devices'])
@@ -119,7 +119,7 @@ export default async function run(session: DesktopSession) {
   const source = '---\nname: addresses\ndescription: Inspect configured mailbox identities without network access\nlanguage: javascript\ntools: [mail.exchange]\n---\nexport default (_, tools) => tools["mail.exchange"]({action: "addresses"})'
   const content = await session.api.admit(buildComposition([{path: 'addresses.md', content: source}], 'addresses', [], ['mail.exchange']), session.signal)
   const prepared = await session.api.prepare(content, ['mail.exchange'], session.signal)
-  const execution = await session.api.invoke(prepared.root, 'addresses', 'component-mail-addresses', session.signal)
+  const {executionId: execution} = await session.api.invoke(prepared.root, 'addresses', 'component-mail-addresses', session.signal)
   const observed = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
   assert.deepEqual(observed.outcome, {status: 'completed', content: {mailboxes: [{id: 'fixture', address: 'fixture@example.com', provider: 'resend',
     sending: {maximumRecipients: 20, maximumRecipientsPerField: 10, maximumSubjectCharacters: 500, maximumTextBytes: 262144,
@@ -136,19 +136,19 @@ export default async function run(session: DesktopSession) {
   const removed = await read()
   assert.equal(removed.selections.find(item => item.id === 'mail')!.selection, null)
   assert.ok(!removed.activation.bindings.some(item => item.id === 'mail' && item.status === 'ready'))
-  const unavailable = await session.api.invoke(prepared.root, 'addresses', 'component-mail-removed', session.signal)
+  const {executionId: unavailable} = await session.api.invoke(prepared.root, 'addresses', 'component-mail-removed', session.signal)
   const refusal = await session.wait(() => session.api.inspect(unavailable, session.signal), value => value.outcome !== null)
   assert.match(JSON.stringify(refusal.outcome), /resource_unavailable/)
   assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, observed.outcome)
   await session.evidence.save('reopened', Buffer.from(JSON.stringify(reopened)), 'application/json')
   await session.evidence.save('removed', Buffer.from(JSON.stringify(removed)), 'application/json')
   let inferenceCalls = 0
-  for (const instance of await session.api.instances(session.signal)) {
+  for (const {executionId} of await session.api.sessions(session.signal)) {
     // The two read-only probes above are not inference; every other idle
-    // application instance stays empty.
-    if (![execution, unavailable, audioExecution].includes(instance.executionId)) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
+    // application session stays empty.
+    if (![execution, unavailable, audioExecution].includes(executionId)) inferenceCalls += (await session.api.inspect(executionId, session.signal)).calls.length
   }
-  assert.equal(inferenceCalls, 0, 'Idle application instances must perform no model work')
+  assert.equal(inferenceCalls, 0, 'Idle application sessions must perform no model work')
   await session.evidence.json('result', {settingsApplied: true, removalRetained: true, originalOutcomeRetained: true,
     permissionSelectionApplied: true, browserViewAvailable: true, credentialsConfigured: true, applyReopened: true, audioSourcesObserved: true, deviceUiRefreshed: true, mailbox: 'fixture@example.com', inferenceCalls})
 }

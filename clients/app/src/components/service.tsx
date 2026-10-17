@@ -31,7 +31,7 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
 }
 
 // A service has the same content in its own view and an explicitly attached
-// instance dock. The surrounding WorkArea owns the header and close action.
+// session dock. The surrounding WorkArea owns the header and close action.
 // The page shows the service as it stands now: it loads again when a new
 // process serves it and, through revision, when work that may have changed its
 // files ends. A site served from the workspace keeps its URL while the builder

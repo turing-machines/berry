@@ -28,6 +28,7 @@ export function processTools(installation: string, processes: Processes): readon
       }, required: ['command'], additionalProperties: false }, output: { type: 'object' },
     },
     execute(args, call) { validateInput(exec.definition, args); return processes.exec(args as Command, call) },
+    release: callId => processes.release(callId),
   }
   const stdin: Tool = {
     definition: {

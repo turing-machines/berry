@@ -19,7 +19,7 @@ import {Communication} from '../../composition/communication.ts'
 import {machineTool} from '../../composition/machine-description.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {htmlRenderer, jsonRenderer} from '../../composition/ui-renderers.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {Host} from '../../composition/host.ts'
 import {CloudAccount} from '../../composition/cloud-account.ts'
 import {ComponentAccess} from '../../composition/component-access.ts'
@@ -61,14 +61,14 @@ export default scenario({id: 'acp-client-projection', version: '16', boundary: '
     const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60,
       session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.session', "machine.catalog.read", "computer.read_text", "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish", "machine.ui.publish", "machine.instance.send", "machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
+    const permissions = ['acp.session', "machine.catalog.read", "computer.read_text", "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish", "machine.ui.publish", "machine.ui.send", "machine.session.read", "machine.session.state.read", "machine.session.state.write"]
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
       resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock,workspace,machine.retain.bind(machine))
       ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
       return [machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
-        resource.sessionBinding, ...computer.bindings.filter(item=>item.id==="computer.read_text"), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+        resource.sessionBinding, ...computer.bindings.filter(item=>item.id==="computer.read_text"), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...sessionTools(machine, ui.sessionScope)]
     }, 4, {log: context.log, clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',

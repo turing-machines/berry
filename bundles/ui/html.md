@@ -18,14 +18,14 @@ refuses new actions without cancelling accepted work or deleting data.
 
 When the component needs machine capabilities, explicitly bind only the Tools
 it needs in machine.ui.publish.actions. For example:
-{name:"load",tool:"machine.instance.state.read",access:{state:"instance"},uses:128,
+{name:"load",tool:"machine.session.state.read",access:{state:"session"},uses:128,
  limits:{calls:1,steps:3,concurrency:1,timeout:30000}}
-{name:"save",tool:"machine.instance.state.write",access:{state:"instance"},uses:128,
+{name:"save",tool:"machine.session.state.write",access:{state:"session"},uses:128,
  limits:{calls:1,steps:3,concurrency:1,timeout:30000}}
 These actions invoke already available machine capabilities, not new agents.
 Their input is exactly the Tool input. load takes {key}; save takes
 {key,version,value}, using the version returned by the preceding load/save.
-Choose an application-specific key. Instance State is durable across reopening;
+Choose an application-specific key. Session State is durable across reopening;
 localStorage and UI drafts are not a substitute for saved application records.
 
 Load <script src="api/client.js"></script> for the berryUI bridge. Submit with

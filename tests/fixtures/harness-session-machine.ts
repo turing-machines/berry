@@ -15,7 +15,7 @@ import {ComponentAccess} from '../../composition/component-access.ts'
 import {Communication, communicationNames} from '../../composition/communication.ts'
 import {machineTool} from '../../composition/machine-description.ts'
 import {contextTool} from '../../composition/context.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer, htmlRenderer} from '../../composition/ui-renderers.ts'
 import {ACPResource} from '../../components/acp/resource.ts'
@@ -92,8 +92,8 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
       return {isError: false, content: result}
     },
   })])
-  const harnessGrants = ['acp.session', 'machine.catalog.read', 'machine.instance.read', 'machine.instance.state.read', 'machine.instance.state.write',
-    'machine.instance.send', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish', 'machine.ui.publish', ...communicationNames]
+  const harnessGrants = ['acp.session', 'machine.catalog.read', 'machine.session.read', 'machine.session.state.read', 'machine.session.state.write',
+    'machine.ui.send', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish', 'machine.ui.publish', ...communicationNames]
   const grants = [...new Set(['model', 'acp.sessions', 'acp.history', 'retained-index.inspect', 'retained-index.page', 'retained-index.search', 'retained-index.update', 'machine.context.read', ...harnessGrants])]
   const machine = await compose(new MemoryStore(), machine => {
     const access = new ComponentAccess(machine, clock, 'acp')
@@ -101,7 +101,7 @@ export async function harnessSessionMachine(code: CodeRuntime & {close(): Promis
     recall = new RetainedIndexResource('retained-index', new ComponentAccess(machine, clock, 'retained-index'), 'history', clock)
     communication = new Communication(machine, clock, grants, undefined, () => [acp.historySource({get: ref => machine.value(ref)})])
     ui = new UIHost(machine, clock, [jsonRenderer, htmlRenderer])
-    return [...catalog.bindings, ...recall.bindings, acp.sessionBinding, acp.sessionsBinding, acp.historyBinding, ...communication.bindings, ...ui.bindings, ...instanceTools(machine),
+    return [...catalog.bindings, ...recall.bindings, acp.sessionBinding, acp.sessionsBinding, acp.historyBinding, ...communication.bindings, ...ui.bindings, ...sessionTools(machine),
       contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()})]

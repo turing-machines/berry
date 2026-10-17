@@ -63,7 +63,7 @@ test('wire readers refuse malformed lifecycle declarations before a client can o
     await assert.rejects(api.info(AbortSignal.timeout(1000)), /Invalid/)
     assert.equal(calls, 1, 'Invalid contracts are not transient transport failures')
   }
-  assert.throws(() => readExecutionStatus({id: 'execution', instanceId: 'instance', status: 'idle', outcome: null,
+  assert.throws(() => readExecutionStatus({id: 'execution', sessionId: 'session', status: 'idle', outcome: null,
     waitingInput: true, portCursor: 0, calls: [], port: {input: 'true', output: true}}), /port/)
 })
 

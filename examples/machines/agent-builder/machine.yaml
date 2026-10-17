@@ -17,11 +17,11 @@ permissions:
   - machine.ui.publish
   - machine.ui.inspect
   - machine.ui.unpublish
-  - machine.instance.read
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.read
+  - machine.session.state.read
+  - machine.session.state.write
   - machine.ui.update
-  - machine.instance.send
+  - machine.ui.send
   - machine.service.start
   - machine.service.connect
   - computer.create_directory
@@ -72,7 +72,7 @@ permissions:
   - machine.preparation.inspect
   - machine.execution.observe
   - computer.inspect_directory
-  - machine.execution.list
+  - machine.thread.read
   - machine.call.read
   - machine.call.send
   - machine.call.cancel
@@ -99,11 +99,11 @@ capabilities:
   - machine.ui.publish
   - machine.ui.inspect
   - machine.ui.unpublish
-  - machine.instance.read
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.read
+  - machine.session.state.read
+  - machine.session.state.write
   - machine.ui.update
-  - machine.instance.send
+  - machine.ui.send
   - machine.service.start
   - machine.service.connect
   - computer.create_directory
@@ -151,7 +151,7 @@ capabilities:
   - machine.preparation.inspect
   - machine.execution.observe
   - computer.inspect_directory
-  - machine.execution.list
+  - machine.thread.read
   - machine.call.read
   - machine.call.send
   - machine.call.cancel

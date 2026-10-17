@@ -12,7 +12,7 @@ Tools under the installation name:
 
 The ordinary deterministic `berry/acp-conversation@1` package captures its
 abstract `acp.session` connection at preparation. It uses the common call,
-instance and UI owners; there is no vendor branch in the client. See the
+session and UI owners; there is no vendor branch in the client. See the
 [conversation contract](../../bundles/acp/README.md).
 
 ## Configuration and authority
@@ -107,7 +107,7 @@ arbitrary machine administration. Foreign schemas and observations remain data.
 
 `machine.user.request` publishes a question, form or HTTPS consent request through
 UIInputs/Surfaces/UIActions. One validated answer returns to its exact requesting
-instance and publication. Forms preserve false/zero and enforce all declared
+session and publication. Forms preserve false/zero and enforce all declared
 constraints; unsupported constraints refuse rather than disappear. Credentials
 do not belong in forms. HTTPS navigation requires an explicit user gesture;
 acceptance means consent, not authentication or external completion.
@@ -179,7 +179,7 @@ retains the original profile, native project directory and imported transcript.
 The separately granted session catalog never creates a native session, prompts
 a model or grants access. Opening a listed reference uses the same session owner,
 reviewed project roots and durable native-session claim. A known native session
-resolves to its original Berry instance; discovery cannot create another writer.
+resolves to its original Berry session; discovery cannot create another writer.
 Origin-bound transcript import preserves original messages as historical evidence.
 
 Opaque discovery cursors belong to one initialized connection, including locally
@@ -188,8 +188,8 @@ expire after 60 seconds and their owned process has a 300-second total lifetime.
 A stale cursor cannot launch a replacement or retire another active scan.
 
 `berry/harness-sessions.continue_session` composes exact opening with ordinary
-instance input delivery. Its input receipt establishes acceptance, not completion.
-Assistant must not call another instance's native prompt Tool directly.
+thread input delivery. Its input receipt establishes acceptance, not completion.
+Assistant must not call another session's native prompt Tool directly.
 
 Replay streams into bounded immutable Content chunks independently of live Port
 event limits. The manifest retains original ACP updates as well as the display
@@ -201,7 +201,7 @@ Live and imported message content share `acpMessageContent`. Image, audio and
 embedded file bytes use ordinary Content and media components; resource links
 stay observations. Displaying output requires no attachment input grant and
 does not claim that the harness understood supplied media.
-The common Activity tab observes these same reports from the original instance's
+The common Activity tab observes these same reports from the original session's
 complete continuation chain and captured transcript chunks. It replaces each
 source-scoped report with its latest snapshot, alongside the ordinary admitted
 call tree. Closing the tab aborts reads without cancelling the agent's work.

@@ -2,14 +2,14 @@ const size = value => encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, 'x').le
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export async function readHistory(input, tools, invocation) {
-  const history = input.history, native = !history.execution;
-  const identity = JSON.stringify(native ? [history.source, history.agent, history.session.$ref] : [history.execution]);
+  const history = input.history, native = !history.thread;
+  const identity = JSON.stringify(native ? [history.source, history.agent, history.session.$ref] : [history.thread]);
   if (input.cursor && input.after !== undefined || native && input.after !== undefined) throw new Error('Use a returned cursor, or refresh Berry history with its completed checkpoint.');
   const cursor = input.cursor ? {...input.cursor} : {history: identity, position: input.after ?? 0, field: 0, offset: 0, chunk: 0, entry: 0};
   if (input.original) {
     const selected = input.original, source = selected.history;
     if (input.cursor || input.after !== undefined || !source
-      || JSON.stringify(native ? [source.source, source.agent, source.session?.$ref] : [source.execution]) !== identity
+      || JSON.stringify(native ? [source.source, source.agent, source.session?.$ref] : [source.thread]) !== identity
       || !Number.isSafeInteger(selected.position) || selected.position < 0 || typeof selected.value !== 'string'
       || !Array.isArray(selected.path) || !Number.isSafeInteger(selected.startByte) || selected.startByte < 0
       || !Number.isSafeInteger(selected.endByte) || selected.endByte <= selected.startByte || selected.endByte - selected.startByte > 2048
@@ -23,9 +23,9 @@ export async function readHistory(input, tools, invocation) {
   const read = async (value, path, offset, limit) => {
     const selection = {value, path, offset, limit};
     const page = native ? await nativeReader({native: history.session, transcript: cursor.transcript, read: selection})
-      : await tools['machine.execution.read']({execution: history.execution, record: {position: cursor.position, read: selection}});
+      : await tools['machine.thread.read']({thread: history.thread, record: {position: cursor.position, read: selection}});
     if (native) context.cwd = page.cwd;
-    else if (page.conversation?.title) context.title = page.conversation.title;
+    else if (page.agent?.title ?? page.description) context.title = page.agent?.title ?? page.description;
     return page;
   };
   const original = async (value, path = []) => {
@@ -61,10 +61,10 @@ export async function readHistory(input, tools, invocation) {
       cursor.transcript = replay.transcript;
     }
   } else {
-    const page = await tools['machine.execution.read']({execution: history.execution, after: cursor.position, limit: 1,
+    const page = await tools['machine.thread.read']({thread: history.thread, after: cursor.position, limit: 1,
       ...(cursor.until === undefined ? {} : {until: cursor.until})});
     cursor.until = page.until;
-    if (page.conversation?.title) context.title = page.conversation.title;
+    if (page.agent?.title ?? page.description) context.title = page.agent?.title ?? page.description;
     if (cursor.transcript) {
       const record = page.records[0];
       const content = record && (await original(record.content)).value;
@@ -116,7 +116,7 @@ export async function readHistory(input, tools, invocation) {
       locator = {history, position: cursor.position, transcript: cursor.transcript.$ref, chunk: cursor.chunk, entry: cursor.entry, ordinal: entry.ordinal};
       role = entry.role; at = entry.at;
     } else {
-      const page = await tools['machine.execution.read']({execution: history.execution, after: cursor.position, limit: 1, ...(cursor.until === undefined ? {} : {until: cursor.until})});
+      const page = await tools['machine.thread.read']({thread: history.thread, after: cursor.position, limit: 1, ...(cursor.until === undefined ? {} : {until: cursor.until})});
       cursor.until = page.until; observedTotal = page.total;
       if (!page.records.length) {finished = true; break;}
       const record = page.records[0];
@@ -142,7 +142,7 @@ export async function readHistory(input, tools, invocation) {
     if (page.encoding !== 'utf8' || typeof page.text !== 'string' || page.offset !== cursor.offset) throw new Error('Original text span is unavailable.');
     if (page.text.trim()) items.push({text: page.text, role, ...(at === undefined ? {} : {at}), ...context,
       source: {...locator, value: value.$ref, path: field.path, digest: page.digest, startByte: page.offset, endByte: page.offset + size(page.text)},
-      document: native ? history.session.$ref + ':' + locator.ordinal : history.execution + ':' + cursor.position + (cursor.transcript ? ':' + locator.ordinal : ''),
+      document: native ? history.session.$ref + ':' + locator.ordinal : history.thread + ':' + cursor.position + (cursor.transcript ? ':' + locator.ordinal : ''),
       field: cursor.field, complete: page.next === null});
     else skipped.push({position: cursor.position, field: cursor.field, offset: cursor.offset, reason: 'empty-or-whitespace-span'});
     if (page.next === null) {cursor.field++; cursor.offset = 0;} else cursor.offset = page.next;

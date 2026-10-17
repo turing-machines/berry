@@ -26,7 +26,7 @@ import {reference, type Reference} from '../machine/memory/memory.ts'
 import {readTrajectory, retainTrajectory, type TrajectoryView} from '../machine/context/trajectory.ts'
 import {retainRequest} from '../machine/models/request.ts'
 
-type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting' | 'routing' | 'delegation'; context: ContextState;
+type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting' | 'routing'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
   configuration?: Json; configurationTools?: readonly string[]; toolChoice?: ToolChoice;
   contextChanged?: true; feedback?: number; budget?: StepInput['budget']; observation?: GenerationObservation;
@@ -35,10 +35,8 @@ type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'to
   outstanding?: readonly string[]; notifications?: readonly CallNotification[]; queued?: readonly CallNotification[];
   repairs?: number; overflows?: number;
   contextSource?: string;
-  // The person's messages under routing, its decision while the delegation is
-  // admitted, the delegations whose answers are owed, and the threads this
-  // conversation delegated to, latest first.
-  routed?: readonly Message[]; routing?: Thread; delegations?: readonly string[]; threads?: readonly string[];
+  // The person's messages while the router decides where they go.
+  routed?: readonly Message[];
   instructions?: string; rendered?: true;
   compaction?: Readonly<{part: number; offset: number; length?: number; summary: string; calls?: readonly string[]; feedback?: number}> }>
 
@@ -46,11 +44,12 @@ type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'to
 // A connection admits the input it can carry before preparation; see Generation.admit.
 const admit = (generation: Generation, input: GenerationInput) => generation.admit?.(input) ?? Promise.resolve(input)
 
-// A router's decision to deliver the person's messages to a thread; any other
+// A router's decision: the person's messages went to a thread, one of this
+// session's or another agent's session, named by its primary thread. Any other
 // value, a failure included, leaves them to be answered here.
-type Thread = Readonly<{route: 'thread'; thread: string; title: string; request: string; message?: Json}>
-const isThread = (value: Json): value is Thread => isObject(value) && value.route === 'thread'
-  && typeof value.thread === 'string' && typeof value.title === 'string' && typeof value.request === 'string'
+type Routed = Readonly<{route: 'thread'; thread: string; title: string; request: string}>
+const isRouted = (value: Json): value is Routed => isObject(value) && value.route === 'thread' && typeof value.thread === 'string'
+  && typeof value.title === 'string' && typeof value.request === 'string'
 
 // What the router reads of a message: its text, and the names of its files.
 const textOf = (content: Json): string => typeof content === 'string' ? content
@@ -141,11 +140,8 @@ export class ModelRoutine {
         const memory = this.#memory(input)
         const saved = await this.#read(input.state, memory, true)
         const state = await this.#resume({...input, state: saved.state}, true)
-        // A delegation is the router's call, not the model's: its answer stays a message.
         const open = [...input.calls, ...input.background ?? []].filter(call => call.async && !call.outcome)
-        const delegated = (call: Call) => call.target?.id === this.#delegation?.target.id
-        return {state: this.#write({...state, outstanding: open.filter(call => !delegated(call)).map(call => call.id),
-          ...(open.some(delegated) ? {delegations: open.filter(delegated).map(call => call.id)} : {})}, saved.trajectory, memory),
+        return {state: this.#write({...state, outstanding: open.map(call => call.id)}, saved.trajectory, memory),
           updates: [{kind: 'message' as const, content: {type: 'response.interrupted'}}]}
       } } : {}),
       definition: this.#source.definition, step: (input: StepInput) => {
@@ -262,17 +258,14 @@ export class ModelRoutine {
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
       ...(changed || saved?.instructions === undefined ? {} : {instructions: saved.instructions}),
-      ...(saved?.threads?.length ? {threads: saved.threads} : {}),
-      ...(saved?.delegations?.length ? {delegations: saved.delegations} : {}),
       ...(!changed && saved?.rendered ? {rendered: true} : {}),
       queued: [...(saved?.pending ? [] : saved?.notifications ?? []), ...(saved?.queued ?? []),
-        ...await Promise.all([...calls, ...background].filter(call => (saved?.outstanding?.includes(call.id) || saved?.delegations?.includes(call.id)) && call.outcome).map(async call => ({id: call.id, outcome: await readOutcome(call.outcome!, ref => memory!.get(ref))})))],
+        ...await Promise.all([...calls, ...background].filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(async call => ({id: call.id, outcome: await readOutcome(call.outcome!, ref => memory!.get(ref))})))],
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
   }
 
   #offered(context: Context, permissions: readonly string[] = this.permissions, catalogs: readonly Dependency[] = [], provider = true): ReadonlyMap<string, Dependency> {
-    const offered = new Map<string, Dependency>([...this.#tools].filter(([name, dependency]) => permissions.includes(dependency.target.id)
-      && name !== this.#source.route?.thread)
+    const offered = new Map<string, Dependency>([...this.#tools].filter(([, dependency]) => permissions.includes(dependency.target.id))
       .map(([name, dependency]) => [name, {...dependency, permissions: dependency.permissions.filter(id => permissions.includes(id))}]))
     for (const dependency of [...catalogs.filter(dependency => permissions.includes(dependency.target.id)),
       ...(this.#content ? contentTools(context.references, this.#content, permissions) : [])]) {
@@ -309,39 +302,13 @@ export class ModelRoutine {
 
   // A conversation with a router routes every batch of the person's messages
   // that starts a turn: messages from other work and UI events are answered here.
-  get #delegation(): Dependency | undefined {
-    return this.#source.route ? this.#tools.get(this.#source.route.thread) : undefined
-  }
-
-  // A thread's answer reaches the model as a message: the router, not the
-  // model, made the delegation, so it is no result of the model's own calls.
-  #answers(state: State): State {
-    const delegated = new Set(state.delegations ?? []), answered = (state.queued ?? []).filter(item => delegated.has(item.id))
-    if (!answered.length) return state
-    return {...state, queued: state.queued!.filter(item => !delegated.has(item.id)),
-      delegations: state.delegations!.filter(id => !answered.some(item => item.id === id)),
-      messages: [...state.messages, ...answered.map(item => ({id: `thread:${item.id}:answer`, content: item.outcome.status === 'completed'
-        ? {notice: 'A thread this conversation started has answered. Tell the person briefly what it did or what it needs; its full work stays in the thread.',
-          ...isObject(item.outcome.content) ? item.outcome.content : {answer: item.outcome.content}}
-        : {notice: `A delivery to a thread ended without its answer (${item.outcome.status}). Tell the person, and do not redo the thread's work here.`,
-          outcome: item.outcome.content}}))]}
-  }
-
-  // A conversation that waits for the person while only its threads work says
-  // so: it is free, and each thread shows its own state. Background work its
-  // model started keeps it working, so that it can still be stopped here.
-  #parked(state: State): readonly Update[] {
-    return this.#source.conversation && !state.outstanding?.length && state.delegations?.length
-      ? [{kind: 'message', content: {type: 'conversation.activity', state: 'waiting'}}] : []
-  }
-
   #routes(messages: readonly Message[]): boolean {
     return !!this.#router && messages.length > 0 && messages.every(personal)
   }
 
-  // The router reads the person's messages, the recent exchange and this
-  // conversation's threads. It acts with this conversation's authority, so that
-  // a thread it opens may receive what this conversation may lend.
+  // The router reads the person's messages and the recent exchange; it reads
+  // this session's threads itself. It acts with this conversation's authority,
+  // so that a thread it spawns may receive what this conversation may lend.
   #route(state: State, consume: readonly string[], messages: readonly Message[], runtime: Pick<StepInput, 'permissions'>): Step {
     const router = this.#router!
     const recent = new Context(state.context).turns.filter(turn => turn.messages?.some(personal) || turn.response.text.trim()).slice(-6)
@@ -349,7 +316,7 @@ export class ModelRoutine {
         response: turn.response.text.slice(0, 2000)}))
     return {state: {...state, phase: 'routing', routed: messages}, consume, consumeMessages: messages.map(message => message.id),
       calls: [{target: router.target, permissions: [...new Set([...router.permissions, ...runtime.permissions ?? this.permissions])],
-        args: {messages: messages.map(message => message.content), recent, threads: [...state.threads ?? []]}}]}
+        args: {messages: messages.map(message => message.content), recent}}]}
   }
 
   async #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Promise<Step> {
@@ -410,7 +377,6 @@ export class ModelRoutine {
   }
 
   async #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation' | 'permissions'>): Promise<Step> {
-    state = this.#answers(state)
     const permissions = runtime.permissions ?? this.permissions
     const selected = this.#selection(state, permissions), model = selected.model
     const offered = this.#offered(context, permissions, state.catalogs)
@@ -618,8 +584,6 @@ export class ModelRoutine {
         queued: [...(saved.queued ?? []), ...delivered]}
       state = saved
     }
-    const answered = results.filter(result => saved.delegations?.includes(result.id) && !saved.queued?.some(item => item.id === result.id))
-    if (answered.length) state = saved = {...saved, queued: [...saved.queued ?? [], ...answered]}
     const consume = results.map(result => result.id)
     if (saved.phase === 'template') {
       const reads = calls.slice(-this.#template!.readers.length)
@@ -632,28 +596,7 @@ export class ModelRoutine {
     if (saved.phase === 'waiting') {
       if (!messages.length && !saved.queued?.length) throw new Error('Waiting routine requires input or call results')
       if (this.#routes(messages)) return this.#route(saved, consume, messages, runtime)
-      const step = await this.#request(saved, consume, input, messages, runtime)
-      // A thread's answer, not the person, ends the waiting this conversation
-      // reported, so it reports that it works again.
-      return this.#source.conversation && answered.length && !messages.length
-        ? {...step, updates: [{kind: 'message', content: {type: 'conversation.activity', state: 'responding'}}, ...step.updates ?? []]} : step
-    }
-    if (saved.phase === 'delegation') {
-      // The delegation is an asynchronous call: once admitted, its answer is
-      // owed like any background work, and the conversation is free again.
-      const call = calls.at(-1), {routed = [], routing, ...rest} = saved
-      if (!call || call.target?.id !== this.#delegation!.target.id) return {state: saved, consume, calls: []}
-      if (call.rejected) return this.#request({...rest, phase: 'waiting', messages: [...saved.messages, ...routed,
-        {id: `routing:${call.id}`, content: {notice: 'Delivering this message to a thread was refused, so answer it here.'}}]}, consume, input, messages, runtime)
-      const done = results.find(result => result.id === call.id)
-      const next: State = {...rest, phase: 'waiting',
-        threads: [routing!.thread, ...(saved.threads ?? []).filter(id => id !== routing!.thread)].slice(0, 32),
-        delegations: [...saved.delegations ?? [], call.id],
-        queued: [...saved.queued ?? [], ...done ? [done] : []],
-        messages: [...saved.messages, ...routed, {id: `thread:${call.id}`, content: {notice: `This message went to the thread ${routing!.title} (instance ${routing!.thread}), where the person follows its work. Its answer returns as the result of call ${call.id}. Do not do this work here.`}}]}
-      if (messages.length || next.queued?.length) return this.#routes(messages) ? this.#route(next, consume, messages, runtime)
-        : this.#request(next, consume, input, messages, runtime)
-      return {state: next, consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}), updates: this.#parked(next)}
+      return this.#request(saved, consume, input, messages, runtime)
     }
     if (saved.phase === 'tools') {
       const turn = await admittedTurn(saved.pending!, calls, memory!)
@@ -680,18 +623,22 @@ export class ModelRoutine {
     if (saved.phase === 'routing') {
       const {routed = [], ...rest} = saved
       const decision = received.outcome.status === 'completed' ? received.outcome.content : null
-      if (!isThread(decision)) {
+      if (!isRouted(decision)) {
         const notice = received.outcome.status !== 'completed' ? 'Routing this message failed, so answer it here.'
           : isObject(decision) && typeof decision.notice === 'string' ? decision.notice : undefined
         return this.#request({...rest, phase: 'waiting', messages: [...saved.messages, ...routed,
           ...(notice ? [{id: `routing:${received.id}`, content: {notice}}] : [])]}, consume, input, messages, runtime)
       }
-      const thread = this.#delegation!
-      return {state: {...rest, phase: 'delegation', routed, routing: decision}, consume, again: true,
-        calls: [{target: thread.target, permissions: thread.permissions, async: true,
-          ...(thread.limits ? {limits: thread.limits} : {}),
-          args: {thread: decision.thread, title: decision.title, request: decision.request,
-            ...(decision.message === undefined ? {} : {message: decision.message})}}]}
+      // The work goes on elsewhere; its answers return here as thread.output
+      // messages. The conversation is free and says where the work went.
+      const next: State = {...rest, phase: 'waiting', messages: [...saved.messages, ...routed, {id: `routing:${received.id}`, content: {notice:
+        `This message went to ${decision.title} (thread ${decision.thread}), which works on it in parallel. Its answers arrive here as thread.output messages. Do not do this work here.`}}]}
+      const card: Update = {kind: 'message', content: {type: 'message.routed', thread: decision.thread, title: decision.title, request: decision.request}}
+      if (messages.length || next.queued?.length) {
+        const step = this.#routes(messages) ? this.#route(next, consume, messages, runtime) : await this.#request(next, consume, input, messages, runtime)
+        return {...step, updates: [card, ...step.updates ?? []]}
+      }
+      return {state: next, consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}), updates: [card]}
     }
     if (saved.phase === 'configuration') {
       if (received.outcome.status !== 'completed') return finish(received.outcome)
@@ -822,7 +769,7 @@ export class ModelRoutine {
           return { state: { ...accepted, phase: 'waiting', messages: [], notifications: [], context: context.state },
             consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}),
             ...(this.#source.port?.output && (this.#source.conversation || typeof value === 'string') ? {updates: [{ kind: 'message' as const,
-              content: { type: 'response.completed', response: { id: received.id, content: value } } }, ...this.#parked(accepted)]} : {}) }
+              content: { type: 'response.completed', response: { id: received.id, content: value } } }]} : {}) }
         }
         return {...finish({ status: 'completed', content: value }),
           ...(this.#source.port?.output && typeof value === 'string' ? {updates: [{kind: 'message',

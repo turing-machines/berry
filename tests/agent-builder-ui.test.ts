@@ -72,13 +72,13 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.ok((await Promise.all(fixture.machine.executions.filter(execution => execution.target.definition.name === 'format_note' && execution.outcome).map(execution => fixture.machine.outcome(execution.outcome!)))).some(outcome => outcome.content === 'first: TRIAL'))
   const trial = fixture.machine.executions.find(execution => execution.requestId?.startsWith('agent:'))!
   assert.equal(trial.waitingInput, true)
-  assert.ok(!client.snapshot().instances!.some(instance => instance.id === trial.id), 'Development tests are executions, not opened user instances')
-  const hidden = await fetch(`${url}/instances/${encodeURIComponent(trial.id)}`, {headers: {authorization: `Bearer ${token}`}})
+  assert.ok(!client.snapshot().sessions!.some(session => session.id === trial.id), 'Development tests are executions, not opened user sessions')
+  const hidden = await fetch(`${url}/threads/${encodeURIComponent(trial.id)}`, {headers: {authorization: `Bearer ${token}`}})
   assert.equal(hidden.status, 409)
   await hidden.text()
   await client.select(first.id)
   assert.notEqual(client.snapshot().executionId, trial.id, 'Testing and human conversation have independent lifetimes')
-  const firstInstance = client.snapshot().instanceId!
+  const firstSession = client.snapshot().threadId!
   await send('first use', 'first: FIRST USE')
   await client.conversation!.edit({ text: 'Keep this draft', attachments: [] })
   await client.select(developer.id)
@@ -101,23 +101,23 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.equal(client.snapshot().agents!.filter(agent => agent.name === 'notebook').length, 1)
   await client.launch(second.id)
   await send('second use', 'second: SECOND USE')
-  await client.selectInstance(firstInstance)
+  await client.selectSession(firstSession)
   assert.equal(client.conversation!.snapshot().draft.text, 'Keep this draft')
   await send('old still works', 'first: OLD STILL WORKS')
   await client.conversation!.edit({text: 'Draft after removal', attachments: []})
   await client.removeAgent(second.id)
   assert.ok(!client.snapshot().agents!.some(agent => agent.id === second.id))
   await client.select(developer.id)
-  await client.selectInstance(firstInstance)
+  await client.selectSession(firstSession)
   assert.equal(client.conversation!.snapshot().draft.text, 'Draft after removal')
-  const retained = fixture.machine.inspect(firstInstance), inference = fixture.requests.length
+  const retained = fixture.machine.inspect(firstSession), inference = fixture.requests.length
   await client.conversation!.edit({text: 'retained request', attachments: []})
   await client.conversation!.send()
   assert.ok(client.conversation!.snapshot().error, 'A removed grant owner refuses new work')
-  assert.deepEqual(fixture.machine.inspect(firstInstance), retained)
+  assert.deepEqual(fixture.machine.inspect(firstSession), retained)
   assert.equal(fixture.requests.length, inference)
   // Restoring the explicit selection reopens admission without replacing the
-  // retained instance, its authored source, transcript or accepted grants.
+  // retained session, its authored source, transcript or accepted grants.
   const removed = fixture.machine.selections.find(item => item.id === second.selection!.id)!
   const preparation = second.selection?.preparation
   assert.ok(preparation, 'Restoration requires the reviewed package preparation')
@@ -125,8 +125,9 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.refreshAgents()
   await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.some(message => message.role === 'assistant' && message.content === 'first: RETAINED REQUEST'))
-  assert.equal((await fixture.machine.read(firstInstance)).records.filter(record => record.direction === 'input' && record.content === 'retained request').length, 1)
-  await client.conversation!.cancel()
+  assert.equal((await fixture.machine.read(firstSession)).records.filter(record => record.direction === 'input' && record.content === 'retained request').length, 1)
+  // A turn that ended, as one stopped at its limit, continues on the next message.
+  await fixture.machine.cancel(client.snapshot().executionId!)
   await send('resume after removal', 'first: RESUME AFTER REMOVAL')
   await client.select(developer.id)
   await client.conversation!.edit({ text: 'Next revision later', attachments: [] })
@@ -140,14 +141,14 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await server.listen(Number(new URL(url).port))
   client = clientFor()
   await client.connect()
-  assert.equal(client.snapshot().instanceId, client.snapshot().home!.instanceId, 'A fresh main client opens Home')
+  assert.equal(client.snapshot().threadId, client.snapshot().home!.sessionId, 'A fresh main client opens Home')
   await client.select(developer.id)
   assert.deepEqual(client.conversation!.snapshot().messages, messages)
   assert.equal(client.conversation!.snapshot().draft.text, 'Next revision later')
   assert.equal(client.snapshot().executionId, developerExecution)
   await client.refreshAgents()
-  assert.ok(client.snapshot().instances!.every(instance => !fixture.machine.inspect(instance.id).requestId?.startsWith('agent:')),
-    'Reopening must not promote retained test executions into user instances')
+  assert.ok(client.snapshot().sessions!.every(session => !fixture.machine.inspect(session.id).requestId?.startsWith('agent:')),
+    'Reopening must not promote retained test executions into user sessions')
   assert.ok(fixture.machine.inspect(trial.id), 'Test evidence remains inspectable in history')
   await client.select(assistant.id)
   assert.equal(client.conversation!.snapshot().draft.text, 'Assistant draft')

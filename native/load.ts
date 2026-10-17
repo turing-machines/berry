@@ -15,7 +15,7 @@ import { address, type Json } from '../machine/memory/value.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
 import {contextManagement, type ContextManagement} from '../machine/context/policy.ts'
 import {isObject} from '../utils/object.ts'
-import {sessionConnections} from './session.ts'
+import {modelSessionConnections} from './model-session.ts'
 import {compare} from '../utils/string.ts'
 import {callablePresentation} from '../machine/control/callable-presentation.ts'
 import {joinOptional} from '../machine/permissions.ts'
@@ -122,7 +122,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
           permissions.set(d.connection, {id: d.connection, title: `Model: ${d.id}`,
             presentation: {category: 'models', group: `${d.operation} · ${d.provider} · ${d.connection}`, kind: 'tool'},
             description: `${d.provider} · ${d.operation}. The agent can send its context to this connection. Usage may incur charges.`, available: true})
-          if ('session' in model) for (const id of sessionConnections(model.descriptor)) {
+          if ('session' in model) for (const id of modelSessionConnections(model.descriptor)) {
             const target = resources.find(binding => binding.id === id)
             const reason = !allowed.has(id) ? 'Outside the installation ceiling' : !target ? 'Required session connection is unavailable' : undefined
             permissions.set(id, {id, title: id, description: 'Required for admitted commands and observations of the bounded model session.',

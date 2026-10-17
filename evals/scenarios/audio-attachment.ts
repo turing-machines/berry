@@ -32,7 +32,7 @@ import {WebRTCAudioComponent} from '../../components/webrtc/component.ts'
 import {iceEndpoint} from '../../components/webrtc/ice.ts'
 import {GeminiLiveResource} from '../../components/gemini-live/resource.ts'
 import {geminiLiveDescriptor} from '../../components/gemini-live/component.ts'
-import {CloudGeminiLiveResource, cloudSessionDescriptor, type CloudLiveAccess} from '../../components/gemini-live/cloud.ts'
+import {CloudGeminiLiveResource, cloudModelSessionDescriptor, type CloudLiveAccess} from '../../components/gemini-live/cloud.ts'
 import type {SessionProfile} from '@berry/cloud-client/gateway'
 import {RealtimeAudioChannel, audioAttachments} from '../../composition/realtime-audio.ts'
 import {Communication} from '../../composition/communication.ts'
@@ -283,7 +283,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       })
     })
     // The buffered predecessor is an explicit negative control for this grader.
-    const selected = funded ? cloudSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), funded.profile, funded.account.origin + '/api/device/models', new Date().toISOString())
+    const selected = funded ? cloudModelSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), funded.profile, funded.account.origin + '/api/device/models', new Date().toISOString())
       : geminiLiveDescriptor('gemini-live', conversation ? 'conversation' : live ? 'live' : context.input.profile === 'duplex' ? 'duplex' : 'stream')
     const descriptor = live && !conversation ? {...selected, session: {...selected.session, max_responses: real ? 1 : 2}} : selected
     const usage = new Usage(state, history.revision, funded ? '0' : conversation && (!real || duration! > 1200000) ? '5' : '1', context.log)

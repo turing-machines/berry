@@ -127,7 +127,7 @@ try {
   await Promise.all(Array.from({ length: 8 }, async () => {
     while (next < sessions) {
       const index = next++
-      receipts[index] = await request('/executions', { requestId: `stress-${index}` })
+      receipts[index] = await request('/sessions', { requestId: `stress-${index}` })
     }
   }))
   const ids = receipts.map(receipt => receipt.executionId!)

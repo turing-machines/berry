@@ -6,10 +6,10 @@ import {isReference} from './memory/memory.ts'
 import {isObject} from '../utils/object.ts'
 
 type Context = Readonly<{state: State | undefined; installations(): Parameters<typeof retainedExports>[0];
-  latest(instanceId: string): ExecutionView & {status: ReturnType<typeof executionStatus>}; origin(executionId: string): Json | undefined}>
+  latest(sessionId: string): ExecutionView & {status: ReturnType<typeof executionStatus>}; origin(executionId: string): Json | undefined}>
 
 // The installed agent's selection owns the program and grants of every one of
-// its instances; work without a public agent identity belongs to no agent.
+// its sessions; work without a public agent identity belongs to no agent.
 // Retained preparations and accepted calls remain immutable; each
 // continuation captures the selection's current preparation and grants.
 export class AgentPermissions {
@@ -17,9 +17,9 @@ export class AgentPermissions {
   readonly #context: Context
   constructor(context: Context) {this.#context = context}
 
-  async read(instanceId: string) {
+  async read(sessionId: string) {
     const context = this.#context
-    const previous = context.latest(instanceId), origin = context.origin(previous.id), installations = context.installations()
+    const previous = context.latest(sessionId), origin = context.origin(previous.id), installations = context.installations()
     if (!context.state || !isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') return undefined
     const selected = await context.state.get(AgentPermissions.namespace, origin.selection)
     const preparation = isObject(selected.value) ? selected.value.preparation ?? null : null
@@ -31,8 +31,8 @@ export class AgentPermissions {
 
   // New input joins the current segment; a pending preparation applies at the
   // next idle boundary. The selection version guards the admission transaction.
-  async admission(instanceId: string): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {
-    const selection = (await this.read(instanceId))?.selection
+  async admission(threadId: string): Promise<{conditions: readonly StateCondition[]; refusal?: string}> {
+    const selection = (await this.read(threadId))?.selection
     return {conditions: selection ? [{namespace: AgentPermissions.namespace, key: selection.id, version: selection.version}] : []}
   }
 

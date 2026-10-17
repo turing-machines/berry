@@ -59,7 +59,7 @@ export default async function(input, tools, context) {
   const content = await session.api.admit(buildComposition([{path: 'witness.md', content: source}], 'witness', [], ['mcp.manage']), session.signal)
   const preparation = await session.api.prepare(content, ['mcp.gateway', 'mcp.manage'], session.signal)
   let sequence = 0
-  const start = (input: Json) => session.api.invoke(preparation.root, 'witness', 'mcp-witness-' + ++sequence, session.signal, input)
+  const start = async (input: Json) => (await session.api.invoke(preparation.root, 'witness', 'mcp-witness-' + ++sequence, session.signal, input)).executionId
   const finish = async (execution: string, refused = false, selectedOperation = false) => {
     const result = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
     assert.equal(result.outcome!.status, refused ? 'failed' : 'completed', JSON.stringify(result.outcome))

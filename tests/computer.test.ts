@@ -262,3 +262,17 @@ test('the host runtime is named node when the configured PATH resolves it to thi
   assert.equal(new Processes(workspace, clock, new LocalComputerResource('computer', {...base, PATH: shadow + delimiter + own}, clock)).runtime, process.execPath)
   await named.close()
 })
+
+test('a released call ends the command session it started; releasing again or another call is a no-op', async t => {
+  const root = await mkdtemp(join(tmpdir(),'berry-release-')), workspace = new Workspace(root), clock = new SystemClock()
+  const processes = new Processes(workspace, clock, new LocalComputerResource('computer', environment, clock)), tools = processTools('computer', processes)
+  t.after(async()=>{await processes.close();await workspace.close();await rm(root,{recursive:true,force:true})})
+  const exec = tools.find(tool=>tool.definition.name==='computer.exec')!, stdin = tools.find(tool=>tool.definition.name==='computer.write_stdin')!
+  const started = (await exec.execute({command:process.execPath,args:['-e',"process.stdin.resume()"],yield_time_ms:0,timeout:120000},{id:'start',signal})).content as Observation
+  await exec.release!('unrelated')
+  assert.equal(((await stdin.execute({session_id:started.session_id,yield_time_ms:0},{id:'alive',signal})).content as Observation).exitCode, null)
+  await exec.release!('start')
+  const ended = (await stdin.execute({session_id:started.session_id,yield_time_ms:0},{id:'ended',signal})).content as Observation
+  assert.notEqual(ended.exitCode ?? ended.signal, null, 'The command session ended with its session')
+  await exec.release!('start')
+})

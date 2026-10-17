@@ -29,17 +29,17 @@ export default async function run(session: DesktopSession) {
     const taskbar = page.getByTestId('taskbar'), composer = page.getByRole('textbox', {name: 'Message', exact: true})
     const home = taskbar.getByRole('button', {name: 'Home', exact: true}), other = taskbar.getByRole('button', {name: 'Switch to Agent Builder', exact: true})
     const dot = (entry: typeof home) => entry.getByTestId('attention')
-    const turn = (id: string) => session.wait(() => api.instances(session.signal), items => items.some(item => item.id === id && item.status === 'running'))
-    const instances = await api.instances(session.signal), homeId = (await api.info(session.signal)).home!.instanceId!
-    assert.ok(instances.some(item => item.id === homeId))
+    const turn = (id: string) => session.wait(() => api.sessions(session.signal), items => items.some(item => item.id === id && item.status === 'running'))
+    const sessions = await api.sessions(session.signal), homeId = (await api.info(session.signal)).home!.sessionId!
+    assert.ok(sessions.some(item => item.id === homeId))
     await expect(composer).toBeEditable()
 
     // A second conversation of the same agent, opened as its own taskbar entry.
     await allAgents(page)
     await page.getByRole('button', {name: 'Manage Agent Builder', exact: true}).click()
     await page.getByRole('button', {name: 'New conversation with Agent Builder', exact: true}).click()
-    const opened = await session.wait(() => api.instances(session.signal), items => items.length === instances.length + 1)
-    const otherId = opened.find(item => !instances.some(known => known.id === item.id))!.id
+    const opened = await session.wait(() => api.sessions(session.signal), items => items.length === sessions.length + 1)
+    const otherId = opened.find(item => !sessions.some(known => known.id === item.id))!.id
     await expect(other).toHaveAttribute('aria-current', 'page')
     await expect(composer).toBeEditable()
 

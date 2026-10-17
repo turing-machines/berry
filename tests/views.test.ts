@@ -1,23 +1,51 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Views, instanceJoins, seenRevisions, serviceHasView, serviceJoins, unseenAttention} from '../clients/app/src/views.ts'
+import {Views, seenRevisions, serviceHasView, serviceJoins, sessionJoins, unseenAttention} from '../clients/app/src/views.ts'
 import type {Service} from '../machine/services.ts'
-import {instanceAttention, resolveOffer} from '../clients/app/src/presentation.ts'
-import type {Instance} from '../server/protocol.ts'
+import {executionStatus, resolveOffer, threadAttention, threadStatus} from '../clients/app/src/presentation.ts'
+import type {ThreadStatus} from '../clients/app/src/ui/thread-status.ts'
+import type {ExecutionStatus, Session} from '../server/protocol.ts'
 
-const instance = (fields: Partial<Instance> = {}): Instance => ({id: 'b', target: 'agent', name: 'agent', description: '', executionId: 'b',
+const session = (fields: Partial<Session> = {}): Session => ({id: 'b', sessionId: 'b', target: 'agent', name: 'agent', description: '', executionId: 'b',
   conversation: true, available: true, startedAt: 0, updatedAt: 0, revision: 1, preview: '', acceptsInput: true, opening: 'conversation',
-  status: 'idle', outcome: null, waitingInput: true, ...fields})
+  status: 'idle', outcome: null, waitingInput: true, threads: [], ...fields})
 
-test('work asks for the person by what it waits on or how it stopped; running or unconfirmed work asks nothing', () => {
-  assert.deepEqual(instanceAttention(instance()), {label: 'Finished'}, 'A conversation between turns waits for its next message')
-  assert.deepEqual(instanceAttention(instance({status: 'running', waitingInput: true})), {label: 'Needs your input'})
-  assert.deepEqual(instanceAttention(instance({conversation: false})), {label: 'Needs your input'})
-  assert.equal(instanceAttention(instance({status: 'running', waitingInput: false})), undefined)
-  assert.equal(instanceAttention(instance({status: 'unknown'})), undefined)
-  assert.equal(instanceAttention(instance({preparing: true})), undefined)
-  assert.deepEqual(instanceAttention(instance({status: 'terminated', outcome: {status: 'failed', content: null}})), {label: 'Failed', problem: true})
-  assert.deepEqual(instanceAttention(instance({outcome: {status: 'cancelled', content: null}})), {label: 'Stopped'})
+test('every place names a thread by one status read from its projection', () => {
+  const cases: readonly (readonly [Partial<Session>, ThreadStatus])[] = [
+    [{preparing: true, available: false}, {label: 'Starting'}],
+    [{status: 'unknown', available: false}, {label: 'Status unavailable', problem: true}],
+    [{closed: true, status: 'terminated', outcome: {status: 'cancelled', content: null}}, {label: 'Closed'}],
+    [{available: false}, {label: 'Needs attention', problem: true}],
+    [{status: 'running', waitingInput: false}, {label: 'Working', working: true}],
+    [{status: 'running', waitingInput: true}, {label: 'Working', working: true}],
+    [{status: 'terminated', outcome: {status: 'cancelled', content: null}}, {label: 'Stopped'}],
+    [{status: 'terminated', outcome: {status: 'failed', content: null}}, {label: 'Failed', problem: true}],
+    [{status: 'terminated', outcome: {status: 'deadline', content: null}}, {label: 'Time limit reached', problem: true}],
+    [{status: 'terminated', outcome: {status: 'unknown', content: null}}, {label: 'Result unconfirmed', problem: true}],
+    [{status: 'terminated', outcome: {status: 'completed', content: null}}, {label: 'Finished'}],
+    [{}, {label: 'Ready'}],
+    [{conversation: false}, {label: 'Needs your input'}],
+  ]
+  for (const [fields, status] of cases) assert.deepEqual(threadStatus(session(fields)), status, JSON.stringify(fields))
+  // A technical execution has no binding to lose: it works, waits or has its outcome.
+  const execution: ExecutionStatus = {id: 'run', threadId: 'run', sessionId: 'run', status: 'idle', outcome: null, waitingInput: true, portCursor: 0, calls: []}
+  assert.deepEqual(executionStatus(execution, false), {label: 'Needs your input'})
+  assert.deepEqual(executionStatus({...execution, status: 'running', waitingInput: false}, true), {label: 'Working', working: true})
+  assert.deepEqual(executionStatus({...execution, status: 'failed', outcome: {status: 'failed', content: null}}, true), {label: 'Failed', problem: true})
+  assert.deepEqual(executionStatus({...execution, status: 'cancelled', closed: true, outcome: {status: 'cancelled', content: null}}, true), {label: 'Closed'})
+})
+
+test('a thread asks for the person by what it waits on or how it stopped; working, starting or unreadable threads ask nothing', () => {
+  assert.deepEqual(threadAttention(session()), {label: 'Finished'}, 'A conversation that answered asks for a look at its answer')
+  assert.deepEqual(threadAttention(session({conversation: false})), {label: 'Needs your input'})
+  assert.deepEqual(threadAttention(session({status: 'running', waitingInput: true})), {label: 'Needs your input'}, 'A question waits on the person beside work still under way')
+  assert.equal(threadAttention(session({status: 'running', waitingInput: false})), undefined)
+  assert.equal(threadAttention(session({status: 'unknown'})), undefined)
+  assert.equal(threadAttention(session({preparing: true})), undefined)
+  assert.deepEqual(threadAttention(session({status: 'terminated', outcome: {status: 'failed', content: null}})), {label: 'Failed', problem: true})
+  assert.deepEqual(threadAttention(session({outcome: {status: 'cancelled', content: null}})), {label: 'Stopped'})
+  assert.deepEqual(threadAttention(session({closed: true, status: 'terminated', outcome: {status: 'cancelled', content: null}})), {label: 'Closed'})
+  assert.deepEqual(threadAttention(session({available: false})), {label: 'Needs attention', problem: true})
 })
 
 test('an open agent asks for the person once it stops unseen, until they look at it, and its seen revision survives reload', async () => {
@@ -26,25 +54,25 @@ test('an open agent asks for the person once it stops unseen, until they look at
   const views = new Views(storage, 'machine/1/main/views')
   await views.open('b')
   const elsewhere = new Set<string>(), looking = new Set(['b'])
-  const step = async (item: Instance, watched: ReadonlySet<string>) => {
+  const step = async (item: Session, watched: ReadonlySet<string>) => {
     const seen = seenRevisions([item], views.snapshot().seen, watched)
     if (Object.keys(seen).length) await views.see(seen)
     return unseenAttention(item, views.snapshot().seen, watched)
   }
-  assert.equal(await step(instance({revision: 4}), elsewhere), undefined, 'The first observation is the baseline, not news')
+  assert.equal(await step(session({revision: 4}), elsewhere), undefined, 'The first observation is the baseline, not news')
   assert.deepEqual(views.snapshot().seen, {b: 4})
-  assert.equal(await step(instance({revision: 6, status: 'running', waitingInput: false}), elsewhere), undefined, 'Work in progress asks nothing')
-  assert.deepEqual(await step(instance({revision: 9}), elsewhere), {label: 'Finished'})
-  assert.deepEqual(await step(instance({revision: 9}), elsewhere), {label: 'Finished'}, 'Nothing but looking clears it')
-  assert.equal(await step(instance({revision: 9}), looking), undefined, 'The agent in view never asks')
+  assert.equal(await step(session({revision: 6, status: 'running', waitingInput: false}), elsewhere), undefined, 'Work in progress asks nothing')
+  assert.deepEqual(await step(session({revision: 9}), elsewhere), {label: 'Finished'})
+  assert.deepEqual(await step(session({revision: 9}), elsewhere), {label: 'Finished'}, 'Nothing but looking clears it')
+  assert.equal(await step(session({revision: 9}), looking), undefined, 'The agent in view never asks')
   assert.deepEqual(views.snapshot().seen, {b: 9})
-  assert.equal(await step(instance({revision: 9}), elsewhere), undefined, 'Looking at it cleared it')
-  assert.equal(await step(instance({revision: 11, status: 'running', waitingInput: false}), looking), undefined)
+  assert.equal(await step(session({revision: 9}), elsewhere), undefined, 'Looking at it cleared it')
+  assert.equal(await step(session({revision: 11, status: 'running', waitingInput: false}), looking), undefined)
   assert.deepEqual(views.snapshot().seen, {b: 9}, 'Running work in view records nothing')
-  assert.deepEqual(await step(instance({revision: 12, status: 'running', waitingInput: true}), elsewhere), {label: 'Needs your input'})
+  assert.deepEqual(await step(session({revision: 12, conversation: false}), elsewhere), {label: 'Needs your input'})
   const restored = new Views(storage, 'machine/1/main/views'); await restored.load()
   assert.deepEqual(restored.snapshot().seen, {b: 9})
-  assert.deepEqual(unseenAttention(instance({revision: 12, status: 'running', waitingInput: true}), restored.snapshot().seen, elsewhere), {label: 'Needs your input'})
+  assert.deepEqual(unseenAttention(session({revision: 12, conversation: false}), restored.snapshot().seen, elsewhere), {label: 'Needs your input'})
   await restored.close('b')
   assert.deepEqual(restored.snapshot().seen, {}, 'A closed view forgets what was seen in it')
   const invalid = new Views({read: async () => JSON.stringify({opened: [], closed: [], seen: {b: -1}}), write: async () => {}}, 'views')
@@ -52,11 +80,11 @@ test('an open agent asks for the person once it stops unseen, until they look at
   assert.match(invalid.snapshot().error!, /seen/)
 })
 
-test('instance interface choices and a closed dock survive navigation and reload without rebinding', async () => {
+test('session interface choices and a closed dock survive navigation and reload without rebinding', async () => {
   const saved = new Map<string, string>()
   const storage = {read: async (key: string) => saved.get(key) ?? null, write: async (key: string, value: string) => {saved.set(key, value)}}
   const views = new Views(storage, 'machine/1/window/views')
-  const reference = {root: 'original', name: 'second', format: 'html', instanceId: 'a', scope: 'instance' as const}
+  const reference = {root: 'original', name: 'second', format: 'html', sessionId: 'a', scope: 'session' as const}
   await Promise.all([views.open('a'), views.interface('a', {open: true, choice: {kind: 'offer', reference}}),
     views.interface('b', {open: true, choice: {kind: 'service', id: 'service-b'}})])
   await views.interface('a', {open: false, choice: {kind: 'offer', reference}})
@@ -65,7 +93,7 @@ test('instance interface choices and a closed dock survive navigation and reload
   assert.deepEqual(restored.snapshot().interfaces, {a: {open: false, choice: {kind: 'offer', reference}}, b: {open: true, choice: {kind: 'service', id: 'service-b'}}})
   assert.equal(resolveOffer([{...reference, root: 'replacement', available: true, title: 'Same name', fallback: ''}], reference), undefined)
   const reset = new Views(storage, 'machine/2/window/views'); await reset.load()
-  assert.equal(reset.snapshot().interfaces, undefined, 'Reset generation never adopts old instance preferences')
+  assert.equal(reset.snapshot().interfaces, undefined, 'Reset generation never adopts old session preferences')
 })
 
 test('service views follow owner observations despite retained open preferences', async () => {
@@ -100,14 +128,14 @@ test('view preferences serialize closes/reopens and survive reload independently
   }}
   const views = new Views(storage, 'machine/generation/views')
   await views.load()
-  const close = views.close('instance'), reopen = views.open('instance'), second = views.close('service')
+  const close = views.close('thread'), reopen = views.open('thread'), second = views.close('service')
   pending.resolve()
   await Promise.all([close, reopen, second])
   assert.deepEqual(views.snapshot().closed, ['service'])
   const restored = new Views(storage, 'machine/generation/views')
   await restored.load()
   assert.deepEqual(restored.snapshot().closed, ['service'])
-  assert.deepEqual(restored.snapshot().opened, ['instance'])
+  assert.deepEqual(restored.snapshot().opened, ['thread'])
   const other = new Views(storage, 'other-machine/generation/views')
   await other.load()
   assert.deepEqual(other.snapshot().closed, [])
@@ -130,21 +158,21 @@ test('a failed view write retains the acknowledged preference and reports failur
 })
 
 test('live discovery migrates closed preferences and retains opened views after activity finishes', async () => {
-  let saved = '["closed-instance"]', writes = 0
+  let saved = '["closed-thread"]', writes = 0
   const storage = {read: async () => saved, write: async (_key: string, value: string) => {saved = value; writes++}}
   const views = new Views(storage, 'views')
   await views.load()
   assert.deepEqual(views.snapshot().opened, [])
-  await views.observe(['closed-instance', 'running-instance'])
-  assert.deepEqual(views.snapshot().closed, ['closed-instance'])
-  assert.deepEqual(views.snapshot().opened, ['running-instance'])
+  await views.observe(['closed-thread', 'running-thread'])
+  assert.deepEqual(views.snapshot().closed, ['closed-thread'])
+  assert.deepEqual(views.snapshot().opened, ['running-thread'])
   await views.observe([])
   assert.equal(writes, 1, 'Completion is not a presentation mutation')
   const reopened = new Views(storage, 'views')
   await reopened.load()
-  assert.deepEqual(reopened.snapshot().opened, ['running-instance'])
-  await reopened.close('running-instance')
-  await reopened.observe(['running-instance'])
+  assert.deepEqual(reopened.snapshot().opened, ['running-thread'])
+  await reopened.close('running-thread')
+  await reopened.observe(['running-thread'])
   assert.deepEqual(reopened.snapshot().opened, [])
   await reopened.open('earlier-result')
   assert.deepEqual(reopened.snapshot().opened, ['earlier-result'])
@@ -173,18 +201,18 @@ test('queued interface selection captures the original nested reference before p
   const views = new Views({read: async () => null, write: async (_key: string, value: string) => {saved = value}}, 'views')
   await views.load()
   const reference = {root: 'original', name: 'original-name', format: 'html'}
-  const pending = views.interface('instance', {open: true, choice: {kind: 'offer', reference}})
+  const pending = views.interface('thread', {open: true, choice: {kind: 'offer', reference}})
   reference.root = 'replacement'
   await pending
-  const held = views.snapshot().interfaces!.instance!.choice!
+  const held = views.snapshot().interfaces!.thread!.choice!
   assert.equal(held.kind, 'offer')
   if (held.kind !== 'offer') throw new Error('Expected retained offer')
   assert.equal(held.reference.root, 'original')
-  assert.equal(JSON.parse(saved).interfaces.instance.choice.reference.root, 'original')
+  assert.equal(JSON.parse(saved).interfaces.thread.choice.reference.root, 'original')
   assert.throws(() => {(held.reference as {root: string}).root = 'mutated-observation'}, TypeError)
 })
 
-test('queued view discovery captures the requested instance IDs', async () => {
+test('queued view discovery captures the requested thread IDs', async () => {
   const views = new Views({read: async () => null, write: async () => {}}, 'views')
   await views.load()
   const ids = ['original']
@@ -196,9 +224,9 @@ test('queued view discovery captures the requested instance IDs', async () => {
 
 // A failed build left its half-made site in the taskbar beside "Nothing was
 // installed": a site answering for an agent is that agent's work until it is installed.
-test('work another conversation handed over joins the taskbar only when the person opens it', () => {
-  assert.equal(instanceJoins({opening: 'message'}), false)
-  for (const opening of ['startup', 'conversation', 'instance', 'schedule'] as const) assert.equal(instanceJoins({opening}), true)
+test('work another session delegated joins the taskbar only when the person opens it', () => {
+  assert.equal(sessionJoins({opening: 'delegation'}), false)
+  for (const opening of ['startup', 'conversation', 'session', 'schedule'] as const) assert.equal(sessionJoins({opening}), true)
 })
 
 test('a site joins the taskbar by itself only once it is meant to stay and its agent is installed', () => {

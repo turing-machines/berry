@@ -1,25 +1,25 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {instanceUIFixture} from './fixtures/instance-ui.ts'
+import {sessionUIFixture} from './fixtures/session-ui.ts'
 import {buildComposition} from '../native/build.ts'
 import {retainFile} from '../machine/files.ts'
 import {address} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 
 test('declared UI files require explicit successful output delegation, exact surface and current revision', async t => {
-  const f = await instanceUIFixture(); t.after(f.close)
+  const f = await sessionUIFixture(); t.after(f.close)
   const handler = {path: 'load_project.md', content: `---
 name: load_project
-description: Read this instance's project.
+description: Read this session's project.
 language: javascript
 input: {type: object, properties: {}, additionalProperties: false}
-tools: [machine.instance.state.read]
+tools: [machine.session.state.read]
 ---
-export default (_input, tools) => tools["machine.instance.state.read"]({key: 'project'})`}
+export default (_input, tools) => tools["machine.session.state.read"]({key: 'project'})`}
   const offer = {...f.offer, actions: ['load', 'denied'].map(name => ({name, entry: 'load_project', uses: 8,
-    limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, access: {state: 'instance' as const, ...(name === 'load' ? {files: 'output' as const} : {})}}))}
+    limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, access: {state: 'session' as const, ...(name === 'load' ? {files: 'output' as const} : {})}}))}
   const root = await f.machine.prepare(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'load_project'],
-    ["machine.instance.read", "machine.state.read", "machine.state.write", "machine.instance.state.read"], [], f.resources, [offer]), f.grants)
+    ["machine.session.read", "machine.state.read", "machine.state.write", "machine.session.state.read"], [], f.resources, [offer]), f.grants)
   const start = (id: string) => f.machine.invoke(root, 'notebook', undefined, {calls: 32, steps: 96, concurrency: 2, deadline: Date.now() + 30000}, id)
   const a = await start('a'), b = await start('b')
   const source = await f.ui.launch(root, 'notes', 'launcher', undefined, a), other = await f.ui.launch(root, 'notes', 'launcher', undefined, b)
@@ -27,7 +27,7 @@ export default (_input, tools) => tools["machine.instance.state.read"]({key: 'pr
   assert.deepEqual((await run('load', 'empty')).outcome.content, {version: 0, value: null})
   const retained = async (text: string) => (await retainFile(value => f.machine.retain(value), (async function* () {yield Buffer.from(text)})(), {mediaType: 'video/mp4', filename: 'film.mp4'})).file
   const file = await retained('0123456789'), privateFile = await retained('private')
-  await f.machine.state!.set('instance:' + address(a).slice(7), 'project', 0, {file, text: privateFile.$ref})
+  await f.machine.state!.set('session:' + address(a).slice(7), 'project', 0, {file, text: privateFile.$ref})
   const {receipt, outcome} = await run('load', 'saved'), denied = await run('denied', 'denied')
   assert.equal(outcome.status, 'completed')
   const url = await f.ui.mount(source, 'first'), secondURL = await f.ui.mount(other, 'other')
@@ -48,7 +48,7 @@ export default (_input, tools) => tools["machine.instance.state.read"]({key: 'pr
   assert.equal((await fetch(url + path)).status, 409, 'Retired mounts cannot read output files')
   assert.deepEqual(await f.ui.launch(root, 'notes', 'launcher', undefined, a), current)
   await f.close()
-  const reopened = await instanceUIFixture(new MemoryStore(await Array.fromAsync(f.store.read()))); t.after(reopened.close)
+  const reopened = await sessionUIFixture(new MemoryStore(await Array.fromAsync(f.store.read()))); t.after(reopened.close)
   assert.deepEqual(await reopened.ui.launch(root, 'notes', 'launcher', undefined, a), current)
   assert.deepEqual((await reopened.ui.surfaces.draft(current, 'playback')).value, {seconds: 4, selected: 'source'})
   assert.equal((await reopened.ui.surfaces.draft(other, 'playback')).value, null)

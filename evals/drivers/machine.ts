@@ -87,10 +87,10 @@ export class MachineDriver {
   }
   async reopen() { await this.close(); await this.#open() }
   async start(input: Json, requestId: string): Promise<string> {
-    return this.#action('start', {input, requestId}, () => this.api.start(requestId, this.#context.signal, input))
+    return this.#action('start', {input, requestId}, async () => (await this.api.start(requestId, this.#context.signal, input)).executionId)
   }
   async invoke(root: string, entry: string, input: Json, requestId: string): Promise<string> {
-    return this.#action('invoke', {root, entry, input, requestId}, () => this.api.invoke(root, entry, requestId, this.#context.signal, input))
+    return this.#action('invoke', {root, entry, input, requestId}, async () => (await this.api.invoke(root, entry, requestId, this.#context.signal, input)).executionId)
   }
   async #action(name: string, args: Json, action: () => Promise<string>): Promise<string> {
     const id = ++this.#sequence

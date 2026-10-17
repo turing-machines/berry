@@ -12,7 +12,7 @@ test('structured input publishes native controls and delivers one answer to the 
   assert.deepEqual((await f.machine.read(a.id)).records.filter(item=>item.direction==='output').map(item=>item.content),[{presentation:[{...a.source,format:'input'}]}])
   assert.notEqual(a.source.surface,b.source.surface)
   const publication=await f.ui.surfaces.resolve(a.source)
-  assert.equal(publication.document.format,'input');assert.equal(publication.instanceId,a.id)
+  assert.equal(publication.document.format,'input');assert.equal(publication.threadId,a.id)
   assert.equal(publication.actions[0]!.uses,1)
   assert.equal(f.machine.installations.length,0)
   const view=await f.ui.resource.send!({operation:'mount',source:a.source,mount:'native'},new AbortController().signal) as Record<string,unknown>

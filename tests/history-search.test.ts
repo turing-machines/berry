@@ -128,7 +128,7 @@ test('slow native IO does not block local indexing, and unavailable inventory ne
   await eventually(async () => (await f.search.search('apricot', 4, permitted, signal())).hits.length === 1)
   const result = await f.search.search('absent', 4, permitted, signal())
   assert.equal(result.coverage.complete, false); assert.equal(result.coverage.pending, true)
-  await eventually(async () => (await f.search.search('apricot', 4, permitted, signal(), undefined, {execution: id})).coverage.complete)
+  await eventually(async () => (await f.search.search('apricot', 4, permitted, signal(), undefined, {thread: id})).coverage.complete)
   const hidden = await f.search.search('apricot', 4, async () => undefined, signal())
   assert.equal(hidden.hits.length, 0)
   assert.equal(hidden.coverage.complete, true, 'Denied native archives are not disclosed through coverage')
@@ -187,9 +187,9 @@ test('an unreadable native session does not starve the remaining archive', async
 
 test('global ranking crosses the former row boundary; cursor-only paging survives append without repeats', {timeout: 30000}, async t => {
   const f = await fixture(); t.after(f.close)
-  const instances = await Promise.all(Array.from({length: 5}, () => f.machine.start('conversation', null, [], limits)))
-  const ordered = [...instances].sort((a, b) => historySourceKey('berry', a).localeCompare(historySourceKey('berry', b)))
-  for (const id of instances) for (let index = 0; index < 120; index++) {
+  const threads = await Promise.all(Array.from({length: 5}, () => f.machine.start('conversation', null, [], limits)))
+  const ordered = [...threads].sort((a, b) => historySourceKey('berry', a).localeCompare(historySourceKey('berry', b)))
+  for (const id of threads) for (let index = 0; index < 120; index++) {
     const text = id === ordered.at(-1) && index === 119 ? 'needle comet original final decision' : 'needle routine background ' + index
     await f.machine.send(id, {id: 'note-' + index, content: text})
   }
@@ -209,7 +209,7 @@ test('global ranking crosses the former row boundary; cursor-only paging survive
   assert.ok(next.hits.every(hit => !first.hits.some(original => identity(original) === identity(hit))))
   assert.ok(!next.hits.some(hit => hit.text.includes('new current')))
   await assert.rejects(() => f.search.search('changed', 3, permitted, signal(), first.cursor!), /another query/)
-  await assert.rejects(() => f.search.search(undefined, 3, async source => source.history.execution === ordered[0] ? undefined : source.history, signal(), first.cursor!), /access changed/)
+  await assert.rejects(() => f.search.search(undefined, 3, async source => source.history.thread === ordered[0] ? undefined : source.history, signal(), first.cursor!), /access changed/)
   const forged = {...await f.machine.value(first.cursor.snapshot.$ref) as Record<string, Json>, generation: f.machine.generation + 1}
   const forgedReference = reference(await f.machine.retain(forged))
   await assert.rejects(() => f.search.search(undefined, 3, permitted, signal(), {...first.cursor!, snapshot: forgedReference}), /generation/)
@@ -274,7 +274,7 @@ test('conversation-scoped search binds its ranking and cursor without granting s
   for (const [id, prefix] of [[one, 'one'], [two, 'two']] as const) for (let index = 0; index < 3; index++)
     await f.machine.send(id!, {id: prefix + index, content: prefix + ' melon agreement ' + index})
   await f.search.caughtUp()
-  const history = {execution: one}
+  const history = {thread: one}
   const first = await f.search.search('melon', 1, permitted, signal(), undefined, history)
   assert.equal(first.coverage.scanned, 3); assert.equal(first.coverage.complete, true)
   assert.deepEqual(first.coverage.history, history); assert.ok(first.cursor)
@@ -284,10 +284,10 @@ test('conversation-scoped search binds its ranking and cursor without granting s
   const next = await f.search.search(undefined, 1, permitted, signal(), first.cursor)
   assert.equal(next.coverage.newer, false); assert.equal(next.coverage.complete, true)
   assert.ok(next.hits.every(hit => hit.text.startsWith('one ') && hit.text !== first.hits[0]!.text))
-  await assert.rejects(() => f.search.search(undefined, 1, permitted, signal(), first.cursor!, {execution: two}), /another history selection/)
-  const denied = await f.search.search('melon', 3, async source => source.history.execution === one ? undefined : source.history, signal(), undefined, history)
+  await assert.rejects(() => f.search.search(undefined, 1, permitted, signal(), first.cursor!, {thread: two}), /another history selection/)
+  const denied = await f.search.search('melon', 3, async source => source.history.thread === one ? undefined : source.history, signal(), undefined, history)
   assert.equal(denied.hits.length, 0); assert.equal(denied.coverage.scanned, 0)
-  await assert.rejects(() => f.search.search('melon', 1, permitted, signal(), undefined, {execution: one, source: 'forged'} as any), /History selection/)
+  await assert.rejects(() => f.search.search('melon', 1, permitted, signal(), undefined, {thread: one, source: 'forged'} as any), /History selection/)
 })
 
 test('native conversation selection does not include sibling sessions or denied sources', async t => {

@@ -11,7 +11,7 @@ export const uiContext = `(() => {
     const value = event.data.appearance, root = document.documentElement, opened = event.data.opened;
     // Work the host shows beside the conversation, by the references that
     // opened it, so a card can say its work is open. Presentation only.
-    if (Array.isArray(opened) && opened.length <= 32 && opened.every(item => item && (item.kind === 'instance' || item.kind === 'execution')
+    if (Array.isArray(opened) && opened.length <= 32 && opened.every(item => item && (item.kind === 'thread' || item.kind === 'execution')
       && typeof item.id === 'string' && /^[A-Za-z0-9._:/-]{1,512}$/.test(item.id)))
       root.dataset.opened = JSON.stringify(opened.map(item => ({kind: item.kind, id: item.id})));
     if (!value || !['light', 'dark'].includes(value.scheme) || typeof value.inline !== 'boolean') return;

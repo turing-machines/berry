@@ -41,7 +41,7 @@ assert.deepEqual(after['/resources/components'].selections.filter(item => item.i
 const selected = after['/resources/components'].selections.find(item => item.id === candidate.component)
 assert.equal(selected.selection.package.id, 'harness')
 assert.equal(selected.selection.package.revision, candidate.revision)
-assert.deepEqual(after['/instances?limit=128'], before['/instances?limit=128'])
+assert.deepEqual(after['/sessions?limit=128'], before['/sessions?limit=128'])
 assert.deepEqual(after['/resources/usage'], before['/resources/usage'])
 assert.deepEqual(after['/resources/secrets'], before['/resources/secrets'])
 for (const item of before['/preparations'].items)

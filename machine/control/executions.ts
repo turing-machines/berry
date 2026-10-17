@@ -24,6 +24,9 @@ export class Executions {
   readonly #next = new Map<string, string>()
   readonly #latest = new Map<string, string>()
   readonly #first = new Map<string, string>()
+  // Each thread's session, and each session's threads with its primary first.
+  readonly #sessions = new Map<string, string>()
+  readonly #threads = new Map<string, string[]>()
   readonly #owners = new Map<string, Readonly<{ id: string; revision: number }>>()
   readonly #calls = new Map<string, string[]>()
   readonly #sequences = new Map<string, number[]>()
@@ -48,6 +51,22 @@ export class Executions {
   next(id: string): string | undefined { return this.#next.get(id) }
   first(id: string): string { this.view(id); return this.#first.get(id)! }
   latest(id: string): string { return this.#latest.get(this.first(id))! }
+  // The thread an execution runs in: its root's continuation chain.
+  thread(id: string): string { return this.first(this.view(id).rootId) }
+  session(id: string): string { return this.#sessions.get(this.thread(id))! }
+  // Every call made in a thread, across its continuations.
+  threadCalls(thread: string): readonly string[] {
+    const all: string[] = []
+    for (let segment: string | undefined = thread; segment !== undefined; segment = this.next(segment)) all.push(...this.#calls.get(segment) ?? [])
+    return all
+  }
+  threads(session: string): readonly string[] {
+    if (this.session(session) !== session) throw new Error('Unknown session')
+    return this.#threads.get(session)!
+  }
+  // Active executions in admission order; requeue moves one to the end.
+  get active(): ReadonlySet<string> { return this.#active }
+  requeue(id: string): void { if (this.#active.delete(id)) this.#active.add(id) }
   activity(id: string): Activity { return this.#activity.get(this.first(id))! }
   portTime(id: string, sequence: number): number {
     const at = this.#portTimes.get(id)?.[sequence - 1]
@@ -79,7 +98,7 @@ export class Executions {
     if (![after, end, limit].every(Number.isSafeInteger) || after < 0 || after > end || end > items.length || limit < 1 || limit > 32)
       throw new Error('Invalid conversation source window')
     const cursor = Math.min(end, after + limit)
-    return immutable({instance: id, after, until: end, total: items.length,
+    return immutable({thread: id, after, until: end, total: items.length,
       records: items.slice(after, cursor).map((item, index) => ({...item, position: after + index})),
       cursor, more: cursor < end})
   }
@@ -197,6 +216,13 @@ export class Executions {
         this.#first.set(id, first)
         this.#latest.set(first, id)
         if (event.previousExecutionId !== undefined) this.#next.set(event.previousExecutionId, id)
+        else if (event.parentCallId === null) {
+          const session = event.parentThreadId === undefined ? id : this.#sessions.get(event.parentThreadId)!
+          this.#sessions.set(id, session)
+          let threads = this.#threads.get(session)
+          if (!threads) { threads = []; this.#threads.set(session, threads) }
+          threads.push(id)
+        }
         if (event.requestId !== undefined) this.#requests.set(event.requestId, id)
         if (event.rootId === id) this.#calls.set(id, [])
       } else if (event.type === 'execution.completed') this.#active.delete(id)
@@ -287,11 +313,7 @@ export class Executions {
     if (options.chain && (this.first(id) !== id || this.view(id).parentCallId !== null)) throw new Error('Conversation activity requires an initial root')
     let execution = this.view(options.chain ? this.latest(id) : id)
     const calls = () => {
-      if (options.chain) {
-        const all: string[] = []
-        for (let segment: string | undefined = id; segment !== undefined; segment = this.next(segment)) all.push(...this.#calls.get(segment) ?? [])
-        return all
-      }
+      if (options.chain) return this.threadCalls(id)
       const all = this.#calls.get(execution.rootId) ?? []
       if (execution.parentCallId === null) return all
       return all.filter(callId => {
@@ -329,7 +351,7 @@ export class Executions {
     const detailed = (name: string) => options.details === true || typeof options.details === 'object' && !options.details.exclude.includes(name)
     const output = execution.ports[execution.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message'
       && (options.sequence === undefined || record.sequence === options.sequence))
-    if (options.sequence !== undefined && !output) throw new Error(`Output position is unavailable in this execution: execution=${id}, sequence=${options.sequence}. Copy both values from the same execution.output notice; another execution or the latest instance tip does not identify this retained output.`)
+    if (options.sequence !== undefined && !output) throw new Error(`Output position is unavailable in this execution: execution=${id}, sequence=${options.sequence}. Copy both values from the same thread.output notice; another execution or the latest thread tip does not identify this retained output.`)
     return immutable({ executionId: id, entry: execution.target.definition.name,
       ...(execution.position ? {position: {target: execution.position.target, input: execution.position.input, offset: execution.position.offset}} : {}),
       ...(execution.input === null || options.details === false ? {} : { input: await this.#history.value(execution.input) }),

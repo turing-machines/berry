@@ -129,9 +129,9 @@ test('resource eligibility is checked inside the original admission fence and a 
 
 test('authenticated host stop acknowledges admission and joins ordinary channel cleanup', async t => {
   const f = await setup([conversation]), state = new State(f.history), machine = new Machine(f.control, undefined, state)
-  const instance = await machine.start('conversation', undefined, [], limits)
+  const session = await machine.start('conversation', undefined, [], limits)
   await f.control.pump()
-  const original = machine.inspect(instance)
+  const original = machine.inspect(session)
   const cleanupEntered = Promise.withResolvers<void>(), releaseCleanup = Promise.withResolvers<void>()
   const host = new Host(machine, {token: 'a'.repeat(32), limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}, f.clock,
     [{name: 'retained', read: async () => null, send: async () => null, subscribe: async function* () {},
@@ -157,8 +157,8 @@ test('authenticated host stop acknowledges admission and joins ordinary channel 
   const reopened = await setup([conversation], new MemoryStore(await Array.fromAsync(f.store.read())))
   t.after(() => reopened.control.close())
   assert.equal((await new State(reopened.history).get('cleanup', 'receipt')).value, 'closed')
-  assert.deepEqual(reopened.control.view(instance), f.control.view(instance))
-  assert.equal(reopened.control.view(instance).state, original.state)
+  assert.deepEqual(reopened.control.view(session), f.control.view(session))
+  assert.equal(reopened.control.view(session).state, original.state)
 })
 
 test('a busy host refuses shutdown and remains open for observation', async t => {

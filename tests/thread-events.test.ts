@@ -1,21 +1,21 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {EventSchema} from '@ag-ui/core/schemas'
-import {instanceUIFixture} from './fixtures/instance-ui.ts'
+import {sessionUIFixture} from './fixtures/session-ui.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {readInterfaces} from '../machine/interfaces.ts'
 import {UIOutbox} from '../clients/app/src/ui-outbox.ts'
 import {compose} from '../composition/compose.ts'
-import {instanceEvents} from '../composition/ag-ui.ts'
+import {threadEvents} from '../composition/ag-ui.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {Binding} from '../machine/control/step.ts'
 
 const signal = () => AbortSignal.timeout(15000)
 
-test('a declared instance view reads standard AG-UI facts without invoking, crossing instances or exposing provider context', async t => {
-  const f = await instanceUIFixture(); t.after(f.close)
-  const root = await f.machine.prepare(packageBundle(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ["machine.instance.read", "machine.state.read", "machine.state.write"], [], f.resources,
+test('a declared session view reads standard AG-UI facts without invoking, crossing threads or exposing provider context', async t => {
+  const f = await sessionUIFixture(); t.after(f.close)
+  const root = await f.machine.prepare(packageBundle(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ["machine.session.read", "machine.state.read", "machine.state.write"], [], f.resources,
     [{...f.offer, events: 'ag-ui'}]), {name:'test/notebook-observation', version:'1'}, {notebook:{title:'Notebook', description:'Observed notes', entry:'notebook'}}), f.grants)
   const start = (id: string) => f.machine.invoke(root, 'notebook', undefined, {calls:64, steps:192, concurrency:2, deadline:Date.now()+120000}, id)
   const a = await start('a'), b = await start('b')
@@ -25,7 +25,7 @@ test('a declared instance view reads standard AG-UI facts without invoking, cros
   const command = {operation:'ag_ui', machineId:f.machine.id, generation:f.machine.generation, source}
   const first = await f.ui.resource.send(command, signal()) as any
   assert.equal(first.events.at(-1).activityType, 'execution')
-  assert.equal(first.events.at(-1).content.instanceId, a)
+  assert.equal(first.events.at(-1).content.threadId, a)
   assert.deepEqual(await f.ui.resource.send(command, signal()), first)
   const events = [...first.events]
   let page = first
@@ -37,7 +37,7 @@ test('a declared instance view reads standard AG-UI facts without invoking, cros
   assert.ok(events.some(item => item.type === 'TOOL_CALL_START' && item.toolCallName === 'save'))
   assert.ok(!events.some(item => ['generate', 'classify'].includes(item.toolCallName)))
   assert.ok(!JSON.stringify(events).includes('Serve an explicitly attached interface.'))
-  await assert.rejects(f.ui.resource.send({...command, executionId:b}, signal()), /outside this attached instance/)
+  await assert.rejects(f.ui.resource.send({...command, executionId:b}, signal()), /outside this attached thread/)
   await assert.rejects(f.ui.resource.send({...command, generation:f.machine.generation+1}, signal()), /generation changed/)
   await assert.rejects(f.ui.resource.send({...command, after:-1}, signal()), /cursor/)
   assert.equal(f.machine.executions.length, count)
@@ -75,7 +75,7 @@ test('AG-UI observation preserves authored application state, refuses forged pro
   await machine.run(id)
   const read = async (subject: typeof machine) => {
     const events: any[] = []; let cursor = 0, more = true
-    while (more) {const page = await instanceEvents(subject,id,id,cursor,signal());events.push(...page.events);cursor=page.cursor;more=page.more}
+    while (more) {const page = await threadEvents(subject,id,id,cursor,signal());events.push(...page.events);cursor=page.cursor;more=page.more}
     return events
   }
   const events = await read(machine)

@@ -36,7 +36,7 @@ if (mode !== 'running') {
   const other = await second.ready
   console.log(JSON.stringify({stage: 'identities', machines: [endpoint.machineId, other.machineId]}))
   armed = true
-  request = fetch(endpoint.url + '/executions', {method: 'POST', headers: {
+  request = fetch(endpoint.url + '/sessions', {method: 'POST', headers: {
     'content-type': 'application/json', authorization: 'Bearer ' + 'first'.padEnd(48, '-')},
     body: JSON.stringify({requestId: 'before-loss', input: 'retained once'}), signal: AbortSignal.timeout(5000)}).catch(() => {})
 }

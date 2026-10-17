@@ -57,8 +57,8 @@ export default async function run(session: DesktopSession) {
     if (!opening) {await session.close(); await session.launch(); await session.attachLocal()}
   }
   let inferenceCalls = 0
-  for (const instance of await session.api.instances(session.signal))
-    inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
+  for (const {executionId} of await session.api.sessions(session.signal))
+    inferenceCalls += (await session.api.inspect(executionId, session.signal)).calls.length
   assert.equal(inferenceCalls, 0)
   // An explicit connection maps the package's original local requirement to the
   // chosen installation. Neither names nor a restart can infer this new grant.
@@ -80,7 +80,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(after.installation.permissions, permissions)
   assert.deepEqual(after.installation.connections, connections)
   assert.deepEqual(before.installation.permissions, ['web_search'])
-  const next = await session.api.invoke(after.root, 'upgrade_witness', 'explicit-resource-update', session.signal)
+  const {executionId: next} = await session.api.invoke(after.root, 'upgrade_witness', 'explicit-resource-update', session.signal)
   assert.deepEqual((await session.wait(() => session.api.inspect(next, session.signal), view => view.outcome !== null)).outcome, outcome)
   assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, outcome)
   await session.close(); await session.launch(); await session.attachLocal()

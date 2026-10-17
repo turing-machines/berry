@@ -12,7 +12,7 @@ const pureUtilities = new Set(['utils/object.ts', 'utils/string.ts', 'utils/temp
 const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
-  'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/instance.ts',
+  'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/session.ts',
   'composition/compose.ts', 'composition/communication.ts', 'composition/service-connections.ts',
   'composition/component-resource.ts']
 
@@ -63,7 +63,7 @@ function allowed(from: string, to: string): boolean {
   if (to === 'components/secrets/vault.ts') return from === 'components/secrets/component.ts'
   if (to === 'adapters/secrets/vault.ts' || to === 'composition/secrets.ts') return false
   if (from.startsWith('composition/') && to.startsWith('native/') && !nativeIntegrations.has(from)) return false
-  if (from === 'composition/instance.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
+  if (from === 'composition/session.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')

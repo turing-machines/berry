@@ -55,6 +55,3 @@ imports:
   - name: route
     manifest: ../threads/package.yaml
     export: route
-  - name: thread
-    manifest: ../threads/package.yaml
-    export: thread

@@ -15,12 +15,12 @@ interface can have `sources:[]`, no entry and `actions:[]`; do not create a dumm
 routine to make its graphical view appear. Preparation validates these contracts
 under receiving-machine grants. Selected installations' offers appear in Agents;
 preparation, listing and opening graphics do not run the associated agent. Without `scope`, this
-association does not select a live instance or its conversation. To offer UI for
-an existing instance, add `scope:"instance"` alongside `entry`. The shared client
-then opens it from that specific instance, with its exact prepared root; opening
-does not create another agent or deliver a chat message. Two instances receive
+association does not select a live session or its conversation. To offer UI for
+an existing session, add `scope:"session"` alongside `entry`. The shared client
+then opens it from that specific session, with its exact prepared root; opening
+does not create another agent or deliver a chat message. Two sessions receive
 different surfaces, and each keeps its old root after installation changes.
-An instance offer may additionally declare `events:"ag-ui"` to observe its
+An session offer may additionally declare `events:"ag-ui"` to observe its
 recorded execution through `berryUI.events`. Read `ui.ag_ui` for the standard
 events and evidence bounds. This is read authority only; declare ordinary
 actions for any requested change.

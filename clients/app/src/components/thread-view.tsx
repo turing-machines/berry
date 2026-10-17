@@ -10,7 +10,7 @@ import {readSurface, type SurfaceReference} from '../../../../machine/ui/content
 import {Surface, type InterfaceOffer} from './surface.tsx'
 import {Button} from '../ui/button.tsx'
 import {useStyle} from '../ui/style.tsx'
-import {Client, selectedAgent, type Snapshot} from '../client.ts'
+import {Client, findThread, selectedAgent, selectedThread, type Snapshot} from '../client.ts'
 import type {Conversation} from '../conversation.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
@@ -25,19 +25,19 @@ import {ServiceContent, type ServiceView} from './service.tsx'
 import {Details, displayName} from '../ui/collection.tsx'
 import {WindowPane, useWindowTitle} from './window-frame.tsx'
 import {AgentIcon} from './agent-icon.tsx'
-import {referenceLabels} from '../ui/reference-status.ts'
-import {OpenedReferences, type OpenedReference} from '../ui-appearance.ts'
+import {OpenedReferences} from '../ui-appearance.ts'
+import type {OpenedReference} from '../ui-reference.ts'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
-import {offerReference, offerUnavailable, referenceStatus, resolveOffer, serviceUnavailable} from '../presentation.ts'
+import {executionStatus, offerReference, offerUnavailable, resolveOffer, serviceUnavailable, threadStatus} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {openExternalLink} from '../platform/external-link'
 import {LinkDestinations, serviceAt, servedFile, type LinkResolver} from '../links.ts'
 import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
-// resource. Launcher and instance presentation use exactly this operation.
+// resource. Launcher and session presentation use exactly this operation.
 export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer | undefined; identity():string}) {
   const {color, scaled}=useStyle()
   const [source,setSource]=useState<SurfaceReference>()
@@ -50,11 +50,11 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
     setSource(undefined);setError('')
     if(!offer || unavailable)return
     void api.resource('ui',controller.signal,{operation:'launch',root:offer.root,name:offer.name,requestId:'launcher',
-      ...(offer.instanceId?{instanceId:offer.instanceId}:{})}).then(value=>{
+      ...(offer.sessionId?{sessionId:offer.sessionId}:{})}).then(value=>{
         if(!controller.signal.aborted)setSource(readSurface(value))
       }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error?error.message:'Could not open interface')})
     return()=>controller.abort()
-  },[api,offer?.root,offer?.name,offer?.instanceId,offer?.format,offer?.target,unavailable,attempt])
+  },[api,offer?.root,offer?.name,offer?.sessionId,offer?.format,offer?.target,unavailable,attempt])
   if(unavailable)return <View style={{padding:scaled(20),gap:scaled(12)}}>
     {!!offer?.fallback && <Text selectable style={{color:color.secondary}}>{offer.fallback}</Text>}
     <Text accessibilityRole="alert" style={{color:color.secondary}}>This interface is unavailable with the current setup.</Text>
@@ -65,7 +65,7 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
     :<ActivityIndicator accessibilityLabel="Opening interface" color={color.accent} />
 }
 
-// Presentation is resolved from the exact retained instance, independently of
+// Presentation is resolved from the exact retained session, independently of
 // installation membership and of which client or Tool created the execution.
 // Opening a view never starts replacement work or attaches undeclared authority.
 // A thread opened from a card in a thread is shown in its place; the pane goes
@@ -75,7 +75,7 @@ type Panel = {type: 'activity' | 'interface'}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
   | {type: 'surface'; source: SurfaceReference; title: string}
 
-async function openInstanceWindow(environment: Environment, target: Destination): Promise<string | undefined> {
+async function openThreadWindow(environment: Environment, target: Destination): Promise<string | undefined> {
   try {
     const result = await environment.presentation.open(target, 'independent')
     if (result.status === 'failed') return result.message
@@ -84,7 +84,7 @@ async function openInstanceWindow(environment: Environment, target: Destination)
   } catch (error) {return error instanceof Error ? error.message : 'Could not open the agent window'}
 }
 
-export function OpenInstanceWindow({environment, target, label = 'Open in new window', compact = false, onPresented}: {
+export function OpenThreadWindow({environment, target, label = 'Open in new window', compact = false, onPresented}: {
   environment: Environment; target: Destination; label?: string; compact?: boolean; onPresented?(): void
 }) {
   const {color, scaled} = useStyle()
@@ -92,20 +92,26 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
   if (!environment.presentation.placements.includes('independent')) return null
   return <View><Button label={label} icon="external" compact={compact} onPress={() => {
     setError('')
-    void openInstanceWindow(environment, target).then(error => {if (error) setError(error); else onPresented?.()})
+    void openThreadWindow(environment, target).then(error => {if (error) setError(error); else onPresented?.()})
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: scaled(320)}}>{error}</Text>}</View>
 }
 
-export function AgentWorkspace({api, state, feed, active=true, environment, views, services, componentViews, close, newConversation, manage, manageAgent, openAgent}: {
+// A thread's workspace: the conversation of a session in the main view, and of
+// any thread, or the activity of technical work, beside it in the dock.
+export function AgentWorkspace({api, state, feed, active=true, environment, views, services, componentViews, close, closeThread, newConversation, manage, manageAgent, onReference}: {
   api: Api; state: Snapshot; feed: Conversation | undefined; active?: boolean; environment: Environment; views: Views; close?: () => void;
+  // Ends the thread itself, beyond closing its view.
+  closeThread?: (() => void) | undefined
   services: readonly ServiceView[]; componentViews: readonly InstalledComponentView[];
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
-  openAgent?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined
+  onReference?: ((reference: OpenedReference) => void) | undefined
   manageAgent?: ((id: string) => void) | undefined
 }) {
   const {color, scaled}=useStyle(), under = useWindowInset()
-  const {instanceId} = state
-  const agent = selectedAgent(state)
+  const {threadId} = state
+  const agent = selectedAgent(state), thread = selectedThread(state)
+  // Interfaces and sites belong to the session the thread is part of.
+  const sessionId = thread?.sessionId
   const conversation = agent?.conversation ?? false
   const ui = !state.work && (state.resources?.includes('ui') ?? false)
   const [offers,setOffers]=useState<readonly InterfaceOffer[]>()
@@ -115,7 +121,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   const [restored, setRestored] = useState(false)
   const selected = choice?.kind === 'offer' ? resolveOffer(offers ?? [], choice.reference) : undefined
   const selectedService = choice?.kind === 'service' ? choice.id : undefined
-  const attached = services.filter(service => service.instanceId === instanceId && serviceHasView(service))
+  const attached = services.filter(service => service.sessionId === sessionId && serviceHasView(service))
   // A link may show a machine site that no conversation owns; the panel shows
   // whichever service was chosen, attached ones open by themselves.
   const service = services.find(service => service.id === selectedService)
@@ -128,26 +134,27 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   const [projectFocus, setProjectFocus] = useState<{id: 'preview'}>()
   useEffect(() => {
     if (!viewState.ready || restored) return
-    savedView.current = instanceId ? viewState.interfaces?.[instanceId] : undefined
+    savedView.current = threadId ? viewState.interfaces?.[threadId] : undefined
     setChoice(savedView.current?.choice)
-    if (!openAgent && savedView.current?.companion) {
+    if (!onReference && savedView.current?.companion) {
       api.log.scope('client').emit('info', 'client.panel', {reason: 'restore'})
-      setPanel({type: 'agent', threads: [{kind: savedView.current.companionKind ?? 'instance', id: savedView.current.companion}]})
+      setPanel({type: 'agent', threads: [{kind: savedView.current.companionKind ?? 'thread', id: savedView.current.companion}]})
     }
     else if (conversation && savedView.current?.open) setPanel({type: 'interface'})
     setRestored(true)
-  }, [viewState.ready, restored, instanceId, conversation])
-  // The thread on view is the one a later visit shows again.
-  const thread = panel?.type === 'agent' ? panel.threads.at(-1) : undefined
+  }, [viewState.ready, restored, threadId, conversation])
+  // The thread on view beside the conversation is the one a later visit shows again.
+  const companion = panel?.type === 'agent' ? panel.threads.at(-1) : undefined
   useEffect(() => {
-    if (!restored || !instanceId) return
-    void views.interface(instanceId, {open: panel?.type === 'interface', ...(choice === undefined ? {} : {choice}),
-      ...(thread ? {companion: thread.id, ...(thread.kind === 'execution' ? {companionKind: 'execution' as const} : {})} : {})})
-  }, [views, instanceId, restored, choice, panel?.type, thread?.id, thread?.kind])
+    if (!restored || !threadId) return
+    void views.interface(threadId, {open: panel?.type === 'interface', ...(choice === undefined ? {} : {choice}),
+      ...(companion ? {companion: companion.id, ...(companion.kind === 'execution' ? {companionKind: 'execution' as const} : {})} : {})})
+  }, [views, threadId, restored, choice, panel?.type, companion?.id, companion?.kind])
   const [presentationError,setPresentationError]=useState('')
-  const installed = state.agents?.find(item => item.id === state.instances?.find(item => item.id === instanceId)?.agentId)
-  const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
-    ? {kind: state.work?'execution':'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
+  const installed = state.agents?.find(item => item.id === thread?.agentId)
+  const shown = state.work ? state.work.id : threadId
+  const target: Destination | undefined = shown && state.machineId && state.generation !== undefined
+    ? {kind: state.work ? 'execution' : 'thread', id: shown, machineId: state.machineId, generation: state.generation} : undefined
   const shortcut = () => {
     if (target) void environment.presentation.shortcut?.(target).then(result => {
       if (result.status === 'failed') setPresentationError(result.message)
@@ -160,26 +167,26 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   // works: a builder tests half-made pages and throwaway copies, which showed
   // the person broken pages and their failing requests. The finished site
   // opens by itself.
-  useEffect(()=>{setError(''); if(!instanceId||!ui)setOffers([])},[api,instanceId,ui,attempt])
+  useEffect(()=>{setError(''); if(!sessionId||!ui)setOffers([])},[api,sessionId,ui,attempt])
   // A declared interface waits for the person to open it: on arrival a
   // conversation has nothing for it to show, so it never opens by itself.
-  // Offers belong to the instance and its installed agent, not to the
+  // Offers belong to the session and its installed agent, not to the
   // conversation's events: read once for those, an answer no longer wanted is
   // ignored rather than its request cancelled. Reading them on every event
   // sent bursts of requests and cancelled some mid-flight.
   const preparation = installed?.selection?.preparation
   useEffect(()=>{
-    if(!instanceId||!ui||!restored||!active)return
+    if(!sessionId||!ui||!restored||!active)return
     let current=true
-    void api.resource('ui',AbortSignal.timeout(15000),{operation:'offers',instanceId}).then(value=>{
+    void api.resource('ui',AbortSignal.timeout(15000),{operation:'offers',sessionId}).then(value=>{
       if(!current)return
-      const items=readInterfaceOffers(record(value, 'instance offers').items)
+      const items=readInterfaceOffers(record(value, 'session offers').items)
       setOffers(items);setError('')
       const usable=items.filter(offer=>!offerUnavailable(offer,formats,api.sameHost))
       setChoice(choice => choice !== undefined ? choice : usable.length===1 ? {kind:'offer',reference:offerReference(usable[0]!)} : undefined)
-    },error=>{if(current)setError(error instanceof Error?error.message:'Instance interfaces unavailable')})
+    },error=>{if(current)setError(error instanceof Error?error.message:'Session interfaces unavailable')})
     return()=>{current=false}
-  },[api,instanceId,ui,attempt,restored,active,preparation])
+  },[api,sessionId,ui,attempt,restored,active,preparation])
   useEffect(() => {
     if (!restored) return
     // A conversation's site counts once it can be shown, not while it starts.
@@ -190,7 +197,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     if (state.execution?.status !== 'running') {
       // Sites that were there before follow the person's saved layout.
       if (choice === undefined && !offers?.length && usable.length === 1) setChoice({kind: 'service', id: usable[0]!.id})
-      if (conversation && !openAgent && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
+      if (conversation && !onReference && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
       return
     }
     // A site that becomes ready while the conversation works is the result of
@@ -198,7 +205,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     // its files may still be arriving.
     setChoice({kind: 'service', id: fresh.at(-1)!.id})
     finishedSite.current = fresh.at(-1)!.id
-  }, [services, instanceId, offers, choice, conversation, api, restored, state.execution?.status])
+  }, [services, sessionId, offers, choice, conversation, api, restored, state.execution?.status])
   // Work in this conversation may rewrite the site it shows: when it ends, the
   // page loads again, so the person sees what was built rather than the page
   // from before the change.
@@ -213,7 +220,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     finishedSite.current = undefined
     // The result takes the side panel from views of the work itself.
     setProjectFocus({id: 'preview'})
-    if (conversation && !openAgent) setPanel(current => !current || current.type === 'activity' ? {type: 'interface'} : current)
+    if (conversation && !onReference) setPanel(current => !current || current.type === 'activity' ? {type: 'interface'} : current)
   }, [state.execution?.status])
   const interfaceCount = (offers?.length ?? 0) + attached.length
   const interfaceTitle = selected?.title ?? (choice?.kind === 'service' ? service?.name : undefined)
@@ -223,16 +230,13 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   const toggleProject = () => panel?.type === 'interface' ? setPanel(undefined) : openProject()
   // A site served on this computer also opens in the person's own browser.
   const siteUrl = choice?.kind === 'service' && api.sameHost ? service?.observation?.url || undefined : undefined
-  const outcome = state.execution?.outcome
-  const failure = !!outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
-  const responseStatus = outcome ? {completed:'Response completed',cancelled:'Response stopped',failed:'Response failed',deadline:'Time limit reached',unknown:'Response interrupted'}[outcome.status] : undefined
-  const status = state.status === 'connected' || state.status === 'connecting' && state.execution
-    ? state.execution?.status === 'running' ? 'Running' : failure ? responseStatus
-      : agent && !agent.available ? 'History' : conversation ? 'Conversation' : 'Ready'
-    : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
-  // A conversation tells what it is doing in its own progress account; the
-  // header names only states the person must notice.
-  const headerStatus = status === 'Conversation' || status === 'Ready' || conversation && status === 'Running' ? undefined : status
+  // The thread's one status; a conversation tells what it is doing in its own
+  // progress account, so the header names only states the person must notice.
+  const status = thread ? threadStatus(thread) : state.work && state.execution ? executionStatus(state.execution, !!state.execution.port?.output) : undefined
+  const connected = state.status === 'connected' || state.status === 'connecting' && !!state.execution
+  const headerStatus = !connected ? state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
+    : status && status.label !== 'Ready' && !(conversation && status.working) ? status.label : undefined
+  const failure = connected && !!status?.problem
   const closePanel = () => setPanel(undefined)
   const openSite: LinkResolver = href => {
     const site = serviceAt(services, href)
@@ -242,12 +246,12 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   // person opened as its own view. A card in the conversation opens its thread
   // in the pane; a card in that thread opens its own thread in its place, and
   // one already on the way back returns there.
-  const showAgent = openAgent ?? ((id: string, kind: 'instance' | 'execution' = 'instance') => {
+  const showReference = onReference ?? ((reference: OpenedReference) => {
     api.log.scope('client').emit('info', 'client.panel', {reason: 'open'})
-    setPanel({type: 'agent', threads: [{kind, id}]})})
-  const openThread = useCallback((id: string, kind: 'instance' | 'execution' = 'instance') => setPanel(current => {
-    const threads = current?.type === 'agent' ? current.threads : [], index = threads.findIndex(item => item.id === id && item.kind === kind)
-    return {type: 'agent', threads: index < 0 ? [...threads, {kind, id}] : threads.slice(0, index + 1)}
+    setPanel({type: 'agent', threads: [{kind: reference.kind, id: reference.id}]})})
+  const openThread = useCallback((reference: OpenedReference) => setPanel(current => {
+    const threads = current?.type === 'agent' ? current.threads : [], index = threads.findIndex(item => item.id === reference.id && item.kind === reference.kind)
+    return {type: 'agent', threads: index < 0 ? [...threads, {kind: reference.kind, id: reference.id}] : threads.slice(0, index + 1)}
   }), [])
   const backThread = useCallback(() => setPanel(current => current?.type === 'agent' && current.threads.length > 1
     ? {type: 'agent', threads: current.threads.slice(0, -1)} : undefined), [])
@@ -257,8 +261,8 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} revision={revision} />
     : <Text accessibilityRole="alert" style={{padding:scaled(20),color:color.secondary}}>The selected service interface is no longer available.</Text> : error && !offers ? <View style={{padding:scaled(24),gap:scaled(12)}}>
     <Notice>{error}</Notice>
-    <Button label="Retry instance interfaces" onPress={()=>setAttempt(value=>value+1)} />
-  </View> : !offers ? <ActivityIndicator accessibilityLabel="Loading instance interfaces" color={color.accent} />
+    <Button label="Retry session interfaces" onPress={()=>setAttempt(value=>value+1)} />
+  </View> : !offers ? <ActivityIndicator accessibilityLabel="Loading session interfaces" color={color.accent} />
     : choice?.kind === 'offer' ? <OfferView key={JSON.stringify(choice.reference)} api={api} offer={selected} identity={environment.identity} />
       : <ScrollView style={{flex:1}} contentContainerStyle={{padding:scaled(16),gap:scaled(8)}}>
         {offers.map(offer => {const reason=offerUnavailable(offer,formats,api.sameHost);return <View key={JSON.stringify(offerReference(offer))}>
@@ -281,11 +285,11 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   // A narrow window shows the thread over the conversation, which it goes back to.
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (_resizing: boolean, docked: boolean) =>
-    panel.type === 'agent' && thread && state.machineId && state.generation !== undefined ? <ThreadPane key={thread.kind + ':' + thread.id} api={api} environment={environment}
-      destination={{kind: thread.kind, id: thread.id, machineId: state.machineId, generation: state.generation}}
-      services={services} componentViews={componentViews} openAgent={openThread} active={active} covers={!docked} manageAgent={manageAgent} close={closePanel}
+    panel.type === 'agent' && companion && state.machineId && state.generation !== undefined ? <ThreadPane key={companion.kind + ':' + companion.id} api={api} environment={environment}
+      destination={{kind: companion.kind, id: companion.id, machineId: state.machineId, generation: state.generation}}
+      services={services} componentViews={componentViews} onReference={openThread} active={active} covers={!docked} manageAgent={manageAgent} close={closePanel}
       back={panel.threads.length > 1 ? {label: 'Back to previous thread', onPress: backThread} : docked ? undefined : {label: 'Back to conversation', onPress: closePanel}} />
-    : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} close={closePanel}
+    : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} threadId={threadId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
         : panel.type === 'interface' ? <WorkspacePane api={api} view={code} storage={environment.storage} views={preview ? [preview] : []}
@@ -305,7 +309,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     ],
     target ? [
       ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'external' as const,
-        onPress: () => {void openInstanceWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
+        onPress: () => {void openThreadWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
       ...(environment.presentation.showFiles ? [{label: 'Show files', icon: 'folder-open' as const,
         onPress: () => {void environment.presentation.showFiles!().catch(error => setPresentationError(error instanceof Error ? error.message : 'The files could not be shown'))}}] : []),
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download' as const, onPress: shortcut}] : []),
@@ -313,38 +317,39 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     [
       ...(feed && settings?.options.length ? [{label: 'Session settings', icon: 'options' as const, onPress: () => setSessionSettings(true)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'settings' as const, onPress: manage}] : []),
+      ...(closeThread && thread && !thread.closed ? [{label: thread.parentThreadId === undefined ? 'Close session' : 'Close thread', icon: 'stop' as const,
+        disabled: state.status !== 'connected', onPress: closeThread}] : []),
       ...(close ? [{label: 'Close agent', icon: 'close' as const, onPress: close}] : []),
     ],
   ]
   // The taskbar already shows the agent's icon and name; the window names it
   // once, and its options open from that name.
-  useWindowTitle({title: agent ? displayName(agent) : 'Berry', status: headerStatus, problem: failure,
+  useWindowTitle({title: agent ? displayName(agent) : state.work ? displayName(state.work.target.definition) : 'Berry', status: headerStatus, problem: failure,
     // An entry names what it opens and appears only while it has something to show.
     actions: conversation ? previewable || code ? <Button label={previewable ? interfaceTitle : code!.title} icon={previewable ? 'interface' : 'code'}
       selected={panel?.type === 'interface'} onPress={toggleProject} /> : undefined : chooser,
     menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active)
   // A comment on something selected here, in the conversation or its dock, is sent to this conversation.
-  return <View testID="agent-workspace" {...{dataSet: {instanceId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
-    <SelectionComment conversation={state.work && !state.work.acceptsInput ? undefined : feed}>
+  return <View testID="agent-workspace" {...{dataSet: {threadId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
+    <SelectionComment conversation={feed}>
     <WorkArea title="" header={false} storage={environment.storage} wide={panel?.type==='interface'} pane={panel?.type === 'agent'} auxiliary={auxiliary}>
     <LinkDestinations.Provider value={openSite}>
     <OpenedReferences.Provider value={opened}>
     {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{presentationError}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{viewState.error}</Text>}
-    {state.work && !state.work.acceptsInput && <Text style={{color:color.secondary,padding:scaled(12)}}>This work is observed here. Send changes to its coordinating agent.</Text>}
+    {state.work && <Text style={{color:color.secondary,padding:scaled(12)}}>This work is observed here. Send changes to its coordinating agent.</Text>}
     {/* Hosted interface documents survive navigation. The feed's measurements
         belong to the active Conversation; a later visit can supply a new one
-        with the same instance and history range. Never reuse its old list. */}
+        with the same thread and history range. Never reuse its old list. */}
     {!state.work && !conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
       // The conversation runs under the window bar unless a notice already stands below it.
-      : feed ? active ? <WindowInset.Provider value={presentationError || viewState.error || state.work && !state.work.acceptsInput ? 0 : under}>
+      : feed ? active ? <WindowInset.Provider value={presentationError || viewState.error ? 0 : under}>
         <ConversationFeed conversation={feed} api={api} environment={environment}
-        readOnly={!!state.work && !state.work.acceptsInput}
         onOpen={openAttachment} onPresent={(source, title) => setPanel({type: 'surface', source, title})}
-        onInstance={showAgent} newConversation={newConversation} manage={manage} served={href => servedFile(services, href)}
-        sender={id => {const item = state.instances?.find(item => item.id === id); return item && displayName(item)}} /></WindowInset.Provider> : null
-        : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
+        onReference={showReference} newConversation={newConversation} manage={manage} served={href => servedFile(services, href)}
+        thread={id => findThread(state.sessions, id)} /></WindowInset.Provider> : null
+        : <Activity api={api} executionId={state.executionId} threadId={threadId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}
     </OpenedReferences.Provider>
@@ -357,12 +362,13 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
 const unsubscribed = () => () => {}
 
 // A thread beside the conversation, as in a chat app: the same workspace as the
-// main view over the exact instance, under a bar that names its agent and
+// main view over the exact thread, under a bar that names its agent and
 // state, with its own presentation and draft lifetime. The existing Client
-// verifies the destination; opening and closing only read.
-function ThreadPane({api, environment, destination, services, componentViews, back, close, openAgent, active, covers, manageAgent}: {
+// verifies the destination; opening and closing the pane only read. Its
+// menu also ends the thread itself.
+function ThreadPane({api, environment, destination, services, componentViews, back, close, onReference, active, covers, manageAgent}: {
   api: Api; environment: Environment; destination: Destination; services: readonly ServiceView[];
-  componentViews: readonly InstalledComponentView[]; back: BarControl | undefined; close(): void; openAgent(id: string, kind?: 'instance' | 'execution'): void
+  componentViews: readonly InstalledComponentView[]; back: BarControl | undefined; close(): void; onReference(reference: OpenedReference): void
   active: boolean; covers: boolean
   manageAgent: ((id: string) => void) | undefined
 }) {
@@ -374,17 +380,18 @@ function ThreadPane({api, environment, destination, services, componentViews, ba
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const {color, scaled} = useStyle()
-  const agent = selectedAgent(state), work = state.work ?? state.instances?.find(item => item.id === state.instanceId)
-  const status = work && referenceStatus(work)
+  const agent = selectedAgent(state), thread = selectedThread(state)
+  const status = thread ? threadStatus(thread) : state.work && state.execution ? executionStatus(state.execution, !!state.execution.port?.output) : undefined
   return <WindowPane active={active} covers={covers} back={back} close={covers ? undefined : {label: 'Close side panel', onPress: close}} menu="Thread menu"
     icon={agent && <AgentIcon name={displayName(agent)} icons={agent.icons} size={20} />}
-    status={status && referenceLabels[status]} problem={status === 'failed'}>
-  {!state.instanceId ? <View style={{flex: 1}}>
+    status={status?.label} problem={!!status?.problem}>
+  {!state.threadId && !state.work ? <View style={{flex: 1}}>
     {state.error ? <View style={{padding: scaled(16), gap: scaled(12)}}><Notice>{state.error}</Notice>
       <Button label="Reconnect agent workspace" onPress={() => {void client.connect()}} /></View>
       : <ActivityIndicator accessibilityLabel="Opening agent workspace" color={color.accent} />}
   </View> : <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}
     manage={manageAgent && state.agentId && state.agents?.some(agent => agent.id === state.agentId) ? () => manageAgent(state.agentId!) : undefined}
-    services={services} componentViews={componentViews} close={close} openAgent={openAgent} active={active} />}
+    closeThread={() => {void client.closeThread()}}
+    services={services} componentViews={componentViews} close={close} onReference={onReference} active={active} />}
   </WindowPane>
 }

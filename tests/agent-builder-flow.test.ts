@@ -239,7 +239,7 @@ test('a repair round that reports a new build of a served root has its service r
   const run = await builderMachine(t, {
     develop: (round, _text, request) => {
       const results = modelCalls(request.messages).messages.filter((message: any) => message.role === 'tool')
-      if (round === 1 && !results.length) return {call: 'machine.service.serve', args: {name: 'Sample site', root: first, index: 'file:///index.html', scope: 'instance'}}
+      if (round === 1 && !results.length) return {call: 'machine.service.serve', args: {name: 'Sample site', root: first, index: 'file:///index.html', scope: 'session'}}
       if (round === 1) {served = JSON.parse(results[0].content).id; return {answer: {...candidate({id: 'sample', version: 0, root: first}) as object, services: [served]}}}
       // The builder rebuilt and prepared the site again, but did not replace its service.
       return {answer: {...candidate({id: 'sample', version: 0, root: second}) as object, services: [served]}}

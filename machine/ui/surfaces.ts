@@ -12,7 +12,7 @@ export class UIRefusal extends Error {}
 
 // One allowance contract for retained bindings and author-facing schemas.
 export const actionUsesSchema = {type:'integer',minimum:1,maximum:128} as const
-export type UIAccess = Readonly<{state?: 'instance'; input?: 'instance'; publication?: 'document'; files?: 'output'}>
+export type UIAccess = Readonly<{state?: 'session'; input?: 'thread'; publication?: 'document'; files?: 'output'}>
 export type UIAction = Readonly<{
   name: string; root: Reference; target: string; permissions: readonly string[]; definition: ToolDefinition
   limits: Omit<Limits, 'deadline'> & {timeout: number}; uses: number; access?: UIAccess
@@ -20,23 +20,23 @@ export type UIAction = Readonly<{
 export type UIDocument = Readonly<{format: string; content: Json}>
 export type Publication = SurfaceReference & Readonly<{
   owner: string; request: string; title: string; fallback: string; document: UIDocument
-  actions: readonly UIAction[]; active: boolean; instanceId?: string; inputExecutionId?: string; allowanceRevision?: number; events?: 'ag-ui'
+  actions: readonly UIAction[]; active: boolean; threadId?: string; inputExecutionId?: string; allowanceRevision?: number; events?: 'ag-ui'
 }>
 export type Interaction = Readonly<{
   id: string; source: SurfaceReference; action: string; input: Json; target: string
   permissions: readonly string[]; limits: Limits; executionId?: string
 }>
-type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'inputExecutionId' | 'allowanceRevision' | 'events'>
+type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'threadId' | 'inputExecutionId' | 'allowanceRevision' | 'events'>
 const namespace = 'machine.ui'
 const maximum = {pending: 1024, queued: 32, inputBytes: 65536}
 
 function validatePublication(value: unknown): asserts value is Publication {
-  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.inputExecutionId === undefined ? [] : ['inputExecutionId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision']), ...(value.events === undefined ? [] : ['events'])])) throw new Error('Invalid UI publication')
+  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.threadId === undefined ? [] : ['threadId']), ...(value.inputExecutionId === undefined ? [] : ['inputExecutionId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision']), ...(value.events === undefined ? [] : ['events'])])) throw new Error('Invalid UI publication')
   readSurface({surface: value.surface, revision: value.revision})
   if (typeof value.owner !== 'string' || !value.owner || typeof value.request !== 'string' || !value.request
-    || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 256)
-    || value.inputExecutionId !== undefined && (!value.instanceId || typeof value.inputExecutionId !== 'string' || !value.inputExecutionId || value.inputExecutionId.length > 256)
-    || value.events !== undefined && (value.events !== 'ag-ui' || !value.instanceId)
+    || value.threadId !== undefined && (typeof value.threadId !== 'string' || !value.threadId || value.threadId.length > 256)
+    || value.inputExecutionId !== undefined && (!value.threadId || typeof value.inputExecutionId !== 'string' || !value.inputExecutionId || value.inputExecutionId.length > 256)
+    || value.events !== undefined && (value.events !== 'ag-ui' || !value.threadId)
     || value.allowanceRevision !== undefined && (!Number.isSafeInteger(value.allowanceRevision) || Number(value.allowanceRevision) < 1 || Number(value.allowanceRevision) > Number(value.revision))
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
     || typeof value.fallback !== 'string' || value.fallback.length > 4000 || typeof value.active !== 'boolean'
@@ -55,11 +55,11 @@ function validatePublication(value: unknown): asserts value is Publication {
       || !isObject(action.limits) || !hasKeys(action.limits, ['calls', 'steps', 'concurrency', 'timeout'])) throw new Error('Invalid UI action binding')
     if (action.access !== undefined && (!isObject(action.access) || !Object.keys(action.access).length
       || !hasKeys(action.access, [...(action.access.state === undefined ? [] : ['state']), ...(action.access.publication === undefined ? [] : ['publication']), ...(action.access.input === undefined ? [] : ['input']), ...(action.access.files === undefined ? [] : ['files'])])
-      || action.access.state !== undefined && action.access.state !== 'instance'
-      || action.access.input !== undefined && action.access.input !== 'instance'
+      || action.access.state !== undefined && action.access.state !== 'session'
+      || action.access.input !== undefined && action.access.input !== 'thread'
       || action.access.publication !== undefined && action.access.publication !== 'document'
       || action.access.files !== undefined && action.access.files !== 'output'
-      || (action.access.state || action.access.input) && !value.instanceId)) throw new Error('Invalid UI action access')
+      || (action.access.state || action.access.input) && !value.threadId)) throw new Error('Invalid UI action access')
     validateDefinition(action.definition)
     validateLimits({...action.limits, deadline: action.limits.timeout}, 0)
     names.add(action.name)
@@ -189,7 +189,7 @@ export class Surfaces {
         return prior
       }
       const {version, publication: head} = await this.#head(publication.surface)
-      if (head && head.instanceId !== publication.instanceId) throw new UIRefusal('A surface cannot change its attached instance')
+      if (head && head.threadId !== publication.threadId) throw new UIRefusal('A surface cannot change its attached thread')
       if (head && head.events !== publication.events) throw new UIRefusal('A surface cannot change its observation authority')
       if (previous && (!head || head.owner !== owner || head.revision !== previous.revision)
         || !previous && head) throw new UIRefusal('Surface owner or revision conflict')

@@ -23,9 +23,9 @@ Available roots:
   includes internal model/read calls; it is not an index of only offered Tools.
   The current reading call and later admissions are excluded. Prefer explicit
   arguments or a named State record when internal call positions are unsuitable.
-- $.state.plan.value and $.state.plan.version: a versioned instance State key.
+- $.state.plan.value and $.state.plan.version: a versioned session State key.
   Use bracket notation for keys containing punctuation. The reader's existing
-  instance authority applies; a path cannot choose another instance or namespace.
+  session authority applies; a path cannot choose another session or namespace.
   Store related values under one key when they need one consistent version;
   separate keys are separate reads. Missing keys fail; stored null is valid data.
 Only referenced values enter instructions. Strings remain exact text; other JSON
@@ -33,7 +33,7 @@ values use canonical JSON, without description-based rewriting or HTML escaping.
 Substitution is single-pass: inserted text cannot expand more tags, source includes
 or references. Escape an authored example with a backslash before its opening
 braces. User messages, Tool results, loaded content and code bodies are not templates.
-Caller/call paths derive a machine.context.read dependency; state derives machine.instance.state.read.
+Caller/call paths derive a machine.context.read dependency; state derives machine.session.state.read.
 The receiver must provide and grant those exact external readers. The compiler
 records dependencies; it does not grant them or offer them to the model. No extra
 scope, reads or variable declaration is needed. Every read is an ordinary recorded
@@ -93,7 +93,7 @@ export class InstructionTemplate {
       else if (first === 'user') user.push(part.key)
       else if (first === 'state') {
         if (typeof path.keys[1] !== 'string' || !path.keys[1].length)
-          throw new Error('State templates require an explicit key, for example $.state.plan.value; no namespace or instance selector is allowed')
+          throw new Error('State templates require an explicit key, for example $.state.plan.value; no namespace or session selector is allowed')
         keys.add(path.keys[1])
       } else {
         let depth = 0
@@ -110,7 +110,7 @@ export class InstructionTemplate {
       ...(context.length ? [{target: "machine.context.read", args: {select: [...new Set(context)]}}] : []),
       ...(machine.length ? [{target: "machine.catalog.read", args: {select: [...new Set(machine)]}}] : []),
       ...(user.length ? [{target: "machine.user.profile.read", args: {select: [...new Set(user)]}}] : []),
-      ...[...keys].map(key => ({target: "machine.instance.state.read", args: {key}})),
+      ...[...keys].map(key => ({target: "machine.session.state.read", args: {key}})),
     ])
     this.dependencies = Object.freeze([...new Set(this.reads.map(read => read.target))])
     this.dynamic = [...paths.values()].some(path => ['calls', 'state', 'machine', 'user'].includes(String(path.keys[0])))
@@ -131,7 +131,7 @@ export class InstructionTemplate {
       let value: unknown
       if (path.keys[0] === 'input') value = path.select(input, 1)
       else if (path.keys[0] === 'state') {
-        const index = this.reads.findIndex(read => read.target === "machine.instance.state.read" && (read.args as {key: string}).key === path.keys[1])
+        const index = this.reads.findIndex(read => read.target === "machine.session.state.read" && (read.args as {key: string}).key === path.keys[1])
         const result = results[index] as {version?: unknown; value?: Json} | undefined
         if (!result || !Number.isSafeInteger(result.version) || (result.version as number) < 0 || !Object.hasOwn(result, 'value'))
           throw new Error('State reader did not return a versioned value')

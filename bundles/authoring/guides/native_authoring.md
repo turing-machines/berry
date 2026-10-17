@@ -80,7 +80,7 @@ must not be rewritten into generated arguments. Select only the needed fields,
 label them as task data and separate each block from surrounding instructions
 with blank lines. For example, surround `$.parent.input.goal` with double braces
 in the child body. New data can travel through next.input or existing versioned
-instance State. A reader dependency still requires a grant. This does not compress data,
+session State. A reader dependency still requires a grant. This does not compress data,
 make absent fields optional or allow skipping complete acceptance evidence.
 
 Describe whether a call was refused before dispatch, accepted and pending,

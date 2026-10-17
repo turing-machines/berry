@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import type {DesktopSession} from '../windows/session.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Json} from '../../machine/memory/value.ts'
-import {instanceUIFixture} from '../../tests/fixtures/instance-ui.ts'
+import {sessionUIFixture} from '../../tests/fixtures/session-ui.ts'
 import {Host} from '../../composition/host.ts'
 import {Api} from '../../clients/shared/api.ts'
 import {buildComposition} from '../../native/build.ts'
@@ -21,12 +21,12 @@ export default async function run(session: DesktopSession) {
   const account: HostChannel = {name: 'account', read: async signal => await local.resource('account', signal) as Json,
     send: async (value, signal) => await local.resource('account', signal, value) as Json,
     async *subscribe(signal) {for await (const value of local.observe('account', signal)) yield value as Json}}
-  const f = await instanceUIFixture(), token = randomUUID() + randomUUID()
+  const f = await sessionUIFixture(), token = randomUUID() + randomUUID()
   const home = await f.start('foundation-home')
   let declaration: 'available' | 'unavailable' | 'removed' | 'future' = 'available'
   const interfaceRequests: {operation: string; declaration: string}[] = []
   // A controlled protocol peer changes current owner observations while keeping
-  // the actual publication, instance and full machine History intact.
+  // the actual publication, session and full machine History intact.
   const ui: HostChannel = {...f.ui.resource, send: async (value, signal) => {
     const operation = (value as {operation?: string})?.operation
     if (operation === 'launch' || operation === 'mount') interfaceRequests.push({operation, declaration})
@@ -69,23 +69,23 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     await page.setViewportSize({width: 1280, height: 900})
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable()
-    await expect(page.frameLocator('iframe[title="Instance notes"]').getByRole('button', {name: 'Load saved', exact: true})).toBeVisible()
+    await expect(page.frameLocator('iframe[title="Session notes"]').getByRole('button', {name: 'Load saved', exact: true})).toBeVisible()
     await composer.fill('save: one admitted input')
     await page.getByRole('button', {name: 'Send', exact: true}).click()
     await expect(page.getByText(/"value":\["one admitted input"\]/)).toBeVisible()
     await composer.fill('Main window draft')
     const executions = f.machine.executions.map(item => item.id)
-    await page.getByRole('button', {name: 'Instance notes', exact: true}).click()
-    await expect(page.locator('iframe[title="Instance notes"]')).toHaveCount(0)
-    await page.getByRole('button', {name: 'Instance notes', exact: true}).click()
-    await expect(page.locator('iframe[title="Instance notes"]')).toBeVisible()
+    await page.getByRole('button', {name: 'Session notes', exact: true}).click()
+    await expect(page.locator('iframe[title="Session notes"]')).toHaveCount(0)
+    await page.getByRole('button', {name: 'Session notes', exact: true}).click()
+    await expect(page.locator('iframe[title="Session notes"]')).toBeVisible()
     assert.deepEqual(f.machine.executions.map(item => item.id), executions, 'Switching a renderer does not dispatch another execution')
     await expect(composer).toHaveValue('Main window draft')
     await session.evidence.save('dual.png', await page.screenshot(), 'image/png')
     const admitted = interfaceRequests.length
     declaration = 'unavailable'
     await expect(page.getByText('Controlled interface access is unavailable.', {exact:true})).toBeVisible()
-    await expect(page.locator('iframe[title="Instance notes"]')).toHaveCount(0)
+    await expect(page.locator('iframe[title="Session notes"]')).toHaveCount(0)
     await expect(composer).toHaveValue('Main window draft')
     assert.equal(interfaceRequests.length,admitted,'Changed availability cannot mount or republish a stale offer')
     declaration = 'removed'
@@ -101,9 +101,9 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     assert.equal(interfaceRequests.length,admitted)
     await session.evidence.save('unsupported.png',await page.screenshot(),'image/png')
     declaration = 'available'
-    await expect(page.getByRole('button',{name:'Instance notes',exact:true})).toBeEnabled()
-    await page.getByRole('button',{name:'Instance notes',exact:true}).click()
-    await expect(page.locator('iframe[title="Instance notes"]')).toBeVisible()
+    await expect(page.getByRole('button',{name:'Session notes',exact:true})).toBeEnabled()
+    await page.getByRole('button',{name:'Session notes',exact:true}).click()
+    await expect(page.locator('iframe[title="Session notes"]')).toBeVisible()
     assert.deepEqual(f.machine.executions.map(item=>item.id),executions)
     const opening = session.app.waitForEvent('window')
     await options(page)
@@ -114,7 +114,7 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     await expect(otherComposer).toBeEditable()
     await otherComposer.fill('Independent draft')
     await expect(composer).toHaveValue('Main window draft')
-    await expect(independent.locator('iframe[title="Instance notes"]')).toBeVisible()
+    await expect(independent.locator('iframe[title="Session notes"]')).toBeVisible()
     assert.deepEqual(f.machine.executions.map(item => item.id), executions, 'An independent observer retains the same work')
     await session.evidence.save('independent.png', await independent.screenshot(), 'image/png')
     await independent.getByRole('button', {name: 'Agent menu', exact: true}).click()
@@ -123,11 +123,11 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     const installed = (await api.info(session.signal)).agents
     const openFinite = async (name: string, request: string) => {
       const agent = installed.find(item => item.name === name)!
-      const instance = await api.startAgent(agent.id, request, session.signal)
-      await session.wait(() => api.status(instance, session.signal), value => value.outcome !== null)
+      const {sessionId} = await api.startAgent(agent.id, request, session.signal)
+      await session.wait(() => api.status(sessionId, session.signal), value => value.outcome !== null)
       await history(page)
-      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open /}).click()
-      return instance
+      await page.getByTestId('session-' + sessionId).getByRole('button', {name: /^Open /}).click()
+      return sessionId
     }
     const board = await openFinite('board', 'board-once')
     await expect(page.frameLocator('iframe[title="Board"]').getByRole('heading', {name: 'Graphical workspace', exact: true})).toBeVisible()
@@ -144,7 +144,7 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     await page.getByRole('button', {name: 'Home', exact: true}).click()
     await expect(composer).toHaveValue('Main window draft')
     await page.setViewportSize({width: 390, height: 740})
-    await page.getByRole('button', {name: 'Instance notes', exact: true}).click()
+    await page.getByRole('button', {name: 'Session notes', exact: true}).click()
     await expect(composer).toHaveValue('Main window draft')
     await session.evidence.save('narrow.png', await page.screenshot(), 'image/png')
     const inputCount = (await f.machine.read(home)).records.filter(record => record.direction === 'input').length
@@ -161,7 +161,7 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     const interfaceButton=page.getByRole('button',{name:'Interface',exact:true})
     if(await interfaceButton.getAttribute('aria-selected')!=='true')await interfaceButton.click()
     await expect(page.getByText('This interface is hosted on the machine device. Open Berry on that device to use it.',{exact:true})).toBeVisible()
-    await expect(page.locator('iframe[title="Instance notes"]')).toHaveCount(0)
+    await expect(page.locator('iframe[title="Session notes"]')).toHaveCount(0)
     assert.deepEqual(f.machine.executions.map(item=>item.id),beforeRemote)
     assert.equal(interfaceRequests.length,beforeRemoteRequests,'Unsupported routes refuse before publication or mounting')
     await session.evidence.save('remote.png',await page.screenshot(),'image/png')

@@ -1,8 +1,8 @@
 import {GatewayClient, type SessionProfile} from '@berry/cloud-client/gateway'
 import {openLive, type LiveConnection} from '@berry/cloud-client/live'
-import type {SessionDescriptor} from '../../machine/models/descriptor.ts'
+import type {ModelSessionDescriptor} from '../../machine/models/descriptor.ts'
 import type {ModelAccess} from '../../machine/models/resource.ts'
-import type {SessionInput} from '../../machine/models/session.ts'
+import type {ModelSessionInput} from '../../machine/models/session.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {encode, type Json} from '../../machine/memory/value.ts'
 import type {ComponentContent} from '../contracts.ts'
@@ -15,7 +15,7 @@ export type CloudLiveAccess = Readonly<{origin: string; enrollmentId: string; cr
 
 /** The component's session profile, funded by the account's Cloud profile.
  * Cloud bounds each use in credits; the local budget does not apply. */
-export function cloudSessionDescriptor(base: SessionDescriptor, profile: SessionProfile, source: string, observedAt: string): SessionDescriptor {
+export function cloudModelSessionDescriptor(base: ModelSessionDescriptor, profile: SessionProfile, source: string, observedAt: string): ModelSessionDescriptor {
   const {budget: _budget, ...session} = base.session
   return {...base, version: profile.revision, context_length: profile.contextTokens, max_output_tokens: profile.outputTokens,
     funding: 'account-quota', tools: profile.tools, tool_choice: profile.tools ? ['auto', 'none'] : [], pricing: null,
@@ -32,7 +32,7 @@ export function cloudSessionDescriptor(base: SessionDescriptor, profile: Session
 /** Same Gemini semantics and media owner; Cloud owns the actual supplier context and credits. */
 export class CloudGeminiLiveResource extends GeminiLiveResource {
   readonly #profile: SessionProfile
-  constructor(descriptor: SessionDescriptor, profile: SessionProfile, account: CloudLiveAccess,
+  constructor(descriptor: ModelSessionDescriptor, profile: SessionProfile, account: CloudLiveAccess,
     clock: Clock, content: ComponentContent, access: ModelAccess) {
     super(descriptor, cloudConnection(account, profile), clock, content, access)
     this.#profile = profile
@@ -42,7 +42,7 @@ export class CloudGeminiLiveResource extends GeminiLiveResource {
       minimumCredits: this.#profile.minimumCredits, maximumCredits: this.#profile.maximumCredits,
       unreported: 'company', recovery: 'Inspect the original operation; no reconnection or replay after loss.'}
   }
-  override prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json {
+  override prepare(input: ModelSessionInput, settings: Readonly<Record<string, Json>>): Json {
     if (input.tools.length && !this.#profile.tools) throw new Error('This Cloud profile does not admit tools')
     return super.prepare(input, settings)
   }

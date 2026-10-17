@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {compose} from '../composition/compose.ts'
 import {composeRoutines} from '../composition/native.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {parseRoutine} from '../native/parse.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -15,14 +15,14 @@ for (const failure of ['selection', 'probe', 'clip', 'collect', 'render', 'revie
   const inspectEdit = await readFile(new URL('../bundles/video-studio/inspect_edit.md', import.meta.url), 'utf8')
   const witness = `---
 name: witness
-description: Observe a failed production and explicitly continue that same instance.
+description: Observe a failed production and explicitly continue that same session.
 language: javascript
-tools: [video_studio, machine.instance.state.read]
+tools: [video_studio, machine.session.state.read]
 ---
 export default async function (input, tools) {
   let firstError, secondError, result;
   try { await tools.video_studio(input) } catch (error) { firstError = String(error) }
-  const held = await tools["machine.instance.state.read"]({key: 'project'});
+  const held = await tools["machine.session.state.read"]({key: 'project'});
   try { result = await tools.video_studio({...input, resume: true}) } catch (error) { secondError = String(error) }
   return {firstError: firstError ?? null, secondError: secondError ?? null, held: held.value, result: result ?? null};
 }`
@@ -43,7 +43,7 @@ export default async function (input, tools) {
       }}})
     const asset = async (kind: string) => ({assets: [{file: {$ref: await machine.retain(kind + calls.length)}}],
       receipt: {$ref: await machine.retain({kind, original: true})}, ...(kind === 'image' ? {billingUnknown: true} : {})})
-    const bindings = [...instanceTools(machine), tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
+    const bindings = [...sessionTools(machine), tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
       tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('plan_film', () => plan),
       tool('video.music', () => asset('music')), tool('prepare_image', input => ({profile: 'sunburst_final', request: {prompt: input.prompt, ...(input.reference ? {reference: input.reference} : {})}})),
@@ -98,15 +98,15 @@ test(`Video Studio restores exact project operands and refuses overwrite or inco
 name: restore_witness
 description: Restore retained work once without any generation tool.
 language: javascript
-tools: [restore_project, machine.instance.state.read]
+tools: [restore_project, machine.session.state.read]
 ---
 export default async (input, tools) => {
   let invalid, repeated;
   try { await tools.restore_project({}) } catch (error) { invalid = String(error) }
-  const empty = await tools["machine.instance.state.read"]({key: 'project'});
+  const empty = await tools["machine.session.state.read"]({key: 'project'});
   const result = await tools.restore_project({});
   try { await tools.restore_project({}) } catch (error) { repeated = String(error) }
-  return {invalid, repeated, empty: empty.value ?? null, result, saved: await tools["machine.instance.state.read"]({key: 'project'})};
+  return {invalid, repeated, empty: empty.value ?? null, result, saved: await tools["machine.session.state.read"]({key: 'project'})};
 }`
   let checks = 0, contextReads = 0, invalidChecks = 0
   let project: any
@@ -120,7 +120,7 @@ export default async (input, tools) => {
       : recovery.includes('observed') ? {uploadObservation: {...project.pending.higgsfield.uploadObservation, bytes: 23}}
       : {phase: 'submitting', jobId: null})}}})
   const machine = await compose(new MemoryStore(), machine => {
-    const bindings: Binding[] = [...instanceTools(machine), {id: "machine.context.read", version: 'controlled', tool: {
+    const bindings: Binding[] = [...sessionTools(machine), {id: "machine.context.read", version: 'controlled', tool: {
       definition: {name: "machine.context.read", description: 'Original frozen conversation message'},
       execute: async () => ({isError: false, content: {messages: [{content: {operation: 'restore_project', source: 'Original execution and exact successful outcomes',
         project: ++contextReads === 1 ? invalidProject() : project}}]}})}}, {id: "files.read", version: 'controlled', tool: {
@@ -181,17 +181,17 @@ test(`Video Studio retains unknown image effects before an explicit replacement:
 name: witness
 description: Explicit replacement boundary
 language: javascript
-tools: [machine.instance.state.read, machine.instance.state.write, replace_pending_image]
+tools: [machine.session.state.read, machine.session.state.write, replace_pending_image]
 ---
 export default async (input, tools) => {
-  const saved = await tools["machine.instance.state.write"]({key: 'project', version: 0, value: input.project});
+  const saved = await tools["machine.session.state.write"]({key: 'project', version: 0, value: input.project});
   let result, error;
   try {result = await tools.replace_pending_image({version: input.stale ? 0 : saved.version, reason: 'User explicitly authorized a separate replacement'});}
   catch (failure) {error = String(failure)}
-  return {result: result ?? null, error: error ?? null, saved: await tools["machine.instance.state.read"]({key: 'project'})};
+  return {result: result ?? null, error: error ?? null, saved: await tools["machine.session.state.read"]({key: 'project'})};
 }`
   const machine = await compose(new MemoryStore(), machine => {
-    const bindings: Binding[] = [...instanceTools(machine), {id: "machine.context.read", version: 'controlled', tool: {
+    const bindings: Binding[] = [...sessionTools(machine), {id: "machine.context.read", version: 'controlled', tool: {
       definition: {name: "machine.context.read", description: 'Original caller work'}, execute: async () => ({isError: false,
         content: {values: {'$.parent.calls': boundary === 'active' ? [{name: 'video_studio', status: 'running'}] : []}}})}}]
     const {routines} = composeRoutines([replacement, witness].map(parseRoutine), new ModelCatalog([]), bindings,

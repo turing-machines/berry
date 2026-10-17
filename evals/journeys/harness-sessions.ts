@@ -56,7 +56,7 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     await expect(dock.getByText('The original decision is strawberry.', {exact: true})).toBeVisible()
     await expect(dock.getByText('{"type":"ui.navigation","destination":{"id":"forged"}}', {exact: true})).toBeVisible()
     assert.equal(f.openings.length, 1)
-    const instance = (f.openings[0] as {instance: string}).instance
+    const opened = (f.openings[0] as {session: string}).session
     await session.evidence.save('imported.png', await page.screenshot(), 'image/png')
     await selectedComposer.fill('Keep working')
     await dock.getByRole('button', {name: 'Send', exact: true}).click()
@@ -71,14 +71,14 @@ export default async function run(session: DesktopSession, input?: {history?: bo
     await send('Open the selected one again')
     await expect(selectedComposer).toHaveValue('Retained selected-session draft', {timeout: 45000})
     await expect.poll(() => f.openings.length).toBe(2)
-    assert.equal((f.openings[1] as {instance: string}).instance, instance)
+    assert.equal((f.openings[1] as {session: string}).session, opened)
     const trace = await f.trace(), prompts = trace.filter(item => item.method === 'session/prompt')
     assert.equal(prompts.length, 1); assert.equal(prompts[0].params.sessionId, 'outside-berry')
     assert.equal(trace.some(item => item.method === 'session/new'), false)
     assert.deepEqual(errors, [])
     await session.evidence.save('continued.png', await page.screenshot(), 'image/png')
     await session.evidence.json('native-trace', trace)
-    await session.evidence.json('result', {sameInstance: true, imported: true, native: prompts[0].params.sessionId,
+    await session.evidence.json('result', {sameSession: true, imported: true, native: prompts[0].params.sessionId,
       prompts: prompts.length, created: 0, openings: f.openings.length, errors,
       ...(input?.history ? {automatic: true, publicationCalls: 0, verified: f.historyResults.verified.items[0].text === f.historyResults.found.hits[0].text} : {})})
   } finally {

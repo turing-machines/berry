@@ -172,12 +172,12 @@ export default async function run(session: DesktopSession) {
     // Comments are made once the build is installed and done; the composer's rules decide while it works.
     await session.wait(async () => f.installs().length, count => count === 1)
     await expect(main.getByRole('button', {name: 'Stop response', exact: true})).toHaveCount(0, {timeout: 120000})
-    const instance = (await window.getByTestId('agent-workspace').first().getAttribute('data-instance-id'))!
+    const thread = (await window.getByTestId('agent-workspace').first().getAttribute('data-thread-id'))!
     const inputs = async () => {
       const records = []
-      let history = await api.history(instance, session.signal, {after: 0})
+      let history = await api.history(thread, session.signal, {after: 0})
       records.push(...history.records)
-      while (history.more) {history = await api.history(instance, session.signal, {after: history.cursor}); records.push(...history.records)}
+      while (history.more) {history = await api.history(thread, session.signal, {after: history.cursor}); records.push(...history.records)}
       return records.filter(record => record.direction === 'input' && record.kind === 'message').map(record => record.content)
     }
     const before = (await inputs()).length

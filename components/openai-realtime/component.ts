@@ -5,16 +5,16 @@ import {ModelProviderComponent} from '../models/provider.ts'
 import {ModelCredential} from '../models/credential.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
-import {type ModelDescriptor, type SessionDescriptor} from '../../machine/models/descriptor.ts'
+import {type ModelDescriptor, type ModelSessionDescriptor} from '../../machine/models/descriptor.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address} from '../../machine/memory/value.ts'
 import {OpenAIRealtimeResource} from './resource.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
-export function realtimeDescriptor(provider: string): SessionDescriptor {
+export function realtimeDescriptor(provider: string): ModelSessionDescriptor {
   const descriptor = readProviderDescriptions(provider, descriptions).models.find(model => model.connection === provider + '-' + 'text')
   if (!descriptor || descriptor.interaction !== 'session') throw new Error('Unknown session profile')
-  return descriptor as SessionDescriptor
+  return descriptor as ModelSessionDescriptor
 }
 
 export class OpenAIRealtimeComponent extends ModelProviderComponent {

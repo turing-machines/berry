@@ -6,28 +6,31 @@ import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
 import {isAgentWelcome, type AgentWelcome} from '../machine/agent-welcome.ts'
 import {isIcons, type Icon} from '../machine/icon.ts'
 import type {PortRecord} from '../machine/ports/port.ts'
-import type {InstanceOpening} from '../machine/agents.ts'
+import type {SessionOpening} from '../machine/agents.ts'
 
 // Published HTTP values. Internal method return types do not define this wire
 // contract. The server projects these values; clients validate before observing.
 export type {InstallationSelection, InstallationReview, Target}
 export type ExecutionState = 'running' | 'idle' | Outcome['status']
 export type Execution = ExecutionDetails & Readonly<{status: ExecutionState}>
-export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: ExecutionState;
+export type ExecutionStatus = Readonly<{id: string; threadId: string; sessionId: string; status: ExecutionState; closed?: true;
   outcome: Outcome | null; waitingInput: boolean; portCursor: number;
   port?: Readonly<{input: boolean; output: boolean}>;
   calls: readonly Readonly<{id: string; target: Target | null}>[]; previousExecutionId?: string}>
 export type Agent = Readonly<{id: string; target: string; name: string; title?: string; description: string;
   welcome?: AgentWelcome; icons?: readonly Icon[];
   conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; preparing?: true; reason?: string;
-  executionId?: string; instanceId?: string; selection?: InstallationSelection}>
-export type Instance = Readonly<{id: string; target: string; name: string; title?: string; description: string;
+  executionId?: string; sessionId?: string; selection?: InstallationSelection}>
+// A thread of a session: its primary thread is the session itself, which adds
+// how it was opened; a spawned thread names the thread that spawned it.
+export type Thread = Readonly<{id: string; sessionId: string; parentThreadId?: string; target: string; name: string; title?: string; description: string;
   welcome?: AgentWelcome; icons?: readonly Icon[];
   agentId?: string; executionId: string; conversation: boolean; available: boolean; preparing?: true; reason?: string;
-  startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
-  opening: InstanceOpening;
-  status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
-export type Home = Readonly<{agentId?: string; installation?: string; instanceId?: string}>
+  startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean; opening?: SessionOpening;
+  status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean; closed?: true;
+  threads: readonly Omit<Thread, 'threads'>[]}>
+export type Session = Thread & Readonly<{opening: SessionOpening}>
+export type Home = Readonly<{agentId?: string; installation?: string; sessionId?: string}>
 export type PendingInstallation = Readonly<{id: string; version: number; reason: string;
   agents: readonly Readonly<{id: string; name: string; title: string; description: string; icons?: readonly Icon[]}>[]}>
 export type PendingAgent = PendingInstallation['agents'][number] & Readonly<{pending: true; available: false; installation: string; version: number; reason: string}>
@@ -91,7 +94,7 @@ function agent(value: unknown): boolean {
     && typeof item.conversation === 'boolean' && typeof item.available === 'boolean'
     && optional(item.preparing, value => value === true) && !(item.preparing && item.available)
     && optional(item.acceptsEmptyInput, value => typeof value === 'boolean') && optional(item.reason, string)
-    && optional(item.executionId, id) && optional(item.instanceId, id) && optional(item.selection, selection)
+    && optional(item.executionId, id) && optional(item.sessionId, id) && optional(item.selection, selection)
 }
 
 export function readMachineInfo(value: unknown): MachineInfo {
@@ -121,23 +124,33 @@ export function readMachineInfo(value: unknown): MachineInfo {
     || !item.resources.every(id) || new Set(item.resources).size !== item.resources.length)) throw new Error('Invalid machine resources')
   if (item.home !== undefined) {
     const home = record(item.home, 'Home observation')
-    if (!optional(home.agentId, id) || !optional(home.installation, id) || !optional(home.instanceId, id)) throw new Error('Invalid Home identity')
+    if (!optional(home.agentId, id) || !optional(home.installation, id) || !optional(home.sessionId, id)) throw new Error('Invalid Home identity')
   }
   return immutable(item) as MachineInfo
 }
 
-export function readInstances(value: unknown): Readonly<{items: readonly Instance[]; cursor: number; more: boolean}> {
-  const page = record(value, 'instance page')
-  if (!Array.isArray(page.items) || page.items.length > 128 || !integer(page.cursor) || typeof page.more !== 'boolean') throw new Error('Invalid instance listing')
-  for (const value of page.items) {
-    const item = record(value, 'instance')
-    if (!agent(item) || !id(item.executionId) || !optional(item.agentId, id) || !string(item.preview)
-      || !integer(item.startedAt) || !integer(item.updatedAt) || !integer(item.revision)
-      || typeof item.acceptsInput !== 'boolean' || typeof item.waitingInput !== 'boolean' || !outcome(item.outcome)
-      || !['running', 'idle', 'terminated', 'unknown'].includes(String(item.status))) throw new Error('Invalid instance listing')
-  }
-  if (new Set(page.items.map(item => item.id)).size !== page.items.length) throw new Error('Duplicate instance identity')
-  return immutable(page) as Readonly<{items: readonly Instance[]; cursor: number; more: boolean}>
+const openings = ['startup', 'conversation', 'session', 'delegation', 'schedule']
+function validThread(value: unknown, nested = false): boolean {
+  const item = record(value, 'thread')
+  return agent(item) && id(item.executionId) && id(item.sessionId) && optional(item.parentThreadId, id) && optional(item.agentId, id) && string(item.preview)
+    && integer(item.startedAt) && integer(item.updatedAt) && integer(item.revision)
+    && typeof item.acceptsInput === 'boolean' && typeof item.waitingInput === 'boolean' && outcome(item.outcome)
+    && ['running', 'idle', 'terminated', 'unknown'].includes(String(item.status)) && (item.closed === undefined || item.closed === true)
+    && (item.opening === undefined || openings.includes(String(item.opening))) && (item.parentThreadId === undefined) === (item.id === item.sessionId)
+    && (nested ? item.threads === undefined : Array.isArray(item.threads) && item.threads.length <= 4096 && item.threads.every(child => validThread(child, true)))
+}
+
+export function readThread(value: unknown): Thread {
+  if (!validThread(value)) throw new Error('Invalid thread')
+  return immutable(value) as Thread
+}
+
+export function readSessions(value: unknown): Readonly<{items: readonly Session[]; cursor: number; more: boolean}> {
+  const page = record(value, 'session page')
+  if (!Array.isArray(page.items) || page.items.length > 128 || !integer(page.cursor) || typeof page.more !== 'boolean') throw new Error('Invalid session listing')
+  if (page.items.some(item => !validThread(item) || item.id !== item.sessionId || !openings.includes(String(item.opening)))) throw new Error('Invalid session listing')
+  if (new Set(page.items.map(item => item.id)).size !== page.items.length) throw new Error('Duplicate session identity')
+  return immutable(page) as Readonly<{items: readonly Session[]; cursor: number; more: boolean}>
 }
 
 export function readExecutionStatus(value: unknown): ExecutionStatus {
@@ -146,7 +159,8 @@ export function readExecutionStatus(value: unknown): ExecutionStatus {
     const port = record(item.port, 'execution port')
     if (typeof port.input !== 'boolean' || typeof port.output !== 'boolean') throw new Error('Invalid execution port')
   }
-  if (!id(item.id) || !id(item.instanceId) || !states.includes(String(item.status)) || !outcome(item.outcome)
+  if (!id(item.id) || !id(item.threadId) || !id(item.sessionId) || !states.includes(String(item.status)) || !outcome(item.outcome)
+    || item.closed !== undefined && item.closed !== true
     || typeof item.waitingInput !== 'boolean' || !integer(item.portCursor) || !optional(item.previousExecutionId, id)
     || !Array.isArray(item.calls) || item.calls.length > 16 || item.calls.some(call => !call || !id(call.id)
       || call.target !== null && (!call.target || !id(call.target.id) || !id(call.target.version)
@@ -165,7 +179,8 @@ function readRecords(value: unknown): readonly MessageRecord[] {
       const source = record(item.source, 'message source')
       if ('schedule' in source
         ? Object.keys(source).length !== 2 || typeof source.schedule !== 'string' || !/^schedule:[a-f0-9]{64}$/.test(source.schedule) || !integer(source.at)
-        : Object.keys(source).length !== 3 || !id(source.execution) || !id(source.instance) || !id(source.call)) throw new Error('Invalid message source')
+        : 'endpoint' in source ? Object.keys(source).length !== 1 || !id(source.endpoint)
+        : Object.keys(source).length !== 3 || !id(source.execution) || !id(source.thread) || !id(source.call)) throw new Error('Invalid message source')
     }
   }
   return value

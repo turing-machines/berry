@@ -192,10 +192,9 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
   validateConnections(raw)
   if (conversation !== undefined && (conversation !== true || classification || !(port as PortDefinition | undefined)?.input
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
-  if (route !== undefined && (conversation !== true || !isObject(route) || !hasKeys(route, ['routine', 'thread'])
-    || typeof route.routine !== 'string' || !route.routine.trim() || typeof route.thread !== 'string'
-    || !toolNames(raw).includes(route.thread) || connection(raw, route.thread).async !== true))
-    throw new Error('A conversation route names its router routine and the asynchronous Tool connection that delivers to a thread')
+  if (route !== undefined && (conversation !== true || !isObject(route) || !hasKeys(route, ['routine'])
+    || typeof route.routine !== 'string' || !route.routine.trim()))
+    throw new Error('A conversation route names its router routine')
   if (classification && (tools.length > 0 || definition.output === undefined)) throw new Error('Classification routines require an output schema and no model-directed tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as ToolLink[], instructions, ...(next === undefined ? {} : {next: next as Next}),
     ...(raw.permissions === undefined ? {} : {permissions: raw.permissions}),

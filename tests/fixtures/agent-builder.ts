@@ -115,7 +115,7 @@ export async function builderMachine(t: Pick<TestContext, 'after'>, script: Scri
   await server.listen()
   t.after(async () => { await server.close(); await host.close(); rmSync(directory, {recursive: true, force: true}) })
   assert.equal(await startAssembly(machine, opened.assembly, Date.now()), undefined, 'The focused assembly starts no work by itself')
-  // Open the installed builder the way Agents does: one conversation instance of its selected preparation.
+  // Open the installed builder the way Agents does: one session of its selected preparation.
   const {timeout, ...budget} = opened.assembly.limits
   const builder = machine.selections.find(item => item.id === opened.assembly.entrySelection?.id)
   assert.ok(builder?.preparation, 'The focused assembly selects its declared Builder package')

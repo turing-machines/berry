@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises'
 import {compose} from '../../composition/compose.ts'
 import {loadComposition} from '../../composition/native.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {contextTool} from '../../composition/context.ts'
 import {buildComposition} from '../../native/build.ts'
 import {importBundle} from '../../machine/memory/bundle.ts'
@@ -65,7 +65,7 @@ export async function videoStudioAsyncFixture(fail = false) {
     const bindings = [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
       userProfileTool(async () => ({name: 'Person', email: 'person@example.test'})),
-      ...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
+      ...sessionTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
       value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
       tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),

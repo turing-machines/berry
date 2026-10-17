@@ -55,16 +55,17 @@ permissions:
   - web.download
   - openrouter-opus-5.5
   - openrouter-opus-5.5-stream
-  - machine.execution.list
-  - machine.execution.inspect
-  - machine.execution.read
   - machine.history.search
-  - machine.execution.start
-  - machine.agent.open
-  - machine.instance.present
-  - machine.execution.send
-  - machine.execution.subscribe
-  - machine.execution.unsubscribe
+  - machine.session.open
+  - machine.session.close
+  - machine.session.present
+  - machine.thread.spawn
+  - machine.thread.send
+  - machine.thread.interrupt
+  - machine.thread.close
+  - machine.thread.read
+  - machine.thread.subscribe
+  - machine.thread.unsubscribe
   - machine.call.read
   - machine.call.send
   - machine.call.cancel
@@ -74,11 +75,11 @@ permissions:
   - machine.ui.publish
   - machine.ui.inspect
   - machine.ui.unpublish
-  - machine.instance.read
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.read
+  - machine.session.state.read
+  - machine.session.state.write
   - machine.ui.update
-  - machine.instance.send
+  - machine.ui.send
   - machine.service.start
   - machine.service.connect
   - machine.service.write
@@ -166,16 +167,17 @@ capabilities:
   - web.fetch
   - web.preview
   - web.download
-  - machine.execution.list
-  - machine.execution.inspect
-  - machine.execution.read
   - machine.history.search
-  - machine.execution.start
-  - machine.agent.open
-  - machine.instance.present
-  - machine.execution.send
-  - machine.execution.subscribe
-  - machine.execution.unsubscribe
+  - machine.session.open
+  - machine.session.close
+  - machine.session.present
+  - machine.thread.spawn
+  - machine.thread.send
+  - machine.thread.interrupt
+  - machine.thread.close
+  - machine.thread.read
+  - machine.thread.subscribe
+  - machine.thread.unsubscribe
   - machine.call.read
   - machine.call.send
   - machine.call.cancel
@@ -188,11 +190,11 @@ capabilities:
   - machine.ui.publish
   - machine.ui.inspect
   - machine.ui.unpublish
-  - machine.instance.read
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.read
+  - machine.session.state.read
+  - machine.session.state.write
   - machine.ui.update
-  - machine.instance.send
+  - machine.ui.send
   - machine.service.start
   - machine.service.connect
   - machine.service.write

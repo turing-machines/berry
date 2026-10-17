@@ -526,7 +526,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     if (conditions.some(condition => this.#state.version(condition.namespace) !== condition.version))
       throw new Error('The configuration changed during review; review again before applying')
     return immutable({...evidence, ...reviewUpdate({owner: 'bundle', machineId: this.#history.machineId,
-      generation: this.#history.generation, activation: selection.permissions === undefined ? 'new-instances' : 'next-host-open', conditions}, held, evidence)})
+      generation: this.#history.generation, activation: selection.permissions === undefined ? 'new-sessions' : 'next-host-open', conditions}, held, evidence)})
   }
 
   async applyUpdate(request: InstallationChange, review: string): Promise<InstallationSelection> {

@@ -25,9 +25,8 @@ export type ModelRoutineDefinition = RoutineContract & Readonly<{
   model: ModelSelection
   configure?: Readonly<{routine: string; fields: readonly string[]}>
   // A conversation's router: each batch of messages the person sends is first
-  // routed to an answer here, a new thread or one of its open threads; thread
-  // names the asynchronous Tool connection that delivers it to that thread.
-  route?: Readonly<{routine: string; thread: string}>
+  // routed to an answer here, a new thread or session, or one of its threads.
+  route?: Readonly<{routine: string}>
   instructions: string
   compaction?: CompactionOptions
 }>

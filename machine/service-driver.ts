@@ -35,4 +35,4 @@ export function retiredInput(input: Readonly<Record<string, Json>>): Readonly<Re
   return current
 }
 
-export const instancePresentation: Schema = {type: 'string', enum: ['instance'], description: 'Explicitly attach this service view to the calling instance. The machine resolves its identity from the admitted call; no instance ID is accepted from input. Omit for an independent service. Attachment grants no additional authority and does not couple closing a view to stopping the service.'}
+export const sessionPresentation: Schema = {type: 'string', enum: ['session'], description: 'Explicitly attach this service view to the calling session. The machine resolves its identity from the admitted call; no session ID is accepted from input. Omit for an independent service. Attachment grants no additional authority and does not couple closing a view to stopping the service.'}

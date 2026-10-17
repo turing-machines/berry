@@ -64,9 +64,9 @@ test('host drives non-HTTP starts and survives independent listener restart; shu
   assert.equal(machine.inspect(id).outcome, null, 'Host shutdown preserves bounded work for recovery')
 })
 
-test('two instances keep independent input, cancellation and continuation through HTTP and recovery', async t => {
+test('two sessions keep independent input, cancellation and continuation through HTTP and recovery', async t => {
   const clock = new SystemClock(), store = new MemoryStore()
-  const history = await History.open(store, () => 'instances'), bindings = new Bindings([chat])
+  const history = await History.open(store, () => 'sessions'), bindings = new Bindings([chat])
   const control = await Control.open(history, bindings, clock, 2)
   const machine = await hostAgentMachine({history, control, bindings}, entry)
   const host = new Host(machine, configuration, clock), url = await host.listen()
@@ -78,22 +78,24 @@ test('two instances keep independent input, cancellation and continuation throug
     assert.ok(response.ok, `${path}: ${response.status}`)
     return response.json()
   }
-  const startPath = `/agents/${encodeURIComponent(hostAgentId('chat'))}/start`
+  const startPath = `/agents/${encodeURIComponent(hostAgentId('chat'))}/sessions`
   const first = await request(startPath, { requestId: 'first' })
   const second = await request(startPath, { requestId: 'second' })
-  assert.notEqual(first.instanceId, second.instanceId)
+  assert.notEqual(first.sessionId, second.sessionId)
   assert.deepEqual(await request(startPath, { requestId: 'first' }), first)
   await machine.send(first.executionId, { id: 'input', content: 'First input' })
   await machine.send(second.executionId, { id: 'input', content: 'Second input' })
   await until(() => [first, second].every(item => machine.inspect(item.executionId).ports[item.executionId]!.records.some(record => record.direction === 'output')))
   await machine.cancel(first.executionId)
-  const resumed = await request(`/executions/${encodeURIComponent(first.executionId)}/resume`, {})
+  // Input continues the cancelled session in a new execution of the same thread.
+  const resumed = await request(`/threads/${encodeURIComponent(first.sessionId)}/messages`, {messages: [{id: 'continued', content: 'Continued input'}]})
   assert.notEqual(resumed.executionId, first.executionId)
+  assert.equal(machine.queries.thread(resumed.executionId), first.sessionId)
   assert.equal(machine.inspect(second.executionId).outcome, null)
-  const instances = await request('/instances?limit=1')
-  assert.equal(instances.items.length, 1)
-  assert.equal(instances.items[0].executionId, resumed.executionId)
-  const opened = await request(`/instances/${encodeURIComponent(first.instanceId)}`)
+  const sessions = await request('/sessions?limit=1')
+  assert.equal(sessions.items.length, 1)
+  assert.equal(sessions.items[0].executionId, resumed.executionId)
+  const opened = await request(`/threads/${encodeURIComponent(first.sessionId)}`)
   assert.equal(opened.executionId, resumed.executionId)
   await host.close()
   const records = await Array.fromAsync(store.read())
@@ -102,25 +104,25 @@ test('two instances keep independent input, cancellation and continuation throug
   const restored = await hostAgentMachine({history: restoredHistory, control: restoredControl, bindings: restoredBindings}, entry)
   t.after(() => restored.close())
   const agents = new Agents(restored, configuration, clock)
-  assert.equal(agents.instance(first.instanceId).executionId, resumed.executionId)
-  assert.equal(agents.instance(second.instanceId).executionId, second.executionId)
-  assert.equal((await agents.instances()).items.length, 2)
-  for (const [instance, expected] of [[first, 'First input'], [second, 'Second input']] as const) {
-    const output = restored.inspect(instance.executionId).ports[instance.executionId]!.records.find(record => record.direction === 'output')!
+  assert.equal(agents.session(first.sessionId).executionId, resumed.executionId)
+  assert.equal(agents.session(second.sessionId).executionId, second.executionId)
+  assert.equal((await agents.sessions()).items.length, 2)
+  for (const [session, expected] of [[first, 'First input'], [second, 'Second input']] as const) {
+    const output = restored.inspect(session.executionId).ports[session.executionId]!.records.find(record => record.direction === 'output')!
     assert.equal(await restored.value(output.content), expected)
   }
 })
 
-test('finite exports create instances independently of conversation support', async t => {
+test('finite exports create sessions independently of conversation support', async t => {
   const f = await setup([program(() => ({ state: null, calls: [], consume: [], result: { status: 'completed', content: [] } }))])
   const entry = { target: 'main', permissions: [] }
   const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, { ...configuration, entry }, f.clock)
   t.after(() => machine.close())
   await assert.rejects(agents.open(hostAgentId('main')), /conversation/)
   const id = await agents.start(hostAgentId('main'), undefined, 'finite')
-  assert.equal(agents.instance(id).conversation, false)
+  assert.equal(agents.session(id).conversation, false)
   assert.equal((await machine.run(id)).status, 'completed')
-  assert.equal(agents.instance(id).outcome!.status, 'completed')
+  assert.equal(agents.session(id).outcome!.status, 'completed')
 })
 
 test('loader receives frozen configured resources without publication authority; rejection leaves no bindings', async t => {

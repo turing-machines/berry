@@ -5,7 +5,7 @@ import {readClientState} from '../clients/app/src/client-storage.ts'
 
 
 test('client state survives address changes and adopts earlier endpoint keys without erasing originals', async () => {
-  const key = 'machine-id/instances/instance-id', old = 'http://127.0.0.1:40101/' + key
+  const key = 'machine-id/threads/thread-id', old = 'http://127.0.0.1:40101/' + key
   const retained = JSON.stringify({draft: {text: 'Keep me', attachments: []}, pending: {id: 'original', content: 'Uncertain'},
     anchor: {id: 'message-1', position: 1, offset: 20}})
   const values = new Map([[old, retained]])
@@ -15,11 +15,11 @@ test('client state survives address changes and adopts earlier endpoint keys wit
   assert.equal(values.get(old), retained)
   await storage.write(key, 'new authoritative value')
   assert.equal(await readClientState(storage, key, 'http://127.0.0.1:40303'), 'new authoritative value')
-  assert.equal(await readClientState(storage, 'different-machine/instances/instance-id', 'http://127.0.0.1:40101'), null)
+  assert.equal(await readClientState(storage, 'different-machine/threads/thread-id', 'http://127.0.0.1:40101'), null)
 })
 
 test('conflicting endpoint drafts and failed adoption writes preserve every original value', async () => {
-  const key = 'machine/instances/instance', first = 'http://127.0.0.1:40001/' + key, second = 'http://127.0.0.1:40002/' + key
+  const key = 'machine/threads/thread', first = 'http://127.0.0.1:40001/' + key, second = 'http://127.0.0.1:40002/' + key
   const values = new Map([[first, 'first draft'], [second, 'second draft']])
   const storage: Storage = {read: async key => values.get(key) ?? null, keys: async () => [...values.keys()],
     write: async () => {throw new Error('Controlled storage refusal')}}

@@ -552,7 +552,7 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
       if (!execution.outcome && execution.parentCallId === null && assembly.startup && assembly.entry?.target === execution.target.id
         && entry && 'step' in entry && entry.resume
         && (execution.requestId?.startsWith('startup:') || execution.requestId?.startsWith('conversation:')
-          || execution.requestId?.startsWith('instance:') || execution.previousExecutionId)
+          || execution.requestId?.startsWith('session:') || execution.previousExecutionId)
         && address(execution.target) !== address(targetOf(entry))) await machine.cancel(execution.id)
     }
   }

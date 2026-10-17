@@ -5,7 +5,7 @@ import {address, immutable, type Json} from './memory/value.ts'
 import type {ModelAccounting} from './models/accounting.ts'
 import type {ModelDescriptor} from './models/descriptor.ts'
 import type {ResponseScope} from './models/session.ts'
-import {modelCost, sessionReserve, finiteReserve, type Cost} from './models/cost.ts'
+import {modelCost, modelSessionReserve, finiteReserve, type Cost} from './models/cost.ts'
 import {retryableModelResult} from './models/error.ts'
 import {addUSD, subtractUSD, atLeastUSD, multiplyUSD} from './money.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
@@ -230,7 +230,7 @@ export class Usage implements ModelAccounting {
     }
     return {...operation, execute: async (args, call) => {
       const id = call.attempt?.id ?? call.id
-      const reserve = sessionReserve(descriptor)
+      const reserve = modelSessionReserve(descriptor)
       if (descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget && reserve === undefined)
         return this.#refusal('This session requires supported original catalog tariffs and capacities for conservative budget admission')
       const refused = await this.#admit({...call, id}, {connection: descriptor.connection, descriptor: address(descriptor),
@@ -268,7 +268,7 @@ export class Usage implements ModelAccounting {
         if (observations.length >= descriptor.session.max_responses + (descriptor.session.continuation ? 4 : 0)) throw new Error('Usage observation allowance exhausted')
         const cost = modelCost({...descriptor, pricing: receipt.pricing.rates}, isObject(result.content) ? result.content.usage : undefined)
         const estimate = receipt.reservation
-          ? sessionReserve({...descriptor, pricing: receipt.pricing.rates}, isObject(result.content) ? result.content.usage : undefined) : undefined
+          ? modelSessionReserve({...descriptor, pricing: receipt.pricing.rates}, isObject(result.content) ? result.content.usage : undefined) : undefined
         const provision = cost.usd === null ? estimate : undefined
         const reservation = receipt.reservation && {...receipt.reservation,
           valid: receipt.reservation.valid && estimate !== undefined && (cost.usd === null || atLeastUSD(receipt.reservation.usd, cost.usd))}

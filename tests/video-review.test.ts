@@ -40,17 +40,29 @@ function rewritePackage(bytes: Uint8Array, edit: (source: string) => string): Ui
 
 async function videoToolsPackage(): Promise<Uint8Array> {
   const original = await readFile(new URL('./fixtures/video-tools-predecessor.packed.bundle', import.meta.url))
-  let changed = 0
+  let changed = 0, pinned = 0
+  const digests = new Map<string, string>(), hash = (source: string) => createHash('sha256').update(source).digest('hex')
   // Keep the historical bundle exact. This fixture authors a distinct package
-  // using the current supplier contract before any selection or acceptance.
-  const current = rewritePackage(original, source => {
+  // using the current supplier contract before any selection or acceptance:
+  // a service view attaches to the calling session, and the package's pinned
+  // review digest names its revised review module.
+  const attached = rewritePackage(original, source => {
+    const revised = source.replaceAll("scope: {type: 'string', enum: ['instance']}", "scope: {type: 'string', enum: ['session']}")
+    if (revised !== source) digests.set(hash(source), hash(revised))
+    return revised
+  })
+  const current = rewritePackage(attached, source => {
+    for (const [before, after] of digests) if (source.includes(`const reviewDigest = '${before}'`)) {
+      pinned++
+      source = source.replace(`const reviewDigest = '${before}'`, `const reviewDigest = '${after}'`)
+    }
     if (!source.includes("this.computer = dependencies.get('computer')?.resource")) return source
     changed++
     return source.replace('import {Component,', 'import {Component, computerResource,')
       .replace("this.computer = dependencies.get('computer')?.resource", "this.supplier = dependencies.get('computer')")
       .replace('async start() {', 'async start(context) {\n    this.computer = computerResource(context, this.supplier)')
   })
-  assert.equal(changed, 1)
+  assert.equal(changed, 1); assert.equal(pinned, 1)
   assert.notEqual(importBundle(current).root, importBundle(original).root, 'Changed component code must have a distinct package identity')
   return current
 }
@@ -84,7 +96,7 @@ test('a scoped site seeks only the selected retained file chunks and denies othe
 for (const computer of [true, false]) test(`the actual solution review preserves earlier drivers and restores without inference: prior Computer ${computer}`, {timeout: 60000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-video-review-')), workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   await mkdir(workspace)
-  const grants = ["machine.instance.state.read", "machine.instance.state.write", "machine.service.inspect", "machine.service.replace", 'video.review']
+  const grants = ["machine.session.state.read", "machine.session.state.write", "machine.service.inspect", "machine.service.replace", 'video.review']
   const declaration = join(directory, 'assembly.yaml')
   await writeFile(declaration, stringify({entry: null, capabilities: grants.filter(id => !id.startsWith('video.')),
     packages: {'berry/vault': {version: '1'}, ...(computer ? {'berry/local-computer': {version: '3'}} : {})}, permissions: grants.filter(id => !id.startsWith('video.')),
@@ -124,16 +136,16 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const consumer = buildComposition([{path: 'open_review.md', content: await readFile(new URL('./fixtures/media-review.md', import.meta.url), 'utf8')},
     {path: 'witness.md', content: `---
 name: witness
-description: Exercise the authored review through ordinary instance State and Services.
+description: Exercise the authored review through ordinary session State and Services.
 language: javascript
-tools: [machine.instance.state.write, machine.instance.state.read, open_review]
+tools: [machine.session.state.write, machine.session.state.read, open_review]
 ---
 export default async function (input, tools) {
-  const saved = await tools["machine.instance.state.write"]({key: 'project', version: 0, value: input});
+  const saved = await tools["machine.session.state.write"]({key: 'project', version: 0, value: input});
   const first = await tools.open_review({});
   const same = await tools.open_review({});
   input.edits.push({...input.edits[0], seconds: 46});
-  await tools["machine.instance.state.write"]({key: 'project', version: saved.version, value: input});
+  await tools["machine.session.state.write"]({key: 'project', version: saved.version, value: input});
   const next = await tools.open_review({});
   return {first, same, next};
 }`}], 'witness', [], grants)
@@ -152,7 +164,7 @@ export default async function (input, tools) {
   assert.equal(current.length, 2)
   assert.equal(current.filter(service => service.status === 'running').length, 1)
   assert.equal(current.find(service => service.id === result.first.id).status, 'stopped')
-  assert.equal(current.find(service => service.id === result.next.id).instanceId, id)
+  assert.equal(current.find(service => service.id === result.next.id).sessionId, id)
   const url = current.find(service => service.id === result.next.id).observation.url
   const html = await (await fetch(url)).text()
   assert.match(html, /id="player"/); assert.match(html, /Film version/)

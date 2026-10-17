@@ -59,9 +59,9 @@ test('deferred preparation retains its reviewed connection through restart witho
   assert.ok(selection.preparation)
   assert.deepEqual(machine.installations[0]!.installation.connections, change.connections)
   assert.deepEqual(effects, [])
-  const instance = await machine.invoke(selection.preparation!, 'bridge', null,
+  const execution = await machine.invoke(selection.preparation!, 'bridge', null,
     {calls: 4, steps: 16, concurrency: 1, deadline: Date.now() + 10000})
-  assert.deepEqual(await machine.run(instance), {status: 'completed', content: 'chosen.external'})
+  assert.deepEqual(await machine.run(execution), {status: 'completed', content: 'chosen.external'})
   assert.deepEqual(effects, ['chosen.external'])
 })
 
@@ -116,7 +116,7 @@ test('selected package intent survives restart, respects the receiving ceiling a
   assert.equal(effects.length, 1)
   const accepted = machine.selections[0]!.preparation
   // The current installation contract permits an explicit deferred update on
-  // the same selection while keeping the accepted instance and preparation.
+  // the same selection while keeping the accepted session and preparation.
   const queued = await machine.selectInstallation('chosen', machine.selections[0]!.version, root, ['external'])
   assert.equal(queued.root, root); assert.equal(queued.preparation, undefined)
   assert.equal(machine.inspect(execution).outcome!.status, 'completed')

@@ -4,7 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {models} from '../composition/models.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -16,17 +16,17 @@ import {reference} from '../machine/memory/memory.ts'
 import {address} from '../machine/memory/value.ts'
 import {offeredTools} from './fixtures/model-calls.ts'
 
-const limits = {calls: 32, steps: 64, concurrency: 2, timeout: 30000}
-const permissions = ['openrouter-haiku', 'echo', "machine.instance.read"]
+const limits = {calls: 32, steps: 64, concurrency: 2, timeout: 30000}, {timeout, ...budget} = limits
+const permissions = ['openrouter-haiku', 'echo', "machine.session.read"]
 const bytes = (version = '1') => packageBundle(buildComposition([{path: 'main.md', content: `---
 name: main
 description: Remember the conversation and inspect its current connections.
 model: {select: {operation: generation}}
 conversation: true
 port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
-tools: [echo, machine.instance.read]
+tools: [echo, machine.session.read]
 ---
-Use the requested tools and retain the user's details.`}], 'main', [], ['echo', "machine.instance.read"]),
+Use the requested tools and retain the user's details.`}], 'main', [], ['echo', "machine.session.read"]),
 {name: 'test/connection-update', version}, {assistant: {title: 'Assistant', description: 'Connection update witness.', entry: 'main'}})
 
 test('a conversation follows its agent to changed connections, keeping Home, transcript and data without dispatch', async t => {
@@ -36,11 +36,11 @@ test('a conversation follows its agent to changed connections, keeping Home, tra
     const request = JSON.parse(init!.body as string); requests.push(request)
     const message = requests.length === 1 ? {role: 'assistant', content: 'Remembered Cedar'}
       : request.messages.at(-2)?.role === 'tool' || request.messages.at(-1)?.role === 'tool' ? {role: 'assistant', content: 'Still Cedar'}
-      : {role: 'assistant', content: null, tool_calls: [{id: 'context', type: 'function', function: {name: offeredTools(request.tools.map((item: any) => item.function.name)).name('machine.instance.read'), arguments: '{}'}},
+      : {role: 'assistant', content: null, tool_calls: [{id: 'context', type: 'function', function: {name: offeredTools(request.tools.map((item: any) => item.function.name)).name('machine.session.read'), arguments: '{}'}},
         {id: 'echo', type: 'function', function: {name: 'echo', arguments: '{}'}}]}
     return Response.json({choices: [{finish_reason: message.tool_calls ? 'tool_calls' : 'stop', message}]})
   }, ['openrouter-haiku'])
-  const open = (revision: string) => compose(store, machine => [...catalog.bindings, ...instanceTools(machine),
+  const open = (revision: string) => compose(store, machine => [...catalog.bindings, ...sessionTools(machine),
     {id: 'echo', version: revision, tool: {definition: {name: 'echo', description: 'Read this connection.', input: {type: 'object', properties: {}, additionalProperties: false}},
       execute: async () => {effects.push(revision); return {isError: false, content: revision}}}}], 2,
   {clock, load: compositionLoader(catalog, permissions, code)})
@@ -67,25 +67,26 @@ test('a conversation follows its agent to changed connections, keeping Home, tra
   await machine.close(); machine = await open('configured')
   const options = {limits, executionId: id, entrySelection: {id: 'assistant'}, startup: true as const}
   agents = new Agents(machine, options, clock)
-  assert.equal(agents.instance(id).available, false, 'Its agent has no available preparation yet')
-  await assert.rejects(async () => agents.resume(id), /continuation|unavailable/)
+  assert.equal(agents.session(id).available, false, 'Its agent has no available preparation yet')
+  assert.equal(await agents.follow(id), false, 'Nothing to follow while its agent has no available preparation')
+  await assert.rejects(machine.resume(id, {...budget, deadline: clock.now() + timeout}), /does not support continuation/)
   const second = await machine.prepare(bytes(), permissions)
   selection = await machine.selectInstallation('assistant', selection.version, second)
-  assert.equal(agents.instance(id).available, true, 'The conversation follows its agent once the agent is available')
+  assert.equal(agents.session(id).available, true, 'The conversation follows its agent once the agent is available')
   await agents.followSelections()
   const next = machine.queries.latest(id)
   assert.notEqual(next, id)
   assert.equal(address(machine.inspect(id)), originalHash, 'Original execution and diagnostic bytes remain unchanged')
   assert.deepEqual(machine.inspect(next).origin, {preparation: reference(second), agent: 'assistant', selection: 'assistant'})
-  assert.equal(agents.home!.instanceId, id)
+  assert.equal(agents.home!.sessionId, id)
   await agents.followSelections()
   assert.equal(machine.queries.latest(id), next, 'Following again changes nothing')
   await delay(30); assert.equal(requests.length, 1); assert.deepEqual(effects, [])
   assert.deepEqual((await machine.state!.get('instance-test', 'saved')).value, {note: 'Retained user data'})
   store = new MemoryStore(await Array.fromAsync(store.read()))
   await machine.close(); machine = await open('configured'); agents = new Agents(machine, options, clock)
-  assert.equal(agents.instance(id).executionId, next)
-  assert.equal(agents.instance(id).available, true)
+  assert.equal(agents.session(id).executionId, next)
+  assert.equal(agents.session(id).available, true)
   await machine.send(next, {id: 'followup', content: 'Read both tools and recall our name.'})
   await pump(3)
   assert.match(JSON.stringify(requests[1].messages), /Remember Cedar/)
@@ -93,9 +94,10 @@ test('a conversation follows its agent to changed connections, keeping Home, tra
   assert.match(JSON.stringify(requests[2].messages), new RegExp(second))
   assert.deepEqual(effects, ['configured'])
   await machine.cancel(next); await running
-  const resumed = await agents.resume(next)
-  assert.equal(agents.instance(id).executionId, resumed)
-  assert.equal(agents.instance(id).available, true, 'Ordinary continuations inherit the provenance')
+  assert.equal(await agents.follow(id), false, 'A conversation already on its agent\'s selection stays on its program')
+  const resumed = await machine.resume(next, {...budget, deadline: clock.now() + timeout})
+  assert.equal(agents.session(id).executionId, resumed)
+  assert.equal(agents.session(id).available, true, 'Ordinary continuations inherit the provenance')
   assert.equal(machine.executionOrigin(resumed) && address(machine.executionOrigin(resumed)), address(machine.inspect(next).origin))
   await machine.cancel(resumed)
   const changed = await machine.prepare(bytes('2'), permissions)
@@ -104,5 +106,5 @@ test('a conversation follows its agent to changed connections, keeping Home, tra
   assert.deepEqual(machine.inspect(machine.queries.latest(id)).origin, {preparation: reference(changed), agent: 'assistant', selection: 'assistant'},
     'A new release of the agent reaches the conversation by itself')
   await machine.selectInstallation('assistant', selection.version, null)
-  assert.equal(agents.instance(id).available, true, 'Removing the agent leaves its conversation on the program it already has')
+  assert.equal(agents.session(id).available, true, 'Removing the agent leaves its conversation on the program it already has')
 })

@@ -262,7 +262,7 @@ export default async (input, tools) => {
   assert.equal(updated.status, 'active')
   assert.equal(work.permissions.includes('machine.schedule.update'), false)
   const intruder = await f.call('machine.schedule.next', {id: created.id, version: updated.version, start: 4000}, ['machine.schedule.next'])
-  assert.match(JSON.stringify(intruder.outcome), /owned by this calling instance/)
+  assert.match(JSON.stringify(intruder.outcome), /owned by this calling session/)
   assert.deepEqual((await f.hosting.schedules.read() as any).items[0], updated)
   await f.reopen()
   f.clock.time = 3000

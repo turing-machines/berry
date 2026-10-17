@@ -242,7 +242,7 @@ test('supplied call IO is authorized for new preparations without a grant step',
   const directory = await mkdtemp(join(tmpdir(), 'berry-call-io-catalog-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'machine.yaml')
-  await writeFile(declaration, stringify({packages: {}, capabilities: ["machine.execution.list"], entry: null, permissions: ["machine.execution.list"], limits}))
+  await writeFile(declaration, stringify({packages: {}, capabilities: ["machine.thread.read"], entry: null, permissions: ["machine.thread.read"], limits}))
   const bytes = await buildAssembly(declaration)
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, noNetwork, host.code)

@@ -12,7 +12,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {modelExecution} from '../machine/models/resource.ts'
 import type { RoutineDefinition } from './definition.ts'
 import { ModelRoutine } from './model.ts'
-import {SessionRoutine, sessionConnections, validateSessionRoutine} from './session.ts'
+import {ModelSessionRoutine, modelSessionConnections, validateModelSessionRoutine} from './model-session.ts'
 import {contextManagement, type ContextManagement, type ContextPolicy} from '../machine/context/policy.ts'
 import { resolveName } from './names.ts'
 import type { CompiledSource } from './compile.ts'
@@ -148,10 +148,10 @@ export function composeRoutines(management: ContextManagement, definitions: read
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
     const model = models.get(source.definition.name)!
-    if ('session' in model) validateSessionRoutine(source, model.descriptor, toolNames(source).map(name => connection(source, name)))
+    if ('session' in model) validateModelSessionRoutine(source, model.descriptor, toolNames(source).map(name => connection(source, name)))
     if ('session' in model && (templates.get(source.definition.name)!.paths.size || policies.has(source.definition.name)))
       throw new Error('The bounded session profile requires instructions resolved at preparation and provider-owned context without compaction')
-    for (const id of 'session' in model ? sessionConnections(model.descriptor) : []) if (names.has(id) || imports.has(id) || targets.get(id)?.kind !== 'tool')
+    for (const id of 'session' in model ? modelSessionConnections(model.descriptor) : []) if (names.has(id) || imports.has(id) || targets.get(id)?.kind !== 'tool')
       throw new UnavailableBinding('Model session requires its granted external connection: ' + id)
     if (names.has(model.descriptor.connection) || imports.has(model.descriptor.connection)) throw new UnavailableBinding('Selected model resource collides with a local definition; use distinct explicit names')
     if (source.configure && (!('generation' in model) || !names.has(source.configure.routine) && !imports.get(source.configure.routine)?.source)) {
@@ -226,7 +226,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       const current = byName.get(name)!
       declared.push(declaredOptional(current))
       if (current.model) needed.add(current.model.descriptor.connection)
-      if (current.model && 'session' in current.model) for (const id of sessionConnections(current.model.descriptor)) needed.add(id)
+      if (current.model && 'session' in current.model) for (const id of modelSessionConnections(current.model.descriptor)) needed.add(id)
       for (const id of current.configuration?.connections ?? []) needed.add(id)
       for (const target of transferred.get(name)!) operations.add(name + ':' + target)
       for (const id of dependencies(current.source)) {
@@ -249,7 +249,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     optional.set(node.source.definition.name, selection === undefined ? joined : {listed: joined.listed.filter(id => selection.includes(id)), granted: false})
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []),
-    ...(node.model && 'session' in node.model ? sessionConnections(node.model.descriptor) : []),
+    ...(node.model && 'session' in node.model ? modelSessionConnections(node.model.descriptor) : []),
     ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
   // A model connection is bound by its connection ID. A reopened construction
   // keeps the description it was accepted with, so a refreshed catalog entry (a
@@ -352,7 +352,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     const model = models.get(source.definition.name)
     return 'model' in source && toolNames(source).length
       ? new Set([...toolNames(source).map(name => targets.get(externalNames.get(name) ?? name)?.id ?? name), ...source.permissions ?? [],
-        ...model && 'session' in model ? sessionConnections(model.descriptor) : []]) : undefined
+        ...model && 'session' in model ? modelSessionConnections(model.descriptor) : []]) : undefined
   }
   // Everything a routine can ever be offered: a model that declares tools adds
   // the tools of content it can load; others add their optional permissions.
@@ -403,7 +403,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       step: async (input: StepInput): Promise<Step> => {
         const saved = input.state as {catalogs: readonly Dependency[]; session: Json} | null
         const catalogs = saved?.catalogs ?? catalogTools(model.descriptor.tools ? await declaredSupply(input.permissions ?? granted(source.definition.name)) : [], declared)
-        const routine = new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
+        const routine = new ModelSessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
           [...[...declared].map(([name, dependency]) => ({...dependency, name})), ...catalogs],
           granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get('machine.call.read')!, targets.get('machine.call.send')!, targets.get('machine.call.cancel'))
         const step = await ('step' in routine.binding ? routine.binding.step({...input, state: saved?.session ?? null}) : Promise.reject(new Error('Invalid session binding')))

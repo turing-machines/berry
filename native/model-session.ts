@@ -2,9 +2,9 @@ import {address, encode, immutable, type Json} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 import {retainRequest} from '../machine/models/request.ts'
 import {readGeneration, type GenerationResult} from '../machine/models/generation.ts'
-import type {SessionBinding} from '../machine/models/catalog.ts'
+import type {ModelSessionBinding} from '../machine/models/catalog.ts'
 import type {Binding, Step, StepInput, StepHandler, CallRequest} from '../machine/control/step.ts'
-import type {SessionDescriptor} from '../machine/models/descriptor.ts'
+import type {ModelSessionDescriptor} from '../machine/models/descriptor.ts'
 import {readOutcome, type Outcome, type Target} from '../machine/control/call.ts'
 import {validateInput} from '../machine/control/tool-definition.ts'
 import type {ModelRoutineDefinition} from './definition.ts'
@@ -13,11 +13,11 @@ import {modelTools, type Dependency} from './content.ts'
 type State = Readonly<{composition: string; phase: 'opening' | 'sending' | 'reading' | 'tools' | 'closing';
   session?: string; after: number; request?: string; pending?: GenerationResult['calls']; toolOffset?: number; final?: Outcome}>
 
-export function sessionConnections(descriptor: SessionDescriptor): readonly string[] {
+export function modelSessionConnections(descriptor: ModelSessionDescriptor): readonly string[] {
   return descriptor.session.trigger === 'voice_activity' ? ["machine.call.read", "machine.call.send", "machine.call.cancel"] : ["machine.call.read", "machine.call.send"]
 }
 
-export function validateSessionRoutine(source: ModelRoutineDefinition, descriptor: SessionDescriptor,
+export function validateModelSessionRoutine(source: ModelRoutineDefinition, descriptor: ModelSessionDescriptor,
   tools: readonly {async?: boolean; output?: boolean}[]): void {
   const live = descriptor.session.trigger === 'voice_activity'
   if ((!live && source.port) || source.conversation || source.compaction || source.configure || source.next || source.definition.output
@@ -26,14 +26,14 @@ export function validateSessionRoutine(source: ModelRoutineDefinition, descripto
 
 // One prompt owns one bounded model use. Calls and observations still cross
 // Control; SDK callbacks cannot execute dependencies or select another prompt.
-export class SessionRoutine {
+export class ModelSessionRoutine {
   readonly binding: Binding
   readonly permissions: readonly string[]
-  constructor(source: ModelRoutineDefinition, model: SessionBinding & {settings: Readonly<Record<string, Json>>},
+  constructor(source: ModelRoutineDefinition, model: ModelSessionBinding & {settings: Readonly<Record<string, Json>>},
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], id: string,
     modelTarget: Target, read: Target, send: Target, cancel?: Target) {
     const live = model.descriptor.session.trigger === 'voice_activity'
-    validateSessionRoutine(source, model.descriptor, tools)
+    validateModelSessionRoutine(source, model.descriptor, tools)
     const identity = address(composition)
     const dependencies = modelTools(new Map(tools.map(tool => [tool.name ?? tool.target.definition.name, immutable(tool)])))
     if (dependencies.size !== tools.length) throw new Error('Offered session tool names are ambiguous')
@@ -123,7 +123,7 @@ type LiveState = {composition: string; after: number; listen?: number; request?:
 
 // This is the same prompt's recorded state machine. Media callbacks only supply
 // observations; all tool dispatch and cancellation remain ordinary child calls.
-function liveSession(identity: string, prepared: Json, descriptor: SessionDescriptor,
+function liveSession(identity: string, prepared: Json, descriptor: ModelSessionDescriptor,
   dependencies: ReadonlyMap<string, Dependency>, model: Target, read: Target, send: Target, cancel: Target): StepHandler {
   return async input => {
     const consume = [...input.results, ...(input.notifications ?? [])].map(result => result.id)

@@ -2,8 +2,8 @@ import type {IncomingMessage, ServerResponse} from 'node:http'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
-import type { Agents } from '../machine/agents.ts'
-import { address, immutable, type Json } from '../machine/memory/value.ts'
+import { sessionRequest, type Agents } from '../machine/agents.ts'
+import { immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { HostChannel } from './channel.ts'
 import {observationReady} from './channel.ts'
@@ -11,7 +11,7 @@ import { HTTPError, object, body, bodyBytes } from './request.ts'
 import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Clock } from '../machine/control/clock.ts'
-import type {MachineInfo, ExecutionStatus, Instance, HistoryPage, Observation} from './protocol.ts'
+import type {MachineInfo, ExecutionStatus, Thread, HistoryPage, Observation} from './protocol.ts'
 import {serveFile, receiveFile} from './files.ts'
 import {Logger, logError, logRoute} from '../utils/log.ts'
 import {serviceRoute, serveService} from './service-proxy.ts'
@@ -280,28 +280,28 @@ export class Server {
       // readable. Like an observation, only a request naming one joins it.
       if (resource === 'resources' && id && !this.#resources.has(id)) {await this.#prepare(lifetime.signal); this.#readResources()}
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
-      const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
-      const isHistoryRead = ['instances','executions'].includes(resource!) && id && action === 'history' && request.method === 'GET'
-      const isCallRead = ['executions', 'instances'].includes(resource!) && id && action === 'calls' && request.method === 'GET'
+      const isSessionRead = resource === 'sessions' && path.length === 1 && request.method === 'GET'
+      const isHistoryRead = ['threads','executions'].includes(resource!) && id && action === 'history' && request.method === 'GET'
+      const isCallRead = ['executions', 'threads'].includes(resource!) && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
       const isWatch = resource === 'observations' && path.length === 1 && request.method === 'GET'
-      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport || isWatch)
+      if ([...url.searchParams.keys()].some(key => !(isPortRead || isSessionRead || isHistoryRead || isCallRead || isExport || isWatch)
         || !(isWatch ? ['topics'] : isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : isCallRead ? ['after', 'limit', 'details'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       // Prepared openings wait for their own preparation through Machine/Agents.
       // Content IO, cancellation and original input receipts need only History.
-      // Existing instances join their own preparation through the same owner.
+      // Existing sessions join their own preparation through the same owner.
       // Configuration changes still require the current complete catalog.
-      const opening = resource === 'executions' && path.length === 1
-        || resource === 'agents' && ['open', 'start'].includes(action ?? '')
-        || resource === 'executions' && id !== undefined && ['messages', 'resume'].includes(action ?? '')
+      const opening = resource === 'sessions' && path.length === 1 && request.method === 'POST'
+        || resource === 'agents' && ['open', 'sessions'].includes(action ?? '')
+        || resource === 'threads' && id !== undefined && action === 'messages'
       // Opening or continuing an agent joins its preparation. Reads and
       // account actions are served from what is already open.
       if (opening && path.length > 1) this.#demand.resolve()
       if (request.method === 'POST' && !opening && !['resources', 'reset', 'files'].includes(resource!)
         && !(resource === 'bundles' && path.length === 1)
-        && !['cancel', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
+        && !['close', 'interrupt'].includes(action ?? '') && !(resource === 'machine' && id === 'stop'))
         await this.#prepare(lifetime.signal)
       if (isWatch) {
         const topics = (url.searchParams.get('topics') ?? '').split(',')
@@ -418,42 +418,47 @@ export class Server {
         if (!agent?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
         if (!agent.available && !agent.preparing) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
         const executionId = await this.#agents.open(id, data.input, lifetime.signal)
-        json({ machineId: this.#machine.id, executionId }, 202)
-      } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
-        json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)) satisfies {items: readonly Instance[]; cursor: number; more: boolean})
-      } else if (resource === 'executions' && id && action === 'messages' && request.method === 'POST') {
+        json({ machineId: this.#machine.id, sessionId: this.#machine.queries.thread(executionId), executionId }, 202)
+      } else if (resource === 'sessions' && path.length === 1 && request.method === 'GET') {
+        json(await this.#agents.sessions(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)))
+      } else if (resource === 'threads' && id && action === 'messages' && request.method === 'POST') {
+        // The person's client admits the person's messages; another sender states its own provenance.
         const data = object(await body(request), ['messages'])
-        if (!Array.isArray(data.messages) || data.messages.length !== 1) throw new HTTPError(400, 'Execution input requires one original message')
+        if (!Array.isArray(data.messages) || data.messages.length !== 1) throw new HTTPError(400, 'Thread input requires one original message')
         const message = data.messages[0] as Message
+        if (isObject(message) && message.source !== undefined) throw new HTTPError(400, 'A person\'s message carries no source')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         json(await this.#operation(async () => {
-          // Child work retains its admitted lifetime; input cannot detach it
-          // into a new root. Public roots use Control's continuation receipts.
-          if (this.#machine.inspect(id).parentCallId !== null)
-            return {executionId: id, sequence: await this.#machine.send(id, message)}
-          const initial = this.#machine.queries.first(id)
-          this.#agents.instance(initial)
           const {timeout, ...limits} = this.#configuration.limits
-          return this.#agents.sendInput(initial, message, {...limits, deadline: this.#clock.now() + timeout}, lifetime.signal)
+          return this.#agents.send(id, message, {...limits, deadline: this.#clock.now() + timeout}, lifetime.signal)
         }))
-      } else if (resource === 'instances' && id && path.length === 2 && request.method === 'GET') {
-        json(await this.#agents.describe(id))
+      } else if (resource === 'threads' && id && path.length === 2 && request.method === 'GET') {
+        json(await this.#agents.describe(id) satisfies Thread)
+      } else if (resource === 'threads' && id && request.method === 'POST' && (action === 'interrupt' || action === 'close')) {
+        // Any thread can be stopped, including technical work such as a
+        // scheduled run of an export that is no public session.
+        object(await body(request), [])
+        try { if (this.#machine.queries.thread(id) !== id) throw new Error('Not a thread') } catch { throw new HTTPError(404, 'Thread not found') }
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        await this.#operation(() => action === 'close' ? this.#machine.closeThread(id) : this.#machine.interrupt(this.#machine.queries.latest(id)))
+        json(await this.#machine.status(this.#machine.queries.latest(id)) satisfies ExecutionStatus)
       } else if (isHistoryRead && id) {
         const options = Object.fromEntries(['before', 'after', 'around', 'limit'].filter(key => url.searchParams.has(key))
           .map(key => [key, integer(url.searchParams.get(key), 0)]))
         const pending = url.searchParams.get('pending') ?? undefined
         if (pending !== undefined && (!pending || pending.length > 256)) throw new HTTPError(400, 'Invalid pending input identity')
-        if(resource==='instances')json(await this.#agents.history(id, options, pending) satisfies HistoryPage)
+        if(resource==='threads')json(await this.#agents.history(id, options, pending) satisfies HistoryPage)
         else json({...await this.#machine.queries.messages(id,options),execution:await this.#machine.status(this.#machine.queries.latest(id)),
           ...(pending===undefined?{}:{receipt:this.#machine.queries.inputReceipt(id,pending)})} satisfies HistoryPage)
-      } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
+      } else if (resource === 'agents' && id && action === 'sessions' && request.method === 'POST') {
         const data = object(await body(request), ['requestId', 'input'])
-        if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')
+        if (typeof data.requestId !== 'string') throw new HTTPError(400, 'A new session requires requestId')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const instanceId = await this.#agents.start(id, data.input, data.requestId, lifetime.signal)
-        json({ machineId: this.#machine.id, instanceId, executionId: this.#agents.instance(instanceId).executionId }, 202)
+        const sessionId = await this.#agents.start(id, data.input, data.requestId, lifetime.signal)
+        json({ machineId: this.#machine.id, sessionId, executionId: this.#agents.session(sessionId).executionId }, 202)
       } else if (resource === 'reset' && path.length === 1 && request.method === 'POST' && this.#reset) {
         const value = object(await body(request), ['generation'])
         lifetime.signal.throwIfAborted()
@@ -494,7 +499,7 @@ export class Server {
             response.end()
           } finally { await iterator.return?.() }
         } else throw new HTTPError(404, 'Unknown resource endpoint')
-      } else if (resource === 'executions' && path.length === 1 && request.method === 'POST') {
+      } else if (resource === 'sessions' && path.length === 1 && request.method === 'POST') {
         const value = object(await body(request), ['requestId', 'input', 'root', 'entry'])
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')
         const explicit = value.root !== undefined || value.entry !== undefined
@@ -504,39 +509,24 @@ export class Server {
         const {timeout, ...limits} = this.#configuration.limits
         const executionId = await this.#operation(() => explicit
           ? this.#machine.invoke(value.root as string, value.entry as string, value.input, {...limits, deadline: this.#clock.now() + timeout},
-            `instance:${address(['invoke', value.root!, value.entry!, value.requestId!]).slice(7)}`, undefined, lifetime.signal)
+            sessionRequest(['invoke', value.root!, value.entry!, value.requestId!]), undefined, lifetime.signal)
           : this.#agents.startEntry(value.input, value.requestId as string, lifetime.signal))
-        json({ machineId: this.#machine.id, executionId }, 202)
-      } else if (resource === 'executions' && id && request.method === 'POST' && action === 'resume') {
-        object(await body(request), [])
-        lifetime.signal.throwIfAborted()
-        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const executionId = await this.#agents.resume(id, lifetime.signal)
-        json({ machineId: this.#machine.id, executionId }, 202)
+        json({ machineId: this.#machine.id, sessionId: executionId, executionId }, 202)
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
-        if (resource === 'instances') this.#agents.instance(id)
+        if (resource === 'threads') this.#agents.thread(id)
         const details = url.searchParams.get('details'), limit = integer(url.searchParams.get('limit'), 128)
         if (details !== null && (details !== 'true' || limit !== 1)) throw new HTTPError(400, 'Call details require one selected call')
         json(await this.#machine.observe(id, {signal: lifetime.signal,
-          ...(resource === 'instances' ? {chain: true} : {}),
+          ...(resource === 'threads' ? {chain: true} : {}),
           // Explicit, one-call inspection keeps ordinary polling small and
           // never publishes private model request/continuation payloads.
           ...(details ? {details: {exclude: ['generate', 'classify']}} : {}),
           after: integer(url.searchParams.get('after'), 0), limit}) satisfies Observation)
-      } else if (resource === 'executions' && id && action === 'workspace' && request.method === 'GET') {
-        json(await this.#agents.workspace(id))
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
         try { json(await this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
-      } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && (action === 'cancel' || action === 'interrupt'))) {
+      } else if (resource === 'executions' && id && request.method === 'GET' && action === undefined) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
-        if (action === 'cancel' || action === 'interrupt') {
-          object(await body(request), [])
-          lifetime.signal.throwIfAborted()
-          if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-          if (action === 'interrupt') await this.#machine.interrupt(id)
-          else await this.#machine.cancel(id)
-        }
         json(await this.#machine.details(id))
       } else if (resource === 'values' && id && path.length === 2 && request.method === 'GET') {
         let value: Json
@@ -547,6 +537,7 @@ export class Server {
         if (!Array.isArray(value.messages)) throw new HTTPError(400, 'Expected messages array')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        if ((value.messages as readonly Message[]).some(message => isObject(message) && message.source !== undefined)) throw new HTTPError(400, 'A person\'s message carries no source')
         json({ sequences: await this.#machine.sendBatch(id, value.messages as readonly Message[]) })
       } else if (isPortRead && id) {
         const last = request.headers['last-event-id']

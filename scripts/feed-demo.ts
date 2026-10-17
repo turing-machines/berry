@@ -57,7 +57,7 @@ const fixture = await feedDemo({token, ...(clientOrigin === undefined ? {} : {cl
   return account
 }})
 const receipt = {at: new Date().toISOString(), directory, machineId: fixture.machine.id, generation: fixture.machine.generation,
-  instanceId: fixture.id, catalogComponents: fixture.components, modelRequests: fixture.requests(), externalModelRequests: 0,
+  sessionId: fixture.id, catalogComponents: fixture.components, modelRequests: fixture.requests(), externalModelRequests: 0,
   publications: (await fixture.ui.surfaces.list()).length}
 await writeFile(join(directory, 'fixture.json'), JSON.stringify(receipt, null, 2))
 if (check) {
@@ -70,7 +70,7 @@ if (check) {
   const port = existingPort ? Number(existingPort) : await freePort(), profile = join(directory, 'profile')
   const launcher = resolve('scripts/desktop-launch.ps1')
   // A cold destination does not start an unrelated local backend on port 17890.
-  const target = destinationURL({kind: 'instance', machineId: fixture.machine.id, generation: fixture.machine.generation, id: fixture.id})
+  const target = destinationURL({kind: 'thread', machineId: fixture.machine.id, generation: fixture.machine.generation, id: fixture.id})
   const launch = existingPort ? {reused: true, pid: Number(process.argv.find(arg => arg.startsWith('--desktop-pid='))?.slice(14))}
     : JSON.parse((await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-Installation', installation,
       '-Arguments', `--user-data-dir="${profile}" --client-port=${clientPort} --remote-debugging-port=${port} "${target}"`])).stdout.trim())

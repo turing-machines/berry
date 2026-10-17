@@ -28,7 +28,7 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {Communication} from '../composition/communication.ts'
 import {UIHost} from '../composition/ui-host.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {machineTool} from '../composition/machine-description.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {Agents, agentId} from '../machine/agents.ts'
@@ -313,7 +313,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
     session: {interaction: true, authentication: true, workspace: true, tools: true, attachments: true}})
   const computer = new LocalComputerResource('computer', {PATH: process.env.PATH!}, clock, undefined, undefined, join(f.directory, 'owners'), workspace)
   const permissions = ['acp.session', 'creative.mcp', "machine.call.read", "machine.call.send", "machine.call.cancel", "machine.user.request", "machine.user.terminal", "machine.ui.unpublish",
-    "machine.ui.publish", "machine.instance.read", "machine.instance.send", "machine.instance.state.read", "machine.instance.state.write", "machine.catalog.read"]
+    "machine.ui.publish", "machine.session.read", "machine.ui.send", "machine.session.state.read", "machine.session.state.write", "machine.catalog.read"]
   let resource!: ACPResource, ui!: UIHost
   const runs: Promise<unknown>[] = []
   const machine = await compose(new MemoryStore(), async machine => {
@@ -325,7 +325,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
     ui = new UIHost(machine, clock)
     return [resource.sessionBinding, connections.scope('creative.mcp', ['remote']),
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(), components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
-      ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+      ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...sessionTools(machine, ui.sessionScope)]
   }, 8, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   close = async () => {await machine.close(); await resource.close(); await Promise.allSettled(runs); await ui.close(); await connections.close(); await computer.close(); await workspace.close(); await code.close()}
   const sources = await Promise.all(['conversation'].map(async name => ({path: name + '.md', content: await readFile(new URL('../bundles/acp/' + name + '.md', import.meta.url), 'utf8')})))

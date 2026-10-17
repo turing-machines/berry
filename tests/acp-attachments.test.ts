@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {prepareAttachments, publishAttachments} from '../components/acp/attachments.ts'
-import {sessionSettings} from '../components/acp/session.ts'
+import {acpSessionSettings} from '../components/acp/session.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {retainFile} from '../machine/files.ts'
 import {address, type Json} from '../machine/memory/value.ts'
@@ -56,8 +56,8 @@ test('native-supported text and images stay embedded; unsupported media is deliv
   const annotation = {data: {type: 'Annotation', motivation: 'commenting'}, mediaType: 'application/ld+json;profile="http://www.w3.org/ns/anno.jsonld"'}
   const comment = await prepareAttachments({parts: [{text: 'Change this video'}, image, annotation]}, {promptCapabilities: {image: true}}, undefined, signal())
   assert.deepEqual(comment.map(part => 'type' in part && part.type), ['text', 'image', 'text'])
-  assert.deepEqual(sessionSettings('s', {}, {}, false, true).attachments, ['link', 'image', 'audio', 'file'])
-  assert.deepEqual(sessionSettings('s', {}, {}, false).attachments, ['link'], 'Earlier profiles retain their negotiation')
+  assert.deepEqual(acpSessionSettings('s', {}, {}, false, true).attachments, ['link', 'image', 'audio', 'file'])
+  assert.deepEqual(acpSessionSettings('s', {}, {}, false).attachments, ['link'], 'Earlier profiles retain their negotiation')
 })
 
 test('all attachment metadata and encodings validate before publication; references require scoped Content', async () => {

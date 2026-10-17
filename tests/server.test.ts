@@ -88,7 +88,7 @@ async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const start = async (requestId = 'start') => {
-    const response = await request('/executions', { requestId, input: {} })
+    const response = await request('/sessions', { requestId, input: {} })
     assert.equal(response.status, 202)
     const { executionId } = await response.json() as { executionId: string }
     return { id: executionId, encoded: encodeURIComponent(executionId) }
@@ -117,7 +117,7 @@ test('explicit private-host IPv4 binding preserves the canonical Host, Origin an
   assert.equal((await w.request('/machine', undefined, {origin: 'https://tenant.example'})).status, 403)
 })
 
-test('execution input retains child ownership and returns its original receipt after completion', async t => {
+test('a person addresses threads, never the call executions inside them', async t => {
   const parent = program(({state, results}) => state === null
     ? {state: true, consume: [], calls: [{target: 'ask', args: {}}]}
     : {state, consume: results.map(result => result.id), calls: [], result: {status: 'completed', content: []}}, 'parent')
@@ -134,13 +134,16 @@ test('execution input retains child ownership and returns its original receipt a
     signal.throwIfAborted(); await delay(5)
   }
   const child = machine.executions.find(execution => execution.parentCallId !== null)!
-  const message = {id: 'original-child-input', content: 'Answer once'}
-  const receipt = await client.sendInput(child.id, message, signal)
-  while (!machine.inspect(child.id).outcome) {signal.throwIfAborted(); await delay(5)}
-  assert.deepEqual(await client.sendInput(child.id, message, signal), receipt)
-  await assert.rejects(client.sendInput(child.id, {...message, id: 'new-after-completion'}, signal))
+  await assert.rejects(client.sendInput(child.id, {id: 'child-input', content: 'Answer once'}, signal), /Unknown thread/)
   assert.equal(machine.executions.length, 2, 'Input cannot create a detached continuation of child work')
-  assert.equal((await machine.read(child.id)).records.filter(record => record.direction === 'input').length, 1)
+  assert.equal((await machine.read(child.id)).records.filter(record => record.direction === 'input').length, 0)
+  // The person's client admits the person's messages; it cannot state another sender.
+  const root = machine.executions.find(execution => execution.parentCallId === null)!.id
+  for (const path of ['/threads/' + encodeURIComponent(root) + '/messages', '/ports/' + encodeURIComponent(root) + '/messages']) {
+    const response = await fetch(url + path, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+      body: JSON.stringify({messages: [{id: 'forged', content: 'Hello', source: {endpoint: 'mail:inbox'}}]}), signal})
+    assert.equal(response.status, 400, path); assert.match(await response.text(), /carries no source/)
+  }
 })
 
 test('only declared OAuth callbacks bypass bearer admission and callback diagnostics cannot expose code material', async t => {
@@ -168,7 +171,7 @@ test('only declared OAuth callbacks bypass bearer admission and callback diagnos
 test('unresolved nested input references refuse admission without closing the host or consuming the request identity', async t => {
   const w = await fixture(t)
   const revision = w.history.revision
-  const refused = await w.request('/executions', {requestId: 'repairable', input: {nested: [{$ref: 'sha256:' + 'a'.repeat(64)}]}})
+  const refused = await w.request('/sessions', {requestId: 'repairable', input: {nested: [{$ref: 'sha256:' + 'a'.repeat(64)}]}})
   assert.equal(refused.status, 409)
   assert.match(JSON.stringify(await refused.json()), /Unresolved content reference/)
   assert.equal(w.history.revision, revision)
@@ -338,7 +341,7 @@ test('one explicit browser origin permits preflight but never replaces bearer au
     [origin, 'DELETE', 'authorization', 403],
     [origin, 'POST', 'x-extra', 403],
   ] as const) {
-    const response = await fetch(w.url + '/executions', { method: 'OPTIONS', signal: AbortSignal.timeout(3000),
+    const response = await fetch(w.url + '/sessions', { method: 'OPTIONS', signal: AbortSignal.timeout(3000),
       headers: { origin: candidate, 'access-control-request-method': method, 'access-control-request-headers': headers } })
     assert.equal(response.status, expected)
     await response.text()
@@ -378,11 +381,11 @@ test('HTTP admission fixes authority and bounds request syntax, media size and l
     ['/unknown', undefined, {}, 404],
     ['/executions/missing', undefined, {}, 404],
     ['/values/missing', undefined, {}, 404],
-    ['/executions', { requestId: 'x', permissions: ['anything'] }, {}, 400],
-    ['/executions', {}, {}, 400],
-    ['/executions', { requestId: 'x', input: {} }, { 'content-type': 'text/plain' }, 415],
-    ['/executions', { requestId: 'x', input: {} }, { 'content-encoding': 'gzip' }, 415],
-    ['/executions', { requestId: 'x', input: 'wrong input type' }, {}, 409],
+    ['/sessions', { requestId: 'x', permissions: ['anything'] }, {}, 400],
+    ['/sessions', {}, {}, 400],
+    ['/sessions', { requestId: 'x', input: {} }, { 'content-type': 'text/plain' }, 415],
+    ['/sessions', { requestId: 'x', input: {} }, { 'content-encoding': 'gzip' }, 415],
+    ['/sessions', { requestId: 'x', input: 'wrong input type' }, {}, 409],
   ] as const) {
     const response = await w.request(path, body, headers)
     assert.equal(response.status, status, `${path} ${JSON.stringify(headers)}`)
@@ -397,14 +400,14 @@ test('HTTP admission fixes authority and bounds request syntax, media size and l
   })
   assert.equal(hostStatus, 403)
   for (const bytes of [Buffer.from('{'), Buffer.from([0xff])]) {
-    const response = await fetch(w.url + '/executions', { method: 'POST', signal: AbortSignal.timeout(5000),
+    const response = await fetch(w.url + '/sessions', { method: 'POST', signal: AbortSignal.timeout(5000),
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: bytes })
     assert.equal(response.status, 400)
     await response.text()
   }
   // Chunked input proves the bound does not rely on the declared Content-Length.
   const oversized = await new Promise<number>(resolve => {
-    const request = httpRequest(w.url + '/executions', { method: 'POST', headers: {
+    const request = httpRequest(w.url + '/sessions', { method: 'POST', headers: {
       authorization: `Bearer ${token}`, 'content-type': 'application/json', 'transfer-encoding': 'chunked',
     }, signal: AbortSignal.timeout(5000) }, response => {
       resolve(response.statusCode!)
@@ -462,7 +465,7 @@ test('concurrent duplicate starts, media input and reconnecting SSE use the exis
   const view = await inspected.json() as { input: string }
   assert.deepEqual(await (await w.request('/values/' + encodeURIComponent(view.input))).json(), {})
   assert.equal((await w.request(`/ports/${first.encoded}/events?after=1`, undefined, { 'last-event-id': '2' })).status, 400)
-  assert.equal((await w.request('/executions', { requestId: 'start', input: { changed: true } })).status, 409)
+  assert.equal((await w.request('/sessions', { requestId: 'start', input: { changed: true } })).status, 409)
 })
 
 test('cancellation closes observers while server shutdown preserves unfinished executions', async t => {
@@ -471,8 +474,9 @@ test('cancellation closes observers while server shutdown preserves unfinished e
   const stream = await w.request(`/ports/${first.encoded}/events?after=2`)
   const reader = stream.body!.getReader(), pending = { text: '' }
   assert.equal((await page(reader, pending)).outcome, null)
-  const cancelled = await w.request(`/executions/${first.encoded}/cancel`, {})
-  assert.equal((await cancelled.json() as any).outcome.status, 'cancelled')
+  const closed = await (await w.request(`/threads/${first.encoded}/close`, {})).json() as any
+  assert.equal(closed.outcome.status, 'cancelled')
+  assert.equal(closed.closed, true)
   assert.equal((await page(reader, pending)).outcome.status, 'cancelled')
   assert.equal((await reader.read()).done, true)
   const open = await w.request(`/ports/${second.encoded}/events`)
@@ -491,7 +495,7 @@ test('an uncertain HTTP start stops the server and does not dispatch unacknowled
   store.failAt = w.history.revision
   store.after = true
   // A lost connection is permitted when the machine fails before sending its 503.
-  const response = await w.request('/executions', { requestId: 'lost', input: {} }).catch(() => null)
+  const response = await w.request('/sessions', { requestId: 'lost', input: {} }).catch(() => null)
   if (response) assert.equal(response.status, 503)
   await assert.rejects(w.server.closed, /storage failure/)
   const events = (await Array.fromAsync(store.read())).flatMap(record => JSON.parse(record).commit.events)
@@ -518,7 +522,7 @@ for (const method of ['GET', 'POST']) test(`a stalled ${method} resource stream 
     read: async () => null, send: async () => null, subscribe: observe, stream: observe }])
   t.after(async () => await server.close())
   const url = new URL(await server.listen())
-  const started = await fetch(url + 'executions', { method: 'POST', signal: AbortSignal.timeout(3000),
+  const started = await fetch(url + 'sessions', { method: 'POST', signal: AbortSignal.timeout(3000),
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ requestId: 'large', input: {} }) })
   const { executionId } = await started.json() as { executionId: string }
   const socket = connect(Number(url.port), url.hostname)

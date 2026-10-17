@@ -7,13 +7,13 @@ input:
   properties: {}
   additionalProperties: false
 tools:
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.state.read
+  - machine.session.state.write
   - files.read
   - machine.context.read
 ---
 export default async function (_input, tools) {
-  const saved = await tools["machine.instance.state.read"]({key: 'project'})
+  const saved = await tools["machine.session.state.read"]({key: 'project'})
   if (saved.value) throw new Error('Restore requires an empty conversation; the existing project is preserved')
   const context = await tools["machine.context.read"]({})
   const message = context.messages?.at(-1)?.content
@@ -99,6 +99,6 @@ export default async function (_input, tools) {
   if (project.revisionFrame) await check(project.revisionFrame, 'image/')
   for (const shot of project.shots) {await check(shot.file, 'video/'); if (shot.frame) await check(shot.frame, 'image/')}
   for (const edit of project.edits) {await check(edit.file, 'video/'); if (edit.contact) await check(edit.contact, 'image/')}
-  await tools["machine.instance.state.write"]({key: 'project', version: saved.version, value: project})
+  await tools["machine.session.state.write"]({key: 'project', version: saved.version, value: project})
   return {restored: true, source: input.source, project, generated: false}
 }

@@ -11,8 +11,8 @@ tools:
   - machine.schedule.pause
   - machine.state.read
   - machine.state.write
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.state.read
+  - machine.session.state.write
   - computer.write_stdin
   - computer.retain_directory
   - computer.export_directory
@@ -62,7 +62,7 @@ createServer(async (request, response) => {
    files.export (browsers read the actual image format), and in
    the same turn start the server with machine.service.start: as name the
    site's short title in the user's language (for example "Amber Sector"),
-   scope "instance" so the site opens beside this conversation, command
+   scope "session" so the site opens beside this conversation, command
    "node", args ["serve.mjs", "<port>"], cwd the site folder and url
    "http://127.0.0.1:<port>/", with a port between 8100 and 8999. Generated
    files are ready to use as they are: do not open, inspect or convert them.
@@ -90,7 +90,7 @@ Schedules: machine.schedule.create starts an installed agent or export once or
 on an interval; machine.schedule.inspect shows its runs and machine.schedule.pause
 stops future runs. The machine must be running for a schedule to fire.
 
-Saved state: machine.instance.state.* keeps values for this conversation;
+Saved state: machine.session.state.* keeps values for this conversation;
 machine.state.* keeps values shared across agents.
 
 Browser: the browser is shared with the user and keeps their logins. Use a

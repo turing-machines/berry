@@ -32,7 +32,7 @@ import {retainDelegatedBindings} from './delegated-bindings.ts'
 import type {Target} from '../machine/control/call.ts'
 import {Communication, communicationNames, type ConfiguredExecutions} from './communication.ts'
 import {Notifications} from './notifications.ts'
-import {instanceTools} from './instance.ts'
+import {sessionTools} from './session.ts'
 import {stateTools} from '../machine/state.ts'
 import {contextTool} from './context.ts'
 import {machineTool} from './machine-description.ts'
@@ -81,10 +81,10 @@ async function joinAdmissions(admissions: Iterable<Promise<void>>): Promise<void
   if (failed?.status === 'rejected') throw failed.reason
 }
 
-const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.instance.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
-const instanceNames = ["machine.instance.read", "machine.instance.state.read", "machine.instance.state.write"]
+const uiNames = ["machine.ui.publish", "machine.ui.inspect", "machine.ui.unpublish", "machine.ui.update", "machine.ui.send", "machine.ui.call", "machine.user.request", "machine.user.respond", "machine.user.terminal"]
+const sessionNames = ["machine.session.read", "machine.session.state.read", "machine.session.state.write"]
 const hostingNames = ["machine.service.serve", "machine.service.start", "machine.service.replace", "machine.service.connect", "machine.service.write", "machine.service.inspect", "machine.service.stop", "machine.schedule.create", "machine.schedule.inspect", "machine.schedule.pause", "machine.schedule.resume", "machine.schedule.update", "machine.schedule.next", "machine.schedule.authorize"]
-const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, "machine.notification.publish", "machine.state.read", "machine.state.write", "machine.context.read", "machine.catalog.read", "machine.secret.list"]
+const internalNames = [...uiNames, ...sessionNames, ...hostingNames, ...communicationNames, "machine.notification.publish", "machine.state.read", "machine.state.write", "machine.context.read", "machine.catalog.read", "machine.secret.list"]
 const suppliedObservation: ResourceObservation = Object.freeze({at: null, complete: true, scope: 'supplied objects only; external inventory is not observed', status: 'observed'})
 
 function physicalPath(path: string): string {
@@ -856,7 +856,7 @@ export class HostComponents implements MachineComponents {
       // introduced after this machine's retained initialization.
       bindings.push(...ui.bindings)
       held.channels.push(ui.resource)
-      add(instanceTools(machine, ui?.instanceScope))
+      add(sessionTools(machine, ui?.sessionScope))
       publishContribution = ({registration, value, attached, scoped, models}) => {
         attachment.signal.throwIfAborted()
         const keep = (items: readonly Binding[]) => items.filter(item => !connectionScopes(registration.component.id).length || wants([item.id]))
@@ -916,7 +916,7 @@ export class HostComponents implements MachineComponents {
         const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
         if (!wants(hostingNames) && !drivers.length && ![...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) return
         const opened = new Hosting(machine, this.#clock,
-          [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.instanceScope,
+          [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.sessionScope,
           owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version, this.#log)
         hosting = opened
         attachment.own(opened)

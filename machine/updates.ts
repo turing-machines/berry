@@ -7,7 +7,7 @@ export type UpdateReview = Readonly<{review: string; update: Readonly<{
   owner: 'bundle' | 'component' | 'runtime' | 'execution'
   machineId: string
   generation: number
-  activation: 'new-instances' | 'next-host-open' | 'restart' | 'continuation'
+  activation: 'new-sessions' | 'next-host-open' | 'restart' | 'continuation'
   conditions: readonly StateCondition[]
 }>}>
 

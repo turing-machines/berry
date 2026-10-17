@@ -16,9 +16,9 @@ export class ActivityReports {
   readonly #reports = new Map<string, ActivityReport>()
   readonly #transcripts = new Set<string>()
   get items() {return [...this.#reports].map(([id, report]) => ({id, report}))}
-  async *refresh(api: Api, id: string, scope: 'instances' | 'executions', signal: AbortSignal) {
+  async *refresh(api: Api, id: string, scope: 'threads' | 'executions', signal: AbortSignal) {
     for (;;) {
-      const page = scope === 'instances' ? await api.history(id, signal, {after: this.#cursor}) : await api.read(id, this.#cursor, signal)
+      const page = scope === 'threads' ? await api.history(id, signal, {after: this.#cursor}) : await api.read(id, this.#cursor, signal)
       if (page.cursor < this.#cursor || page.more && page.cursor === this.#cursor) throw new Error('Activity output did not advance')
       for (const record of page.records) {
         const execution = 'executionId' in record ? String(record.executionId) : id

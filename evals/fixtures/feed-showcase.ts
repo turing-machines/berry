@@ -10,7 +10,7 @@ const choose = (statePath: string, value: Json) => ({press: {action: 'setState',
 export const postcard = (title: string, from: string, to: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="960" height="540" rx="28" fill="url(#g)"/><circle cx="745" cy="175" r="106" fill="white" fill-opacity=".17"/><path d="M0 410L220 210 450 435 670 300 960 510V540H0Z" fill="white" fill-opacity=".12"/><text x="64" y="105" font-family="sans-serif" font-size="20" fill="white" letter-spacing="5">BERRY · UI SHOWCASE</text><text x="64" y="420" font-family="sans-serif" font-size="58" font-weight="bold" fill="white">${title}</text><text x="64" y="465" font-family="sans-serif" font-size="23" fill="white" opacity=".8">Synthetic preview · 960 × 540</text></svg>`)
 export const cover = 'data:image/svg+xml;base64,' + postcard('Northern light', '#274559', '#765063').toString('base64')
 
-export function showcaseCards(instanceId: string): ShowcaseCard[] {
+export function showcaseCards(sessionId: string): ShowcaseCard[] {
   const cards: ShowcaseCard[] = []
   const card = (title: string, elements: Record<string, Element>, state: Record<string, Json> = {}, children = Object.keys(elements)) => {
     cards.push({title, spec: {root: 'root', state, elements: {root: {type: 'Card', props: {title}, children}, ...elements}}})
@@ -91,7 +91,7 @@ export function showcaseCards(instanceId: string): ShowcaseCard[] {
     drawer: {type: 'Drawer', props: {title: 'Пример панели', description: 'Дополнительное содержимое.', openPath: '/drawer'}, children: ['drawerText']},
     drawerText: {type: 'Text', props: {text: 'Это Drawer того же каталога.'}},
   }, {dialog: false, drawer: false}, ['tooltip', 'popover', 'dialogButton', 'dialog', 'drawerButton', 'drawer'])
-  card('09 · Ссылка на работу агента', {reference: {type: 'ReferenceChip', props: {title: 'UI Showcase', detail: 'Открыть этот же демонстрационный экземпляр. Новая работа не запускается.', reference: {kind: 'instance', id: instanceId}}}})
+  card('09 · Ссылка на работу агента', {reference: {type: 'ReferenceChip', props: {title: 'UI Showcase', detail: 'Открыть этот же демонстрационный экземпляр. Новая работа не запускается.', reference: {kind: 'thread', id: sessionId}}}})
   const seen = new Set(cards.flatMap(card => Object.values(card.spec.elements).map(element => element.type)))
   assert.deepEqual([...seen].sort(), Object.keys(descriptor.components).sort(), 'The showcase must cover the complete installed catalog')
   for (const card of cards) readDocument(Buffer.from(JSON.stringify({catalogId: descriptor.id, catalogVersion: descriptor.version, spec: card.spec})))

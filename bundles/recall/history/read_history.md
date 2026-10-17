@@ -1,6 +1,6 @@
 ---
 name: read_history
-description: Read up to eight exact text spans from one permitted Berry conversation or native ACP session. Use execution with the original Berry instance, or source/agent/session from native discovery. Returned locators identify original values and UTF-8 spans; cursor continues the same observed prefix. Native replay is read once per traversal. Projection includes original text messages and completed responses, expands imported transcripts, and reports skipped non-text/control records. No prompt, navigation, publication or inference. Use the final checkpoint to read newly appended Berry messages later; refresh a native source without a cursor to observe a new replay.
+description: Read up to eight exact text spans from one permitted Berry conversation or native ACP session. Use thread with the original Berry thread, or source/agent/session from native discovery. Returned locators identify original values and UTF-8 spans; cursor continues the same observed prefix. Native replay is read once per traversal. Projection includes original text messages and completed responses, expands imported transcripts, and reports skipped non-text/control records. No prompt, navigation, publication or inference. Use the final checkpoint to read newly appended Berry messages later; refresh a native source without a cursor to observe a new replay.
 language: javascript
 catalog: true
 input:
@@ -9,8 +9,8 @@ input:
     history:
       oneOf:
         - type: object
-          properties: {execution: {type: string}}
-          required: [execution]
+          properties: {thread: {type: string}}
+          required: [thread]
           additionalProperties: false
         - type: object
           properties:
@@ -25,7 +25,7 @@ input:
     limit: {type: integer, minimum: 1, maximum: 8}
   required: [history]
   additionalProperties: false
-tools: [machine.execution.read, machine.catalog.read, read_session]
+tools: [machine.thread.read, machine.catalog.read, read_session]
 ---
 import {readHistory} from './history.js';
 export default async function(input, tools, invocation) {

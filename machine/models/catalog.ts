@@ -12,10 +12,10 @@ import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
 import {readRequest, requestSchema} from './request.ts'
 import type {Tool} from '../control/tool.ts'
 import {ModelConstraintError} from './constraints.ts'
-import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, type EmbeddingDescriptor, type MediaGenerationDescriptor, validateToolChoiceModes} from './descriptor.ts'
-import {GenerationResource, ClassificationResource, TranscriptionResource, SessionResource, EmbeddingResource, MediaGenerationResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
-import type {SessionInput} from './session.ts'
-import {sessionOperation} from './session-operation.ts'
+import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type ModelSessionDescriptor, type EmbeddingDescriptor, type MediaGenerationDescriptor, validateToolChoiceModes} from './descriptor.ts'
+import {GenerationResource, ClassificationResource, TranscriptionResource, ModelSessionResource, EmbeddingResource, MediaGenerationResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
+import type {ModelSessionInput} from './session.ts'
+import {modelSessionOperation} from './session-operation.ts'
 import {retryableModelResult} from './error.ts'
 import type {ModelAccounting} from './accounting.ts'
 import type {AudioAttachments} from '../audio-attachment.ts'
@@ -28,7 +28,7 @@ export type ModelSelection = Readonly<{
     operation: ModelDescriptor['operation']
     interaction?: ModelDescriptor['interaction']
     funding?: 'account-quota'
-    session?: Readonly<{trigger: SessionDescriptor['session']['trigger']}>
+    session?: Readonly<{trigger: ModelSessionDescriptor['session']['trigger']}>
     input_modalities?: readonly string[]
     output_modalities?: readonly string[]
     supported_parameters?: readonly string[]
@@ -46,10 +46,10 @@ export type TranscriptionBinding = Readonly<{resource: TranscriptionResource; de
 export type EmbeddingBinding = Readonly<{resource: EmbeddingResource; descriptor: EmbeddingDescriptor; identity: string; embedding: Embedding}>
 export type MediaGenerationBinding = Readonly<{resource: MediaGenerationResource; descriptor: MediaGenerationDescriptor; identity: string;
   media: Tool & Readonly<{admission?: Json; prepare(input: Json, settings: Readonly<Record<string, Json>>): Json}>}>
-export type SessionBinding = Readonly<{resource: SessionResource; descriptor: SessionDescriptor; identity: string;
-  session: Tool & Readonly<{admission?: Json; prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json}>}>
+export type ModelSessionBinding = Readonly<{resource: ModelSessionResource; descriptor: ModelSessionDescriptor; identity: string;
+  session: Tool & Readonly<{admission?: Json; prepare(input: ModelSessionInput, settings: Readonly<Record<string, Json>>): Json}>}>
 export type TextModelBinding = GenerationBinding | ClassificationBinding
-export type ModelBinding = TextModelBinding | TranscriptionBinding | SessionBinding | EmbeddingBinding | MediaGenerationBinding
+export type ModelBinding = TextModelBinding | TranscriptionBinding | ModelSessionBinding | EmbeddingBinding | MediaGenerationBinding
 
 type TextNeeds = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
   | Readonly<{operation?: 'generation' | 'classification'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
@@ -72,8 +72,8 @@ export class ModelCatalog {
       const d = resource.descriptor
       if (ids.has(d.connection)) throw new Error('Duplicate model connection')
       ids.add(d.connection)
-      if (resource instanceof SessionResource) {
-        const operation = sessionOperation(resource, accounting, attachments)
+      if (resource instanceof ModelSessionResource) {
+        const operation = modelSessionOperation(resource, accounting, attachments)
         return Object.freeze({resource, descriptor: resource.descriptor, identity: resource.identity,
           session: Object.freeze({...operation, prepare: resource.prepare.bind(resource),
             ...(resource.unavailable === undefined ? {} : {unavailable: resource.unavailable}),
@@ -204,8 +204,8 @@ export class ModelCatalog {
     })})
   }
 
-  resolve(selection: ModelSelection, needs: SessionNeeds, connections?: ReadonlySet<string>): SessionBinding & {settings: Readonly<Record<string, Json>>}
-  resolve(selection: ModelSelection, needs: RoutineNeeds, connections?: ReadonlySet<string>): (TextModelBinding | SessionBinding) & {settings: Readonly<Record<string, Json>>}
+  resolve(selection: ModelSelection, needs: SessionNeeds, connections?: ReadonlySet<string>): ModelSessionBinding & {settings: Readonly<Record<string, Json>>}
+  resolve(selection: ModelSelection, needs: RoutineNeeds, connections?: ReadonlySet<string>): (TextModelBinding | ModelSessionBinding) & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: Extract<TextNeeds, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, {operation: 'transcription'}>, connections?: ReadonlySet<string>): TranscriptionBinding & {settings: Readonly<Record<string, Json>>}

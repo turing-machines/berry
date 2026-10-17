@@ -16,7 +16,7 @@ test('new native question after a reviewed source update delivers choice plus te
   const updated=await f.update()
   assert.notDeepEqual(f.machine.inspect(updated).permissions,initial,'Exercise changed internal routine identities')
   const source=await f.ask(),publication=await f.ui.surfaces.resolve(source)
-  assert.equal(publication.instanceId,f.id)
+  assert.equal(publication.threadId,f.id)
   f.expectContinuation();const count=f.requests.length
   const command={operation:'act',machineId:f.machine.id,generation:f.machine.generation,source,action:'answer',input:tracedAnswer,requestId:'one'}
   const receipt=await f.ui.resource.send(command,signal()) as {executionId:string}
@@ -47,7 +47,7 @@ for(const format of ['html','json-render','a2ui'])test(`${format} input action s
     :format==='a2ui'?[{version:'v0.9.1',createSurface:{surfaceId:'form',catalogId}},
       {version:'v0.9.1',updateComponents:{surfaceId:'form',components:[{id:'root',component:'Text',text:'Submit answer'}]}}]
     :'<!doctype html><html><body>Submit answer</body></html>'
-  const source=await f.ask({format,document,title:'Question',fallback:'Submit answer',actions:[{name:'answer',tool:'machine.instance.send',access:{input:'instance'},uses:1,
+  const source=await f.ask({format,document,title:'Question',fallback:'Submit answer',actions:[{name:'answer',tool:'machine.ui.send',access:{input:'thread'},uses:1,
     limits:{calls:2,steps:8,concurrency:1,timeout:60000}}]},'machine.ui.publish')
   assert.equal((await f.ui.surfaces.resolve(source)).inputExecutionId,updated)
   f.expectContinuation();const count=f.requests.length

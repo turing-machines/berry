@@ -128,7 +128,7 @@ test('mutable source bytes cannot reuse an earlier machine snapshot after the ca
   await assert.rejects(second.ready, /bundle/i)
   await second.released
   const left = await client(first, a.token)
-  const receipt = await left.request('/executions', {requestId: 'original-source', input: 'unchanged'})
+  const receipt = await left.request('/sessions', {requestId: 'original-source', input: 'unchanged'})
   assert.equal((await completed(t, left, receipt.executionId)).outcome.content, 'unchanged')
   assert.ok(f.pool instanceof HostPool)
   assert.equal((await f.pool.statistics()).artifacts.count, 1)
@@ -160,8 +160,8 @@ test('ordinary machine hosts share a process and evaluator while retaining indep
   assert.equal(spoofedHost, 403)
   assert.equal((await fetch(ca.url + '/machine', {headers: {authorization: 'Bearer ' + a.token, origin: 'https://untrusted.example'}})).status, 403)
   assert.equal((await cb.response('/machine', undefined, a.token)).status, 401)
-  const ra = await ca.request('/executions', {requestId: 'same-request', input: 'first private value'})
-  const rb = await cb.request('/executions', {requestId: 'same-request', input: 'second private value'})
+  const ra = await ca.request('/sessions', {requestId: 'same-request', input: 'first private value'})
+  const rb = await cb.request('/sessions', {requestId: 'same-request', input: 'second private value'})
   assert.notEqual(ra.executionId, rb.executionId)
   assert.equal((await completed(t, ca, ra.executionId)).outcome.content, 'first private value')
   assert.equal((await completed(t, cb, rb.executionId)).outcome.content, 'second private value')
@@ -171,7 +171,7 @@ test('ordinary machine hosts share a process and evaluator while retaining indep
   assert.equal((await cb.request('/machine')).machineId, cb.machineId)
   const restored = f.pool.open('first-restored', a), cr = await client(restored, a.token)
   assert.equal(cr.machineId, ca.machineId)
-  assert.deepEqual(await cr.request('/executions', {requestId: 'same-request', input: 'first private value'}), ra)
+  assert.deepEqual(await cr.request('/sessions', {requestId: 'same-request', input: 'first private value'}), ra)
   assert.equal((await cr.request('/executions/' + encodeURIComponent(ra.executionId))).outcome.content, 'first private value')
   await Promise.all([restored.close(), second.close()])
   await f.pool.close()
@@ -189,7 +189,7 @@ test('failed or duplicate activation cannot replace an owned machine or close it
   await collision.released
   assert.equal(f.pool.get('collision'), undefined, 'A namespace collision refused before dispatch owns no writer')
   assert.deepEqual(await ca.request('/machine'), before)
-  const receipt = await cb.request('/executions', {requestId: 'after-neighbor-failure', input: 'still available'})
+  const receipt = await cb.request('/sessions', {requestId: 'after-neighbor-failure', input: 'still available'})
   assert.equal((await completed(t, cb, receipt.executionId)).outcome.content, 'still available')
   await Promise.all([first.close(), peer.close()])
   await f.pool.close()
@@ -247,7 +247,7 @@ test('a failed handler attachment with confirmed cleanup can reopen without stop
   const restored = f.pool.open('occupied', bad), connection = await client(restored, bad.token)
   const neighbor = await client(peer, good.token)
   for (const c of [connection, neighbor]) {
-    const receipt = await c.request('/executions', {requestId: 'after-port-failure', input: 'available'})
+    const receipt = await c.request('/sessions', {requestId: 'after-port-failure', input: 'available'})
     assert.equal((await completed(t, c, receipt.executionId)).outcome.content, 'available')
   }
   // Repeated cleanup of the old use cannot remove the replacement activation.
@@ -267,7 +267,7 @@ test('closing a readable machine before initialization joins cleanup and permits
   await assert.rejects(opening.ready, /closed before/)
   const restored = f.pool.open('restored', start), connection = await client(restored, start.token)
   assert.equal(connection.machineId, address.machineId)
-  const receipt = await connection.request('/executions', {requestId: 'after-interrupted-open', input: 'recovered'})
+  const receipt = await connection.request('/sessions', {requestId: 'after-interrupted-open', input: 'recovered'})
   assert.equal((await completed(t, connection, receipt.executionId)).outcome.content, 'recovered')
   await restored.close()
 })
@@ -304,7 +304,7 @@ test('loss of the shared Node process restores both original machines and accept
   }
   const original = await launch(), receipts = []
   for (const [i, connection] of original.clients.entries()) {
-    const receipt = await connection.request('/executions', {requestId: 'original-request', input: 'private-' + i})
+    const receipt = await connection.request('/sessions', {requestId: 'original-request', input: 'private-' + i})
     assert.equal((await completed(t, connection, receipt.executionId)).outcome.content, 'private-' + i)
     receipts.push(receipt)
   }
@@ -313,7 +313,7 @@ test('loss of the shared Node process restores both original machines and accept
   const restored = await launch()
   for (const [i, connection] of restored.clients.entries()) {
     assert.equal(connection.machineId, original.clients[i]!.machineId)
-    assert.deepEqual(await connection.request('/executions', {requestId: 'original-request', input: 'private-' + i}), receipts[i])
+    assert.deepEqual(await connection.request('/sessions', {requestId: 'original-request', input: 'private-' + i}), receipts[i])
     assert.equal((await connection.request('/executions/' + encodeURIComponent(receipts[i].executionId))).outcome.content, 'private-' + i)
   }
   restored.child.kill('SIGTERM')
@@ -387,7 +387,7 @@ test('one journal shard serves independent V8 groups and a lost group cannot clo
   await stopped
   await lost
   await disconnected
-  const receipt = await b.request('/executions', {requestId: 'surviving-group', input: 'peer remains available'})
+  const receipt = await b.request('/sessions', {requestId: 'surviving-group', input: 'peer remains available'})
   assert.equal((await completed(t, b, receipt.executionId)).outcome.content, 'peer remains available')
   assert.equal((await a.response('/machine')).status, 404)
   await second.close()
@@ -405,7 +405,7 @@ test('a sleeping kernel changes compute groups without transferring its journal 
     clients.push(await client(f.pool.open(id, configurations[i]!), configurations[i]!.token))
   }
   const moving = clients[0]!, original = await moving.request('/machine')
-  const receipt = await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'})
+  const receipt = await moving.request('/sessions', {requestId: 'before-move', input: 'retained through placement change'})
   const outcome = await completed(t, moving, receipt.executionId)
   const oldGroup = memberships.get('moving')!, storage = (await f.pool.statistics()).storage[0]!.worker!.processId
   assert.strictEqual(memberships.get('resident'), oldGroup)
@@ -417,7 +417,7 @@ test('a sleeping kernel changes compute groups without transferring its journal 
   assert.equal(reopened.machineId, original.machineId)
   assert.equal(reopened.generation, original.generation)
   assert.equal((await f.pool.statistics()).storage[0]!.worker!.processId, storage, 'Journal ownership never follows the kernel')
-  assert.deepEqual(await moving.request('/executions', {requestId: 'before-move', input: 'retained through placement change'}), receipt)
+  assert.deepEqual(await moving.request('/sessions', {requestId: 'before-move', input: 'retained through placement change'}), receipt)
   assert.deepEqual(await moving.request('/executions/' + encodeURIComponent(receipt.executionId)), outcome)
   assert.equal((await clients[2]!.request('/machine')).machineId, (await f.pool.get('resident')!.ready).machineId)
 })
@@ -484,7 +484,7 @@ test('port observations resume from their delivered cursor after the kernel slee
   const f = await fixture(t, {waiting: true}), start = await f.configuration('port-observer')
   assert.ok(f.pool instanceof HostPool)
   const use = f.pool.open('port-observer', start), c = await client(use, start.token)
-  const receipt = await c.request('/executions', {requestId: 'held-input', input: 'wait for the port'})
+  const receipt = await c.request('/sessions', {requestId: 'held-input', input: 'wait for the port'})
   await c.request('/ports/' + encodeURIComponent(receipt.executionId) + '/messages', {messages: [{id: 'before-sleep', content: 'already observed'}]})
   const abort = new AbortController()
   t.after(() => abort.abort())
@@ -565,7 +565,7 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
   let ended = false
   void use.closed.finally(() => {ended = true}).catch(() => {})
   const original = await c.request('/machine')
-  const receipt = await c.request('/executions', {requestId: 'original-input', input: 'retained content'})
+  const receipt = await c.request('/sessions', {requestId: 'original-input', input: 'retained content'})
   const result = await completed(t, c, receipt.executionId)
   for (let i = 0; i < 3; i++) {
     assert.equal(await f.pool.reclaim('sleep'), true)
@@ -578,7 +578,7 @@ test('idle kernel reclamation releases its writer and evaluator without ending t
     assert.equal(idle.code.uses, 0)
     assert.equal(idle.storage.reduce((sum, worker) => sum + worker.stores, 0), 0)
     assert.equal(ended, false)
-    const replies = await Promise.all(Array.from({length: 8}, () => c.request('/executions', {requestId: 'original-input', input: 'retained content'})))
+    const replies = await Promise.all(Array.from({length: 8}, () => c.request('/sessions', {requestId: 'original-input', input: 'retained content'})))
     for (const reply of replies) assert.deepEqual(reply, receipt)
     assert.deepEqual(await c.request('/executions/' + encodeURIComponent(receipt.executionId)), result)
     const current = await c.request('/machine')
@@ -631,7 +631,7 @@ test('shared ingress wakes one idle activation for concurrent requests and keeps
     'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization'}})).status, 204)
   assert.equal(workers.length, count, 'Unauthorized traffic and CORS preflight must not activate a kernel')
   assert.equal((await f.pool.statistics()).resident, 0)
-  const responses = await Promise.all(Array.from({length: 8}, () => a.request('/executions', {requestId: 'after-idle', input: 'same input'})))
+  const responses = await Promise.all(Array.from({length: 8}, () => a.request('/sessions', {requestId: 'after-idle', input: 'same input'})))
   assert.equal(opened.at(-1), prepared[0], 'Concurrent wake requests share the one prepared group')
   assert.ok(workers.length <= count + 1, 'At most one next process is prepared while a compute slot is free')
   for (const response of responses) assert.deepEqual(response, responses[0])
@@ -901,7 +901,7 @@ test('an idle application client observes its machine without periodic inventory
   while ((await f.pool.statistics()).resident) {assert.ok(Date.now() < deadline); await delay(20)}
   const before = paths.length
   await delay(1600)
-  assert.equal(paths.length, before, 'The idle client must not poll machine, instance or resource inventories')
+  assert.equal(paths.length, before, 'The idle client must not poll machine, session or resource inventories')
   assert.ok(paths.includes('/observations'))
   assert.equal((await f.pool.statistics()).resident, 0)
   assert.equal(client.snapshot().status, 'connected')

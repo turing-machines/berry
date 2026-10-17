@@ -8,7 +8,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 
-const grants=["machine.ui.publish","machine.ui.inspect","machine.instance.send"]
+const grants=["machine.ui.publish","machine.ui.inspect","machine.ui.send"]
 async function fixture(store=new MemoryStore()) {
   let ui!:UIHost
   const chat:Binding={id:'chat',version:'1',definition:{name:'chat',description:'Controlled duplex conversation'},
@@ -41,9 +41,9 @@ test('agent reads accepted UI actions and replaces its own surface, with isolati
   const f=await fixture();t.after(f.close)
   const a=await f.start(), b=await f.start()
   const config={format:'html',document:'<!doctype html><title>Choice</title><p>Choose a site</p>',title:'Choice',fallback:'Choose a site',
-    actions:[{name:'send',tool:"machine.instance.send",uses:2,access:{input:'instance'},limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
+    actions:[{name:'send',tool:"machine.ui.send",uses:2,access:{input:'thread'},limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
   const source=(await f.exchange(a,"machine.ui.publish",config)).content
-  assert.equal((await f.exchange(b,"machine.ui.inspect",{source})).status,'failed','A copied source cannot read another instance')
+  assert.equal((await f.exchange(b,"machine.ui.inspect",{source})).status,'failed','A copied source cannot read another thread')
   assert.deepEqual((await f.exchange(b,"machine.ui.inspect",{})).content.items,[])
   assert.equal((await f.exchange(a,"machine.ui.inspect",{source:{surface:'invented',revision:1}})).status,'failed')
   assert.equal((await f.exchange(a,"machine.ui.inspect",{limit:9})).status,'failed','Observation pages have a finite allowance')
@@ -59,14 +59,14 @@ test('agent reads accepted UI actions and replaces its own surface, with isolati
   const delivered=(await f.machine.read(a)).cursor
   const action=await f.ui.surfaces.accept(source,'send',input,'user-choice')
   assert.equal((await f.machine.run(action.executionId!)).status,'completed')
-  // The instance answers the delivered input on its own schedule; later
+  // The thread answers the delivered input on its own schedule; later
   // exchanges correlate by cursor, so wait for that answer first.
   answered:for await(const page of f.machine.subscribe(a,{after:delivered,signal:AbortSignal.timeout(10000)}))
     for(const record of page.records)if((record.content as any)?.answer)break answered
-  const sender=f.machine.inspect(action.executionId!), delivery=sender.calls.find(call=>call.target?.id==="machine.instance.send")!
+  const sender=f.machine.inspect(action.executionId!), delivery=sender.calls.find(call=>call.target?.id==="machine.ui.send")!
   const received=(await f.machine.read(a)).records.find(record=>record.direction==='input' && record.id.startsWith('ui-input:'))!
   assert.deepEqual(received.content,input.content,'UI delivery preserves the submitted value')
-  assert.deepEqual(received.source,{execution:sender.id,instance:f.machine.queries.first(sender.rootId),call:delivery.id},
+  assert.deepEqual(received.source,{execution:sender.id,thread:f.machine.queries.thread(sender.id),call:delivery.id},
     'UI messages preserve the authenticated sender through the common Port provenance contract')
   assert.equal(received.correlation,action.id)
   const observation=(await f.exchange(a,"machine.ui.inspect",{source})).content

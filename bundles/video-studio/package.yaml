@@ -27,14 +27,14 @@ interfaces:
       changes in the conversation.
     format: html
     entry: studio
-    scope: instance
+    scope: session
     index: file:///review.html
     actions:
       - name: load
         entry: open_review
         uses: 128
         access:
-          state: instance
+          state: session
           files: output
         limits:
           calls: 8
@@ -44,8 +44,8 @@ interfaces:
 requires:
   - machine.catalog.read
   - machine.user.profile.read
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.state.read
+  - machine.session.state.write
   - machine.context.read
   - files.read
   - image.sunburst

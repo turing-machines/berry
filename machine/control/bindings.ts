@@ -129,7 +129,8 @@ export class Bindings {
           ...(binding.tool.catalog ? {catalog: Object.freeze({...(binding.tool.catalog.ready ? {ready: binding.tool.catalog.ready.bind(binding.tool.catalog)} : {}),
             list: binding.tool.catalog.list.bind(binding.tool.catalog), resolve: binding.tool.catalog.resolve.bind(binding.tool.catalog)})} : {}),
           ...(binding.tool.observe ? {observe: binding.tool.observe.bind(binding.tool)} : {}),
-          ...(binding.tool.recover ? {recover: binding.tool.recover.bind(binding.tool)} : {}) }) })
+          ...(binding.tool.recover ? {recover: binding.tool.recover.bind(binding.tool)} : {}),
+          ...(binding.tool.release ? {release: binding.tool.release.bind(binding.tool)} : {}) }) })
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),
           ...(binding.interrupt ? {interrupt: binding.interrupt.bind(binding)} : {}),
           ...(binding.describeState ? { describeState: binding.describeState.bind(binding) } : {}),

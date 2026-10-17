@@ -36,7 +36,7 @@ test('closing during native load cannot read destroyed handles or resurrect a vi
     createWindow: () => {const window = new Window(); windows.push(window); return window}, failed: (error: unknown) => failures.push(error),
     disposed: (view: {window: Window}) => disposed.push(view.window)})
   t.after(() => owner.close())
-  const target = {kind: 'instance', machineId: 'machine', generation: 0, id: 'machine/execution/1'}
+  const target = {kind: 'thread', machineId: 'machine', generation: 0, id: 'machine/execution/1'}
   const loading = owner.create(target)
   windows[0]!.destroy()
   windows[0]!.loaded.resolve()

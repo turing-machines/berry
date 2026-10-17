@@ -166,7 +166,7 @@ async function fixture(t: TestContext, request: typeof fetch = fetch, program: B
   return { machine, id, values, create, url }
 }
 
-test('slow conversation history does not lock navigation to another instance', async t => {
+test('slow conversation history does not lock navigation to another session', async t => {
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   let held = false
   const f = await fixture(t, async (url, init) => {
@@ -179,20 +179,20 @@ test('slow conversation history does not lock navigation to another instance', a
     return fetch(url, init)
   })
   const api = new Api({url: f.url, token}, fetch), signal = AbortSignal.timeout(10000)
-  const second = await api.startAgent(hostAgentId('chat'), 'independent-chat', signal)
+  const {sessionId: second} = await api.startAgent(hostAgentId('chat'), 'independent-chat', signal)
   const client = f.create(), initial = client.connect()
   try {
     await entered.promise
     assert.equal(client.snapshot().status, 'connected', 'Machine readiness cannot depend on one conversation')
-    await client.selectInstance(second)
-    assert.equal(client.snapshot().instanceId, second)
+    await client.selectSession(second)
+    assert.equal(client.snapshot().threadId, second)
     assert.equal(client.snapshot().status, 'connected')
     assert.equal(client.conversation!.snapshot().status, 'connected')
   } finally {release.resolve(); await initial}
-  assert.equal(client.snapshot().instanceId, second, 'Retired history cannot restore an older selection')
+  assert.equal(client.snapshot().threadId, second, 'Retired history cannot restore an older selection')
 })
 
-test('a refused conversation read leaves the verified machine and other instances usable', async t => {
+test('a refused conversation read leaves the verified machine and other sessions usable', async t => {
   let refused = false
   const f = await fixture(t, async (url, init) => {
     if (!refused && new URL(String(url)).pathname.endsWith('/history')) {
@@ -206,10 +206,10 @@ test('a refused conversation read leaves the verified machine and other instance
   assert.equal(client.snapshot().status, 'connected')
   assert.equal(client.conversation!.snapshot().status, 'offline')
   const api = new Api({url: f.url, token}, fetch)
-  const second = await api.startAgent(hostAgentId('chat'), 'after-refusal', AbortSignal.timeout(10000))
+  const {sessionId: second} = await api.startAgent(hostAgentId('chat'), 'after-refusal', AbortSignal.timeout(10000))
   await client.refreshAgents()
-  await client.selectInstance(second)
-  assert.equal(client.snapshot().instanceId, second)
+  await client.selectSession(second)
+  assert.equal(client.snapshot().threadId, second)
   assert.equal(client.conversation!.snapshot().status, 'connected')
 })
 
@@ -217,7 +217,7 @@ test('opening Agents while the initial connection is pending cannot invalidate i
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   let hold = true
   const f = await fixture(t, async (url, init) => {
-    if (hold && new URL(String(url)).pathname === '/instances') {
+    if (hold && new URL(String(url)).pathname === '/sessions') {
       hold = false; entered.resolve(); await release.promise
     }
     return fetch(url, init)
@@ -230,7 +230,7 @@ test('opening Agents while the initial connection is pending cannot invalidate i
     assert.equal(client.snapshot().error, undefined)
   } finally {release.resolve(); await connecting}
   assert.equal(client.snapshot().status, 'connected')
-  assert.equal(client.snapshot().instanceId, f.id)
+  assert.equal(client.snapshot().threadId, f.id)
   assert.equal(f.machine.executions.length, 1)
 })
 
@@ -312,7 +312,7 @@ test('client captures draft values before asynchronous storage and exposes immut
   assert.equal((client.conversation!.snapshot().draft.attachments[0] as typeof attachment).filename, 'original.png')
   assert.ok(Object.isFrozen(client.snapshot()))
   assert.ok(Object.isFrozen(client.conversation!.snapshot().draft.attachments))
-  assert.ok(Object.isFrozen(client.snapshot().instances))
+  assert.ok(Object.isFrozen(client.snapshot().sessions))
   await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.length === 2)
   const input = client.conversation!.snapshot().messages[0]!.content as {parts: {text?: string; filename?: string}[]}
@@ -668,7 +668,7 @@ test('a delivered message is work until the conversation reports again, even aft
   await until(()=>client.conversation!.snapshot().activity==='waiting' && !conversationWorking(client.conversation!.snapshot()),4000)
 })
 
-for (const accepted of [false,true]) test(`explicit native restart survives ${accepted?'acknowledgement':'delivery'} loss, keeps the same instance and preserves the draft`, async t => {
+for (const accepted of [false,true]) test(`explicit native restart survives ${accepted?'acknowledgement':'delivery'} loss, keeps the same thread and preserves the draft`, async t => {
   const settings={type:'conversation.settings',revision:null,options:[],attachments:[],recovery:'restart-session'}
   const program:Binding={...chat,step:({state,messages})=>({state:true,consume:[],calls:[],wait:true,
     consumeMessages:messages.map(message=>message.id),updates:!state?[{kind:'message',content:settings}]:messages.map(()=>({kind:'message',
@@ -697,7 +697,7 @@ for (const accepted of [false,true]) test(`explicit native restart survives ${ac
     assert.equal(sent.length,2);assert.equal(sent[0],sent[1])
   }
   await until(()=>client.conversation!.snapshot().settings?.revision==='ready')
-  assert.equal(client.conversation!.snapshot().instanceId,f.id)
+  assert.equal(client.conversation!.snapshot().threadId,f.id)
   assert.equal(client.conversation!.snapshot().messages.length,0)
   assert.equal(client.conversation!.snapshot().draft.text,'Keep my next task')
   const records=(await f.machine.read(f.id)).records.filter(record=>record.direction==='input')
@@ -895,12 +895,12 @@ test('only newly observed presentations can open once; history, reconnect and vi
 })
 
 test('workspace navigation follows only the originating view and is inert after replay, even after its input acknowledgement', async t => {
-  let instance = '', generation = 0, machineId = ''
+  let thread = '', generation = 0, machineId = ''
   const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true, consumeMessages: messages.map(message => message.id),
-    updates: messages.map(message => ({kind: 'message' as const, content: {type: 'ui.navigation', call: 'accepted:' + message.id, execution: instance, title: 'Original work',
-      trigger: {instance, message: message.id}, destination: {machineId, generation, kind: 'instance', id: instance}}}))})}
+    updates: messages.map(message => ({kind: 'message' as const, content: {type: 'ui.navigation', call: 'accepted:' + message.id, execution: thread, title: 'Original work',
+      trigger: {thread, message: message.id}, destination: {machineId, generation, kind: 'thread', id: thread}}}))})}
   const f = await fixture(t, fetch, program), client = f.create(), observer = f.create()
-  instance = f.id; generation = f.machine.generation; machineId = f.machine.id
+  thread = f.id; generation = f.machine.generation; machineId = f.machine.id
   await client.connect(); await observer.connect(); await delay(30)
   await client.conversation!.edit({text: 'Open this work', attachments: []}); await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.some(message => message.role === 'navigation') && observer.conversation!.snapshot().messages.some(message => message.role === 'navigation'))
@@ -989,25 +989,29 @@ test('connected agent content parts remain attachments through output and replay
   await f.machine.cancel(client.snapshot().executionId!)
 })
 
-test('observation notifications remain in History without appearing as user chat, including after reconnect', async t => {
+test('what another thread answers here is its answer, never the person\'s message, including after reconnect', async t => {
   const f = await fixture(t), client = f.create()
   await client.connect()
-  const output = {type: 'execution.output', execution: 'recipient', sequence: 2, value: {$ref: await f.machine.retain('Original recipient answer')}}
-  const source = {execution: 'sender', instance: 'sender', call: 'subscription'}
+  const output = {type: 'thread.output', thread: 'recipient', execution: 'recipient', sequence: 2,
+    value: {type: 'response.completed', response: {id: 'recipient-answer', content: 'Original recipient answer'}}}
+  const source = {execution: 'sender', thread: 'sender', call: 'subscription'}
   await f.machine.send(f.id, {id: 'user-data', content: output})
   await f.machine.send(f.id, {id: 'agent-message', source, content: 'A message from another agent'})
   await f.machine.send(f.id, {id: 'notification', source, correlation: 'observe:' + '2'.repeat(64), content: output})
   await f.machine.send(f.id, {id: 'completion', source, correlation: 'observe:' + '3'.repeat(64),
-    content: {type: 'execution.completed', execution: 'recipient', status: 'completed', value: output.value}})
+    content: {type: 'thread.completed', thread: 'recipient', execution: 'recipient', status: 'failed', value: 'Recipient stopped'}})
   await until(() => client.conversation!.snapshot().messages.filter(item => item.role === 'assistant').length === 4)
   assert.deepEqual(client.conversation!.snapshot().messages.filter(item => item.role === 'user').map(item => item.content),
-    [output, 'A message from another agent'], 'User JSON and ordinary inter-agent messages remain visible')
+    [output, 'A message from another agent'], 'Content without a sender, and ordinary inter-agent messages, remain messages')
+  assert.deepEqual(client.conversation!.snapshot().messages.filter(item => item.role === 'answer').map(item => [item.id, item.content]),
+    [['notification', {thread: 'recipient', content: 'Original recipient answer'}], ['completion', {thread: 'recipient', content: 'Recipient stopped', status: 'failed'}]],
+    'A thread\'s output and its end are its answers, the completed response unwrapped')
   const records = (await f.machine.read(f.id)).records.filter(record => record.direction === 'input')
   assert.equal(records.length, 4)
   assert.deepEqual(records[2]!.content, output, 'Presentation never rewrites the original notification')
   const again = f.create()
   await again.connect()
-  await until(() => again.conversation!.snapshot().messages.length === 6)
+  await until(() => again.conversation!.snapshot().messages.length === 8)
   assert.deepEqual(again.conversation!.snapshot().messages, client.conversation!.snapshot().messages)
 })
 
@@ -1032,13 +1036,33 @@ test('a message another conversation sent is shown as its sender\'s, never as th
   const f = await fixture(t), client = f.create()
   await client.connect()
   await f.machine.send(f.id, {id: 'handed-over', content: 'How many rolls are on shelf C2?',
-    source: {execution: 'home/call/1/execution', instance: 'home', call: 'home/call/1'}})
+    source: {execution: 'home/call/1/execution', thread: 'home', call: 'home/call/1'}})
   await f.machine.send(f.id, {id: 'person', content: 'And shelf C3?'})
   await until(() => client.conversation!.snapshot().messages.filter(item => item.role === 'assistant').length === 2)
   const messages = client.conversation!.snapshot().messages
   const handed = messages.find(item => item.id === 'handed-over'), person = messages.find(item => item.id === 'person')
   assert.ok(handed?.role === 'user' && handed.sender === 'home', 'The sending conversation is named')
   assert.ok(person?.role === 'user' && person.sender === undefined)
+})
+
+test('work this conversation routed to another thread stands as that thread\'s card where it was handed over', async t => {
+  const routed = {type: 'message.routed', thread: 'helper-thread', title: 'Shelf count', request: 'How many rolls are on shelf C2?'}
+  const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id), updates: messages.flatMap(() => [
+      {kind: 'message' as const, content: routed},
+      {kind: 'message' as const, content: {type: 'response.completed', response: {id: 'routed-answer', content: 'Asked the helper'}}},
+    ])})}
+  const f = await fixture(t, fetch, program), client = f.create()
+  await client.connect()
+  await client.conversation!.edit({text: 'Count shelf C2', attachments: []}); await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 3)
+  const messages = client.conversation!.snapshot().messages
+  assert.deepEqual(messages.map(message => message.role), ['user', 'thread', 'assistant'])
+  assert.deepEqual(messages[1]!.content, {thread: 'helper-thread', title: 'Shelf count', request: 'How many rolls are on shelf C2?'})
+  const again = f.create()
+  await again.connect()
+  await until(() => again.conversation!.snapshot().messages.length === 3)
+  assert.deepEqual(again.conversation!.snapshot().messages, messages)
 })
 
 test('a question the work asks is a step of its one account, which never splits around it', async t => {
@@ -1119,17 +1143,17 @@ test('two connected sources cannot overwrite each other\'s reports or the conver
   await f.machine.cancel(client.snapshot().executionId!)
 })
 
-test('a continuation started by another client follows the selected instance without sending its draft', async t => {
+test('a continuation started by another client follows the selected thread without sending its draft', async t => {
   const f=await fixture(t),client=f.create()
   await client.connect()
   await client.conversation!.edit({text:'Keep my unsent draft',attachments:[]})
   await f.machine.cancel(f.id)
-  const receipt=await f.machine.sendInstance(f.id,{id:'external-answer',content:'Selected Detailed'},
+  const receipt=await f.machine.sendThread(f.id,{id:'external-answer',content:'Selected Detailed'},
     {calls:4,steps:32,concurrency:2,deadline:Date.now()+60000})
   await client.refreshAgents()
   await until(()=>client.conversation!.snapshot().messages.length===2)
   assert.equal(client.snapshot().executionId,receipt.executionId)
-  assert.equal(client.snapshot().instanceId,f.id)
+  assert.equal(client.snapshot().threadId,f.id)
   assert.equal(client.conversation!.snapshot().draft.text,'Keep my unsent draft')
   assert.equal(client.conversation!.snapshot().messages[0]!.content,'Selected Detailed')
   assert.equal(f.machine.executions.length,2)

@@ -57,7 +57,7 @@ export default async function run(session) {
     await composer.press('Enter')
     await options(page)
     await page.getByRole('menuitemcheckbox', {name: 'Activity', exact: true}).click()
-    const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'agent-builder')
+    const developer = (await get('/sessions?limit=128')).items.find(item => item.name === 'agent-builder')
     assert.ok(developer)
     const deadline = session.deadline
     let calls = [], work, live = false

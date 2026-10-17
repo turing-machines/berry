@@ -168,7 +168,7 @@ test('ownership, revision conflicts and retire/action ordering are enforced at a
   const {sources} = await f.publish(2)
   for (const [index, source] of sources.entries()) {
     const original = await f.ui.surfaces.resolve(source)
-    await assert.rejects(f.ui.surfaces.publish('another-instance', 'forged', original, source), /owner|conflict/)
+    await assert.rejects(f.ui.surfaces.publish('another-thread', 'forged', original, source), /owner|conflict/)
     const retired = () => f.ui.surfaces.publish(original.owner, `retire-${index}`, {...original, active: false}, source)
     const action = () => f.ui.surfaces.accept(source, 'save', 'racing', 'race')
     const outcomes = await Promise.allSettled(index === 0 ? [action(), retired()] : [retired(), action()])

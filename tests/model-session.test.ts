@@ -13,7 +13,7 @@ import {realtimeDescriptor} from '../components/openai-realtime/component.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
-import {readModelDescriptor, type SessionDescriptor, type GenerationDescriptor} from '../machine/models/descriptor.ts'
+import {readModelDescriptor, type ModelSessionDescriptor, type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {Usage} from '../machine/usage.ts'
 import {History} from '../machine/history/history.ts'
@@ -84,7 +84,7 @@ async function peer(t: TestContext, mode = 'normal') {
   return {records, sockets, endpoint}
 }
 
-async function fixture(t: TestContext, mode = 'normal', overrides: Partial<SessionDescriptor['session']> = {}, authorize = async () => {}) {
+async function fixture(t: TestContext, mode = 'normal', overrides: Partial<ModelSessionDescriptor['session']> = {}, authorize = async () => {}) {
   const server = await peer(t, mode)
   const history = await History.open(new MemoryStore(), () => 'isolated-session')
   t.after(() => history.close())
@@ -101,7 +101,7 @@ function port(commands: readonly Message[]): Port & {outputs: (Message & Update)
     async emitBatch(messages) {return Promise.all(messages.map(message => this.emit(message)))},
     async receive() {return inputs.shift() ?? new Promise<Message>(() => {})}}
 }
-const command = (id: string, content: Json): Message => ({id, content, source: {execution: 'caller', instance: 'root', call: id + '-call'}})
+const command = (id: string, content: Json): Message => ({id, content, source: {execution: 'caller', thread: 'root', call: id + '-call'}})
 const call = (port: Port, signal = new AbortController().signal) => ({id: 'opened-use', signal, port})
 
 test('native session prompts delegate with separate preparations, retained exact tools and one context per prompt', async t => {

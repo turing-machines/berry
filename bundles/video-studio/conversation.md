@@ -155,7 +155,7 @@ its exact version and the user's reason. The original intent remains recorded;
 this operation generates nothing and never clears Usage. Continue production
 only within that explicit replacement authorization and the existing budget.
 
-The Interface button opens this instance's declared graphical review immediately,
+The Interface button opens this session's declared graphical review immediately,
 including a new empty project. It reads the latest saved project on opening;
 Refresh reads changes made while it is open. No service or model call is needed
 to open it. open_review reads the same saved project when requested in chat.

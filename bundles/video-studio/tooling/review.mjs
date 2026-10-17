@@ -65,7 +65,7 @@ versions.onchange=()=>choose(edits.find(item=>item.path===versions.value));versi
 
 export function reviewDriver(id, release, content) {
   const definition = {name: id + '.open', description: 'Open read-only playback of the explicitly supplied project, source scenes and retained edits. Uses existing Services and scoped retained files; no generation or editing operation is exposed by the page.',
-    input: {type: 'object', properties: {name: {type: 'string'}, scope: {type: 'string', enum: ['instance']}, project: {type: 'object'}},
+    input: {type: 'object', properties: {name: {type: 'string'}, scope: {type: 'string', enum: ['session']}, project: {type: 'object'}},
       required: ['name', 'project'], additionalProperties: false}, output: {type: 'object'}}
   return {name: 'video_review_' + digest(id).slice(7, 23), version: digest({release, definition}), definition,
     recoverable: true, restoreDefault: true,

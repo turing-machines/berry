@@ -35,7 +35,7 @@ export default async function run(session: DesktopSession) {
     await session.api.resource('components', session.signal, {id: router.id, version: router.version,
       selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'readiness-model'}}})
     await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
-    const original = await session.wait(() => session.api.info(session.signal), value => !value.initializing && !!value.home?.instanceId)
+    const original = await session.wait(() => session.api.info(session.signal), value => !value.initializing && !!value.home?.sessionId)
     const composer = () => session.page.getByRole('textbox', {name: 'Message', exact: true})
     await session.expect(composer()).toBeEditable()
 
@@ -67,7 +67,7 @@ export default class Slow extends Component {
     await session.wait(async () => requests, value => value === 1)
     const readable = await session.api.info(session.signal)
     assert.equal(readable.initializing, true)
-    assert.equal(readable.home?.instanceId, original.home!.instanceId)
+    assert.equal(readable.home?.sessionId, original.home!.sessionId)
     await session.expect(composer()).toBeEditable()
     const readableMs = performance.now() - started
     await composer().fill('Draft while the original supplier is still loading')
@@ -87,19 +87,19 @@ export default class Slow extends Component {
     await session.wait(async () => ({requests, aborted}), value => value.requests === 2 && value.aborted === 1)
     const fresh = await session.api.info(session.signal)
     assert.equal(fresh.initializing, true)
-    assert.equal(fresh.home?.instanceId, undefined)
+    assert.equal(fresh.home?.sessionId, undefined)
     await session.expect(composer()).toBeEditable()
     await session.expect(composer()).toHaveValue('')
     const resetMs = performance.now() - resetting
-    await composer().fill('Fresh draft before startup creates its instance')
+    await composer().fill('Fresh draft before startup creates its session')
     await composer().evaluate(node => {
       const owner = window as unknown as {readinessComposer: Element}
       owner.readinessComposer = node
     })
     await session.evidence.save('fresh-chat-pending.png', await session.page.screenshot(), 'image/png')
     release()
-    const ready = await session.wait(() => session.api.info(session.signal), value => !value.initializing && !!value.home?.instanceId)
-    await session.expect(composer()).toHaveValue('Fresh draft before startup creates its instance')
+    const ready = await session.wait(() => session.api.info(session.signal), value => !value.initializing && !!value.home?.sessionId)
+    await session.expect(composer()).toHaveValue('Fresh draft before startup creates its session')
     assert.equal(await composer().evaluate(node => node === (window as unknown as {readinessComposer: Element}).readinessComposer), true,
       'The same composer DOM node survives late Home adoption')
     assert.equal(ready.machineId, original.machineId)

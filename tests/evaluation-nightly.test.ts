@@ -167,7 +167,7 @@ test('the actual worker keeps budget-only grading independent of an explicitly s
     await fixture.control.run(await fixture.control.start('main', null, ['supplied-model'], limits))
     const evidence = new Evidence(join(original, 'evidence'), 1000000)
     await evidence.save('history.bundle', await fixture.control.export(), 'application/json')
-    await evidence.json('acceptance', {passed: true, delegatedCalls: ['controlled']})
+    await evidence.json('acceptance', {passed: true, threads: ['controlled']})
     for (const name of ['requests/audit', 'responses/audit', 'requests/correction', 'responses/correction']) await evidence.json(name, [])
     await evidence.seal()
   } finally {await fixture.control.close()}

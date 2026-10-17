@@ -122,7 +122,7 @@ completed result, catalogs contains the exact captured renderer's {id,version}.
 The value must contain exactly format, document, title and fallback. It declares
 ordinary catalog content, not status, actions or new work. Use an execution
 ReferenceChip only with call.executionId; Tools have no child execution. A completed
-opening Tool may return an instance reference in output. Missing fields refuse the
+opening Tool may return a thread reference in output. Missing fields refuse the
 presentation without repeating work. Publications replay once in the caller Port.
 next is a target name or an object with fields: ${nextFields.join(', ')}.
 Use to, or select with nonempty cases, never both. cases maps string labels to

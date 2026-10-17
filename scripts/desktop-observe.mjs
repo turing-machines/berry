@@ -20,12 +20,12 @@ export async function request(path, input) {
 export async function snapshot(installation = 'C:/Berry', historyOutput) {
   const data = {at: new Date().toISOString(), artifact: 'sha256:' + createHash('sha256')
     .update(await readFile(join(installation, '.berry-desktop-files.json'))).digest('hex')}
-  for (const path of ['/machine', '/instances?limit=128', '/resources/components', '/resources/secrets',
+  for (const path of ['/machine', '/sessions?limit=128', '/resources/components', '/resources/secrets',
     '/resources/usage', '/installations', '/resources/configuration', '/targets', '/preparations', '/calls'])
     data[path] = await request(path)
-  assert.equal(data['/instances?limit=128'].more, false, 'Instance observation requires another page')
-  data.executions = await Promise.all(data['/instances?limit=128'].items.map(item => request('/executions/' + encodeURIComponent(item.executionId))))
-  // Public instances are not all work: the running machine names its detached
+  assert.equal(data['/sessions?limit=128'].more, false, 'Session observation requires another page')
+  data.executions = await Promise.all(data['/sessions?limit=128'].items.map(item => request('/executions/' + encodeURIComponent(item.executionId))))
+  // Public sessions are not all work: the running machine names its detached
   // and nonpublic executions too. A full History export is evidence only on
   // request; it outgrew the export allowance on a user's 286 MB History.
   if (historyOutput) await writeFile(historyOutput, Buffer.from(JSON.stringify(await request('/bundles?bytes=134217728&values=200000'))), {flag: 'wx', mode: 0o600})

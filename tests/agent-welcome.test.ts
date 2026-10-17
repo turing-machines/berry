@@ -8,7 +8,7 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {hostAgentLoader, hostAgentId} from './fixtures/host-agent.ts'
 import {Agents} from '../machine/agents.ts'
-import {readMachineInfo, readInstances} from '../server/protocol.ts'
+import {readMachineInfo, readSessions} from '../server/protocol.ts'
 
 test('optional welcome is bounded passive metadata, with no invented suggestions', () => {
   const base = {title: 'Notebook', description: 'Keep notes', entry: 'notes'}
@@ -40,13 +40,13 @@ test('welcome follows the exact accepted preparation across selection changes an
   const agents = new Agents(machine, {entry, limits: {calls: 8, steps: 32, concurrency: 1, timeout: 60000}}, clock)
   const id = await agents.start(hostAgentId('chat'), undefined, 'welcome')
   assert.deepEqual(agents.list()[0]!.welcome, welcome)
-  assert.deepEqual(agents.instance(id).welcome, welcome)
+  assert.deepEqual(agents.session(id).welcome, welcome)
   await machine.selectInstallation('host', first.version, await prepare())
   assert.equal(agents.list()[0]!.welcome, undefined)
-  assert.deepEqual(agents.instance(id).welcome, welcome)
+  assert.deepEqual(agents.session(id).welcome, welcome)
   const info = {machineId: machine.id, generation: 1, resettable: true, agents: agents.list()}
   assert.equal(readMachineInfo(info).agents[0]!.welcome, undefined)
   assert.throws(() => readMachineInfo({...info, agents: [{...info.agents[0], welcome: {suggestions: [5]}}]}), /Invalid agent/)
-  const instance = await agents.describe(id)
-  assert.deepEqual(readInstances({items: [instance], cursor: 0, more: false}).items[0]!.welcome, welcome)
+  const session = await agents.describe(id)
+  assert.deepEqual(readSessions({items: [session], cursor: 0, more: false}).items[0]!.welcome, welcome)
 })

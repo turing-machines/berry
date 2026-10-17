@@ -100,7 +100,7 @@ export default async function run(session: DesktopSession) {
     await expect.poll(async () => (await schedules())[0]!.runs, {timeout: 20000}).toBe(1)
     const inventory = (await schedules())[0]!
     await expect.poll(() => f.machine.inspect(inventory.executionId!).outcome?.status).toBe('completed')
-    assert.equal(f.agents.instance(inventory.executionId!).agentId, f.agents.instance(direct).agentId)
+    assert.equal(f.agents.session(inventory.executionId!).agentId, f.agents.session(direct).agentId)
     await list()
     await page.getByRole('button', {name: 'Pause Daily inventory', exact: true}).click()
     await expect.poll(async () => (await schedules())[0]!.status).toBe('paused')

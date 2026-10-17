@@ -15,7 +15,7 @@ history, chooses a corpus or asks an agent to maintain the index.
   native IO or source updates do not make its observed prefix incomplete.
 - `read_history` reads a selected permitted conversation or verifies the exact
   original span returned by search, without navigating or prompting.
-- `open_history` presents the original Berry instance or opens the selected native
+- `open_history` presents the original Berry session or opens the selected native
   session through its original harness. The user continues in that conversation.
 
 ## Ownership and access

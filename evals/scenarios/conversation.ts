@@ -11,7 +11,7 @@ export default scenario({
     const driver = await MachineDriver.open(context, assembly)
     const target = (await driver.api.info(context.signal)).agents.find(item => item.name === agent)
     if (!target) throw new Error('Configured agent is unavailable: ' + agent)
-    const execution = await driver.api.openAgent(target.id, context.signal)
+    const {executionId: execution} = await driver.api.openAgent(target.id, context.signal)
     driver.track(execution)
     const before = await driver.api.read(execution, 0, context.signal)
     await context.evidence.json('user-input', {execution, id: 'user-request', content: prompt})

@@ -45,12 +45,12 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   expect(width, 'A window wide enough to show a thread beside the conversation').toBeGreaterThanOrEqual(900)
   await composer.fill('Plan a weekend in Lisbon')
   await composer.press('Enter')
-  const card = feed.frameLocator('iframe[title="Trip planner"]'), chip = card.getByTestId('catalog-reference')
+  const chip = feed.getByTestId('thread-card').filter({hasText: 'Trip planner'}), status = chip.getByTestId('thread-card-status')
   await expect(chip).toContainText('Trip planner')
   await expect(chip).toContainText('Plan a weekend in Lisbon')
-  await expect(card.getByTestId('catalog-reference-status')).toHaveText('Working')
+  await expect(status).toHaveText('Working')
   await expect(chip).not.toHaveAttribute('aria-current', 'true')
-  await expect(feed.getByText('Started a thread with Trip planner.', {exact: true})).toBeVisible()
+  await expect(feed.getByText('Opened Trip planner for this request.', {exact: true})).toBeVisible()
   await screenshot('thread-card.png')
 
   await chip.click()
@@ -92,7 +92,7 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   await release()
   await expect(dock.getByText('Itinerary ready: Alfama on Saturday, Belém on Sunday.', {exact: true})).toBeVisible()
   await expect(pane.getByText('Ready', {exact: true})).toBeVisible()
-  await expect(card.getByTestId('catalog-reference-status')).toHaveText('Ready', {timeout: 30000})
+  await expect(status).toHaveText('Ready', {timeout: 30000})
   // Messages scrolled under the pane's bar fade out beneath it, in every style
   // and theme: beside its name and state the bar shows one color, not the text.
   const legible = async (look: string) => {
@@ -125,7 +125,7 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   // A thread the thread starts opens in its place, with the way back.
   await threadComposer.fill('Ask the researcher')
   await threadComposer.press('Enter')
-  const nested = thread.frameLocator('iframe[title="Researcher"]').getByTestId('catalog-reference')
+  const nested = thread.getByTestId('thread-card').filter({hasText: 'Researcher'})
   await expect(nested).toContainText('Ask the researcher')
   await nested.click()
   await expect(dock.getByTestId('pane-title')).toHaveText('Researcher')
@@ -155,7 +155,7 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   const covering = await box(dock)
   expect([covering.x, covering.y, Math.round(covering.width)]).toEqual([0, 0, 640])
   await expect(dock.getByRole('button', {name: 'Close side panel', exact: true})).toHaveCount(0)
-  await expect(thread.frameLocator('iframe[title="Researcher"]').getByTestId('catalog-reference')).toBeVisible()
+  await expect(thread.getByTestId('thread-card').filter({hasText: 'Researcher'})).toBeVisible()
   await screenshot('thread-pane-narrow.png')
   await dock.getByRole('button', {name: 'Back to conversation', exact: true}).click()
   await expect(dock).toHaveCount(0)

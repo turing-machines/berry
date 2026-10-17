@@ -23,7 +23,7 @@ export async function options(page: Page) {
   await page.getByRole('button', {name: 'Agent menu', exact: true}).click()
 }
 
-// Select an existing view; this helper cannot launch a replacement instance.
+// Select an existing view; this helper cannot launch a replacement session.
 export async function switchTo(page: Page, title: string) {
   await page.getByTestId('taskbar').waitFor()
   const entry = page.getByTestId('taskbar').getByRole('button', {name: `Switch to ${title}`, exact: true})

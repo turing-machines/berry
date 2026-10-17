@@ -96,13 +96,13 @@ test('HTTP receipts and native questions survive SIGKILL; reopening accepts one 
   const w = workspace(t)
   const args = ['tests/fixtures/server-process.ts', w.state, 'native', w.effects]
   const first = await launch(t, args)
-  const receipt = await first.request('/executions', { requestId: 'durable-start', input: {} })
+  const receipt = await first.request('/sessions', { requestId: 'durable-start', input: {} })
   await first.observe(receipt.executionId, page => page.cursor === 2)
   first.child.kill('SIGKILL')
   await first.exited
   const second = await launch(t, args)
   assert.equal(second.machineId, first.machineId)
-  assert.deepEqual(await second.request('/executions', { requestId: 'durable-start', input: {} }), receipt)
+  assert.deepEqual(await second.request('/sessions', { requestId: 'durable-start', input: {} }), receipt)
   const encoded = encodeURIComponent(receipt.executionId)
   const answer = { messages: [{ id: 'answer', content: { format: 'JSON' } }] }
   assert.deepEqual(await second.request(`/ports/${encoded}/messages`, answer), { sequences: [3] })
@@ -121,14 +121,14 @@ test('HTTP process death after an external effect restores unknown and never rep
   const w = workspace(t)
   const args = ['tests/fixtures/server-process.ts', w.state, 'external', w.effects]
   const first = await launch(t, args)
-  const receipt = await first.request('/executions', { requestId: 'external-start' })
+  const receipt = await first.request('/sessions', { requestId: 'external-start' })
   await first.observe(receipt.executionId, page => page.cursor === 1)
   first.child.kill('SIGKILL')
   await first.exited
   const second = await launch(t, args)
   const result = await second.observe(receipt.executionId, page => page.outcome !== null)
   assert.equal(result.outcome.status, 'unknown')
-  assert.deepEqual(await second.request('/executions', { requestId: 'external-start' }), receipt)
+  assert.deepEqual(await second.request('/sessions', { requestId: 'external-start' }), receipt)
   second.child.kill('SIGTERM')
   await second.exited
   assert.equal(readFileSync(w.effects, 'utf8').trim().split('\n').length, 1)
@@ -161,7 +161,7 @@ export default async function(input, tools) { return 'Words: ' + await tools['wo
   const host = await launch(t, [resolve('composition/serve.ts'), w.state, '--bundle', bundle], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: '', ANTHROPIC_API_KEY: '',
   })
-  const started = await host.request('/executions', { requestId: 'code', input: 'one two three' })
+  const started = await host.request('/sessions', { requestId: 'code', input: 'one two three' })
   const until = Date.now() + 5000
   let view: any
   do {
@@ -196,7 +196,7 @@ export default async function(input, tools) { return (await tools['computer.read
   const host = await launch(t, [resolve('composition/serve.ts'), w.state, '--bundle', bundle, selected], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: '', ANTHROPIC_API_KEY: '',
   })
-  const started = await host.request('/executions', {requestId: 'selected-workspace', input: 'fixture.txt'})
+  const started = await host.request('/sessions', {requestId: 'selected-workspace', input: 'fixture.txt'})
   let view: any
   const until = Date.now() + 5000
   do {
@@ -402,14 +402,15 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   assert.equal(view.calls.filter((call: any) => call.target.id === "machine.user.profile.read").length, 3, 'Each of the three decisions reads the current user profile')
   assert.equal(requests.length, 3)
   assert.deepEqual(failures, [])
-  await second.request(`/executions/${encoded}/cancel`, {})
+  await second.request(`/threads/${encoded}/close`, {})
   second.child.kill('SIGTERM')
   await second.exited
   const events = w.recorded()
   assert.equal(events.filter(event => event.type === 'execution.started' && event.parentCallId === null).length, 1)
   assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
-  // Each message is first routed: the router reads its instance, discovers the
-  // other agents (startable targets and the agent catalog) and classifies once.
-  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 15,
-    'Three profile reads, three inferences, the file read and two routing decisions of four Tool calls each')
+  // Each message is first routed: the router reads its session and that
+  // session's thread, discovers the other agents in the agent catalog, reads
+  // the sessions it opened earlier and classifies once.
+  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 17,
+    'Three profile reads, three inferences, the file read and two routing decisions of five calls each')
 })

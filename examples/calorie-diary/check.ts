@@ -99,7 +99,7 @@ try {
   await page.locator('#goal-dialog').getByRole('button',{name:'Save',exact:true}).click()
   await page.waitForFunction(()=>document.getElementById('percent')?.textContent==='10%')
   const call=async(input:Json)=>{
-    const id=await api.invoke(prepared.root,'diary',crypto.randomUUID(),signal,input)
+    const {executionId:id}=await api.invoke(prepared.root,'diary',crypto.randomUUID(),signal,input)
     return machine.run(id)
   }
   const saved=await call({action:'read'})

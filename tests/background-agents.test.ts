@@ -72,7 +72,7 @@ test('the shipped reflection is quiet on unchanged data across SQLite restart an
   const outcome = await f.machine.run(scheduled.executionId!)
   assert.deepEqual(outcome, {status: 'completed', content: {status: 'unchanged'}})
   assert.equal(f.requests.length, 1, 'A scheduled unchanged check adds no inference')
-  assert.equal(f.agents.instance(scheduled.executionId!).agentId, agent.id)
+  assert.equal(f.agents.session(scheduled.executionId!).agentId, agent.id)
   assert.deepEqual(await f.notifications.resource.read(AbortSignal.timeout(1000)), {items: []})
   await f.write('notes', {text: 'The review deadline is tomorrow; the final approval is still missing.'})
   clock.time = 3000

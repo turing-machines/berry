@@ -1,6 +1,6 @@
 ---
 name: read_session
-description: Capture a selected native conversation through its separately granted history capability. Returns immutable transcript references and replay coverage without opening a Berry instance, navigating, prompting or granting native tools. Source and agent must come from discovery. Read captured chunks through the same source history capability, or use read_history for text pages; partial replay does not establish complete history.
+description: Capture a selected native conversation through its separately granted history capability. Returns immutable transcript references and replay coverage without opening a Berry session, navigating, prompting or granting native tools. Source and agent must come from discovery. Read captured chunks through the same source history capability, or use read_history for text pages; partial replay does not establish complete history.
 language: javascript
 catalog: true
 input:

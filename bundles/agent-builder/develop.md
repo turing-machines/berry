@@ -141,8 +141,8 @@ tools:
   - gen_ui
   - machine.state.read
   - machine.state.write
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.state.read
+  - machine.session.state.write
   - machine.package.inspect
   - machine.preparation.inspect
   - machine.execution.observe

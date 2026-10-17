@@ -95,8 +95,8 @@ export default async function run(session: DesktopSession) {
       await delay(1000, undefined, {signal})
     }
   }
-  const item = async (instance: string) => {
-    const found = (await session.api.instances(signal)).find(entry => entry.id === instance)
+  const item = async (sessionId: string) => {
+    const found = (await session.api.sessions(signal)).find(entry => entry.id === sessionId)
     assert.ok(found, 'The conversation disappeared')
     return found
   }
@@ -228,12 +228,12 @@ export default async function run(session: DesktopSession) {
       // Adding can reopen the machine; join its current connection.
       await session.attachLocal()
       await session.ready()
-      const instance = run.instance = await poll(`${agent.title}'s conversation did not open within 2 minutes`, 120000, async () =>
-        (await session.api.instances(signal)).find(entry => entry.agentId === run.agent)?.id)
+      const sessionId = run.instance = await poll(`${agent.title}'s conversation did not open within 2 minutes`, 120000, async () =>
+        (await session.api.sessions(signal)).find(entry => entry.agentId === run.agent)?.id)
       // Opening starts the agent without a prompt; it is ready when the conversation waits for the person.
       await poll(`${agent.title} was not ready within 3 minutes of opening its conversation`, 180000, async () => {
         await signedIn(agent)
-        const current = await item(instance)
+        const current = await item(sessionId)
         if (current.status !== 'idle') return undefined
         const {notices} = shown(await port(current.executionId, 0))
         if (notices.length) throw new Error(`${agent.title} could not start: ${notices.at(-1)}`)
@@ -248,7 +248,7 @@ export default async function run(session: DesktopSession) {
     await allAgents(page)
     await page.getByTestId('agent-' + run.agent).getByRole('button', {name: `Open ${agent.title}`, exact: true}).click()
     await expect(composer).toBeEditable({timeout: 60000})
-    const opened = (await session.api.instances(signal)).filter(entry => entry.agentId === run.agent).map(entry => entry.id)
+    const opened = (await session.api.sessions(signal)).filter(entry => entry.agentId === run.agent).map(entry => entry.id)
     assert.deepEqual(opened, [run.instance], `Agents opened another ${agent.title} conversation instead of the existing one`)
   })
 
@@ -258,7 +258,7 @@ export default async function run(session: DesktopSession) {
   const ask = async (agent: CodingAgent, run: Run, name: string, request: Readonly<{phrase: string; text: string}>): Promise<Turn> => {
     const turn: Turn = {name, request: request.text, sentAt: null, firstOutputMs: null, durationMs: null, completed: false, reply: '', permissions: [], project: null, checks: {}}
     run.turns.push(turn)
-    const instance = run.instance!, {executionId} = await item(instance)
+    const sessionId = run.instance!, {executionId} = await item(sessionId)
     const mark = (await session.api.status(executionId, signal)).portCursor
     await step(agent, `type the ${name}`, async () => {
       await composer.fill(request.text)
@@ -277,7 +277,7 @@ export default async function run(session: DesktopSession) {
     const limit = sent + turnLimitMs
     const observe = async () => {
       await signedIn(agent)
-      const current = await item(instance)
+      const current = await item(sessionId)
       if (current.outcome) throw new Error(`${agent.title}'s conversation ended: ${current.outcome.status}`)
       if (await allowOnce.count()) return 'permission' as const
       if (current.status !== 'idle') return undefined
@@ -334,8 +334,8 @@ export default async function run(session: DesktopSession) {
 
   // Native activity as Berry recorded it: permission requests it presented and
   // the answers sent back, sign-in, other questions, and the agent sessions used.
-  const ledger = async (instance: string): Promise<Ledger> => {
-    const {calls} = await session.api.calls(instance, signal, 'instances')
+  const ledger = async (sessionId: string): Promise<Ledger> => {
+    const {calls} = await session.api.calls(sessionId, signal, 'threads')
     const result: Ledger = {presented: 0, allowed: 0, cancelled: 0, signIn: 0, questions: 0, sessions: [], failedSessions: []}
     for (const [offset, call] of calls.entries()) {
       const name = call.name ?? ''
@@ -343,7 +343,7 @@ export default async function run(session: DesktopSession) {
       if (name === 'machine.call.cancel') result.cancelled++
       if (!['machine.user.request', 'machine.user.terminal', 'machine.call.send'].includes(name) && !name.endsWith('.session')) continue
       if (name.endsWith('.session') && (call.status === 'running' || call.status === 'pending')) continue
-      const details = await session.api.callDetails(instance, offset, call.id, signal, 'instances')
+      const details = await session.api.callDetails(sessionId, offset, call.id, signal, 'threads')
       const args = isObject(details.args) ? details.args : {}
       if (name === 'machine.user.terminal') result.signIn++
       else if (name === 'machine.user.request') {
@@ -391,15 +391,15 @@ export default async function run(session: DesktopSession) {
         meets(agent, turn)
       })
       run.sections[names.reload] = await section(names.reload, async () => {
-        const instance = run.instance!
+        const sessionId = run.instance!
         await step(agent, 'reload the app', async () => {
           await page.reload()
           await expect(page.getByTestId('taskbar')).toBeVisible({timeout: 60000})
         })
         await step(agent, 'open History', () => history(page))
-        const current = await item(instance)
+        const current = await item(sessionId)
         await step(agent, 'reopen its conversation from History', async () => {
-          await page.getByTestId('instance-' + instance).getByRole('button', {name: `Open ${current.title ?? current.name}`, exact: true}).click()
+          await page.getByTestId('session-' + sessionId).getByRole('button', {name: `Open ${current.title ?? current.name}`, exact: true}).click()
           await expect(composer).toBeEditable({timeout: 60000})
         })
         // The latest request before the reload is on screen; every earlier one is in the conversation.

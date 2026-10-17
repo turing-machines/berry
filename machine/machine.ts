@@ -1,6 +1,7 @@
-import { Control, InstanceInputRefusal } from './control/control.ts'
+import { Control, ThreadInputRefusal } from './control/control.ts'
 import {address, immutable, type Json} from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
+import type { Transaction } from './history/history.ts'
 import type {Target} from './control/call.ts'
 import type {Binding} from './control/step.ts'
 import type { Message } from './ports/port.ts'
@@ -66,15 +67,22 @@ export class Machine {
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json, signal?: AbortSignal): Promise<string> {
     const held = immutable({permissions, ...(origin === undefined ? {} : {origin})})
-    return this.#control.start(target, input, held.permissions, limits, requestId, held.origin, {...(signal ? {signal} : {}), check: async transaction => {
-      const admission = await this.agentPermissions.opening(held.origin, held.permissions)
-      if (admission.refusal) throw new Error(admission.refusal)
-      if (admission.conditions.length) this.state!.assertConditions(transaction, admission.conditions)
-    }})
+    return this.#control.start(target, input, held.permissions, limits, requestId, held.origin, {...(signal ? {signal} : {}),
+      check: transaction => this.#admit(transaction, held.origin, held.permissions)})
+  }
+  // A thread spawned by an execution in its own thread's session; see Control.spawn.
+  spawn(caller: string, requestId: string, signal?: AbortSignal): Promise<string> {
+    return this.#control.spawn(caller, requestId, {...(signal ? {signal} : {}), check: (transaction, permissions) => this.#admit(transaction, undefined, permissions)})
+  }
+  async #admit(transaction: Transaction, origin: Json | undefined, permissions: readonly string[]): Promise<void> {
+    const admission = await this.agentPermissions.opening(origin, permissions)
+    if (admission.refusal) throw new Error(admission.refusal)
+    if (admission.conditions.length) this.state!.assertConditions(transaction, admission.conditions)
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
   interrupt(id: string): Promise<void> { return this.#control.interrupt(id) }
+  closeThread(id: string): Promise<void> { return this.#control.closeThread(id) }
   cancelCall(id: string): Promise<void> { return this.#control.cancelCall(id) }
   canResume(id: string): boolean { return this.#control.canResume(id) }
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
@@ -93,18 +101,18 @@ export class Machine {
     return current.origin
   }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
-  sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal,
+  sendThread(id: string, message: Message, limits: Limits, signal?: AbortSignal,
     admission?: Readonly<{permissions: readonly string[]; conditions: readonly StateCondition[]; refusal?: string; target?: Target; idle?: boolean}>) {
     const held = admission && immutable(admission)
     const intent = immutable({message, limits})
-    return this.#control.sendInstance(id, intent.message, intent.limits, signal, {...(held ? {permissions: held.permissions,
+    return this.#control.sendThread(id, intent.message, intent.limits, signal, {...(held ? {permissions: held.permissions,
       ...(held.target ? {target: held.target} : {}), ...(held.idle === undefined ? {} : {idle: held.idle})} : {}),
       check: async transaction => {
         // Control recovers an original receipt first. Only genuinely new input
         // reads current permission intent, under the same admission transaction.
         const configured = await this.agentPermissions.admission(id)
         const refusal = held?.refusal ?? configured.refusal
-        if (refusal) throw new InstanceInputRefusal(refusal)
+        if (refusal) throw new ThreadInputRefusal(refusal)
         const conditions = [...held?.conditions ?? [], ...configured.conditions]
         if (!conditions.length) return
         if (!this.state) throw new Error('Conversation settings require persistent State')
@@ -124,7 +132,7 @@ export class Machine {
   }
   async status(id: string) {
     const view = this.inspect(id)
-    return {id: view.id, instanceId: this.queries.first(id), status: view.status,
+    return {id: view.id, threadId: this.queries.thread(id), sessionId: this.queries.session(id), status: view.status, ...(view.closed ? {closed: true as const} : {}),
       outcome: view.outcome ? await this.outcome(view.outcome) : null, waitingInput: view.waitingInput, portCursor: view.ports[id]?.records.length ?? 0,
       ...(view.target.port ? {port: {input: view.target.port.input, output: view.target.port.output}} : {}),
       calls: view.calls.slice(-16).map(call => ({id: call.id, target: call.target})),

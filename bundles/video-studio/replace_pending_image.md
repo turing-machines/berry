@@ -9,13 +9,13 @@ input:
     reason: {type: string}
   required: [version, reason]
   additionalProperties: false
-tools: [machine.instance.state.read, machine.instance.state.write, machine.context.read]
+tools: [machine.session.state.read, machine.session.state.write, machine.context.read]
 ---
 export default async function (input, tools) {
   const context = await tools["machine.context.read"]({select: ['$.parent.calls']})
   if (context.values['$.parent.calls'].some(call => ['video_studio', 'revise_shot'].includes(call.name)
     && ['accepted', 'running'].includes(call.status))) throw new Error('Original production is still active; replacement is not admitted')
-  const saved = await tools["machine.instance.state.read"]({key: 'project'})
+  const saved = await tools["machine.session.state.read"]({key: 'project'})
   if (saved.version !== input.version || !input.reason.trim()) throw new Error('Inspect the current project and supply the explicit replacement reason')
   const project = saved.value, pending = project?.pending
   if (pending?.kind !== 'image' || !['reference', 'frame', 'revision-frame'].includes(pending.role)
@@ -24,7 +24,7 @@ export default async function (input, tools) {
     request: pending.image, outcome: {status: 'unknown', content: {billingUnknown: true,
       message: 'The original image result remains unknown. A separately authorized replacement does not reconcile its effect or charges.'}},
     replacement: {reason: input.reason, version: saved.version}}
-  await tools["machine.instance.state.write"]({key: 'project', version: saved.version,
+  await tools["machine.session.state.write"]({key: 'project', version: saved.version,
     value: {...project, generations: [...project.generations, original], pending: null}})
   return {generated: false, replacementAllowed: true, original}
 }

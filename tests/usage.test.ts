@@ -7,14 +7,14 @@ import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Usage} from '../machine/usage.ts'
-import {modelCost, addUSD, atLeastUSD, sessionReserve, finiteReserve} from '../machine/models/cost.ts'
+import {modelCost, addUSD, atLeastUSD, modelSessionReserve, finiteReserve} from '../machine/models/cost.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {describeModels} from '../composition/models.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import type {TranscriptionDescriptor} from '../machine/models/descriptor.ts'
 import {address} from '../machine/memory/value.ts'
 import {geminiLiveDescriptor} from '../components/gemini-live/component.ts'
-import {readModelDescriptor, type SessionDescriptor} from '../machine/models/descriptor.ts'
+import {readModelDescriptor, type ModelSessionDescriptor} from '../machine/models/descriptor.ts'
 
 const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()])
 const descriptor = catalog.models.find(d => d.connection === 'openrouter-gpt-6-luna')!
@@ -135,7 +135,7 @@ const audio: TranscriptionDescriptor = {connection: 'controlled.audio', provider
   pricing: [{quantity: 'audio_seconds', unit: 'second', currency: 'USD', amount: '0.006'}],
   source: 'Controlled audio tariff, not a provider offer', observed_at: '2026-10-05'}
 
-function accountSession(): SessionDescriptor {
+function accountSession(): ModelSessionDescriptor {
   const base = geminiLiveDescriptor('controlled-account', 'conversation'), {budget: _budget, ...session} = base.session
   return {...base, funding: 'account-quota', pricing: null, session}
 }
@@ -157,7 +157,7 @@ test('account quota retains external charges independently while the original di
     assert.equal(await usage.observe(profile, 'account-original', 'turn:1', {isError: false, content: original}), true)
     assert.equal(await usage.observe(profile, 'account-original', 'turn:1', {isError: false, content: original}), true)
     return {isError: false, content: {status: 'closed', usage: null, financial}}
-  }}, {session: 'session-original', message: 'listen', source: {execution: 'caller', instance: 'root', call: 'account-original'}})
+  }}, {session: 'session-original', message: 'listen', source: {execution: 'caller', thread: 'root', call: 'account-original'}})
     .execute({}, call('account-original'))
   assert.equal(result.isError, false)
   const after = await usage.read() as any
@@ -218,7 +218,7 @@ test('conservative sessions retain unknown costs while reservations bound subseq
   const store = new MemoryStore(), history = await History.open(store, () => 'reserved-usage'), state = new State(history)
   t.after(() => history.close())
   const usage = new Usage(state, 0, '1'), profile = geminiLiveDescriptor('gemini-live', 'conversation')
-  assert.equal(sessionReserve(profile), '0.417792')
+  assert.equal(modelSessionReserve(profile), '0.417792')
   const evidence = {usage: {prompt_tokens: 1275, completion_tokens: 142,
     prompt_tokens_details: {audio_tokens: 388, unclassified_tokens: 102},
     completion_tokens_details: {audio_tokens: 51, unclassified_tokens: 4}}, metadata: {original: 'unchanged'}}
@@ -319,7 +319,7 @@ test('conservative admission refuses incomplete modality tariffs before any prov
   for (const pricing of [null, profile.pricing!.filter(rate => rate.quantity !== 'input_audio_tokens'),
     profile.pricing!.map(rate => ({...rate, min_prompt_tokens: 1000}))]) {
     const selected = {...profile, pricing}
-    assert.equal(sessionReserve(selected), undefined)
+    assert.equal(modelSessionReserve(selected), undefined)
     const result = await usage.bind(selected, {definition: operation.definition, execute: async () => {dispatched++; return response}})
       .execute({}, call('missing-' + JSON.stringify(pricing)))
     assert.equal(result.isError, true)
@@ -334,7 +334,7 @@ test('continuous observations use one original receipt, settle once and retain u
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
   const running = usage.bind(profile, {definition: operation.definition, execute: async () => {
     entered.resolve(); await finish.promise; return {isError: false, content: {usage: null, status: 'closed'}}
-  }}, {session: 'session', message: 'listen', source: {execution: 'caller', instance: 'root', call: 'listen-call'}}).execute({}, call('listen-call'))
+  }}, {session: 'session', message: 'listen', source: {execution: 'caller', thread: 'root', call: 'listen-call'}}).execute({}, call('listen-call'))
   await entered.promise
   const result = {isError: false, content: {usage: {prompt_tokens: 100, completion_tokens: 20,
     prompt_tokens_details: {audio_tokens: 100}, completion_tokens_details: {audio_tokens: 20}}, metadata: {original: 'retained'}}}

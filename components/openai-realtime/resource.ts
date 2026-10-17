@@ -1,9 +1,9 @@
 import {schemaDocument} from '../../machine/control/tool-definition.ts'
 import {OpenAIRealtimeWS} from 'openai/realtime/ws'
 import type {RealtimeClientEvent, RealtimeSessionCreateRequest} from 'openai/resources/realtime/realtime'
-import {SessionResource, type ModelAccess} from '../../machine/models/resource.ts'
-import type {SessionDescriptor} from '../../machine/models/descriptor.ts'
-import type {SessionInput, SessionCommand, ModelSession} from '../../machine/models/session.ts'
+import {ModelSessionResource, type ModelAccess} from '../../machine/models/resource.ts'
+import type {ModelSessionDescriptor} from '../../machine/models/descriptor.ts'
+import type {ModelSessionInput, ModelSessionCommand, ModelSession} from '../../machine/models/session.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {ToolResult} from '../../machine/control/tool.ts'
 import {validateInput, validateValue, type ToolDefinition} from '../../machine/control/tool-definition.ts'
@@ -18,19 +18,19 @@ const request: ToolDefinition = {name: 'open_model_session',
     required: ['instructions', 'tools', 'max_output_tokens'], additionalProperties: false}}
 type Prepared = Readonly<{instructions: string; tools: readonly ToolDefinition[]; max_output_tokens: number}>
 
-export class OpenAIRealtimeResource extends SessionResource {
+export class OpenAIRealtimeResource extends ModelSessionResource {
   static readonly endpoint = 'https://api.openai.com/v1'
   readonly definition = request
   readonly #key: string
   readonly #endpoint: string
   readonly #ca: string | undefined
-  constructor(descriptor: SessionDescriptor, key: string, clock: Clock, access: ModelAccess, endpoint = OpenAIRealtimeResource.endpoint, ca?: string) {
+  constructor(descriptor: ModelSessionDescriptor, key: string, clock: Clock, access: ModelAccess, endpoint = OpenAIRealtimeResource.endpoint, ca?: string) {
     super(descriptor, access, clock)
     this.#key = key
     this.#endpoint = endpoint
     this.#ca = ca
   }
-  prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json {
+  prepare(input: ModelSessionInput, settings: Readonly<Record<string, Json>>): Json {
     validateValue(settings, this.descriptor.settings)
     const prepared = immutable({...input, max_output_tokens: settings.max_output_tokens!})
     this.#read(prepared)
@@ -118,7 +118,7 @@ class RealtimeUse implements ModelSession {
       tools: this.#prepared.tools.map(tool => ({type: 'function', name: tool.name, description: tool.description,
         parameters: (tool.input ? schemaDocument(tool.input) : {type: 'object', properties: {}, additionalProperties: false}) as Record<string, unknown>}))}
   }
-  async respond(command: SessionCommand, signal: AbortSignal): Promise<ToolResult> {
+  async respond(command: ModelSessionCommand, signal: AbortSignal): Promise<ToolResult> {
     if ('audio' in command) throw new Error('This OpenAI profile accepts only text and tool results')
     signal.throwIfAborted()
     if (this.#failure) throw this.#failure

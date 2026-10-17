@@ -10,7 +10,7 @@ The agent owns the brief, timeline, creative choices, progress and revisions.
 | `video.clip`, `video.music`, `video.collect` | `gemini-media.clip`, `.music`, `.collect` | Optional Gemini Media component |
 | Explicit `videoProvider` for Higgsfield clips | Captured `<component>.mcp`, `web.upload`, `web.download` | Higgsfield and Web components; authored shot policy in this bundle |
 | `video.probe`, `video.sample`, `video.render` | `ffmpeg.probe`, `.sample`, `.render` | Optional FFmpeg component using Computer |
-| Instance State, Content readers | Existing same-named Tools | Existing machine mechanisms |
+| Session State, Content readers | Existing same-named Tools | Existing machine mechanisms |
 | Declared review interface | Packaged HTML and `open_review` action | Existing UIHost, Surfaces and Content |
 | Planning, conversation and visual review models | Prepared model connections | Existing ModelCatalog |
 
@@ -90,8 +90,8 @@ list prices do not authorize spending or provide a per-request quote.
 
 The public entry is `studio`, an ordinary Berry conversation using the shared
 Conversation UI. Briefs, duration, planning, progress and requested corrections
-belong in that conversation. The declared instance interface opens immediately,
-including an empty project. Its `open_review` action reads the same instance State:
+belong in that conversation. The declared session interface opens immediately,
+including an empty project. Its `open_review` action reads the same session State:
 video/audio playback, reference images, source scenes, retained
 edit versions and a download link. Partial projects remain reviewable before a
 film exists; incomplete charges are displayed separately from retained assets. It serves only explicitly selected Content files, including range
@@ -102,13 +102,13 @@ Refresh reads changes while it is open. UI drafts retain the selected asset,
 paused position and review expansion. Restoration never resumes playback.
 Both opening and restoring the viewer perform no model or media
 generation. `revise_shot` replaces one explicitly requested scene and retains the
-other sources, soundtrack and earlier edits in the same instance.
+other sources, soundtrack and earlier edits in the same session.
 
 `video_studio` accepts a `brief` and creates an original visual music film of the
 requested length. Optional `durationSeconds` fixes the exact selected timeline;
 otherwise the planner follows the brief. The number and durations of shots follow
 that timeline. The composition retains the plan, song, character reference, source shots, edits
-and reviews in its instance State and ordinary Content. A supplied `plan` and
+and reviews in its session State and ordinary Content. A supplied `plan` and
 retained `music` and `reference` operands and a source-ordered `shots` prefix allow explicit reuse.
 `reference` is a character image only. Style videos and images belong in the
 `references` array (at most four retained file operands). The background planner
@@ -145,7 +145,7 @@ no generation grants. Contact-sheet review cannot establish motion, acoustics,
 beat alignment, lip sync or author-level artistic quality.
 
 `restore_project` copies an explicitly supplied original project into an empty
-conversation through existing instance State. Call it with no arguments after a
+conversation through existing session State. Call it with no arguments after a
 message containing a JSON document with `operation: restore_project`, `project`
 and `source`. The routine reads that exact message through the frozen
 `machine.context.read` reader, so the model never transcribes large plans or hashes. It validates retained file roles
@@ -232,7 +232,7 @@ packaged Reset with an immediately available empty interface, retained MP4
 playback/position restoration, and partial MP3/JPEG review. The playback trials
 use the controlled WSL backend; the Reset trial uses the packaged backend.
 The qualified artifact was delivered to `C:\Berry`; all three installed agents,
-existing instances, credential references and the saved permission ceiling were
+existing sessions, credential references and the saved permission ceiling were
 verified. The existing exact Harness 1→6 migration was recorded separately.
 No user-machine reset or paid generation occurred. The full root check reported
 1,746 passes, three process-level SIGSEGV failures and seven skips; the three
@@ -259,7 +259,7 @@ failures remain in the qualification record; a passing run does not establish
 their root-cause repair. The delivery receipt is separate from these evaluations.
 Artifact `b892d009d3fe0062b56aa23f9c7fa06a63b6f5b3b941b48f897a43779e562d02`
 was delivered to `C:\Berry`, and the new Video Studio preparation was selected.
-All three public agents, four exact retained preparations and existing instances
+All three public agents, four exact retained preparations and existing sessions
 remain available. Only the two image resource grants were added; current delegated
 descriptors consequently change while accepted older Targets remain exact.
 Original video/music/processing connections, secret references and Usage were

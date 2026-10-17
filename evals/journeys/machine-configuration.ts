@@ -23,7 +23,7 @@ export default async function run(session: DesktopSession) {
   await select('partial-witness', 0, {package: content, preparation: prepared.root})
   const selection = (await session.api.installations(session.signal)).find(item => item.id === 'partial-witness')!
   const run = async (input: string, request: string) => {
-    const execution = await session.api.invoke(prepared.root, 'partial_witness', request, session.signal, input)
+    const {executionId: execution} = await session.api.invoke(prepared.root, 'partial_witness', request, session.signal, input)
     return session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
   }
   const before = await run('ready', 'before-removal')

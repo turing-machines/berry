@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {compose} from '../composition/compose.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
-import {instanceTools} from '../composition/instance.ts'
+import {sessionTools} from '../composition/session.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
@@ -16,7 +16,7 @@ for (const failure of [false, true, 'character']) test(`reference planning recei
   const machine = await compose(new MemoryStore(), machine => {
     const tool = (id: string, execute: (input: any) => any): Binding => ({id, version: 'controlled',
       tool: {definition: {name: id, description: 'Controlled reference witness'}, execute: async input => ({isError: false, content: await execute(input)})}})
-    const bindings = [...instanceTools(machine),
+    const bindings = [...sessionTools(machine),
       tool('higgsfield_clip', () => {throw Error('Unexpected provider change')}),
       tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('video.sample', async input => {events.push('sample'); if (failure) throw Error('Original decoder failure'); return {

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import {AppState, BackHandler, ScrollView, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
 import { useStyle } from '../ui/style.tsx'
-import {selectedHome, type Client, type Snapshot} from '../client.ts'
+import {findThread, selectedHome, type Client, type Snapshot} from '../client.ts'
 import type { Environment, Startup } from '../platform/contracts.ts'
 import { Button } from '../ui/button.tsx'
 import {Loading, MachineProgress} from './startup.tsx'
@@ -13,9 +13,9 @@ import { useResource } from '../resource.ts'
 import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
 import {readServices, servicePresentation} from '../../../../server/presentation.ts'
 import { ServicePane } from './service.tsx'
-import { Views, instanceJoins, seenRevisions, serviceHasView, serviceJoins, unseenAttention } from '../views.ts'
+import { Views, seenRevisions, serviceHasView, serviceJoins, sessionJoins, unseenAttention } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
-import {AgentWorkspace, OfferView} from './instance-view.tsx'
+import {AgentWorkspace, OfferView} from './thread-view.tsx'
 import {RetainedWork} from './retained-work.tsx'
 import {WorkArea} from './work-area.tsx'
 import {Notifications, useNotifications} from './notifications.tsx'
@@ -30,11 +30,11 @@ import {Resources} from './resources.tsx'
 import {useTaskbarPosition, type OpenView} from './navigation.tsx'
 import {Home} from './home.tsx'
 import {Details, displayName} from '../ui/collection.tsx'
-import {instanceStatus, componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
+import {threadStatus, componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
-import type {Instance} from '../../../../server/protocol.ts'
+import type {Session} from '../../../../server/protocol.ts'
 
 /** One workspace for every client and every machine location. Entry resolves a
  * verified connection before mounting machine-backed content. The shell and
@@ -48,11 +48,11 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const dedicated = environment.presentation.dedicated
   const { color, scaled, radius, font } = useStyle()
   const taskbar = useTaskbarPosition(environment.storage)
-  const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'account' | 'service' | 'resources' | 'surface' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
-  const homeId = state.home?.instanceId
+  const [place, setPlace] = useState<'home' | 'session' | 'agents' | 'settings' | 'account' | 'service' | 'resources' | 'surface' | 'component'>(dedicated || environment.presentation.initial ? 'session' : 'home')
+  const homeId = state.home?.sessionId
   const isHome = selectedHome(state)
   const observes = (name: string) => !state.resetting && (state.resources?.includes(name) ?? false)
-  // Navigation reads the retained startup instance, independently of old closed
+  // Navigation reads the retained startup session, independently of old closed
   // view preferences. Background observations must not override a destination.
   const showHome = () => {setPlace('home'); void client?.selectHome()}
   const [resourceTab, setResourceTab] = useState<'recent' | 'tools' | 'scheduled'>('recent')
@@ -90,8 +90,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const openInterface = (offer: InterfaceOffer) => {
     setSurface(undefined); setSelectedOffer(offerReference(offer)); setPlace('surface')
   }
-  const offerButton = (offer: InterfaceOffer) => offer.scope === 'instance' && !offer.instanceId
-    ? <Text key={`${offer.root}/${offer.name}`} style={{color: color.muted}}>Open an agent instance to use {offer.title}.</Text>
+  const offerButton = (offer: InterfaceOffer) => offer.scope === 'session' && !offer.sessionId
+    ? <Text key={`${offer.root}/${offer.name}`} style={{color: color.muted}}>Open a session of this agent to use {offer.title}.</Text>
     : <View key={JSON.stringify(offerReference(offer))}><Button label={`Open graphical interface: ${offer.title}`} icon="globe"
       disabled={!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) || !surfaces.connected || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
       {!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) && <Text style={{color:color.secondary}}>{offerUnavailable(offer,formats,(api?.sameHost ?? false))}</Text>}</View>
@@ -99,13 +99,13 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
   useEffect(() => { if (state.machineId) void views.load() }, [views, state.machineId])
   const showService = (id: string) => { void views.open(id); setServiceId(id); setPlace('service') }
-  const showInstance = async (operation: Promise<void> | undefined) => {
+  const showSession = async (operation: Promise<void> | undefined) => {
     if (!client || !operation) return
     await operation
     const next = client.snapshot()
     if (next.status !== 'connected' || next.error) return
-    if (next.instanceId && next.instanceId !== next.home?.instanceId) await views.open(next.instanceId)
-    setPlace(!dedicated && next.instanceId === next.home?.instanceId ? 'home' : 'instance')
+    if (next.threadId && next.threadId !== next.home?.sessionId) await views.open(next.threadId)
+    setPlace(!dedicated && next.threadId === next.home?.sessionId ? 'home' : 'session')
   }
   const [serviceId, setServiceId] = useState<string>()
   const services = useResource(api, 'services', settled && observes('services'), readServices)
@@ -120,37 +120,40 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
     setConfirmReset(false); setServiceId(undefined); setSelectedComponent(undefined); setSurface(undefined); setSelectedOffer(undefined)
-    setPlace(previous => ['home', 'account', 'settings', 'agents', 'resources'].includes(previous) ? previous : dedicated || environment.presentation.initial ? 'instance' : 'home')
+    setPlace(previous => ['home', 'account', 'settings', 'agents', 'resources'].includes(previous) ? previous : dedicated || environment.presentation.initial ? 'session' : 'home')
   }, [state.machineId, state.generation])
   useEffect(() => {
     if (!presented) return
-    if (state.instanceId && !isHome) void views.open(state.instanceId)
-    setPlace(!dedicated && isHome ? 'home' : 'instance')
+    if (state.threadId && !isHome) void views.open(state.threadId)
+    setPlace(!dedicated && isHome ? 'home' : 'session')
   }, [presented])
   const installedAgent = state.agents?.find(item => item.id === state.agentId)
   const newConversation = client && !dedicated && !isHome && installedAgent?.available && installedAgent.conversation
-    ? () => {void showInstance(client.launch(installedAgent.id))} : undefined
-  const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
-  const closeInstance = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'instance' && state.instanceId === id) showHome()}
+    ? () => {void showSession(client.launch(installedAgent.id))} : undefined
+  // A UI publication is attached to a thread; its owner is that thread's session.
+  const attachedSession = state.sessions?.find(session => session.id === findThread(state.sessions,
+    surfaces.value?.items.find(item => item.surface === surface?.surface)?.threadId)?.sessionId)
+  const closeSession = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'session' && state.threadId === id) showHome()}
   const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) showHome()}
-  const showWork = place === 'instance' || place === 'home' && isHome
-  // The agent in view, and the one beside it in its dock, are what the person
-  // sees. Any other open agent that finished or asks for them since they last
-  // looked at it says so on its taskbar button until they look again.
-  const companion = showWork && state.instanceId ? viewState.interfaces?.[state.instanceId]?.companion : undefined
-  const watched = new Set(showWork && state.instanceId ? [state.instanceId, ...(companion ? [companion] : [])] : [])
-  const attention = (item: Instance) => unseenAttention(item, viewState.seen, watched)
+  const showWork = place === 'session' || place === 'home' && isHome
+  // The session in view, and the thread beside it in its dock, are what the
+  // person sees. Any other open session that finished or asks for them since
+  // they last looked at it says so on its taskbar button until they look again.
+  const companion = showWork && state.threadId ? viewState.interfaces?.[state.threadId]?.companion : undefined
+  const watched = new Set(showWork && state.threadId ? [state.threadId, ...(companion ? [companion] : [])] : [])
+  const attention = (item: Session) => unseenAttention(item, viewState.seen, watched)
+  // The taskbar lists sessions; their threads appear inside them.
   const entries: OpenView[] = [
-    ...(state.instances ?? []).filter(item => item.id !== homeId).map(item => {
+    ...(state.sessions ?? []).filter(item => item.id !== homeId).map(item => {
       // Home has its own button, so only listed conversations share a numbered title.
-      const title = item.title ?? item.name, peers = (state.instances ?? []).filter(other => other.id !== homeId && (other.title ?? other.name) === title)
+      const title = item.title ?? item.name, peers = (state.sessions ?? []).filter(other => other.id !== homeId && (other.title ?? other.name) === title)
       const suffix = peers.length > 1 ? ` ${peers.findIndex(other => other.id === item.id) + 1}` : ''
       return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), icons: item.icons, label: `Switch to ${title}${suffix}`,
-        status: instanceStatus(item), attention: attention(item),
-        selected: place === 'instance' && item.id === state.instanceId, disabled: !!state.resetting || !!state.selecting,
-        open: () => {void showInstance(client?.selectInstance(item.id))}}
+        status: threadStatus(item).label, attention: attention(item),
+        selected: place === 'session' && item.id === state.threadId, disabled: !!state.resetting || !!state.selecting,
+        open: () => {void showSession(client?.selectSession(item.id))}}
     }),
-    ...(services.value?.items ?? []).filter(item => !item.instanceId && serviceHasView(item)).map(item => ({
+    ...(services.value?.items ?? []).filter(item => !item.sessionId && serviceHasView(item)).map(item => ({
       id: item.id, title: displayName(item), label: `Switch to ${item.name}`, icon: servicePresentation(item) === 'web/1' ? 'globe' as const : servicePresentation(item) === 'terminal/1' ? 'terminal' as const : 'activity' as const,
       status: {starting: 'Starting', running: 'Running', stopped: 'Stopped', completed: 'Finished', failed: 'Failed', unknown: 'Status unavailable'}[item.status],
       attention: item.status === 'failed' ? {label: 'Failed', problem: true} : item.status === 'unknown' ? {label: 'Status unavailable', problem: true} : undefined,
@@ -159,7 +162,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   ]
   const installed = new Set(state.agents?.flatMap(agent => agent.selection?.preparation ? [agent.selection.preparation] : []))
   const liveIds = JSON.stringify([
-    ...(state.instances ?? []).filter(item => item.id !== homeId && ['idle', 'running'].includes(item.status) && instanceJoins(item)).map(item => item.id),
+    ...(state.sessions ?? []).filter(item => item.id !== homeId && ['idle', 'running'].includes(item.status) && sessionJoins(item)).map(item => item.id),
     ...(services.value?.items ?? []).filter(item => serviceJoins(item, installed)).map(item => item.id),
   ])
   // A conversation that answers, or stops to ask the person something, while
@@ -167,19 +170,19 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   // they leave, and the notice brings them back exactly when it needs them.
   const statuses = useRef(new Map<string, string>())
   useEffect(() => {
-    for (const item of state.instances ?? []) {
-      const before = statuses.current.get(item.id), watched = AppState.currentState === 'active' && (place === 'instance' || place === 'home') && state.instanceId === item.id
-      const current = item.status === 'running' && item.waitingInput ? 'asking' : item.status
-      statuses.current.set(item.id, current)
-      if (dedicated || watched || before === undefined || before === current) continue
-      if (current === 'asking') void environment.notify?.({title: displayName(item), text: 'Waiting for your answer.'}).catch(() => {})
-      else if (current === 'idle' && (before === 'running' || before === 'asking'))
+    for (const item of state.sessions ?? []) {
+      const before = statuses.current.get(item.id), watched = AppState.currentState === 'active' && (place === 'session' || place === 'home') && state.threadId === item.id
+      const current = threadStatus(item)
+      statuses.current.set(item.id, current.label)
+      if (dedicated || watched || before === undefined || before === current.label) continue
+      if (current.label === 'Needs your input') void environment.notify?.({title: displayName(item), text: 'Waiting for your answer.'}).catch(() => {})
+      else if (item.status === 'idle' && before === 'Working')
         void environment.notify?.({title: displayName(item), text: item.preview ? `Replied to: ${item.preview}` : 'Replied.'}).catch(() => {})
     }
-  }, [state.instances])
+  }, [state.sessions])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
-  const home = state.instances?.find(item => item.id === homeId)
-  const seen = JSON.stringify(viewState.ready ? seenRevisions((state.instances ?? []).filter(item => item === home || viewState.opened.includes(item.id)), viewState.seen, watched) : {})
+  const home = state.sessions?.find(item => item.id === homeId)
+  const seen = JSON.stringify(viewState.ready ? seenRevisions((state.sessions ?? []).filter(item => item === home || viewState.opened.includes(item.id)), viewState.seen, watched) : {})
   useEffect(() => {
     const revisions: Record<string, number> = JSON.parse(seen)
     if (!dedicated && Object.keys(revisions).length) void views.see(revisions)
@@ -196,13 +199,13 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       open: () => setPlace('surface')})
   }
   const feed = client?.conversation
-  const selectedWork = !api || !client ? undefined : showWork ? {id: isHome ? 'home' : state.instanceId ?? state.agentId ?? 'empty', render: (active: boolean) =>
+  const selectedWork = !api || !client ? undefined : showWork ? {id: isHome ? 'home' : state.threadId ?? state.agentId ?? 'empty', render: (active: boolean) =>
     <AgentWorkspace api={api} state={state} feed={feed} active={active} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []} newConversation={newConversation}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
       manageAgent={!dedicated ? showAgents : undefined}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
-        : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})} />}
+        : state.threadId && !isHome ? {close:()=>closeSession(state.threadId!)} : {})} />}
     : place === 'service' && serviceId ? {id: serviceId, render: () => <ServicePane service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
       close={() => closeService(serviceId)} />}
     : place === 'component' && selectedComponent ? {id: `component:${selectedComponent.owner}/${selectedComponent.id}`, render: () => componentView
@@ -213,7 +216,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />
         : <Text accessibilityRole="alert" style={{padding:scaled(20),color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: scaled(24), gap: scaled(12)}}>
         <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
-          owner={attachedInstance && {title: displayName(attachedInstance), icons: attachedInstance.icons, open: () => {void showInstance(client.selectInstance(attachedInstance.id))}}} />
+          owner={attachedSession && {title: displayName(attachedSession), icons: attachedSession.icons, open: () => {void showSession(client.selectSession(attachedSession.id))}}} />
       </ScrollView>}
     </WorkArea>} : undefined
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
@@ -270,17 +273,17 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     {place !== 'account' && place !== 'settings' && (!api || !client || !state.machineId) ? waiting?.(place, state.error) : null}
     {api && client && !!state.machineId && <>
       {place === 'home' && !isHome && client ? <Home state={state} pendingAgents={pendingAgents}
-      retry={() => {void client.connect()}} open={() => {void showInstance(client.openHome())}} />
+      retry={() => {void client.connect()}} open={() => {void showSession(client.openHome())}} />
       : place === 'resources' && api && client ? <Resources api={api} state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
         error={schedules.value?.error || schedules.error || viewState.error || ''}
-        openInstance={id => {void showInstance(client.selectInstance(id))}} openComponent={view => {setSelectedComponent(componentViewReference(view)); setPlace('component')}}
+        openSession={id => {void showSession(client.selectSession(id))}} openComponent={view => {setSelectedComponent(componentViewReference(view)); setPlace('component')}}
         openSurface={view => {setSelectedOffer(undefined); setSurface({surface: view.surface, revision: view.revision}); setPlace('surface')}} openService={showService}
         openAgents={showAgents} />
       : place === 'agents' && api && client ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
         services={services.value?.items ?? []} openService={showService}
-        open={id => showInstance(client.select(id))} launch={id => {void showInstance(client.launch(id))}}
+        open={id => showSession(client.select(id))} launch={id => {void showSession(client.launch(id))}}
         remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
         {...(reopen ? {apply: async (id?: string) => {
           if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')

@@ -27,7 +27,7 @@ export class ComponentAccess implements BindingContext {
       const caller = await machine.queries.atCall(callId)
       const call = caller.calls.find(item => item.id === callId)
       if (!call?.target || !call.target.id.startsWith(id + '.')) throw new Error('Call does not belong to this component')
-      return {instance: machine.queries.first(caller.rootId), execution: caller.id}
+      return {thread: machine.queries.thread(caller.id), execution: caller.id}
     }
     this.content = Object.freeze({admit: machine.admit.bind(machine), retain: machine.retain.bind(machine),
       export: machine.export.bind(machine), value: machine.value.bind(machine)})

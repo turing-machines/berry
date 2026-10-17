@@ -162,7 +162,7 @@ port: {input: true, output: true, limits: {messages: 16, bytes: 8192, pending: 4
 export default async (input, tools, context) => {
   const service = await tools["machine.service.start"]({name: 'Captured application', command: input.command,
     program: {root: input.program, entry: 'server.cjs'}, args: [String(input.port)],
-    url: 'http://127.0.0.1:' + input.port + '/', scope: 'instance'});
+    url: 'http://127.0.0.1:' + input.port + '/', scope: 'session'});
   context.emit(service);
   await context.receive();
   return service;
@@ -189,7 +189,7 @@ export default async (input, tools, context) => {
   }
   const service = services[0] as Service
   assert.equal(service?.status, 'running', JSON.stringify(machine.inspect(execution)))
-  assert.equal(service.instanceId, execution)
+  assert.equal(service.sessionId, execution)
   assert.ok(importBundle(await machine.export()).memory.has(programRoot))
   let response: Response | undefined
   for (let i = 0; i < 100 && !response; i++) {

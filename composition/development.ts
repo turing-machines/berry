@@ -1,4 +1,5 @@
 import type { Machine } from '../machine/machine.ts'
+import {sessionRequest} from '../machine/agents.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import {targetOf, type Binding } from '../machine/control/step.ts'
 import type { Tool } from '../machine/control/tool.ts'
@@ -191,10 +192,10 @@ export class Development {
         return {selection: {id: args.id as string, version: args.version as number, root: args.root as string},
           recorded: {root: checked.root, ...(checked.preparation === undefined ? {} : {preparation: checked.preparation})}, agents, installed: false}
       }),
-      binding("machine.package.start", 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
+      binding("machine.package.start", 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to open it as a session in the sidebar; it remains independently inspectable after completion.', {
         root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,
         agent: {type: 'string', description: 'Public manifest agent ID for this opening. Its declared entry must match entry. Omit when exactly one agent declares this entry, or when testing a technical export without an agent declaration.'},
-        open: {type: 'boolean', description: 'Open this instance in the shared UI, independently of installation. Defaults to false for execution-only calls. Conversation support comes from the export; finite work is inspectable in Activity.'},
+        open: {type: 'boolean', description: 'Open it as a session in the shared UI, independently of installation. Defaults to false for execution-only calls. Conversation support comes from the export; finite work is inspectable in Activity.'},
         input: { description: 'Invocation argument: pass the actual JSON value matching the export input schema. Do not stringify an object. Omit only when the export accepts no argument.' },
       }, ['root', 'entry'], async (args, call) => {
         const root = await prepare(args.root as string, args.permissions as readonly string[] | undefined)
@@ -203,7 +204,7 @@ export class Development {
         if (args.agent !== undefined && matches.length !== 1 || matches.length > 1) throw new Error('Choose the public manifest agent ID whose declared entry matches this invocation')
         const origin = matches.length ? {preparation: reference(root), agent: matches[0]![0]} : undefined
         const { timeout, ...budget } = limits
-        const requestId = `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`
+        const requestId = args.open === true ? sessionRequest(call.id) : `agent:${address(call.id).slice(7)}`
         // A lost acknowledgement can read its already accepted invocation after
         // the caller ends. Creating new work still requires an active call.
         const source = {kind: 'delegation', call: call.id} as const, active = machine.queries.request(requestId) === undefined
@@ -211,7 +212,7 @@ export class Development {
         const executionId = await machine.invoke(root, args.entry as string, args.input,
           { ...budget, deadline: clock.now() + timeout }, requestId, origin, undefined, await access.grants(source, active))
         return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, authority,
-          ...(args.open === true ? {instanceId: executionId} : {}) }
+          ...(args.open === true ? {sessionId: executionId} : {}) }
       }),
       binding("machine.preparation.inspect", 'Inspect one exact accepted preparation: retained sources/resources, bindings, permissions, selections and current availability. Its original grants must fit within the development grant. Does not bind, select or start anything.', {
         root: {type: 'string', description: 'Exact prepared root returned by machine.package.prepare. For unprepared package or composition content use machine.package.inspect.'},
@@ -268,7 +269,7 @@ export class Development {
           compositionRoot: item.installation.composition.$ref, permissions: item.installation.permissions,
           exports: item.installation.exports, available: item.available, ...(item.reason ? {reason: item.reason} : {})})), cursor, more: cursor < matches.length}
       }),
-      binding("machine.execution.observe", 'Read the detailed retained trace of an authorized prepared invocation or your own direct child. Waits up to 30 seconds for active IO on prepared work and releases its slot for queued work; direct-child reads do not wait. Does not restart work. Follow cursor while more is true. Evidence is an observation, not a verification verdict. Public status and bounded conversation previews are available separately through machine.execution.inspect.', {
+      binding("machine.execution.observe", 'Read the detailed retained trace of an authorized prepared invocation or your own direct child. Waits up to 30 seconds for active IO on prepared work and releases its slot for queued work; direct-child reads do not wait. Does not restart work. Follow cursor while more is true. Evidence is an observation, not a verification verdict. Public status and bounded conversation previews are available separately through machine.thread.read.', {
         execution: {type: 'string', description: 'Exact executionId from an authorized start receipt or calls[].childId from inspection. Parent, sibling and current-execution IDs convey provenance, not child-inspection authority. Original preparation grants must remain within the development grant.'},
         after: {type: 'integer', minimum: 0, description: 'Continue the bounded call listing from its previous cursor.'},
         evidence: {type: 'boolean', description: 'Default true: represent encoded media in inputs, outputs and call evidence by retained identity. Prose stays complete and History stays exact. Set false only when the original bytes are needed.'},

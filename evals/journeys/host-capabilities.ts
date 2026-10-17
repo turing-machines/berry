@@ -29,7 +29,7 @@ export default async function(input, tools) {
   const preparation = await session.api.prepare(content, tools, session.signal)
   let sequence = 0
   const invoke = async (input: Json) => {
-    const execution = await session.api.invoke(preparation.root, 'witness', 'host-witness-' + ++sequence, session.signal, input)
+    const {executionId: execution} = await session.api.invoke(preparation.root, 'witness', 'host-witness-' + ++sequence, session.signal, input)
     const result = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
     assert.equal(result.outcome!.status, 'completed', JSON.stringify(result.outcome))
     return result.outcome!.content as any
@@ -92,8 +92,8 @@ export default async function(input, tools) {
   const launches = await readFile(join(session.workspace, 'launches.txt'), 'utf8')
   await invoke({action: 'stop', id: service.id})
   let assistantCalls = 0
-  for (const instance of await session.api.instances(session.signal)) if (instance.name === 'assistant')
-    assistantCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
+  for (const opened of await session.api.sessions(session.signal)) if (opened.name === 'assistant')
+    assistantCalls += (await session.api.inspect(opened.executionId, session.signal)).calls.length
   await session.evidence.json('recovered', recovered)
   await session.evidence.json('result', {noticeRetained: true, sharedScreen: true, recovered: true, launches, assistantCalls,
     exclusiveInput: true, noReplay: true, detachedAlive: true})

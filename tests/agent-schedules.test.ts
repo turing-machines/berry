@@ -62,10 +62,10 @@ test('the same finite public agent retains its identity for direct and scheduled
   await f.schedules.tick()
   const background = f.machine.executions.find(item => item.requestId?.startsWith('schedule:'))!
   assert.deepEqual(await f.machine.run(background.id), expected)
-  assert.equal(f.agents.instance(background.id).agentId, f.agents.instance(direct).agentId)
-  assert.equal(f.agents.instance(background.id).title, 'Inventory monitor')
-  assert.equal(f.agents.instance(background.id).conversation, false)
-  assert.deepEqual(new Set((await f.agents.instances()).items.map(item => item.id)), new Set([direct, background.id]))
+  assert.equal(f.agents.session(background.id).agentId, f.agents.session(direct).agentId)
+  assert.equal(f.agents.session(background.id).title, 'Inventory monitor')
+  assert.equal(f.agents.session(background.id).conversation, false)
+  assert.deepEqual(new Set((await f.agents.sessions()).items.map(item => item.id)), new Set([direct, background.id]))
   const revision = f.machine.revision
   await assert.rejects(f.schedules.create({...f.configuration, agent: 'installation:invented'}, 'invalid', {kind: 'host', permissions: ['effect']}), /exact preparation/)
   assert.equal(f.machine.revision, revision)
@@ -76,51 +76,51 @@ const until = async (predicate: () => boolean) => {
   assert.ok(predicate(), 'The ordinary execution driver reached the expected state')
 }
 
-test('scheduled input uses the original instance, records timer provenance and keeps the live allowance', async t => {
+test('scheduled input uses the original session, records timer provenance and keeps the live allowance', async t => {
   const f = await fixture(t, true)
-  const instance = await f.agents.start(f.configuration.agent!, 1, 'resident')
-  const running = f.machine.run(instance)
-  await until(() => f.machine.inspect(instance).status === 'idle')
-  const original = f.machine.inspect(instance).limits
-  const created = await f.schedules.create({...f.configuration, instance, input: 'inspect', limits: {...limits, timeout: 1000}}, 'resident-timer', {kind: 'host', permissions: ['effect']}) as any
+  const session = await f.agents.start(f.configuration.agent!, 1, 'resident')
+  const running = f.machine.run(session)
+  await until(() => f.machine.inspect(session).status === 'idle')
+  const original = f.machine.inspect(session).limits
+  const created = await f.schedules.create({...f.configuration, session, input: 'inspect', limits: {...limits, timeout: 1000}}, 'resident-timer', {kind: 'host', permissions: ['effect']}) as any
   await f.schedules.tick()
-  await until(() => f.machine.inspect(instance).status === 'idle')
-  const messages = (await f.machine.read(instance)).records
+  await until(() => f.machine.inspect(session).status === 'idle')
+  const messages = (await f.machine.read(session)).records
   const input = messages.find(item => item.direction === 'input')!
   assert.equal(input.content, 'inspect', 'Port input has its own contract, separate from opening arguments')
   assert.deepEqual(input.source, {schedule: created.id, at: 1000})
   assert.deepEqual(messages.find(item => item.direction === 'output')!.content, {received: 'inspect', source: input.source})
   assert.equal(f.machine.executions.length, 1)
-  assert.deepEqual(f.machine.inspect(instance).limits, original)
-  await f.machine.cancel(instance); await running
+  assert.deepEqual(f.machine.inspect(session).limits, original)
+  await f.machine.cancel(session); await running
   f.clock.time = 2000
   await f.schedules.tick()
-  const next = f.machine.queries.latest(instance)
-  assert.notEqual(next, instance)
-  assert.equal(f.machine.inspect(next).previousExecutionId, instance)
+  const next = f.machine.queries.latest(session)
+  assert.notEqual(next, session)
+  assert.equal(f.machine.inspect(next).previousExecutionId, session)
   assert.equal(f.machine.inspect(next).limits.deadline, 3000, 'A supported continuation uses the occurrence deadline')
-  assert.equal(f.agents.instance(instance).executionId, next)
+  assert.equal(f.agents.session(session).executionId, next)
   assert.equal((await f.schedules.read() as any).items[0].runs, 2)
   await f.reopen()
-  assert.equal(f.machine.queries.latest(instance), next)
+  assert.equal(f.machine.queries.latest(session), next)
   assert.deepEqual((await f.machine.read(next)).records[0]!.source, {schedule: created.id, at: 2000})
 })
 
 test('a human message winning the input-admission race makes a background occurrence skip without interruption', async t => {
   const f = await fixture(t, true)
-  const instance = await f.agents.start(f.configuration.agent!, 1, 'busy')
-  const running = f.machine.run(instance)
-  await until(() => f.machine.inspect(instance).status === 'idle')
+  const session = await f.agents.start(f.configuration.agent!, 1, 'busy')
+  const running = f.machine.run(session)
+  await until(() => f.machine.inspect(session).status === 'idle')
   // End the current execution at an ordinary resumable boundary for the test.
-  await f.machine.cancel(instance); await running
-  const admitted = f.machine.sendInstance.bind(f.machine)
-  f.machine.sendInstance = async (...args) => {
-    await admitted(instance, {id: 'human', content: 'Keep my turn'}, {...limits, deadline: 6000})
+  await f.machine.cancel(session); await running
+  const admitted = f.machine.sendThread.bind(f.machine)
+  f.machine.sendThread = async (...args) => {
+    await admitted(session, {id: 'human', content: 'Keep my turn'}, {...limits, deadline: 6000})
     return admitted(...args)
   }
-  await f.schedules.create({...f.configuration, instance, input: 'background'}, 'busy-timer', {kind: 'host', permissions: ['effect']})
+  await f.schedules.create({...f.configuration, session, input: 'background'}, 'busy-timer', {kind: 'host', permissions: ['effect']})
   await f.schedules.tick()
-  const current = f.machine.inspect(f.machine.queries.latest(instance))
+  const current = f.machine.inspect(f.machine.queries.latest(session))
   assert.equal(current.outcome, null)
   assert.deepEqual((await f.machine.read(current.id)).records.map(item => item.content), ['Keep my turn'])
   const schedule = (await f.schedules.read() as any).items[0]
@@ -132,22 +132,22 @@ test('a human message winning the input-admission race makes a background occurr
 
 test('an accepted scheduled input survives a lost schedule settlement and pause without a second delivery', async t => {
   const f = await fixture(t, true)
-  const instance = await f.agents.start(f.configuration.agent!, 1, 'receipt')
-  const running = f.machine.run(instance)
-  await until(() => f.machine.inspect(instance).status === 'idle')
-  const created = await f.schedules.create({...f.configuration, instance, input: 'one'}, 'receipt-timer', {kind: 'host', permissions: ['effect']}) as any
+  const session = await f.agents.start(f.configuration.agent!, 1, 'receipt')
+  const running = f.machine.run(session)
+  await until(() => f.machine.inspect(session).status === 'idle')
+  const created = await f.schedules.create({...f.configuration, session, input: 'one'}, 'receipt-timer', {kind: 'host', permissions: ['effect']}) as any
   await f.schedules.tick()
-  await until(() => f.machine.inspect(instance).status === 'idle')
-  await f.machine.cancel(instance); await running
+  await until(() => f.machine.inspect(session).status === 'idle')
+  await f.machine.cancel(session); await running
   const saved = await f.machine.state!.get('machine.schedules', 'entries')
   await f.machine.state!.set('machine.schedules', 'entries', saved.version, [{...created, next: 2000, pending: 1000}])
   await f.reopen()
   const result = await f.schedules.pause(created.id) as any
   assert.equal(result.runs, 1)
   assert.equal(result.skipped, 0)
-  assert.equal(result.executionId, instance)
+  assert.equal(result.executionId, session)
   assert.equal(f.machine.executions.length, 1)
-  assert.equal((await f.machine.read(instance)).records.filter(item => item.direction === 'input').length, 1)
+  assert.equal((await f.machine.read(session)).records.filter(item => item.direction === 'input').length, 1)
 })
 
 test('source selection changes never retarget existing schedule intent or relabel its accepted agent', async t => {
@@ -161,7 +161,7 @@ test('source selection changes never retarget existing schedule intent or relabe
   assert.deepEqual(await f.machine.run(background.id), {status: 'completed', content: 'original:1'})
   const direct = await f.agents.start(f.configuration.agent!, 1, 'new-direct')
   assert.deepEqual(await f.machine.run(direct), {status: 'completed', content: 'replacement:1'})
-  assert.equal(f.agents.instance(background.id).agentId, f.agents.instance(direct).agentId)
+  assert.equal(f.agents.session(background.id).agentId, f.agents.session(direct).agentId)
   assert.notEqual(f.machine.inspect(background.id).target.id, f.machine.inspect(direct).target.id)
 })
 
@@ -190,7 +190,7 @@ test('current installed-agent grants stop future openings while original occurre
     'The ordinary start path also resolves its receipt before changed grants')
 })
 
-test('removing a selected agent blocks future timer admissions without deleting accepted instances', async t => {
+test('removing a selected agent blocks future timer admissions without deleting accepted sessions', async t => {
   const f = await fixture(t)
   await f.schedules.create(f.configuration, 'removed', {kind: 'host', permissions: ['effect']})
   await f.schedules.tick()
@@ -200,5 +200,5 @@ test('removing a selected agent blocks future timer admissions without deleting 
   await f.schedules.tick()
   assert.equal(f.machine.executions.length, 1)
   assert.match((await f.schedules.read() as any).items[0].reason, /Selected agent preparation is unavailable/)
-  assert.equal(f.agents.instance(f.machine.executions[0]!.id).title, 'Inventory monitor')
+  assert.equal(f.agents.session(f.machine.executions[0]!.id).title, 'Inventory monitor')
 })

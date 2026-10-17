@@ -10,7 +10,7 @@ import {Semaphore} from '../../utils/semaphore.ts'
 type Invocation = Parameters<Tool['execute']>[1]
 export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; environment?: Environment; timeout?: number; yield_time_ms?: number }>
 export type Input = Readonly<{ session_id: string; chars?: string; end?: boolean; terminate?: boolean; after?: number; yield_time_ms?: number }>
-type Session = Readonly<{ process: ProcessHandle; cwd: string; deadline: number }>
+type CommandSession = Readonly<{ process: ProcessHandle; cwd: string; deadline: number }>
 
 // The host owns yielded processes. A tool invocation only owns its bounded wait.
 export class Processes {
@@ -22,8 +22,8 @@ export class Processes {
   readonly #workspace: Workspace
   readonly #computer: CommandComputer & ProcessExecutor
   readonly #clock: Clock
-  readonly #sessions = new Map<string, Session>()
-  readonly #recovering = new Map<string, Promise<Session>>()
+  readonly #sessions = new Map<string, CommandSession>()
+  readonly #recovering = new Map<string, Promise<CommandSession>>()
   readonly #live = new Set<ProcessHandle>()
   // At most eight processes run at once. A command beyond them waits for a
   // slot in arrival order rather than being refused, so a batch of parallel
@@ -137,6 +137,16 @@ export class Processes {
       const page = await process.observe(after, wait, signal)
       return { isError: false, content: { session_id: args.session_id, cwd: session.cwd, deadline: session.deadline, ...page } }
     })
+  }
+
+  // A command session ends with the session whose call started it; a call that
+  // started none, or whose process already ended, leaves nothing to stop.
+  async release(callId: string): Promise<void> {
+    const id = address(callId)
+    const process = this.#sessions.get(id)?.process ?? (this.#computer.durable ? await this.#computer.attach('command:' + id).catch(() => undefined) : undefined)
+    if (!process || process.finished) return
+    await process.stop()
+    await process.done.catch(() => {})
   }
 
   #wait(milliseconds = 1000): number {

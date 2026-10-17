@@ -74,5 +74,5 @@ export default async function run(session: DesktopSession, input: {holdMs?: numb
   await child.close()
   await expect(composer).toHaveValue('Retained draft')
   await session.evidence.json('result', {answer: await answer.innerText(), isolatedDraft: await composer.inputValue() === 'Retained draft',
-    instances: (await session.api.instances(session.signal)).length, httpDownload})
+    sessions: (await session.api.sessions(session.signal)).length, httpDownload})
 }

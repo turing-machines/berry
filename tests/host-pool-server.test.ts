@@ -172,7 +172,7 @@ test('private pool control prepares without execution and starts two real machin
   assert.deepEqual(a.ready, {contract: 'berry-host-pool-ready-v1', machineId: a.endpoint.machineId})
   assert.deepEqual(b.ready, {contract: 'berry-host-pool-ready-v1', machineId: b.endpoint.machineId})
   assert.equal((await machine(b.endpoint.url, first.input.token)).status, 401)
-  const receipt = await machine(a.endpoint.url, first.input.token, '/executions', {requestId: 'accepted', input: 'private result'})
+  const receipt = await machine(a.endpoint.url, first.input.token, '/sessions', {requestId: 'accepted', input: 'private result'})
   assert.equal(receipt.status, 202)
   assert.equal((await machine(b.endpoint.url, second.input.token, '/executions/' + encodeURIComponent(receipt.body.executionId))).status, 404)
   assert.equal((await f.call('/close', first.identity)).status, 200)
@@ -233,7 +233,7 @@ test('a candidate runs its own worker against the shared journal while the prede
   const before = await observed(t, f.call, first.identity, value => value.phase === 'running')
   const neighbor = await observed(t, f.call, peer.identity, value => value.phase === 'running')
   const input = {requestId: 'retained-across-runtime-version', input: 'original shared content'}
-  const receipt = await machine(before.endpoint.url, first.input.token, '/executions', input)
+  const receipt = await machine(before.endpoint.url, first.input.token, '/sessions', input)
   assert.equal(receipt.status, 202)
   const outcome = '/executions/' + encodeURIComponent(receipt.body.executionId)
   for (;;) {
@@ -279,7 +279,7 @@ test('a candidate runs its own worker against the shared journal while the prede
   const after = await observed(t, f.call, identity, value => value.phase === 'running')
   assert.equal(after.artifact, candidate); assert.equal(after.endpoint.machineId, before.endpoint.machineId)
   assert.equal((await readFile(marker, 'utf8')).trim().split('\n').length, 1, 'The candidate worker entry actually ran')
-  assert.deepEqual((await machine(after.endpoint.url, first.input.token, '/executions', input)).body, receipt.body)
+  assert.deepEqual((await machine(after.endpoint.url, first.input.token, '/sessions', input)).body, receipt.body)
   assert.equal((await machine(after.endpoint.url, first.input.token, outcome)).body.outcome.content, input.input)
   assert.equal((await machine(neighbor.endpoint.url, peer.input.token)).status, 200)
 })
@@ -439,7 +439,7 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
     assert.ok(Date.now() < reloadDeadline, 'Published pool did not admit the updated source set'); await delay(10)
   }
   const requestBody = {requestId: 'retained-before-kill', input: 'original private value'}
-  const receipt = await machine(original.started.endpoint.url, first.input.token, '/executions', requestBody)
+  const receipt = await machine(original.started.endpoint.url, first.input.token, '/sessions', requestBody)
   assert.equal(receipt.status, 202)
   const outcomePath = '/executions/' + encodeURIComponent(receipt.body.executionId)
   const deadline = AbortSignal.any([t.signal, AbortSignal.timeout(10_000)])
@@ -456,7 +456,7 @@ test('the published pool process rejects the previous incarnation after SIGKILL 
   assert.notEqual(replacement.identity.incarnation, original.identity.incarnation)
   assert.equal((await replacement.call('/start', original.identity)).status, 409)
   assert.equal(replacement.started.endpoint.machineId, original.started.endpoint.machineId)
-  assert.deepEqual((await machine(replacement.started.endpoint.url, first.input.token, '/executions', requestBody)).body, receipt.body)
+  assert.deepEqual((await machine(replacement.started.endpoint.url, first.input.token, '/sessions', requestBody)).body, receipt.body)
   assert.deepEqual((await machine(replacement.started.endpoint.url, first.input.token, outcomePath)).body, originalOutcome)
   replacement.child.kill('SIGTERM')
   assert.deepEqual(await replacement.closed, [0, null])

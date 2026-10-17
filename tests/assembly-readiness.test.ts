@@ -83,7 +83,7 @@ async function fixture(t: TestContext, {resettable = false, working = false, ent
   const original = await openAssembly(originalStore, bytes, originalOwner, keys, send, originalOwner.code)
   const hostingTargets = original.assembly.bindings.filter(binding => binding.id.startsWith('machine.service.') || binding.id.startsWith('machine.schedule.')).map(targetOf)
   const execution = await seedResetConversation(original.machine)
-  let instance: string | undefined, preparation: string | undefined
+  let session: string | undefined, preparation: string | undefined
   if (working) {
     preparation = await original.machine.prepare(packageBundle(buildComposition([{path: 'ready.md', content: `---
 name: ready
@@ -96,9 +96,9 @@ tools: []
 Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
       {ready: {title: 'Ready', description: 'Controlled ready conversation', entry: 'ready'}}), permissions)
     await original.machine.selectInstallation('ready', 0, preparation)
-    instance = await new Agents(original.machine, {limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}, new SystemClock())
+    session = await new Agents(original.machine, {limits: {calls: 4, steps: 256, concurrency: 1, timeout: 10000}}, new SystemClock())
       .open(agentId('ready', 'ready'))
-    assert.equal(original.machine.inspect(instance).outcome, null, 'Reopen the original live instance without waiting for its allowance to expire')
+    assert.equal(original.machine.inspect(session).outcome, null, 'Reopen the original live session without waiting for its allowance to expire')
     assert.equal(requests.length, 0)
   }
   const source = (await original.machine.state!.get('machine.configuration', 'source')).value
@@ -128,7 +128,7 @@ Reply to the user's message.`}], 'ready'), {name: 'test/ready', version: '1'},
     assert.equal(response.status, status, path + ': ' + await response.clone().text())
     return response.json()
   }
-  return {bytes, distribution, execution, instance, preparation, requests, opening, hostingTargets, entered: entered.promise, cancelled: cancelled.promise,
+  return {bytes, distribution, execution, session, preparation, requests, opening, hostingTargets, entered: entered.promise, cancelled: cancelled.promise,
     request, url, source, capture: async () => JSON.parse(await readFile(join(directory, 'reset-pending.json'), 'utf8')),
     closed: () => host!.closed, settled: () => settled, release: () => gate!.resolve(), close: () => host!.close()}
 }
@@ -213,14 +213,14 @@ for (const boundary of ['activation', 'implementation'] as const) test(`the actu
   assert.equal(f.settled(), false)
   const info = await f.request('/machine')
   assert.equal(info.initializing, true)
-  const original = f.instance!
-  const receipt = await f.request('/executions/' + encodeURIComponent(original) + '/messages', {
+  const original = f.session!
+  const receipt = await f.request('/threads/' + encodeURIComponent(original) + '/messages', {
     method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({messages: [{id: 'independent', content: 'Reply while the other component loads'}]}),
   })
   assert.ok(receipt.executionId)
   for (;;) {
     t.signal.throwIfAborted()
-    const page = await f.request('/instances/' + encodeURIComponent(original) + '/history?after=0&limit=64')
+    const page = await f.request('/threads/' + encodeURIComponent(original) + '/history?after=0&limit=64')
     if (page.records.some((record: {direction: string; content: unknown}) => record.direction === 'output'
       && JSON.stringify(record.content).includes('Independent ready answer'))) break
     await new Promise(resolve => setImmediate(resolve))
@@ -231,7 +231,7 @@ for (const boundary of ['activation', 'implementation'] as const) test(`the actu
   assert.equal(components.activation.bindings.find((item: {id: string}) => item.id === 'slow').status, 'pending')
   f.release(); await f.opening
   assert.equal(f.requests.length, 1)
-  assert.equal((await f.request('/instances/' + encodeURIComponent(original))).id, original)
+  assert.equal((await f.request('/threads/' + encodeURIComponent(original))).id, original)
 })
 
 for (const hosting of [false, true]) test(`closing a readable host cancels pending component acquisition before joining it, hosting=${hosting}`, {timeout: 20000}, async t => {

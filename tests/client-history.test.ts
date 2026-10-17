@@ -265,7 +265,7 @@ test('local sends clear restored reading positions before dispatch, including re
   } finally {client.close(); await server.close()}
 })
 
-test('a same-instance continuation preserves mounted messages, draft and reading position at every observation', async () => {
+test('a same-session continuation preserves mounted messages, draft and reading position at every observation', async () => {
   const clock = new TestClock(), f = await setup([chat], new MemoryStore(), clock)
   const entry = {target: 'chat', permissions: [], conversation: true as const}
   const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, {entry, limits}, clock)

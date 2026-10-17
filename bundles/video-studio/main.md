@@ -67,8 +67,8 @@ tools:
   - video.music
   - video.probe
   - video.render
-  - machine.instance.state.read
-  - machine.instance.state.write
+  - machine.session.state.read
+  - machine.session.state.write
 next:
   select: $.output.decision
   cases:
@@ -77,7 +77,7 @@ next:
   input: $.output.request
 ---
 export default async function (input, tools) {
-  const saved = await tools["machine.instance.state.read"]({key: 'project'})
+  const saved = await tools["machine.session.state.read"]({key: 'project'})
   if (input.resume && !saved.value) throw new Error('There is no saved project to continue')
   if (!input.resume && saved.value) throw new Error('This conversation already has a project; continue it with resume:true or start a new conversation')
   if (input.resume && saved.value.pending && (saved.value.pending.kind !== 'clip' || !saved.value.pending.job?.$ref && !saved.value.pending.higgsfield))
@@ -111,7 +111,7 @@ export default async function (input, tools) {
   let version = saved.version
   project.generations ??= []
   const save = async () => {
-    const updated = await tools["machine.instance.state.write"]({key: 'project', version, value: project})
+    const updated = await tools["machine.session.state.write"]({key: 'project', version, value: project})
     version = updated.version
   }
   const checkpoint = () => ({decision: 'continue', request: {brief: project.brief, resume: true}})

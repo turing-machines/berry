@@ -12,7 +12,7 @@ import {buildComposition} from '../native/build.ts'
 test('adding a native agent permission preserves existing host Tool Targets and preparations', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-host-delegation-')), workspace = join(root, 'workspace'), state = join(root, 'machine.sqlite')
   await mkdir(workspace)
-  const tools = ["machine.service.connect", "machine.service.start", "machine.service.replace", "machine.execution.list", "machine.execution.inspect", "machine.execution.send", 'mail.exchange']
+  const tools = ["machine.service.connect", "machine.service.start", "machine.service.replace", "machine.session.read", "machine.thread.read", "machine.thread.send", 'mail.exchange']
   const path = join(root, 'assembly.yaml')
   await writeFile(path, stringify({packages: {"berry/local-computer": {version: "3"}, "berry/resend": {version: "3", config: [
     {id: 'personal', address: 'fixture@example.com', secret: 'UNAVAILABLE'}]}}, capabilities: [...tools, 'machine.state.read'],
@@ -43,9 +43,9 @@ export default async (input, tools) => input ? tools[input.tool](input.args) : '
   assert.deepEqual(retained.installation, original)
   for (const target of original.bindings) assert.ok(owner.machine.hasTarget(target), target.id)
   const limits = () => ({calls: 32, steps: 64, concurrency: 2, deadline: Date.now() + 30000})
-  const id = await owner.machine.invoke(prepared, 'use', {tool: "machine.execution.list", args: {}}, limits())
+  const id = await owner.machine.invoke(prepared, 'use', {tool: "machine.session.read", args: {}}, limits())
   assert.equal((await owner.machine.run(id)).status, 'completed')
-  assert.deepEqual(owner.machine.inspect(id).calls[0]!.target, original.bindings.find(item => item.id === "machine.execution.list"))
+  assert.deepEqual(owner.machine.inspect(id).calls[0]!.target, original.bindings.find(item => item.id === "machine.session.read"))
   const mail = await owner.machine.invoke(prepared, 'use', {tool: 'mail.exchange', args: {action: 'addresses'}}, limits())
   assert.match(JSON.stringify(await owner.machine.run(mail)), /fixture@example.com/)
   assert.deepEqual(owner.machine.inspect(mail).calls[0]!.target, original.bindings.find(item => item.id === 'mail.exchange'))
@@ -54,7 +54,7 @@ export default async (input, tools) => input ? tools[input.tool](input.args) : '
   await owner.machine.run(execution)
   const recipient = {root: child, entry: 'child', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}
   for (const [tool, args] of [
-    ["machine.execution.inspect", {execution}],
+    ["machine.thread.read", {thread: execution}],
     ["machine.service.connect", {id: 'must-not-open', recipient}],
     ["machine.service.start", {name: 'must-not-start', command: process.execPath, args: ['-e', 'process.exit(99)'], recipient}],
   ] as const) {

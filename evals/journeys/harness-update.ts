@@ -52,19 +52,19 @@ export default async function run(session: DesktopSession) {
     await page.getByRole('button', {name: 'Send', exact: true}).click()
     await expect(page.getByText(reply, {exact: true})).toBeVisible({timeout: 45000})
   }
-  const instances = async () => (await session.api.instances(session.signal)).filter(item => item.agentId === installed)
+  const sessions = async () => (await session.api.sessions(session.signal)).filter(item => item.agentId === installed)
   const openChat = async (id: string) => {
     await history(page)
-    await page.getByTestId('instance-' + id).getByRole('button', {name: 'Open OpenCode', exact: true}).click()
+    await page.getByTestId('session-' + id).getByRole('button', {name: 'Open OpenCode', exact: true}).click()
   }
   await send('First chat before update', 'Reply 1: First chat before update')
-  const first = (await instances())[0]!
+  const first = (await sessions())[0]!
   await composer.fill('First retained draft')
   await allAgents(page)
   await page.getByTestId('agent-' + installed).getByRole('button', {name: 'Manage OpenCode', exact: true}).click()
   await page.getByRole('button', {name: 'New conversation with OpenCode', exact: true}).click()
   await send('Second chat before update', 'Reply 1: Second chat before update')
-  const second = (await instances()).find(item => item.id !== first.id)!
+  const second = (await sessions()).find(item => item.id !== first.id)!
   await composer.fill('Second retained draft')
   const originals = await Promise.all([first, second].map(item => session.historyRecords(item.id)))
 
@@ -114,7 +114,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText('Update available', {exact: true})).toHaveCount(0)
   await page.getByTestId('agent-' + installed).getByRole('button', {name: 'Manage OpenCode', exact: true}).click()
   await expect(page.getByRole('button', {name: `Manage access for OpenCode from ${found.location}`, exact: true})).toBeEnabled({timeout: 90000})
-  await session.wait(instances, items => items.length === 2 && items.every(item => item.available))
+  await session.wait(sessions, items => items.length === 2 && items.every(item => item.available))
   assert.deepEqual((await scan()).candidates.find(item => item.id === found.id)!.changes, [])
   await openChat(second.id)
   await expect(composer).toHaveValue('Second retained draft')
@@ -127,7 +127,7 @@ export default async function run(session: DesktopSession) {
   }
   await page.reload()
   await session.attachLocal()
-  assert.deepEqual((await instances()).map(item => item.id).sort(), [first.id, second.id].sort())
+  assert.deepEqual((await sessions()).map(item => item.id).sort(), [first.id, second.id].sort())
   const trace = (await readFile(join(session.profile, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   const prompts = trace.filter(item => item.type === 'prompt')
   assert.deepEqual(prompts.map(item => item.text), ['First chat before update', 'Second chat before update', 'Chat 0 after self-update',

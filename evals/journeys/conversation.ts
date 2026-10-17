@@ -16,8 +16,8 @@ export default async function run(session: DesktopSession, input: {prompt: strin
   await session.evidence.json('user-input', input)
   await composer.fill(input.prompt); await composer.press('Enter')
   // Exclude the user's bubble: a matching prompt is not an agent answer.
-  const instance = await session.wait(() => session.api.instances(session.signal), values => values.some(item => item.name === input.agent))
-  const execution = instance.find(item => item.name === input.agent)!.executionId
+  const sessions = await session.wait(() => session.api.sessions(session.signal), values => values.some(item => item.name === input.agent))
+  const execution = sessions.find(item => item.name === input.agent)!.executionId
   const output = await session.wait(() => session.api.read(execution, 0, session.signal), page =>
     page.records.some(record => record.direction === 'output' && JSON.stringify(record.content).includes(input.expected)))
   await expect(page.getByText(input.expected, {exact: true}).last()).toBeVisible({timeout: Math.max(1, session.deadline - Date.now())})
@@ -26,7 +26,7 @@ export default async function run(session: DesktopSession, input: {prompt: strin
   await session.close(); await session.launch(); await session.attachLocal()
   await expect(page.isClosed()).toBe(true)
   await openAgent()
-  const restored = (await session.api.instances(session.signal)).find(item => item.name === input.agent)
+  const restored = (await session.api.sessions(session.signal)).find(item => item.name === input.agent)
   await expect(restored?.executionId).toBe(execution)
   await expect(session.page.getByText(input.expected, {exact: true}).last()).toBeVisible()
   const after = await session.api.info(session.signal)

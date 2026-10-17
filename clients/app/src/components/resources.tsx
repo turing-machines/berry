@@ -1,19 +1,19 @@
 import {useState} from 'react'
 import {Pressable, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
-import type {Api, Instance} from '../../../shared/api.ts'
+import type {Api} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {CollectionGrid, CollectionPage, CollectionSearch, CollectionEmpty, CollectionIcon, Details, StatusLabel, displayName} from '../ui/collection.tsx'
-import {OpenInstanceWindow} from './instance-view.tsx'
+import {OpenThreadWindow} from './thread-view.tsx'
 import {AgentIcon} from './agent-icon.tsx'
 import type {ServiceView} from './service.tsx'
 import type {SurfaceView} from './surface.tsx'
 import {serviceHasView} from '../views.ts'
-import {instanceStatus} from '../presentation.ts'
+import {threadStatus} from '../presentation.ts'
 import {Schedules} from './schedules.tsx'
 
 import type {ScheduleView} from '../../../../server/observations.ts'
@@ -26,21 +26,20 @@ export function activityTime(timestamp: number) {
 }
 
 export function Resources({api, tab, navigate, state, environment, componentViews, surfaces, pending, services, schedules, schedulesConnected, error,
-  openInstance, openComponent, openSurface, openService, openAgents}: {
+  openSession, openComponent, openSurface, openService, openAgents}: {
   api: Api
   tab: 'recent' | 'tools' | 'scheduled'; navigate(tab: 'recent' | 'tools' | 'scheduled'): void
   state: Snapshot; environment: Environment; componentViews: readonly InstalledComponentView[]; surfaces: readonly SurfaceView[]
   pending: readonly {id: string; error: string}[]; services: readonly ServiceView[]; schedules: readonly ScheduleView[]
-  schedulesConnected: boolean; error: string; openInstance(id: string): void; openComponent(view: InstalledComponentView): void
+  schedulesConnected: boolean; error: string; openSession(id: string): void; openComponent(view: InstalledComponentView): void
   openSurface(view: SurfaceView): void; openService(id: string): void; openAgents(): void
 }) {
   const {color, scaled, radius, font} = useStyle()
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'all' | 'working' | 'attention'>('all')
   const [details, setDetails] = useState<string>()
-  const items = [...(state.instances ?? [])].sort((a, b) => b.revision - a.revision)
-  const attention = (item: Instance) => !item.available || item.status === 'unknown' || !!item.outcome && ['failed', 'unknown', 'deadline'].includes(item.outcome.status)
+  const items = [...(state.sessions ?? [])].sort((a, b) => b.revision - a.revision)
   const matching = items.filter(item => [item.title, item.name, item.preview, item.id].some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-    && (filter === 'all' || (filter === 'working' ? item.status === 'running' : attention(item))))
+    && (filter === 'all' || (filter === 'working' ? threadStatus(item).working : threadStatus(item).problem)))
   const card = {padding: scaled(20), gap: scaled(14), borderRadius: radius(16), borderWidth: 1, borderColor: color.border, backgroundColor: color.surface} as const
   const tools = tab === 'tools' || !!(componentViews.length || surfaces.length || pending.length || services.length)
   const scheduled = tab === 'scheduled' || !!schedules.length
@@ -63,30 +62,30 @@ export function Resources({api, tab, navigate, state, environment, componentView
         </View>
       </>}
       <CollectionGrid>{matching.map(item => {
-        const label = item.title ?? item.name, expanded = details === item.id
+        const label = item.title ?? item.name, expanded = details === item.id, status = threadStatus(item)
         // The card opens its conversation, like a row in Messages: who it is
         // with, what it is about, when, and a status only when one matters.
-        return <View key={item.id} testID={`instance-${item.id}`} style={{...card, flexGrow: 1}}>
+        return <View key={item.id} testID={`session-${item.id}`} style={{...card, flexGrow: 1}}>
           <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: scaled(8)}}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${label}`} disabled={!!state.resetting || !!state.selecting} onPress={() => openInstance(item.id)}
+            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${label}`} disabled={!!state.resetting || !!state.selecting} onPress={() => openSession(item.id)}
               style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: scaled(14)}}>
               {item.icons ? <AgentIcon name={displayName(item)} icons={item.icons} size={44} /> : <CollectionIcon icon={item.conversation ? 'conversation' : 'document'} />}
               <View style={{flex: 1, minWidth: 0, gap: scaled(4)}}>
                 <Text numberOfLines={1} style={{color: color.ink, fontSize: scaled(15), fontWeight: font.weight.semibold}}>{displayName(item)}</Text>
                 {!!item.preview && <Text numberOfLines={2} style={{color: color.secondary, fontSize: scaled(14), lineHeight: scaled(20)}}>{item.preview}</Text>}
                 <Text style={{color: color.muted, fontSize: scaled(12)}}>{activityTime(item.updatedAt)}</Text>
-                {(item.status !== 'idle' || attention(item)) && <View style={{alignItems: 'flex-start', paddingTop: scaled(4)}}><StatusLabel label={instanceStatus(item)} attention={attention(item)} /></View>}
+                {status.label !== 'Ready' && <View style={{alignItems: 'flex-start', paddingTop: scaled(4)}}><StatusLabel label={status.label} attention={!!status.problem} /></View>}
               </View>
             </Pressable>
             <Button label={`Details for ${label}`} icon="more" compact selected={expanded} onPress={() => setDetails(expanded ? undefined : item.id)} />
           </View>
           {!item.available && <Text style={{color: color.secondary, fontSize: scaled(14), lineHeight: scaled(21)}}>Your history is saved. This agent is unavailable right now; the conversation continues when it is available again.</Text>}
           {expanded && <View style={{gap: scaled(10), borderTopWidth: 1, borderColor: color.border, paddingTop: scaled(12)}}>
-            {state.machineId && state.generation !== undefined && <OpenInstanceWindow environment={environment} label={`Open ${label} in new window`}
-              target={{kind: 'instance', machineId: state.machineId, generation: state.generation, id: item.id}} />}
+            {state.machineId && state.generation !== undefined && <OpenThreadWindow environment={environment} label={`Open ${label} in new window`}
+              target={{kind: 'thread', machineId: state.machineId, generation: state.generation, id: item.id}} />}
             <Text style={{color: color.secondary, fontSize: scaled(12)}}>Last activity: {new Date(item.updatedAt).toLocaleString()}</Text>
-            <Details><Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>Instance: {item.id}</Text>
-              <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>Status: {item.status}</Text>
+            <Details><Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>Session: {item.id}</Text>
+              <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>Status: {status.label}</Text>
               {!!item.reason && <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>{item.reason}</Text>}
             </Details>
           </View>}

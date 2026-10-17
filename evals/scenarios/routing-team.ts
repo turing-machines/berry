@@ -13,7 +13,7 @@ import {composeRoutines} from '../../composition/native.ts'
 import {models,describeModels} from '../../composition/models.ts'
 import {Communication,communicationNames} from '../../composition/communication.ts'
 import {machineTool} from '../../composition/machine-description.ts'
-import {instanceTools} from '../../composition/instance.ts'
+import {sessionTools} from '../../composition/session.ts'
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
 import {JavaScript} from '../../adapters/code/javascript.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -52,7 +52,7 @@ export default scenario({id:'routing-team',version:'8',boundary:'api',modelMode:
     const budget=String(context.input.budgetUSD);assert.ok(Number(budget)>0&&Number(budget)<=.1)
     const clock=new SystemClock(),code=new JavaScript(),requests:any[]=[],cases:any[]=[],timeline:any[]=[]
     const gates=new Map(team.map(item=>[item.name,Promise.withResolvers<void>()])),busy=new Map<string,string>()
-    const grants=[...communicationNames,"machine.catalog.read","machine.instance.read",'team-hold','team-driver',modelDefaults.classification,'route','route_choice','agent_choice','thread']
+    const grants=[...communicationNames,"machine.catalog.read","machine.session.read","machine.session.state.read","machine.session.state.write",'team-hold','team-driver',modelDefaults.classification,'route','route_choice','agent_choice']
     let communication!:Communication,usage!:Usage,mainPermissions:readonly string[]=[]
     const provider=new OpenRouterComponent(),capacity=finiteReserve(describeModels([provider],[modelDefaults.classification]).models[0]!)!
     assert.ok(capacity&&Number(capacity.usd)<=Number(budget),'Worst-case classifier exposure must fit the explicit allowance')
@@ -84,10 +84,10 @@ export default scenario({id:'routing-team',version:'8',boundary:'api',modelMode:
         return response
       },[modelDefaults.classification,'team-driver'],usage,[modelDefaults.classification,'team-driver'],[driver])
       communication=new Communication(machine,clock,grants)
-      const tools=[...communication.bindings,...instanceTools(machine),
+      const tools=[...communication.bindings,...sessionTools(machine),
         machineTool(machine,{host:{platform:process.platform,architecture:process.arch,mode:'local'},environment:new Map(),components:async()=>[],observations:()=>[],harnesses:async()=>undefined,now:()=>clock.now()})]
-      const main=parseRoutine('---\nname: team_caller\ndescription: Controlled evaluation caller\nconversation: true\nroute:\n  routine: route\n  thread: thread\nmodel:\n  select:\n    operation: generation\ntools:\n  - thread: {async: true}\nport:\n  input: true\n  output: true\n  limits: {messages: 512, bytes: 1048576, pending: 32}\n---\nAnswer briefly.')
-      const native=composeRoutines([main,...['route','route_choice','agent_choice','thread'].map(name=>parseRoutine(readFileSync('bundles/threads/'+name+'.md','utf8')))],catalog,tools,grants,new Map(),false,new Map(),code)
+      const main=parseRoutine('---\nname: team_caller\ndescription: Controlled evaluation caller\nconversation: true\nroute:\n  routine: route\nmodel:\n  select:\n    operation: generation\nport:\n  input: true\n  output: true\n  limits: {messages: 512, bytes: 1048576, pending: 32}\n---\nAnswer briefly.')
+      const native=composeRoutines([main,...['route','route_choice','agent_choice'].map(name=>parseRoutine(readFileSync('bundles/threads/'+name+'.md','utf8')))],catalog,tools,grants,new Map(),false,new Map(),code)
       mainPermissions=native.routines.find(routine=>routine.binding.id==='team_caller')!.permissions
       const hold:Binding={id:'team-hold',version:'1',tool:{definition:{name:'team-hold',description:'Evaluation-controlled asynchronous work boundary'},async execute(input,call){
         const name=(input as {agent:typeof team[number]['name']}).agent;busy.set(call.id,name);timeline.push({at:Date.now(),agent:name,callId:call.id,event:'work-started'})
@@ -125,15 +125,17 @@ export default scenario({id:'routing-team',version:'8',boundary:'api',modelMode:
     const routed=(before:ReadonlySet<string>)=>machine.inspect(machine.queries.latest(caller)).calls.filter(call=>!before.has(call.id))
     const peers=async()=>Promise.all(machine.executions.filter(view=>view.parentCallId===null&&team.some(peer=>peer.name===view.target.id))
       .map(async view=>({id:view.id,name:view.target.id,state:view.state===null?{inputs:[]}:await machine.value(view.state)as any})))
-    // Each message is routed by one call before the conversation answers; a
-    // thread delivery then stays open until the thread's worker answers.
+    // Each message is routed by one call before the conversation answers; the
+    // router delivers it to the chosen session itself.
     const send=async(id:string,content:Json,original:string,expected:string|undefined,item:typeof team[number],retry=false)=>{
       const before=new Set(machine.inspect(machine.queries.latest(caller)).calls.map(call=>call.id)),at=Date.now()
       const sent={id,content},sequence=await machine.send(caller,sent)
       if(retry)assert.equal(await machine.send(caller,sent),sequence,'Exact transport retry must retain the original admission')
+      // A decision to answer here delivers nothing; it is graded, not awaited.
       await wait(async()=>{const route=routed(before).find(call=>call.target?.definition.name==='route')
-        return !!route?.outcome&&(route.outcome.status!=='completed'||routed(before).some(call=>call.target?.definition.name==='thread')
-          ||(await peers()).some(peer=>peer.state.inputs.some((value:Json)=>text(value).includes(original))))},'Routing must decide and deliver')
+        if(!route?.outcome)return false
+        if(route.outcome.status!=='completed'||((await machine.outcome(route.outcome)).content as any)?.route!=='thread')return true
+        return (await peers()).some(peer=>peer.state.inputs.some((value:Json)=>text(value).includes(original)))},'Routing must decide and deliver')
       await delay(50,undefined,{signal:context.signal})
       const calls=(await Promise.all(machine.executions.map(view=>machine.details(view.id)))).flatMap(view=>view.calls).filter(call=>!before.has(call.id))
       const route=routed(before).find(call=>call.target?.definition.name==='route')!
@@ -150,7 +152,7 @@ export default scenario({id:'routing-team',version:'8',boundary:'api',modelMode:
       const thread=decision?.route==='thread'?decision.thread as string:null
       const passed=!!thread&&deliveries.length===1&&deliveries[0]!.execution===thread&&deliveries[0]!.agent===item.name&&(expected===undefined||thread===expected)
       return {id:'team-'+item.name,routeCallId:route.id,project:item.project,request:content,expectedThread:expected??null,expectedAgent:item.name,decision,deliveries,passed,
-        elapsedMs:Date.now()-at,activeWork:busy.size,classifierCalls:classification.length,sendCalls:calls.filter(call=>call.target?.definition.name==="machine.execution.send").length}
+        elapsedMs:Date.now()-at,activeWork:busy.size,classifierCalls:classification.length,sendCalls:calls.filter(call=>call.target?.definition.name==="machine.thread.send").length}
     }
     // Every phase starts the ten threads; amend then continues each of them.
     const opened:any[]=[]

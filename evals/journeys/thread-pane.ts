@@ -35,10 +35,10 @@ export default async function run(session: DesktopSession) {
       await session.evidence.save(name, await session.page.screenshot(), 'image/png')
     })
     // Home, its thread with Trip planner and that thread's own with Researcher.
-    const instances = (await f.agents.instances()).items.length
-    assert.deepEqual({instances, errors}, {instances: 3, errors: []})
+    const sessions = (await f.agents.sessions()).items.length
+    assert.deepEqual({sessions, errors}, {sessions: 3, errors: []})
     await session.evidence.save('thread-history.bundle', await f.machine.export(), 'application/json')
-    await session.evidence.json('result', {instances, modelCalls: 0, errors})
+    await session.evidence.json('result', {sessions, modelCalls: 0, errors})
   } finally {
     try {await session.capture()} finally {
       await session.close()
