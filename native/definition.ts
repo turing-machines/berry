@@ -7,7 +7,7 @@ import {definitionFields} from '../machine/control/tool-definition.ts'
 
 export const sourceFields: Readonly<Record<'instructions' | 'model' | 'code', readonly string[]>> = Object.freeze({
   instructions: Object.freeze(['name', 'title', 'description', 'tools']),
-  model: Object.freeze([...definitionFields, 'model', 'configure', 'tools', 'permissions', 'compaction', 'port', 'conversation', 'next']),
+  model: Object.freeze([...definitionFields, 'model', 'configure', 'route', 'tools', 'permissions', 'compaction', 'port', 'conversation', 'next']),
   code: Object.freeze([...definitionFields, 'language', 'tools', 'permissions', 'port', 'conversation', 'next', 'catalog']),
 })
 
@@ -24,6 +24,10 @@ type RoutineContract = Readonly<{
 export type ModelRoutineDefinition = RoutineContract & Readonly<{
   model: ModelSelection
   configure?: Readonly<{routine: string; fields: readonly string[]}>
+  // A conversation's router: each batch of messages the person sends is first
+  // routed to an answer here, a new thread or one of its open threads; thread
+  // names the asynchronous Tool connection that delivers it to that thread.
+  route?: Readonly<{routine: string; thread: string}>
   instructions: string
   compaction?: CompactionOptions
 }>

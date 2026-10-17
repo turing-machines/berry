@@ -14,8 +14,8 @@ import type {ChatSubmission, Observation} from '@berry/cloud-client/gateway'
 type Report = {id: string; machineId: string; classifier: {id: string; outcome: {status: string} | null}; prepared: unknown;
   outputs: {content: unknown}[]; unresolved: number; installations: {available: boolean; package?: {name: string}}[]; models: {operation: string; interaction: string}[];
   calls: {target?: {definition: {name: string}}; outcome?: {status: string; content?: unknown} | null}[]}
-export default scenario({id: 'cloud-assistant', version: '1', boundary: 'contract', modelMode: 'controlled', timeoutMs: 120000,
-  evidenceBytes: 67108864, description: 'Prepare the complete shipped Assistant, interrupt its Cloud classification, then retain one decision and continue native streaming through GET-only recovery.',
+export default scenario({id: 'cloud-assistant', version: '2', boundary: 'contract', modelMode: 'controlled', timeoutMs: 120000,
+  evidenceBytes: 67108864, description: 'Prepare the complete shipped Assistant, interrupt the Cloud classification that routes its first message, then retain one decision and continue native streaming through GET-only recovery.',
   async run(context) {
     const accepted = new Map<string, ChatSubmission>(), errors: string[] = []
     let complete = false, classifications = 0, generations = 0, gets = 0
@@ -41,21 +41,19 @@ export default scenario({id: 'cloud-assistant', version: '1', boundary: 'contrac
         if (!complete) {response.writeHead(200, {'content-type': 'application/json'}); response.end(JSON.stringify(receipt(submission, undefined, 'pending'))); return}
         const answers = Object.fromEntries(Object.entries(input.questions as Record<string, {type: string; criteria: Record<string, unknown>}>).map(([name, q]) => {
           assert.equal(q.type, 'choice')
-          assert.ok(Object.hasOwn(q.criteria, 'none'), 'The current routing contract must expose the no-match choice')
-          const labels = Object.keys(q.criteria), selected = 'none'
+          assert.ok(Object.hasOwn(q.criteria, 'here'), 'The routing contract must offer an answer in the conversation')
+          const labels = Object.keys(q.criteria), selected = 'here'
           return [name, {type: 'choice', choice: selected, confidence: 1, probabilities: Object.fromEntries(labels.map(label => [label, Number(label === selected)]))}]
         }))
         observations = receipt(submission, {id: 'gen-controlled', model: classificationProfile.model, provider: 'TypeSafe', answers,
           usage: {input_tokens: 84, output_tokens: 12, cost: 0.000003528}}).observations.slice()
       } else {
         assert.equal(input.stream, true)
-        const routed = input.messages.some((message: {role?: string}) => message.role === 'tool')
+        assert.equal(classifications, 1, 'The message is routed before the conversation answers it')
         const frame = (delta: unknown, reason: string | null = null, usage?: unknown) => `data: ${JSON.stringify({id: 'gen-controlled', model: 'x-ai/grok-4.7',
           choices: [{index: 0, delta, finish_reason: reason}], ...(usage ? {usage} : {})})}\n\n`
         const usage = {prompt_tokens: 200, completion_tokens: 20, total_tokens: 220}
-        const body = (routed ? frame({role: 'assistant', content: 'The original Cloud decision was retained.'}) + frame({}, 'stop', usage)
-          : frame({role: 'assistant', tool_calls: [{index: 0, type: 'function', id: 'route-once', function: {name: 'route_request',
-            arguments: JSON.stringify({message: 'Answer the current question in this conversation.'})}}]}) + frame({}, 'tool_calls', usage)) + 'data: [DONE]\n\n'
+        const body = frame({role: 'assistant', content: 'The original Cloud decision was retained.'}) + frame({}, 'stop', usage) + 'data: [DONE]\n\n'
         observations = [{sequence: 1, kind: 'transport', providerId: null, detail: {status: 200, format: 'sse'}, bodyBase64: ''},
           {sequence: 2, kind: 'chunk', providerId: null, detail: {}, bodyBase64: Buffer.from(body).toString('base64')},
           {sequence: 3, kind: 'result', providerId: 'gen-controlled', detail: {replayComplete: true, success: true}, bodyBase64: ''}]
@@ -99,14 +97,14 @@ export default scenario({id: 'cloud-assistant', version: '1', boundary: 'contrac
     const io = await evidence.json<{classifications: number; generations: number; gets: number; errors: string[]}>('transport')
     const pass = before.id === after.id && before.machineId === after.machineId && before.classifier.id === after.classifier.id
       && before.classifier.outcome === null && after.classifier.outcome?.status === 'completed' && isDeepStrictEqual(before.prepared, after.prepared)
-      && after.unresolved === 0 && io.classifications === 1 && io.generations === 2 && io.gets > 2 && !io.errors.length
+      && after.unresolved === 0 && io.classifications === 1 && io.generations === 1 && io.gets > 2 && !io.errors.length
       && after.installations.some(item => item.available && item.package?.name === 'berry/assistant')
       && ['classification/request', 'generation/request', 'generation/stream'].every(operation => after.models.some(model => `${model.operation}/${model.interaction}` === operation))
-      && after.calls.some(call => call.target?.definition.name === 'route_request' && call.outcome?.status === 'completed'
-        && (call.outcome.content as {decision?: string})?.decision === 'clarify')
-      && after.calls.some(call => call.target?.definition.name === 'route_choice' && call.outcome?.status === 'completed' && call.outcome.content === 'none')
+      && after.calls.some(call => call.target?.definition.name === 'route' && call.outcome?.status === 'completed'
+        && (call.outcome.content as {route?: string})?.route === 'here')
+      && after.calls.some(call => call.target?.definition.name === 'route_choice' && call.outcome?.status === 'completed' && call.outcome.content === 'here')
       && JSON.stringify(after.outputs).includes('The original Cloud decision was retained.')
-    return {status: pass ? 'pass' : 'fail', explanation: 'The full shipped Assistant prepares and routes through Cloud classification, then continues after actual process loss without another classification submission. Controlled probabilities and receipts establish machine/protocol behavior, not semantic model quality, PostgreSQL settlement, live supplier approval or desktop acceptance.',
+    return {status: pass ? 'pass' : 'fail', explanation: 'The full shipped Assistant prepares and routes its first message through Cloud classification, then continues after actual process loss without another classification submission. Controlled probabilities and receipts establish machine/protocol behavior, not semantic model quality, PostgreSQL settlement, live supplier approval or desktop acceptance.',
       evidence: ['before', 'after', 'transport', 'start.bundle', 'resume.bundle']}
   }}],
 })

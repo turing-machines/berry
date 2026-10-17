@@ -52,9 +52,9 @@ imports:
   - name: gen_ui
     manifest: ../ui/package.yaml
     export: gen_ui
-  - name: task
-    manifest: ../task/package.yaml
-    export: task
-  - name: route_choice
-    manifest: ./routing/package.yaml
-    export: route_choice
+  - name: route
+    manifest: ../threads/package.yaml
+    export: route
+  - name: thread
+    manifest: ../threads/package.yaml
+    export: thread

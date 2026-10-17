@@ -275,19 +275,20 @@ journeys are not live model evaluations.
 
 `routing-team.ts` installs ten distinct public worker agents with separate
 capabilities, tasks and retained histories. With input
-`{"agents":10,"budgetUSD":"0.05"}`, ten asynchronous worker calls overlap while
-the shipped `route_request` and live Jev classifier route ten amendments. Similar
-project names, exact execution delivery, an attachment containing conflicting
-instructions, Unicode and an exact transport retry are included. Independent
-expected computation results and original execution identities determine success;
-a new duplicate instance is a failure even when it calculates a correct answer.
+`{"agents":10,"budgetUSD":"0.05"}`, one controlled conversation first starts
+ten threads through the shipped thread router and live Jev classifier, so that
+ten asynchronous worker calls overlap, then routes ten amendments to those
+threads. Similar project names, more threads than one comparison of eight holds,
+an attachment containing conflicting instructions, Unicode and an exact
+transport retry are included. Independent expected computation results and the
+original thread identities determine success; a new duplicate thread is a
+failure even when it calculates a correct answer.
 
-Add `"phase":"start"` to separately route ten initial tasks through the same
-mechanism. This reveals agents omitted from the classifier's candidate page.
-These are **controlled callers and code workers with a live classifier**; they
-do not measure Assistant context formulation, native harness behavior or the
-packaged renderer. Keep the exact installed source snapshot when qualifying an
-installed app.
+Add `"phase":"start"` to grade the ten new threads alone: each must reach the
+right agent among more agents than one comparison holds. These are **controlled
+callers and code workers with a live classifier**; they do not measure Assistant
+generation, native harness behavior or the packaged renderer. Keep the exact
+installed source snapshot when qualifying an installed app.
 
 Run live cases with the ordinary `eval run` command and explicit private provider
 credentials. The scenario bounds both request count and conservative classifier
@@ -296,10 +297,9 @@ The separate `evals/suites/routing-team.json` contains only the no-inference
 preflight.
 
 `npm run eval:semantic-routing` runs both live ten-agent phases through that
-same maintained runner. Each input has one admitted `route_request`; semantic
-choices may span several bounded comparisons, while exact literal execution
-delivery needs no classifier. Analysis groups comparisons by their original
-routing Call rather than assuming one model call per request. The controlled
+same maintained runner. Each input has one routing call; its choices may span
+several bounded comparisons of threads and agents. Analysis groups comparisons
+by their original routing Call rather than assuming one model call per request. The controlled
 packaged Gen UI and workspace journeys are in `evals/suites/gen-ui-actions.json`
 and `evals/suites/client-foundation.json`.
 

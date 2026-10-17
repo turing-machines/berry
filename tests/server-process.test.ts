@@ -300,6 +300,15 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       const chunks: Buffer[] = []
       for await (const chunk of request) chunks.push(chunk as Buffer)
       const body = JSON.parse(Buffer.concat(chunks).toString())
+      // The fixture sends every provider request here; a classification carries questions.
+      if (body.questions && !body.messages) {
+        // Each message is routed first; these ordinary requests are answered in the conversation.
+        const answers = Object.fromEntries(Object.entries(body.questions as Record<string, {criteria: Record<string, string>}>).map(([name, question]) =>
+          [name, {type: 'choice', choice: 'here', confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, Number(label === 'here')]))}]))
+        response.writeHead(200, {'content-type': 'application/json'})
+        response.end(JSON.stringify({model: body.model, answers, usage: {input_tokens: 1, output_tokens: 1}}))
+        return
+      }
       requests.push(body)
       assert.equal(body.stream, true)
       const readers=body.tools.filter((tool:any)=>tool.function.name === 'computer_read_text')
@@ -397,7 +406,9 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   second.child.kill('SIGTERM')
   await second.exited
   const events = w.recorded()
-  assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
+  assert.equal(events.filter(event => event.type === 'execution.started' && event.parentCallId === null).length, 1)
   assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
-  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 7, 'Three profile reads, three inferences and the file read')
+  // Each message is first routed: the router reads its instance and makes one classification.
+  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 11,
+    'Three profile reads, three inferences, the file read and two routing decisions of two Tool calls each')
 })

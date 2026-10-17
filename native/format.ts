@@ -145,7 +145,7 @@ exact declared name or external/import alias, then a unique source name with tha
 final segment. Missing or ambiguous matches fail. Prefer qualified references across
 namespaces so adding another source cannot make a short reference ambiguous.
 These rules cover content references, instruction inclusion, tools, next,
-configure.routine and compaction.summary. entry and exports have no caller namespace.
+configure.routine, route.routine and compaction.summary. entry and exports have no caller namespace.
 !ref source_name is a YAML tag capturing an exact address inside schema const/enum
 or next.input. A literal {$ref: name} is ordinary data, not this language operation.
 Double-brace source names include instructions at build time; double-square source
@@ -199,6 +199,11 @@ classification. configure has routine and a distinct nonempty fields array;
 it is optional generation policy, not public invocation arguments. Load the model
 composition guide before authoring it. Configuration cannot alter authority,
 connections, ports, contracts or deadlines.
+A conversation's optional route has routine and thread. Before a turn, each batch
+of the person's messages goes to routine, called with {messages, recent, threads}
+under the conversation's authority. Its output {route: thread, thread, title,
+request, message?} sends them through thread, the name of an async Tool connection
+that the model is not offered; any other output answers them in the conversation.
 
 Build, bind, run and install
 Write package.yaml and ordinary source files, then call machine.package.build with its

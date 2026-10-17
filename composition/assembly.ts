@@ -266,6 +266,8 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     let development: Development | undefined
     // Captured Development Targets are restored before a preparation that
     // names them binds; otherwise it would bind the current Development Tools.
+    // A preparation granted them waits too: the Tools supplied at its load are
+    // what its granted routines may use, so they must not depend on timing.
     const retained = Promise.withResolvers<void>()
     const settled = async (promise: Promise<unknown>, signal?: AbortSignal) => {
       signal?.throwIfAborted()
@@ -275,7 +277,8 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
       finally {signal?.removeEventListener('abort', abort)}
     }
     const loading: CompositionLoader = async (...args) => {
-      if (args[4]?.some(target => developmentNames.includes(target.id))) await settled(retained.promise, args[7])
+      if (args[4]?.some(target => developmentNames.includes(target.id)) || args[2].some(id => developmentNames.includes(id)))
+        await settled(retained.promise, args[7])
       for (;;) {
         args[7]?.throwIfAborted()
         const next = changed.promise, current = bound

@@ -121,8 +121,8 @@ test('instance context returns the opened preparation and omits an ambiguous tec
     .map(async call => (await f.machine.outcome(call.outcome!)).content))
   await f.chat(declared, 'load', 'declared-context')
   await f.chat(technical, 'load', 'technical-context')
-  assert.deepEqual(await contexts(declared), [{instanceId: declared, preparation: revised}])
-  assert.deepEqual(await contexts(technical), [{instanceId: technical}],
+  assert.deepEqual(await contexts(declared), [{instanceId: declared, opening: 'instance', preparation: revised}])
+  assert.deepEqual(await contexts(technical), [{instanceId: technical, opening: 'startup'}],
     'Matching executable bindings alone cannot identify one of two package preparations')
 })
 

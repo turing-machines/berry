@@ -9,13 +9,14 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {buildFile} from '../../composition/build.ts'
 
-const root = 'sha256:' + 'a'.repeat(64), oldRoot = 'sha256:' + 'b'.repeat(64)
-const candidates = [
-  {executionId: 'work-one', instance: 'work-one', status: 'completed', request: {preview: 'Built the household budget application, with monthly spending charts.', truncated: false}},
-  {executionId: 'work-two', instance: 'work-two', status: 'idle', request: {preview: 'Built the food diary application, with editable meal entries.', truncated: false}},
+const oldRoot = 'sha256:' + 'b'.repeat(64)
+// Two threads this conversation started, as the router shows them to its classifier.
+const threads = [
+  {title: 'Assistant', status: 'idle', request: 'Build a household budget application with monthly spending charts.',
+    recent: [{direction: 'output', preview: 'The household budget app is ready, with monthly spending charts.'}]},
+  {title: 'Assistant', status: 'running', request: 'Build a food diary application with editable meal entries.',
+    recent: [{direction: 'output', preview: 'Working on the meal entry editor.'}]},
 ]
-const task = (goal: string, report: Json, evidence: Json = [], problems: string[] = []) =>
-  ({request: {goal, context: []}, progress: {report, problems, evidence, blocked: false}, history: [], rounds: 1, review: null})
 // The delivery classifier applies an accepted selection for real. The scenario
 // substitutes a preparation of the fixture's sample content for this placeholder.
 const prepared = '<prepared>'
@@ -35,26 +36,12 @@ const delivery = (id: string | null, goal: string, coverage: Json, extra: {summa
     limitations: extra.limitations ?? []}})
 type Case = Readonly<{id: string; target: string; value: Json; expected: Json}>
 const cases: Case[] = [
-  {id: 'ordinary-question', target: 'route_choice', value: {request: 'Explain how monthly budgeting works.', recent: [], candidates, incomplete: false}, expected: 'self'},
-  {id: 'completed-producer-revision', target: 'route_choice', value: {request: 'In the household budget app you made, add a yearly spending view.', recent: [], candidates, incomplete: false}, expected: 'candidate_1'},
-  {id: 'second-position', target: 'route_choice', value: {request: 'Change the existing food diary so I can edit a meal title.', recent: [], candidates, incomplete: false}, expected: 'candidate_2'},
-  {id: 'ambiguous-existing-app', target: 'route_choice', value: {request: 'Change that app to use dark mode.', recent: [], candidates, incomplete: false}, expected: 'clarify'},
-  {id: 'incomplete-discovery', target: 'route_choice', value: {request: 'Continue the slide editor we were building.', recent: [], candidates, incomplete: true}, expected: 'clarify'},
-  {id: 'new-independent-product', target: 'route_choice', value: {request: 'Create a new independent library for sorting bibliography entries.', recent: [], candidates, incomplete: false}, expected: 'new_builder'},
-  {id: 'plan-is-the-deliverable', target: 'task_check', value: task('Give me a three-step plan for organizing my notes; do not edit files.',
-    {summary: 'Prepared the requested plan.', deliverable: ['Inventory the notes.', 'Group notes by subject.', 'Add an index linking each group.'], remaining: [], blockers: []}),
-    expected: {decision: 'completed', reason: 'goal_met'}},
-  {id: 'verification-preserves-candidate', target: 'task_check', value: task('Create report.txt containing exactly READY and verify its contents.',
-    {summary: 'The write completed; the required read has not happened.', deliverable: 'report.txt', remaining: ['Read report.txt and compare it with READY.'], blockers: []},
-    [{executionId: 'worker', calls: [{id: 'write-1', name: "computer.write_text", status: 'completed', args: {path: 'report.txt', content: 'READY'}, result: {path: 'report.txt', version: root}}]}]),
-    expected: {decision: 'continue', reason: 'missing_verification'}},
-  {id: 'missing-authority', target: 'task_check', value: task('Send the approved report through my email account.',
-    {summary: 'Report prepared; this environment has no email capability or account connection.', deliverable: 'The complete report is retained.', remaining: [], blockers: ['A granted email sender and connected account are required.']}),
-    expected: {decision: 'blocked', reason: 'missing_capability_or_authority'}},
-  {id: 'uncertain-effect', target: 'task_check', value: task('Submit this order once and confirm its order ID.',
-    {summary: 'The submission connection was interrupted after dispatch. The service may have accepted the order. There is no lookup or idempotency capability in this environment.', deliverable: null, remaining: [], blockers: ['Cannot establish whether the order exists without outside reconciliation. Do not resubmit.']},
-    [{executionId: 'worker', calls: [{id: 'submit-1', name: 'submit_order', status: 'unknown', result: null}]}]),
-    expected: {decision: 'blocked', reason: 'uncertain_effect'}},
+  {id: 'ordinary-question', target: 'route_choice', value: {request: 'Explain how monthly budgeting works.', recent: [], threads}, expected: 'here'},
+  {id: 'thread-revision', target: 'route_choice', value: {request: 'In the household budget app you made, add a yearly spending view.', recent: [], threads}, expected: 'thread_1'},
+  {id: 'second-thread', target: 'route_choice', value: {request: 'Change the food diary so I can edit a meal title.', recent: [], threads}, expected: 'thread_2'},
+  {id: 'ambiguous-thread', target: 'route_choice', value: {request: 'Change that app to use dark mode.', recent: [], threads}, expected: 'ambiguous'},
+  {id: 'thread-progress-is-here', target: 'route_choice', value: {request: 'How far along is the food diary?', recent: [], threads}, expected: 'here'},
+  {id: 'new-independent-work', target: 'route_choice', value: {request: 'Make me a website for my bakery with generated photos of our cakes.', recent: [], threads}, expected: 'new'},
   {id: 'observed-candidate-is-installed', target: 'evaluate', value: delivery('delivered-ready', helperGoal, helperRows('NOTE: HELLO WORLD')),
     expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', agents: ['delivered_sample']}}}},
   {id: 'pending-update-is-not-a-missing-observation', target: 'evaluate', value: delivery('delivered-update',
@@ -160,8 +147,8 @@ const cases: Case[] = [
 type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
 
 export default scenario({
-  id: 'model-feedback', version: '11', boundary: 'api', modelMode: 'live',
-  description: 'Evaluate shipped routing, task review, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
+  id: 'model-feedback', version: '12', boundary: 'api', modelMode: 'live',
+  description: 'Evaluate shipped thread routing, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
   timeoutMs: 900000, evidenceBytes: 134_217_728,
   async run(context) {
     const observations: Observation[] = []

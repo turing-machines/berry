@@ -118,6 +118,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   const dependencies = (source: RoutineDefinition) => [...new Set([...toolNames(source), ...nextNames(source.next), ...readable(source),
     ...(templates.get(source.definition.name)?.dependencies ?? []),
     ...('configure' in source && source.configure ? [source.configure.routine] : []),
+    ...('route' in source && source.route ? [source.route.routine] : []),
     ...('compaction' in source && source.compaction?.summary ? [source.compaction.summary] : [])])]
   for (const [name, policy] of policies) {
     if (!names.has(name) || typeof policy.version !== 'string' || !policy.version.trim() || typeof policy.select !== 'function') {
@@ -419,7 +420,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
     template ? {definition: template, parts: templateParts!, readers: template.reads.map(read => ({target: targets.get(read.target)!, permissions: []}))} : undefined,
     source.next && nextNames(source.next).some(name => targets.get(name)!.kind === 'tool') ? 1 : 0,
     new Map(catalog.bindings.map(binding => [binding.id, targetOf(binding)])), 'generation' in model && model.descriptor.tools
-      ? (permissions, output) => declaredSupply(permissions, output, false) : undefined)
+      ? (permissions, output) => declaredSupply(permissions, output, false) : undefined,
+    source.route ? {target: targets.get(source.route.routine)!, permissions: granted(source.route.routine)} : undefined)
   })
   const presented = routines.map((routine, index) => {
     const source = nodes[index]!.source

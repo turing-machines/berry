@@ -7,11 +7,8 @@ description: Invoke an unchanged shipped classifier with the complete supplied
 entry: feedback_probe
 imports:
   - name: route_choice
-    manifest: ../../../bundles/assistant/routing/package.yaml
+    manifest: ../../../bundles/threads/package.yaml
     export: route_choice
-  - name: task_check
-    manifest: ../../../bundles/task/review/package.yaml
-    export: task_check
   - name: gen_ui
     manifest: ../../../bundles/ui/package.yaml
     export: gen_ui

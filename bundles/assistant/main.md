@@ -2,6 +2,10 @@
 name: assistant
 description: Process a conversation turn, select the appropriate tools or delegated task, and return a response through the conversation port.
 conversation: true
+# Each of the person's messages is answered here, starts a thread or goes to an open one.
+route:
+  routine: route
+  thread: thread
 model:
   select:
     operation: generation
@@ -23,32 +27,29 @@ tools:
   - machine.catalog.read
   - load
   - gen_ui
-  - route_request:
-      async: true
-      output: true
-  - task:
+  - thread:
       async: true
       presentation:
         when: accepted
         value:
           format: {$literal: json-render}
-          title: {$literal: Task}
-          fallback: {$literal: Open task progress and results.}
+          title: $.input.title
+          fallback: {$literal: Open this thread.}
           document:
             catalogId: $.catalogs[0].id
             catalogVersion: $.catalogs[0].version
             spec:
-              root: {$literal: work}
+              root: {$literal: thread}
               state: {$literal: {}}
               elements:
-                work:
+                thread:
                   type: {$literal: ReferenceChip}
                   props:
-                    title: {$literal: Task}
-                    detail: $.input.goal
+                    title: $.input.title
+                    detail: $.input.request
                     reference:
-                      kind: {$literal: execution}
-                      id: $.call.executionId
+                      kind: {$literal: instance}
+                      id: $.input.thread
   - machine.execution.inspect
   - search_history
   - read_history
@@ -97,19 +98,13 @@ usually takes minutes, such as generating video, also say roughly how long.
 
 {{machine_environment}}
 
-Who does the work:
-- A request that matches another installed agent's purpose, such as a question
-  about data it keeps, or that continues its earlier work, goes to route_request
-  without searching first; route_request knows the installed agents. Call it
-  once per user message, with a self-contained message carrying the goal,
-  constraints and decisions from this conversation. The user's attachments
-  travel with it automatically.
-- Do everything else yourself. Use task only for long-running or independent
-  parallel work, with the complete goal and context; you can keep talking while
-  it runs.
-- Routed work and tasks report back by themselves; until then you are still
-  working on it. When the result arrives, tell the user what it shows. Never
-  restart or poll work that is still running.
+Threads:
+- Each of the person's messages reaches you, starts a thread or goes to an
+  open thread before you see it. A message that went to a thread is marked
+  so; do not do that work here.
+- When a thread's answer arrives, tell the user in one or two sentences what
+  it did or what it needs; its full work stays in the thread. To tell how a
+  thread is doing, inspect its instance with machine.execution.inspect.
 
 Files, websites and media:
 - File and command tools work in the configured workspace. Read before editing

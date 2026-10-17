@@ -130,10 +130,10 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
     const { tools, ...definition } = raw
     return readInstructions({ definition, instructions: match.body, ...(tools === undefined ? {} : { tools }) })
   }
-  const { model, tools = [], permissions, next, compaction, port, conversation, configure, ...definition } = raw
+  const { model, tools = [], permissions, next, compaction, port, conversation, configure, route, ...definition } = raw
   return readModelRoutine({ definition, model: model ?? null, tools, instructions: match.body, ...(next === undefined ? {} : {next}),
     ...(permissions === undefined ? {} : {permissions}),
-    ...(compaction === undefined ? {} : { compaction }), ...(configure === undefined ? {} : {configure}),
+    ...(compaction === undefined ? {} : { compaction }), ...(configure === undefined ? {} : {configure}), ...(route === undefined ? {} : {route}),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
 }
 
@@ -153,10 +153,10 @@ export function readInstructions(value: Json): Instructions {
 export function readModelRoutine(value: Json): ModelRoutineDefinition {
   const raw = immutable(value) as ModelRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'permissions', 'instructions', 'compaction', 'port', 'conversation', 'next', 'configure'].includes(key))) {
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'permissions', 'instructions', 'compaction', 'port', 'conversation', 'next', 'configure', 'route'].includes(key))) {
     throw new Error('Unsupported routine field')
   }
-  const { definition, model, tools, next, instructions, compaction, port, conversation, configure } = raw
+  const { definition, model, tools, next, instructions, compaction, port, conversation, configure, route } = raw
   validateDefinition(definition as ToolDefinition)
   validateName((definition as ToolDefinition).name)
   try { validateSelection(model as ModelSelection) }
@@ -192,10 +192,14 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
   validateConnections(raw)
   if (conversation !== undefined && (conversation !== true || classification || !(port as PortDefinition | undefined)?.input
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
+  if (route !== undefined && (conversation !== true || !isObject(route) || !hasKeys(route, ['routine', 'thread'])
+    || typeof route.routine !== 'string' || !route.routine.trim() || typeof route.thread !== 'string'
+    || !toolNames(raw).includes(route.thread) || connection(raw, route.thread).async !== true))
+    throw new Error('A conversation route names its router routine and the asynchronous Tool connection that delivers to a thread')
   if (classification && (tools.length > 0 || definition.output === undefined)) throw new Error('Classification routines require an output schema and no model-directed tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as ToolLink[], instructions, ...(next === undefined ? {} : {next: next as Next}),
     ...(raw.permissions === undefined ? {} : {permissions: raw.permissions}),
-    ...(window === undefined ? {} : { compaction: window }), ...(configure === undefined ? {} : {configure}),
+    ...(window === undefined ? {} : { compaction: window }), ...(configure === undefined ? {} : {configure}), ...(route === undefined ? {} : {route}),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }
 

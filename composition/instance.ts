@@ -5,6 +5,7 @@ import {validateInput, type ToolDefinition} from '../machine/control/tool-defini
 import {address, type Json} from '../machine/memory/value.ts'
 import {stateTools} from '../machine/state.ts'
 import {retainedExports} from '../machine/installations.ts'
+import {instanceOpening} from '../machine/agents.ts'
 
 // A trusted adapter may bind an accepted action to another explicit instance.
 // Its version pins that authority policy; Tool arguments never select a scope.
@@ -14,7 +15,7 @@ export type InstanceScope = Readonly<{
     Readonly<{instanceId: string; source?: Json}> | Readonly<{error: string}> | undefined>
 }>
 
-const context: ToolDefinition = {name: "machine.instance.read", description: 'Read the stable root instance identity of this accepted call and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
+const context: ToolDefinition = {name: "machine.instance.read", description: 'Read the stable root instance identity of this accepted call, how it was opened (startup, conversation, message for work another conversation started, instance or schedule) and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
   input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
 
 export async function resolveInstance(machine: Machine, callId: string, target: string, access: 'context' | 'state', scope?: InstanceScope) {
@@ -25,6 +26,9 @@ export async function resolveInstance(machine: Machine, callId: string, target: 
   const root = machine.inspect(machine.queries.first(caller.rootId))
   const resolved = await scope?.resolve(root, access) ?? {instanceId: root.id}
   if (access !== 'context' || 'error' in resolved) return resolved
+  // How the instance was opened: by the host's startup, the person's client,
+  // another conversation's work (a thread), an instance message or a schedule.
+  const opened = machine.inspect(resolved.instanceId), opening = instanceOpening(opened.requestId)
   // Provenance includes the prepared root whose export this instance runs, so a
   // routine can name its own composition to a schedule or another start; naming
   // a root grants nothing.
@@ -32,7 +36,7 @@ export async function resolveInstance(machine: Machine, callId: string, target: 
   const origin = machine.executionOrigin(execution.id)
   const preparations = new Set(retainedExports(machine.installations, {...execution, ...(origin === undefined ? {} : {origin})}).map(item => item.prepared.root))
   const preparation = preparations.size === 1 ? [...preparations][0] : undefined
-  return preparation === undefined ? resolved : {...resolved, preparation}
+  return preparation === undefined ? {...resolved, opening} : {...resolved, opening, preparation}
 }
 
 export function instanceTools(machine: Machine, scope?: InstanceScope): readonly Binding[] {

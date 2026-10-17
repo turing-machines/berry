@@ -181,6 +181,7 @@ export class Compiler {
       }
       const normalized = 'model' in definition ? readModelRoutine({ ...definition, ...links,
         ...(definition.configure ? {configure: {...definition.configure, routine: link(definition.configure.routine, 'configure.routine')}} : {}),
+        ...(definition.route ? {route: {routine: link(definition.route.routine, 'route.routine'), thread: link(definition.route.thread, 'route.thread')}} : {}),
         ...(definition.compaction?.summary ? { compaction: { ...definition.compaction, summary: resolve(definition.compaction.summary, name) } } : {}),
       }) : 'code' in definition ? readCodeRoutine({ ...definition, ...links }) : readInstructions({ ...definition, ...links })
       values.set(name, { dependencies, value: addresses => {
@@ -231,6 +232,7 @@ export class Compiler {
       }
       for (const dependency of [...toolNames(definition), ...nextNames('next' in definition ? definition.next : undefined),
         ...('configure' in definition && definition.configure ? [definition.configure.routine] : []),
+        ...('route' in definition && definition.route ? [definition.route.routine] : []),
         ...('compaction' in definition && definition.compaction?.summary ? [definition.compaction.summary] : [])]) {
         if (imports.has(dependency) && !imports.get(dependency)!.source) throw new Error('Content import is not callable: ' + dependency)
         if (!this.#sources.has(dependency)) { requirements.add(dependency); continue }

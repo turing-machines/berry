@@ -34,8 +34,8 @@ const declaration = parse(await readFile(new URL('../../assemblies/assistant/mac
 declaration.permissions = declaration.permissions.filter((id: string) => !/^(anthropic-|windows-audio\.|alsa-audio\.)/.test(id))
 declaration.packages = Object.fromEntries(Object.entries(declaration.packages).filter(([name]) => !/^berry\/(openrouter|anthropic|gemini-live|windows-audio|alsa-audio|agent-builder)$/.test(name)))
 declaration.limits = {calls: 32, steps: 96, concurrency: 2, timeout: live ? 180000 : 90000}
-// Routing classifies only real available recipients. A controlled public agent
-// supplies a candidate without importing another agent's provider requirements.
+// Routing offers only real available agents. A controlled public agent
+// supplies one without importing another agent's provider requirements.
 const recipient = join(workspace, 'recipient')
 await mkdir(recipient, {recursive: true})
 await writeFile(join(recipient, 'package.yaml'), stringify({kind: 'agent', name: 'fixture/recipient', version: '1',
@@ -62,7 +62,7 @@ try {
   const id = (await startAssembly(machine, assembly, Date.now()))!
   assert.ok(id)
   if (mode === 'start') await machine.send(id, {id: 'user-classification-witness', content: 'Route this ordinary question, then confirm that the original Cloud decision was retained.'})
-  if (live) await machine.send(id, {id: 'user-live-cloud-witness', content: 'Use route_request exactly once to classify this ordinary question, then answer it yourself: what is 17 multiplied by 23? Do not delegate the arithmetic, browse, send mail or execute commands.'})
+  if (live) await machine.send(id, {id: 'user-live-cloud-witness', content: 'What is 17 multiplied by 23? Answer it yourself; do not browse, send mail or execute commands.'})
   void machine.run(id).catch(error => {if (!closing) {process.stderr.write(String(error)); process.exit(1)}})
   const until = Date.now() + (live ? 180000 : 30000)
   for (;;) {

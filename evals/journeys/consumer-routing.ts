@@ -9,10 +9,10 @@ import {isObject} from '../../utils/object.ts'
 import {current, receiving, watch} from './consumer.ts'
 
 // The owner's routing journey (2026-10-16): a person asks the home Assistant
-// something only another installed agent knows. The Assistant hands it over,
-// that agent answers, and the answer comes back to the home conversation; a
-// follow-up continues the same work. Neither question names the agent, and no
-// setup, access card or nudge is part of the job.
+// something only another installed agent knows. The question becomes a thread
+// with that agent, the agent answers, and the answer comes back to the home
+// conversation; a follow-up continues the same thread. Neither question names
+// the agent, and no setup, access card or nudge is part of the job.
 const agent = 'warehouse-inventory'
 const fixture = fileURLToPath(new URL('../fixtures/warehouse-inventory/package.yaml', import.meta.url))
 const nudge = 'Please check with whoever keeps our warehouse stock and tell me the exact number.'
@@ -35,8 +35,8 @@ const text = (value: unknown) => typeof value === 'string' ? value : null
 const marked = (view: Execution): Mark => ({sequence: Math.max(0, ...(view.ports[view.id]?.records ?? []).map(record => record.sequence))})
 
 // A question is answered when the home conversation is idle with an output
-// after it. A handoff is a call that stays open until its recipient answers,
-// so an idle conversation owes nothing.
+// after it. A thread delivery stays open until the thread answers, so an idle
+// conversation owes nothing.
 const answered = (mark: Mark) => (view: Execution) => view.status === 'idle' && view.calls.every(call => call.outcome !== null)
   && (view.ports[view.id]?.records ?? []).some(record => record.sequence > mark.sequence && record.direction === 'output' && record.kind === 'message')
 
@@ -111,11 +111,14 @@ export default async function run(session: DesktopSession) {
     item.mark = marks.get(home!) ?? item.mark
   }
   const answer = async (item: Turn, names: Readonly<{working: string; early: string; later: string; ready: string; nudge: string; nudged: string; read: string}>) => {
-    // While the question is handed over, the home conversation shows that the work goes on.
+    // While the thread works, the home conversation shows it under the question and stays free.
     await session.step(names.working, async () => {
       const view = await session.wait(() => current(session, home!), view => answered(item.mark)(view)
-        || view.calls.some(call => call.outcome === null && call.target?.definition.name === 'route_request'))
-      if (!answered(item.mark)(view)) await expect(feed.getByText(/^Working\b/).last()).toBeVisible()
+        || view.calls.some(call => call.outcome === null && call.target?.definition.name === 'thread'))
+      if (!answered(item.mark)(view)) {
+        await expect(feed.frameLocator(`iframe[title="${title}"]`).getByTestId('catalog-reference').last()).toBeVisible({timeout: 30000})
+        await expect(composer).toBeEditable()
+      }
     })
     await watch(session, home!, answered(item.mark), names)
     item.watchedMs = Date.now() - item.sentAt
@@ -145,9 +148,9 @@ export default async function run(session: DesktopSession) {
   const routed = requested && await section('Routed work', async () => {
     await answer(turns[0], {working: 'See the work going on', early: 'Watch the home conversation for 30 seconds', later: 'Watch the home conversation for 2 minutes',
       ready: 'Wait until the answer is back', nudge: 'Ask the Assistant again', nudged: 'Wait for the answer after asking again', read: 'Read the answer'})
-    // A person opens the handed-over work from its reference in the conversation:
-    // until then it adds nothing to the taskbar, and the panel names its agent.
-    await session.step('Open the work the Assistant handed over', async () => {
+    // A person opens the thread from its card in the conversation: until then
+    // it adds nothing to the taskbar, and the panel names its agent.
+    await session.step('Open the thread', async () => {
       await expect(page.getByRole('button', {name: `Switch to ${title}`})).toHaveCount(0)
       await feed.frameLocator(`iframe[title="${title}"]`).getByTestId('catalog-reference').click()
       await expect(dock.getByRole('heading', {name: title, exact: true})).toBeVisible({timeout: 30000})
@@ -166,26 +169,27 @@ export default async function run(session: DesktopSession) {
     await ask(turns[1], {type: 'Type the follow-up question', send: 'Send the follow-up question'})
     await answer(turns[1], {working: 'See the follow-up work going on', early: 'Watch the follow-up for 30 seconds', later: 'Watch the follow-up for 2 minutes', ready: 'Wait until the follow-up answer is back',
       nudge: 'Ask about the follow-up again', nudged: 'Wait for the follow-up answer after asking again', read: 'Read the follow-up answer'})
-    // Handed-over work stays behind its reference: nothing opens beside Home by
-    // itself, and a workspace nobody wrote to offers no files.
+    // A thread stays behind its card: nothing opens beside Home by itself, and
+    // a workspace nobody wrote to offers no files.
     await session.step('See that nothing opened beside Home', async () => {
       await expect(dock).toHaveCount(0)
       await expect(page.getByRole('button', {name: 'Code', exact: true})).toHaveCount(0)
     })
   })
   // The evidence comes from the machine's own records: the home conversation,
-  // its routing calls and every conversation of the inventory agent.
+  // its thread deliveries and every conversation of the inventory agent.
   const records = home ? await session.historyRecords(home) : []
   const calls: Calls = home ? (await session.api.calls(home, signal, 'instances')).calls : []
   const instances = (await session.api.instances(signal)).filter(item => item.name === agent)
   const work = await Promise.all(instances.map(async item => ({id: item.id, records: await session.historyRecords(item.id),
     calls: (await session.api.calls(item.id, signal, 'instances')).calls})))
   const owner = instances.length === 1 ? instances[0]!.id : null
-  const routes = calls.filter(call => call.name === 'route_request').map(call => {
-    const content = call.outcome?.status === 'completed' && isObject(call.outcome.content) ? call.outcome.content : {}
-    const reference = isObject(content.reference) ? content.reference : {}
-    return {callId: call.id, status: call.status, decision: text(content.decision), instance: text(reference.id), agent: text(content.agent),
-      reason: text(content.reason), message: isObject(call.args) ? text(call.args.message) : null}
+  // The first delivery to a thread starts it; a later one to the same thread continues it.
+  const routes = calls.filter(call => call.name === 'thread').map((call, index, all) => {
+    const thread = isObject(call.args) ? text(call.args.thread) : null
+    return {callId: call.id, status: call.status, thread, title: isObject(call.args) ? text(call.args.title) : null,
+      decision: all.findIndex(other => isObject(other.args) && other.args.thread === thread) === index ? 'start' : 'continue',
+      message: isObject(call.args) ? JSON.stringify(call.args.message ?? null).slice(0, 2000) : null}
   })
   const answers = turns.map((item, index) => {
     const {asked, shown} = reply(records, item, turns[index + 1])
@@ -218,11 +222,11 @@ export default async function run(session: DesktopSession) {
   await session.evidence.json('result', result)
   // Each check is one consumer expectation; the grader names those that fail.
   const checks = {
-    // The Assistant handed both questions over and every handoff completed: the
-    // question started one inventory conversation and the follow-up continued it.
+    // Both questions went to threads and every delivery completed: the question
+    // started one inventory thread and the follow-up continued it.
     routed: !!owner && routes.length > 0 && routes.every(route => route.status === 'completed')
-      && routes.filter(route => route.decision === 'start').length === 1 && routes.some(route => route.decision === 'start' && route.instance === owner)
-      && routes.some(route => route.decision === 'continue') && routes.every(route => route.decision !== 'continue' || route.instance === owner),
+      && routes.filter(route => route.decision === 'start').length === 1 && routes.some(route => route.decision === 'start' && route.thread === owner)
+      && routes.some(route => route.decision === 'continue') && routes.every(route => route.thread === owner),
     produced: !!owner && answers.every(item => item.produced?.instance === owner),
     returned: answers.every(item => item.returned && item.visible),
     unprompted: result.followUps === 0,

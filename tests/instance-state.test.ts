@@ -55,8 +55,8 @@ test('headless nested calls share their root state, isolate other roots and pres
   assert.equal(a.status, 'completed', JSON.stringify(a))
   assert.equal(b.status, 'completed', JSON.stringify(b))
   const av = a.content as any[], bv = b.content as any[]
-  assert.deepEqual(av[0], {instanceId: first})
-  assert.deepEqual(bv[0], {instanceId: second})
+  assert.deepEqual(av[0], {instanceId: first, opening: 'startup'})
+  assert.deepEqual(bv[0], {instanceId: second, opening: 'startup'})
   assert.deepEqual(bv[1], {version: 0, value: null})
   assert.deepEqual(av[1], av[2])
   assert.deepEqual(av[2].value, ['A'])
@@ -64,8 +64,8 @@ test('headless nested calls share their root state, isolate other roots and pres
   await f.reopen()
   const resumed = await f.resume(first)
   assert.notEqual(resumed, first)
-  assert.deepEqual(await f.machine.run(resumed), {status: 'completed', content: [{instanceId: first}, av[2]]})
-  assert.deepEqual((await f.machine.run(await f.resume(second))).content, [{instanceId: second}, bv[3]])
+  assert.deepEqual(await f.machine.run(resumed), {status: 'completed', content: [{instanceId: first, opening: 'startup'}, av[2]]})
+  assert.deepEqual((await f.machine.run(await f.resume(second))).content, [{instanceId: second, opening: 'startup'}, bv[3]])
 })
 
 test('instance state rejects forged scope arguments, missing write authority and stale versions', async t => {

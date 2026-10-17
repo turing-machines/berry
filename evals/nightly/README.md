@@ -224,7 +224,7 @@ test sources, not a verified result from this review.
 | Preparation, explicit grants, bundle installation, revision, removal and retained instances | `machine/installations.ts`; `agent-builder.ts`; `preinstalled.ts` | N04, N21, N22 |
 | Builder development, independent observation and acceptance | `bundles/agent-builder/`; create/revise and workflow scenarios | N03–N10, N16 |
 | Exact checkpoints, resume, handoff and backlog | Builder continuation routines; `long-horizon.ts`; `unattended.ts` | N23, N32 |
-| Assistant routing, task/review composition and Builder delegation | `bundles/assistant/`; `bundles/task/`; model feedback | N01, N10, N20 |
+| Assistant thread routing and Builder delegation | `bundles/assistant/`; `bundles/threads/`; model feedback | N01, N10, N20 |
 | Generation, classification, request/stream modes, provider dialects and schema correction | `machine/models/`; model capabilities/feedback/reception | N08, N16, N26 |
 | Dynamic request configuration, model selection and supported Tool masking | `machine/models/configuration.ts`; configuration/tool-choice scripts and tests | N16, N26 |
 | Media through native content and supported provider adapters | media/model input tests; capability and photo scenarios | N06, N14, N15 |

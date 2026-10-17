@@ -14,6 +14,8 @@ import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
 
 export type InstanceOpening = 'startup' | 'conversation' | 'instance' | 'message' | 'schedule'
+export const instanceOpening = (requestId: string | undefined): InstanceOpening =>
+  (/^(startup|conversation|instance|message|schedule):/.exec(requestId ?? '')?.[1] ?? 'startup') as InstanceOpening
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 export const conversationRequest = (agent: string, input?: Json) => `conversation:${address(input === undefined ? agent : [agent, input]).slice(7)}`
@@ -370,7 +372,7 @@ export class Agents {
       startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
       // How the conversation was opened: the host's startup, the person's client,
       // a message from another conversation's work, or a schedule.
-      opening: (/^(startup|conversation|instance|message|schedule):/.exec(initial.requestId ?? '')?.[1] ?? 'startup') as InstanceOpening,
+      opening: instanceOpening(initial.requestId),
       acceptsInput: available && (execution.outcome ? continuable : execution.target.port?.input === true),
       available, status, outcome: execution.outcome, waitingInput: execution.waitingInput })
   }
