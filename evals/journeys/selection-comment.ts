@@ -232,8 +232,13 @@ export default async function run(session: DesktopSession) {
     // Text of a workspace file: the dialog appears beside the selection with its
     // field focused, the text stays marked and can still be copied, and the
     // message quotes it above the comment.
-    await panel.getByRole('button', {name: 'Files', exact: true}).click()
+    // The file tree is its own toggle beside whichever tab is shown; it is shown, not toggled away.
     const files = panel.getByLabel('Workspace files', {exact: true})
+    const showFiles = async () => {
+      if (!await files.isVisible()) await panel.getByRole('button', {name: 'Files', exact: true}).click()
+      await expect(files).toBeVisible()
+    }
+    await showFiles()
     await files.getByRole('button', {name: 'sample', exact: true}).click()
     await files.getByRole('button', {name: 'program', exact: true}).click()
     await files.getByRole('button', {name: 'index.html', exact: true}).click()
@@ -441,7 +446,7 @@ export default async function run(session: DesktopSession) {
     await expect(composer).toHaveValue('')
     await pull('preview image', site.locator('body'), site.locator('#mark'), composer, main.getByRole('button', {name: 'Remove mark.png', exact: true}))
     writeFileSync(join(f.directory, 'workspace', 'sample', 'photo.png'), mark)
-    await panel.getByRole('button', {name: 'Files', exact: true}).click()
+    await showFiles()
     await files.getByRole('button', {name: 'photo.png', exact: true}).click()
     const photo = panel.locator('img[alt="photo.png"]')
     await expect.poll(() => photo.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(96)
@@ -514,6 +519,7 @@ export default async function run(session: DesktopSession) {
     await long.scrollIntoViewIfNeeded()
     await expect(long.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
     assert.ok(await hidden() > 0, 'A long quote is clamped')
+    // Heights are laid out in fractions of a pixel; a clamp is the same within half of one.
     const clampedHeight = await tall()
     await arrowAtEnd(long)
     await shot('reply-long.png')
@@ -526,12 +532,12 @@ export default async function run(session: DesktopSession) {
     await long.getByRole('button', {name: 'Show less', exact: true}).focus()
     await window.keyboard.press('Enter')
     await expect(long.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
-    assert.equal(await tall(), clampedHeight)
+    assert.ok(Math.abs(await tall() - clampedHeight) < 0.5, 'A closed quote is clamped again')
     await longQuote.click()
     await expect(long.getByRole('button', {name: 'Show less', exact: true})).toBeVisible()
     await longQuote.click()
     await expect(long.getByRole('button', {name: 'Show more', exact: true})).toBeVisible()
-    assert.equal(await tall(), clampedHeight)
+    assert.ok(Math.abs(await tall() - clampedHeight) < 0.5, 'A closed quote is clamped again')
     const answered = message('Like this heading')
     await expect(answered.getByTestId('attachment-gallery').locator('img')).toHaveCount(2)
     await said('Older reply').scrollIntoViewIfNeeded()
