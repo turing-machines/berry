@@ -114,6 +114,16 @@ test('shared content lookup is scoped even when peer records reuse identical phy
   // A page returns each record exactly as written, its pages included.
   assert.equal(a.page(-1)[0]!.record, encode(first))
   assert.ok(Object.keys(first.blocks).length > 1)
+  // Several records on one page each receive exactly their own content pages.
+  const several = shard.open('several')
+  const records = Array.from({length: 3}, (_, sequence) => {
+    const content = new EncodedValue({text: ('record ' + sequence + ' ').repeat(3000)})
+    return createRecord({version: 1, machineId: 'several', sequence, previous: null, values: [], events: []}, {[content.ref]: content}, () => false)
+  })
+  several.initialize(records.map((record, sequence) => ({sequence, record: encode(record)})))
+  assert.deepEqual(several.page(-1).map(item => item.record), records.map(record => encode(record)))
+  assert.ok(records.every(record => Object.keys(record.blocks).length > 1))
+  several.close()
 })
 
 test('shared activation refuses an existing private History instead of creating an empty replacement', async t => {
