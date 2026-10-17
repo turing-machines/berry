@@ -197,6 +197,9 @@ Answer the person.`
     await settle(() => named('thread').every(call => call.outcome?.status === 'completed') && generations.length > before)
     assert.ok(generations.slice(before).every(item => item.notifications === 0), 'A thread answer is a message, not a result of the model\'s calls')
     assert.match((await answers()).at(-1)!, /Report: .*Site ready/)
+    const reported = (await machine.read(id)).records.map(record => record.content as {type?: string; state?: string})
+      .filter(content => content.type === 'conversation.activity')
+    assert.equal(reported.at(-1)?.state, 'responding', 'Once its thread answers, the conversation no longer says it waits for the person')
 
     // Ambiguity is asked here; a failed router answers here too.
     await machine.send(id, {id: 'm5', content: 'Change the color there'})

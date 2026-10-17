@@ -632,7 +632,11 @@ export class ModelRoutine {
     if (saved.phase === 'waiting') {
       if (!messages.length && !saved.queued?.length) throw new Error('Waiting routine requires input or call results')
       if (this.#routes(messages)) return this.#route(saved, consume, messages, runtime)
-      return this.#request(saved, consume, input, messages, runtime)
+      const step = await this.#request(saved, consume, input, messages, runtime)
+      // A thread's answer, not the person, ends the waiting this conversation
+      // reported, so it reports that it works again.
+      return this.#source.conversation && answered.length && !messages.length
+        ? {...step, updates: [{kind: 'message', content: {type: 'conversation.activity', state: 'responding'}}, ...step.updates ?? []]} : step
     }
     if (saved.phase === 'delegation') {
       // The delegation is an asynchronous call: once admitted, its answer is
