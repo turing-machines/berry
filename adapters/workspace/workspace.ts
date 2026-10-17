@@ -151,6 +151,30 @@ export class Workspace {
     } finally { await handle.close() }
   }
 
+  // A part of a file where it lies, of any file size. Size and modification time
+  // identify which file the part came from, so parts of one file can be joined.
+  async range(path: string, offset: number, length: number, signal: AbortSignal) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) throw new Refusal('Invalid file range')
+    const target = await this.path(path)
+    signal.throwIfAborted()
+    const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const before = await handle.stat()
+      if (!before.isFile()) throw new Refusal('Expected a regular file')
+      const buffer = Buffer.alloc(Math.min(length, Math.max(0, before.size - offset)))
+      let read = 0
+      while (read < buffer.length) {
+        signal.throwIfAborted()
+        const {bytesRead} = await handle.read(buffer, read, buffer.length - read, offset + read)
+        if (!bytesRead) break
+        read += bytesRead
+      }
+      const after = await handle.stat()
+      if (read !== buffer.length || after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw new Refusal('File changed during read')
+      return {bytes: buffer, size: before.size, modified: before.mtimeMs}
+    } finally { await handle.close() }
+  }
+
   async read(path: string, signal: AbortSignal) {
     const value = await this.bytes(path, signal)
     let content: string

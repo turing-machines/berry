@@ -8,7 +8,7 @@ import {LocalComputerComponent} from '../components/computer/component.ts'
 import {WorkspaceView} from '../components/computer/workspace-view.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {readWorkspaceChanges, readWorkspaceFile, readWorkspaceListing} from '../server/observations.ts'
+import {readWorkspaceChanges, readWorkspaceFile, readWorkspaceListing, readWorkspaceRange} from '../server/observations.ts'
 import type {Json} from '../machine/memory/value.ts'
 
 const signal = () => AbortSignal.timeout(10000)
@@ -84,8 +84,25 @@ test('the Workspace view reports changes on disk to every observer and shows med
   await writeFile(join(root, 'site', 'Pixel.PNG'), pixel)
   assert.deepEqual(readWorkspaceFile(await view.send({operation: 'read', path: 'site/Pixel.PNG'}, signal())),
     {path: 'site/Pixel.PNG', mediaType: 'image/png', raw: pixel.toString('base64'), bytes: pixel.length})
-  await writeFile(join(root, 'site', 'large.mp4'), Buffer.alloc(WorkspaceView.mediaBytes + 1))
-  assert.match((readWorkspaceFile(await view.send({operation: 'read', path: 'site/large.mp4'}, signal())) as {refused: string}).refused, /at most 16 MiB/)
+  // Larger media is read by its parts, every part naming the same file.
+  const large = Buffer.alloc(WorkspaceView.mediaBytes + 5)
+  for (let index = 0; index < large.length; index += 4099) large[index] = index % 251
+  await writeFile(join(root, 'site', 'large.mp4'), large)
+  assert.deepEqual(readWorkspaceFile(await view.send({operation: 'read', path: 'site/large.mp4'}, signal())),
+    {path: 'site/large.mp4', mediaType: 'video/mp4', bytes: large.length, ranged: true})
+  const joined: Buffer[] = []
+  for (let offset = 0; offset < large.length;) {
+    const part = readWorkspaceRange(await view.send({operation: 'range', path: 'site/large.mp4', offset, length: 8 * 1048576}, signal()))
+    assert.equal(part.size, large.length)
+    const bytes = Buffer.from(part.raw, 'base64')
+    assert.ok(bytes.length <= WorkspaceView.rangeBytes, 'A part is bounded; the file is not')
+    joined.push(bytes); offset += bytes.length
+  }
+  assert.deepEqual(Buffer.concat(joined), large)
+  // Long text shows from its start and says so.
+  await writeFile(join(root, 'site', 'log.txt'), 'é'.repeat(WorkspaceView.textBytes))
+  const head = readWorkspaceFile(await view.send({operation: 'read', path: 'site/log.txt'}, signal())) as {text: string; bytes: number; truncated?: true}
+  assert.deepEqual([head.text.length, head.bytes, head.truncated], [WorkspaceView.textBytes / 2, 2 * WorkspaceView.textBytes, true])
   // Everything else is still read as text.
   assert.deepEqual(readWorkspaceFile(await view.send({operation: 'read', path: 'site/program/index.html'}, signal())),
     {path: 'site/program/index.html', text: '<h1>Changed</h1>\n', bytes: 17})

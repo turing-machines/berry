@@ -1,8 +1,6 @@
 import {MediaType} from '../../../utils/media-type.ts'
 import type {MediaPart, Part} from '../../../machine/ports/content.ts'
 
-export const attachmentLimit = 100 * 1024 * 1024
-export const attachmentLimitMessage = 'Attachments can total up to 100 MiB per message. Remove a file or choose smaller files.'
 // Preserve native small-media delivery within the existing JSON/draft allowance.
 const inlineAttachmentLimit = 3 * 1024 * 1024
 // A small file, beside the inline bytes a message already carries, travels in
@@ -10,11 +8,6 @@ const inlineAttachmentLimit = 3 * 1024 * 1024
 export const inlined = (file: Blob, inline = 0): boolean => file.size + inline <= inlineAttachmentLimit && !file.type.startsWith('video/')
 export const attachmentBytes = (part: Part): number => 'file' in part ? part.bytes : 'raw' in part
   ? Math.max(0, Math.floor(part.raw.length * 3 / 4) - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)) : 0
-export function attachmentAllowance(parts: readonly Part[], additional = 0): number {
-  const remaining = attachmentLimit - parts.reduce((size, part) => size + attachmentBytes(part), additional)
-  if (remaining < 0) throw new Error(attachmentLimitMessage)
-  return remaining
-}
 
 export async function inlineAttachment(file: Blob, filename: string): Promise<Part> {
   const bytes = new Uint8Array(await file.arrayBuffer())

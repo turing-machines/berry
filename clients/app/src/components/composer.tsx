@@ -8,7 +8,7 @@ import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
 import {QuoteBubble} from './reply.tsx'
 import {Details} from '../ui/collection.tsx'
-import {attachmentAllowance, attachmentBytes, inlineAttachment, inlined} from '../attachment.ts'
+import {attachmentBytes, inlineAttachment, inlined} from '../attachment.ts'
 
 export type Attachments = ReturnType<typeof useAttachments>
 
@@ -20,17 +20,16 @@ export type Attachments = ReturnType<typeof useAttachments>
 export function useAttachments(conversation: Conversation) {
   const [adding, setAdding] = useState(false), [error, setError] = useState(''), [transfer, setTransfer] = useState('')
   const queue = useRef<Promise<void>>(Promise.resolve()), waiting = useRef(0)
-  const add = useCallback((source: (allowance: number) => Promise<readonly PickedFile[]>) => {
+  const add = useCallback((source: () => Promise<readonly PickedFile[]>) => {
     waiting.current++; setAdding(true)
     const run = async () => {
       setError('')
       const {instanceId, agentId} = conversation.snapshot()
       const same = () => {const now = conversation.snapshot(); return now.status !== 'closed' && now.instanceId === instanceId && now.agentId === agentId}
-      const picked = await source(attachmentAllowance(conversation.snapshot().draft.attachments))
+      const picked = await source()
       try {
         let inline = conversation.snapshot().draft.attachments.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
         for (const {file, filename, annotation} of picked) {
-          attachmentAllowance(conversation.snapshot().draft.attachments, file.size)
           const small = inlined(file, inline)
           setTransfer(`${small ? 'Reading' : 'Uploading'} ${filename}…`)
           const part = small ? await inlineAttachment(file, filename) : await conversation.retainAttachment(file, filename)
@@ -64,7 +63,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
     ? (state.commands ?? []).filter(command => command.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 8) : []
   const unsupported = unsupportedAttachments(state, state.draft.attachments)
   const sendable = !picking && canSend(state, state.draft)
-  const attach = () => attachments.add(allowance => environment.pick(allowance))
+  const attach = () => attachments.add(() => environment.pick())
   // An opaque band ends the feed at the composer. On web it stops before the
   // list's scrollbar, which stays reachable down to the end of the feed.
   const scrollbar = Platform.OS === 'web' ? 8 : 0

@@ -2,7 +2,6 @@ import type { Connection } from '../../../shared/api.ts'
 import type {Environment, Startup} from './contracts.ts'
 import {destination, destinationURL, parseDestination, type Destination, type PresentationResult} from '../../../shared/destination.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
-import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 import {ClientLogging} from '../../../shared/logging.ts'
 
 declare global {
@@ -174,13 +173,14 @@ export const environment: Environment = {
     else sessionStorage.removeItem('berry:connection')
   },
   media: async (part, api, signal) => {
-    if (part.bytes > attachmentLimit) throw new Error('Attachment exceeds the 100 MiB client download limit')
-    const chunks: Uint8Array<ArrayBuffer>[] = []
+    // Each received part becomes its own Blob, so a file of any size may stay
+    // on disk in the browser's blob storage instead of in script memory.
+    const chunks: Blob[] = []
     let length = 0
     for await (const bytes of api.file(part.file.$ref, signal)) {
       length += bytes.length
       if (length > part.bytes) throw new Error('Retained attachment exceeds its declared size')
-      chunks.push(new Uint8Array(bytes))
+      chunks.push(new Blob([new Uint8Array(bytes)]))
     }
     signal.throwIfAborted()
     const blob = new Blob(chunks, {type: part.mediaType})
@@ -213,15 +213,13 @@ export const environment: Environment = {
     }
     input.click()
   }),
-  pick: maximum => new Promise((resolve, reject) => {
+  pick: () => new Promise((resolve, reject) => {
     const input = document.createElement('input')
     input.type = 'file'; input.multiple = true
     input.oncancel = () => resolve([])
     input.onchange = () => {
       void (async () => {
-        const files = [...input.files ?? []]
-        if (files.reduce((size, file) => size + file.size, 0) > maximum) throw new Error(attachmentLimitMessage)
-        resolve(files.map(file => ({file, filename: file.name})))
+        resolve([...input.files ?? []].map(file => ({file, filename: file.name})))
       })().catch(reject)
     }
     input.click()

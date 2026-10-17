@@ -124,8 +124,8 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   // Dropped text becomes the draft's reply; files and images join its attachments.
   const drop = !readOnly && agent?.conversation ? (dropped: Dropped) => {
     if (dropped.reply) void conversation.edit({...conversation.snapshot().draft, reply: dropped.reply})
-    if (dropped.files.length || dropped.entries.length || dropped.images.length) void attachments.add(async allowance =>
-      [...dropped.files, ...await workspaceFiles(api, dropped.entries, allowance), ...await Promise.all(dropped.images.map(imageFile))])
+    if (dropped.files.length || dropped.entries.length || dropped.images.length) void attachments.add(async () =>
+      [...dropped.files, ...await workspaceFiles(api, dropped.entries), ...await Promise.all(dropped.images.map(imageFile))])
   } : undefined
   return <FileDrop onDrop={drop} served={served}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     {hydrated.current === identity ? <ConversationList key={identity}

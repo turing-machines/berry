@@ -42,7 +42,7 @@ export interface Environment {
   connection(): Promise<Connection | null>
   saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
   onResume(listener: () => void): () => void
-  pick(maximum: number): Promise<readonly PickedFile[]>
+  pick(): Promise<readonly PickedFile[]>
   pickBundle?(maximum: number): Promise<{name: string; bytes: Uint8Array} | null>
   media(part: RetainedPart, api: Api, signal: AbortSignal): Promise<MediaSource>
   download(part: MediaPart, api: Api): Promise<void>

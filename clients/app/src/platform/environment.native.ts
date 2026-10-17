@@ -9,7 +9,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { AppState, Linking } from 'react-native'
 import type { Environment } from './contracts.ts'
 import type { Connection } from '../../../shared/api.ts'
-import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 import {destination, parseDestination, type Destination} from '../../../shared/destination.ts'
 import {ClientLogging} from '../../../shared/logging.ts'
 import {AccountSession} from '../../../shared/account-session.ts'
@@ -76,7 +75,6 @@ export const environment: Environment = {
     else await SecureStore.deleteItemAsync('berry.connection')
   },
   media: async (part, api, signal) => {
-    if (part.bytes > attachmentLimit) throw new Error('Attachment exceeds the 100 MiB client download limit')
     const file = new File(Paths.cache, `${randomUUID()}-${part.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`)
     file.create()
     const handle = file.open()
@@ -106,9 +104,7 @@ export const environment: Environment = {
       else {
         const response = await request(part.url, { signal: AbortSignal.timeout(30_000) })
         if (!response.ok) throw new Error('File download failed')
-        const bytes = await response.arrayBuffer()
-        if (bytes.byteLength > attachmentLimit) throw new Error('File exceeds download limit')
-        file.write(new Uint8Array(bytes))
+        file.write(new Uint8Array(await response.arrayBuffer()))
       }
       await shareAsync(file.uri, { mimeType: part.mediaType })
     } finally { if (file.exists) file.delete() }
@@ -122,14 +118,10 @@ export const environment: Environment = {
       return {name: asset.name, bytes: await file.bytes()}
     } finally {if (file.exists) file.delete()}
   },
-  pick: async maximum => {
+  pick: async () => {
     const result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
     if (result.canceled) return []
     const files = result.assets.map(asset => ({ asset, file: new File(asset.uri) }))
-    if (files.reduce((size, { file }) => size + file.size, 0) > maximum) {
-      for (const {file} of files) if (file.exists) file.delete()
-      throw new Error(attachmentLimitMessage)
-    }
     return files.map(({asset, file}) => ({file, filename: asset.name, release: () => {if (file.exists) file.delete()}}))
   },
 }

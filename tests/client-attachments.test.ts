@@ -1,15 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {attachmentInfo, attachmentAllowance, attachmentLimit, inlineAttachment, inlined} from '../clients/app/src/attachment.ts'
+import {attachmentBytes, attachmentInfo, inlineAttachment, inlined} from '../clients/app/src/attachment.ts'
 import {commentMessage} from '../clients/app/src/selection-comment.ts'
 import {blockQuote, readReply, replyText} from '../clients/app/src/reply.ts'
 import {workspaceFile} from '../clients/app/src/annotation.ts'
 
-test('attachment allowance includes retained files, multiple picks and exact padded inline bytes', async () => {
-  const file = {mediaType: 'video/mp4', filename: 'reference.mp4', bytes: attachmentLimit - 1, file: {$ref: 'sha256:' + 'a'.repeat(64)}}
-  assert.equal(attachmentAllowance([file, {mediaType: 'text/plain', raw: 'YQ=='}]), 0)
-  assert.throws(() => attachmentAllowance([file], 2), /100 MiB/)
-  assert.equal(attachmentInfo(file).size, attachmentLimit - 1)
+test('attachments of any size count retained files and exact padded inline bytes', async () => {
+  // A retained file of any size is a reference; the message never carries its bytes.
+  const file = {mediaType: 'video/mp4', filename: 'reference.mp4', bytes: 5 * 1024 * 1024 * 1024, file: {$ref: 'sha256:' + 'a'.repeat(64)}}
+  assert.equal(attachmentBytes(file), 5 * 1024 * 1024 * 1024)
+  assert.equal(attachmentBytes({mediaType: 'text/plain', raw: 'YQ=='}), 1)
+  assert.equal(attachmentInfo(file).details, 'MP4 · 5120 MB')
   assert.deepEqual(await inlineAttachment(new Blob(['a'], {type: 'text/plain'}), 'a.txt'), {mediaType: 'text/plain', filename: 'a.txt', raw: 'YQ=='})
 })
 

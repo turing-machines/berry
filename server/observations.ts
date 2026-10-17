@@ -34,7 +34,10 @@ function fields(item: Record<string, unknown>, names: readonly string[]) {return
 
 export type WorkspaceEntry = {name: string; type: 'directory' | 'file' | 'symlink' | 'special'}
 export type WorkspaceListing = {path: string; entries: WorkspaceEntry[]; truncated: boolean}
-export type WorkspaceFile = {path: string; text: string; bytes: number} | {path: string; mediaType: string; raw: string; bytes: number} | {path: string; refused: string}
+export type WorkspaceFile = {path: string; text: string; bytes: number; truncated?: true} | {path: string; mediaType: string; raw: string; bytes: number}
+  | {path: string; mediaType: string; bytes: number; ranged: true} | {path: string; refused: string}
+// One part of a workspace file; size and modified identify the file it came from.
+export type WorkspaceRange = {path: string; offset: number; raw: string; size: number; modified: number}
 // Paths that changed, relative to the workspace root; "." stands for all of it.
 export type WorkspaceChanges = {changes: string[]}
 
@@ -48,8 +51,16 @@ export function readWorkspaceListing(value: unknown): WorkspaceListing {
 
 export function readWorkspaceFile(value: unknown): WorkspaceFile {
   const item = record(value, 'workspace file')
-  ensure(text(item.path) && (text(item.text) && integer(item.bytes) || text(item.mediaType) && text(item.raw) && integer(item.bytes) || text(item.refused)), 'workspace file')
+  ensure(text(item.path) && (text(item.text) && integer(item.bytes) && (item.truncated === undefined || item.truncated === true)
+    || text(item.mediaType) && text(item.raw) && integer(item.bytes) || text(item.mediaType) && integer(item.bytes) && item.ranged === true
+    || text(item.refused)), 'workspace file')
   return immutable(item) as WorkspaceFile
+}
+
+export function readWorkspaceRange(value: unknown): WorkspaceRange {
+  const item = record(value, 'workspace range')
+  ensure(text(item.path) && integer(item.offset) && text(item.raw) && integer(item.size) && typeof item.modified === 'number', 'workspace range')
+  return immutable(item) as WorkspaceRange
 }
 
 export function readWorkspaceChanges(value: unknown): WorkspaceChanges {

@@ -5,7 +5,7 @@ import {Icon} from '../ui/icon.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Storage} from '../../../shared/storage.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
-import {readWorkspaceChanges, readWorkspaceFile, readWorkspaceListing, type WorkspaceFile, type WorkspaceListing} from '../../../../server/observations.ts'
+import {readWorkspaceChanges, readWorkspaceFile, readWorkspaceListing, readWorkspaceRange, type WorkspaceFile, type WorkspaceListing} from '../../../../server/observations.ts'
 import {Code} from '../platform/code'
 import {Media} from '../platform/media'
 import {Splitter} from '../platform/splitter'
@@ -16,7 +16,7 @@ import {Tabs, type TabItem} from '../ui/tabs.tsx'
 import {AreaComment} from '../platform/selection-comment'
 import {dragEntry} from '../platform/file-drop'
 import type {PickedFile, WorkspacePath} from '../platform/contracts.ts'
-import {attachmentLimitMessage} from '../attachment.ts'
+import {workspaceBytes} from '../platform/workspace-bytes'
 import type {IconName} from '../ui/glyphs.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
 import {workspaceFile} from '../annotation.ts'
@@ -72,19 +72,28 @@ async function follow(api: Api, resource: string, signal: AbortSignal, changed: 
   }
 }
 
+// The bytes of a workspace file of any size, read part by part through the viewer.
+const parts = (api: Api, resource: string, path: string) => async (offset: number) =>
+  readWorkspaceRange(await api.resource(resource, AbortSignal.timeout(30000), {operation: 'range', path, offset, length: 4194304}))
+
 // Workspace files dropped on a conversation are attached with the contents the
 // viewer reads: a message part has no form that refers to a workspace file. A
-// folder brings the files directly inside it. Reading stops at the allowance.
-export async function workspaceFiles(api: Api, paths: readonly WorkspacePath[], allowance: number): Promise<readonly PickedFile[]> {
+// folder brings the files directly inside it. A file of any size is attached:
+// one the viewer shows whole travels as read, a larger one is read by its parts.
+export async function workspaceFiles(api: Api, paths: readonly WorkspacePath[]): Promise<readonly PickedFile[]> {
   const files: PickedFile[] = []
-  let total = 0
   const add = async (resource: string, path: string) => {
     const file = readWorkspaceFile(await api.resource(resource, AbortSignal.timeout(30000), {operation: 'read', path}))
     if ('refused' in file) throw new Error(`${base(path)} cannot be attached. ${file.refused}`)
+    const annotation = workspaceFile(path, 'mediaType' in file ? file.mediaType : undefined)
+    if ('ranged' in file || 'truncated' in file) {
+      const whole = await workspaceBytes(parts(api, resource, path), 'mediaType' in file ? file.mediaType : 'text/plain', AbortSignal.timeout(600000))
+      files.push({file: whole.file, filename: base(path), annotation, release: whole.release})
+      return
+    }
     const blob = 'raw' in file ? new Blob([Uint8Array.from(atob(file.raw), character => character.charCodeAt(0))], {type: file.mediaType})
       : new Blob([file.text], {type: 'text/plain'})
-    if ((total += blob.size) > allowance) throw new Error(attachmentLimitMessage)
-    files.push({file: blob, filename: base(path), annotation: workspaceFile(path, 'raw' in file ? file.mediaType : undefined)})
+    files.push({file: blob, filename: base(path), annotation})
   }
   for (const {resource, path, directory} of paths) {
     if (!directory) {await add(resource, path); continue}
@@ -243,10 +252,15 @@ export function WorkspacePane({api, view, storage, views = [], focus, actions}: 
   // Images, audio and video play in the same viewer as attachments. The player
   // is rebuilt only for new bytes, not while the pane is being resized.
   const media = useMemo(() => file && 'raw' in file
-    ? <Media key={file.path} part={{mediaType: file.mediaType, raw: file.raw, filename: base(file.path)}} /> : undefined, [file])
+    ? <Media key={file.path} part={{mediaType: file.mediaType, raw: file.raw, filename: base(file.path)}} />
+    : file && 'ranged' in file && view ? <PartsMedia key={file.path} api={api} resource={view.resource} file={file} /> : undefined, [file, api, view])
   const content = !opened ? <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: scaled(24)}}>
     <Text style={{color: color.muted}}>Select a file to read it.</Text>
-  </View> : file && 'text' in file ? <Code key={opened.path} text={file.text} language={language(opened.path)} title={opened.path} fill />
+  </View> : file && 'text' in file ? <View style={{flex: 1, minHeight: 0}}>
+      {file.truncated && <Text accessibilityRole="text" style={{color: color.muted, paddingHorizontal: scaled(12), paddingVertical: scaled(6)}}>
+        {`Showing the beginning of this ${amount(file.bytes)} file. The whole file stays in the workspace and attaches whole.`}</Text>}
+      <Code key={opened.path} text={file.text} language={language(opened.path)} title={opened.path} fill />
+    </View>
     // A file's path names the source of a picture dragged or framed from it, as the code view's does.
     : media ? <View {...{dataSet: {source: opened.path}}} style={{flex: 1, minHeight: 0, padding: scaled(12), alignItems: 'center', justifyContent: 'center'}}>
       <View style={{width: '100%', height: '100%', minHeight: 0, alignItems: 'center', justifyContent: 'center'}}>{media}</View>
@@ -281,4 +295,25 @@ export function WorkspacePane({api, view, storage, views = [], focus, actions}: 
       </View>
     </Tabs>}</AreaComment>
   </View>
+}
+
+const amount = (bytes: number) => bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1).replace(/\.0$/, '')} MB`
+
+// Media too large for one answer plays from its parts, joined while it is shown.
+function PartsMedia({api, resource, file}: {api: Api; resource: string; file: Extract<WorkspaceFile, {ranged: true}>}) {
+  const {color} = useStyle()
+  const [source, setSource] = useState<{url: string} | {error: string}>()
+  useEffect(() => {
+    const controller = new AbortController()
+    let release: (() => void) | undefined
+    void workspaceBytes(parts(api, resource, file.path), file.mediaType, controller.signal).then(whole => {
+      if (controller.signal.aborted) {whole.release(); return}
+      release = whole.release
+      setSource({url: whole.url})
+    }, error => {if (!controller.signal.aborted) setSource({error: message(error)})})
+    return () => {controller.abort(); release?.()}
+  }, [api, resource, file])
+  if (!source) return <ActivityIndicator accessibilityLabel="Opening file" color={color.accent} />
+  if ('error' in source) return <Text accessibilityRole="alert" style={{color: color.secondary}}>{source.error}</Text>
+  return <Media part={{mediaType: file.mediaType, url: source.url, filename: base(file.path)}} />
 }

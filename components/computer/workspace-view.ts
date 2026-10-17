@@ -3,7 +3,7 @@ import {sep} from 'node:path'
 import {address, type Json} from '../../machine/memory/value.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
-import {hasKeys} from '../../utils/object.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
 
 // Files the viewer shows as images, audio and video, named by their extension.
 const media: Readonly<Record<string, string>> = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
@@ -19,6 +19,8 @@ export class WorkspaceView implements HostChannel {
   static readonly profile = 'workspace-v1'
   static readonly limit = 1000
   static readonly mediaBytes = 16_777_216
+  static readonly textBytes = 1_048_576
+  static readonly rangeBytes = 4_194_304
   // An observer that falls this many paths behind is told that everything changed.
   static readonly changes = 256
   readonly name: string
@@ -34,19 +36,36 @@ export class WorkspaceView implements HostChannel {
   read(signal: AbortSignal): Promise<Json> {return this.#list('.', signal)}
 
   async send(value: Json, signal: AbortSignal): Promise<Json> {
+    const operation = isObject(value) ? value.operation : undefined
+    if (operation === 'range') {
+      // Any file reaches the viewer part by part; a part is bounded, the file is not.
+      const range = value as {path?: unknown; offset?: unknown; length?: unknown}
+      if (!hasKeys(value, ['operation', 'path', 'offset', 'length']) || typeof range.path !== 'string'
+        || !Number.isSafeInteger(range.offset) || !Number.isSafeInteger(range.length) || Number(range.length) < 1) throw new Refusal('Expected path, offset and length')
+      const part = await this.#workspace.range(range.path, Number(range.offset), Math.min(Number(range.length), WorkspaceView.rangeBytes), signal)
+      return {path: range.path, offset: Number(range.offset), raw: part.bytes.toString('base64'), size: part.size, modified: part.modified}
+    }
     if (!hasKeys(value, ['operation', 'path']) || typeof (value as {path: unknown}).path !== 'string') throw new Refusal('Expected operation and path')
-    const {operation, path} = value as {operation: unknown; path: string}
+    const {path} = value as {path: string}
     if (operation === 'list') return this.#list(path, signal)
     if (operation !== 'read') throw new Refusal('Unknown workspace view operation')
     const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase(), mediaType = name.includes('.') ? media[name.slice(name.lastIndexOf('.') + 1)] : undefined
     // A file the viewer cannot show is an answer about that file.
     try {
       if (mediaType) {
+        // Larger media is read by its parts rather than in this one answer.
+        const {size} = await this.#workspace.range(path, 0, 0, signal)
+        if (size > WorkspaceView.mediaBytes) return {path, mediaType, bytes: size, ranged: true}
         const file = await this.#workspace.bytes(path, signal, WorkspaceView.mediaBytes)
         return {path, mediaType, raw: file.content.toString('base64'), bytes: file.bytes}
       }
-      const file = await this.#workspace.read(path, signal)
-      return {path, text: file.content, bytes: file.bytes}
+      // Text shows from its start; a longer file says so and is read by its parts.
+      const head = await this.#workspace.range(path, 0, WorkspaceView.textBytes, signal), truncated = head.size > head.bytes.length
+      if (head.bytes.includes(0)) throw new Refusal('Binary files are not supported')
+      let text: string
+      try {text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(head.bytes, {stream: truncated})}
+      catch {throw new Refusal('File is not valid UTF-8')}
+      return {path, text, bytes: head.size, ...(truncated ? {truncated: true} : {})}
     } catch (error) {
       if (error instanceof Refusal) return {path, refused: error.message}
       throw error

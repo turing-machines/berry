@@ -14,9 +14,9 @@ import {ComponentAccess} from '../../composition/component-access.ts'
 import {SecretVault} from '../../components/secrets/vault.ts'
 import {Secrets} from '../../machine/secrets.ts'
 
-export default scenario({id: 'client-attachments', version: '1', boundary: 'desktop', modelMode: 'controlled',
+export default scenario({id: 'client-attachments', version: '2', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 360000, evidenceBytes: 67108864,
-  description: 'The packaged composer retains a 100 MiB video, restores its draft, sends a compact file reference and previews/downloads the original bytes.',
+  description: 'The packaged composer retains a 100 MiB video and a larger one with no size limit, restores its draft, sends a compact file reference and previews/downloads the original bytes.',
   async run(context) {
     const movie=context.input.movie ?? readFileSync(new URL('../../tests/fixtures/attachment.mp4',import.meta.url)).toString('base64')
     assert.equal(typeof movie, 'string', 'Supply a small valid MP4 as base64; the journey pads a legal free atom to exactly 100 MiB')
@@ -47,12 +47,12 @@ export default scenario({id: 'client-attachments', version: '1', boundary: 'desk
     assert.match(projected, /not a recognition result/)
     await context.evidence.json('provider', {requests: f.requests.length, bytes: Buffer.byteLength(projected), retainedReference: /sha256:/.test(projected)})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'large-attachment', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<{bytes: number; uploads: number; restored: boolean; played: boolean; equal: boolean; refused: boolean}>('desktop/result')
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'large-attachment', version: '2', required: true, async assess(evidence) {
+    const result = await evidence.json<{bytes: number; uploads: number; restored: boolean; played: boolean; equal: boolean; larger: boolean}>('desktop/result')
     const provider = await evidence.json<{requests: number; bytes: number; retainedReference: boolean}>('provider')
-    return {status: result.bytes === 104857600 && result.uploads === 1 && result.restored && result.played && result.equal && result.refused
+    return {status: result.bytes === 104857600 && result.uploads === 2 && result.restored && result.played && result.equal && result.larger
       && provider.requests === 1 && provider.bytes < 20000 && provider.retainedReference ? 'pass' : 'fail',
-    explanation: 'One bounded binary upload survives draft reload and compact message admission; playback/download preserve bytes, while oversized and cumulative selections are refused.',
+    explanation: 'Binary uploads of any size, including one past 100 MiB, survive draft reload and compact message admission; playback/download preserve bytes.',
     evidence: ['desktop/result', 'desktop/attachment.png', 'desktop/history.bundle', 'provider']}
   }}],
 })
