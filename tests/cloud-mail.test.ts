@@ -24,7 +24,7 @@ async function fixture(t: TestContext) {
   const access = {mailboxId, machineId, mode: 'read-send' as const, revision: '1'}
   const profile = {profile: 'berry-cloud-mail-v1' as const, revision: 'sha256:' + 'a'.repeat(64), service: 'mail', domain: box.domain,
     expiresAt: new Date(Date.now()+60_000).toISOString(), maximumRecipients: 10, maximumTextBytes: 16_384}
-  let posts = 0, reads = 0, revoked = false, credentialReads = 0
+  let posts = 0, reads = 0, revoked = false, credentialReads = 0, unreachable = 0
   const faults: ('lost' | 'unavailable' | 'refused')[] = []
   const requests = new Map<string, {id: string; periodId: string; serviceRevision: string; input: string}>()
   const server = createServer((req, res) => {void (async () => {
@@ -32,6 +32,7 @@ async function fixture(t: TestContext) {
     if (revoked) {res.writeHead(401); res.end(); return}
     res.setHeader('content-type', 'application/json')
     const url = new URL(req.url!, 'http://localhost')
+    if (url.pathname === '/api/device/mailboxes' && unreachable > 0) {unreachable--; res.statusCode = 503; res.end(JSON.stringify({error: {code: 'unavailable', message: 'Restarting'}})); return}
     if (url.pathname === '/api/device/mailboxes') {res.end(JSON.stringify({contract: 'berry-cloud-mail-v1', accountId, enrollmentId, delivery: 'connected', profiles: [profile], mailboxes: [{mailbox: box, access}]})); return}
     if (req.method === 'POST') {
       assert.equal(url.pathname, '/api/device/mail/send'); posts++
@@ -77,7 +78,7 @@ async function fixture(t: TestContext) {
   const resource = new CloudMailResource('cloud-mail', connection.identity, box, access, profile, true, client)
   t.after(() => resource.close())
   return {box, profile, access, client, resource, connection, revoke: () => {revoked = true}, fault: (...kinds: typeof faults) => {faults.push(...kinds)},
-    letters: () => requests.size, counts: () => ({posts, reads, credentialReads})}
+    letters: () => requests.size, unreachable: (count: number) => {unreachable = count}, counts: () => ({posts, reads, credentialReads})}
 }
 
 test('installed account mail contributes its own declared Tool and Resource through current account custody', async t => {
@@ -95,6 +96,20 @@ test('installed account mail contributes its own declared Tool and Resource thro
   await assert.rejects(f.resource.send({to: ['recipient@example.test'], subject: 'Attachment', text: 'Body', attachments: [{path: 'file'}]}, 'attachment', AbortSignal.timeout(5000)), /without attachments/)
   assert.equal(f.counts().posts, 1)
 })
+// Incident 2026-10-17: Cloud restarted while the machine opened, Account Mail
+// failed with "fetch failed" and stayed off until the person restarted Berry.
+test('account mail opens while Cloud is unreachable and asks for the next opening once Cloud answers', async t => {
+  const f = await fixture(t); f.unreachable(1)
+  let reopen = 0
+  const component = new CloudMailComponent({clock: new SystemClock(), environment: {}, accountConnection: async () => f.connection, reopenRequired: () => {reopen++}},
+    {id: 'cloud-mail', version: 1, selection: {package: CloudMailComponent.package, enabled: true, dependencies: {}, configuration: {mailboxes: [], profile: ''}}})
+  t.after(() => component.close())
+  await component.start()
+  assert.deepEqual(component.resources, [], 'Mail opens without the mailboxes it could not reach')
+  for (let i = 0; i < 200 && !reopen; i++) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(reopen, 1, 'Cloud answered, so the next opening supplies the mailboxes')
+})
+
 test('a lost answer is resolved by reading the same operation, and Cloud keeps one letter', async t => {
   const f = await fixture(t); f.fault('lost')
   const result = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Body'}, 'lost-call', AbortSignal.timeout(20000)) as {accepted: boolean}

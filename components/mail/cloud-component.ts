@@ -1,5 +1,6 @@
 import {componentDescriptor} from "../descriptor.ts"
-import {GatewayClient} from '@berry/cloud-client/gateway'
+import {setTimeout as delay} from 'node:timers/promises'
+import {GatewayClient, GatewayFailure} from '@berry/cloud-client/gateway'
 import {MailComponent} from './component.ts'
 import {CloudMailResource} from './cloud.ts'
 import type {ComponentHost} from '../host.ts'
@@ -11,6 +12,7 @@ export class CloudMailComponent extends MailComponent {
   readonly #host: ComponentHost
   readonly #settings: {mailboxes: string[]; profile: string}
   readonly #resources: CloudMailResource[] = []
+  readonly #stop = new AbortController()
   get resources() {return Object.freeze([...this.#resources])}
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id); this.#host = host
@@ -21,7 +23,15 @@ export class CloudMailComponent extends MailComponent {
     const connection = await this.#host.accountConnection?.()
     if (!connection) return super.start()
     const client = new GatewayClient(connection.origin, connection.enrollmentId, connection.credential)
-    const discovered = await client.mailboxes(AbortSignal.timeout(15_000))
+    let discovered: Awaited<ReturnType<GatewayClient['mailboxes']>>
+    try {discovered = await client.mailboxes(AbortSignal.timeout(15_000))}
+    catch (error) {
+      if (error instanceof GatewayFailure && error.refusal) throw error
+      // Cloud was unreachable at this opening. Mail opens without mailboxes and
+      // asks for the next opening once Cloud answers, rather than staying off.
+      void this.#rediscover(client)
+      return super.start()
+    }
     if (discovered.accountId !== connection.accountId) throw new Error('Discovered mailboxes belong to a different account connection')
     for (const item of discovered.mailboxes) {
       if (this.#settings.mailboxes.length && !this.#settings.mailboxes.includes(item.mailbox.id)) continue
@@ -30,5 +40,18 @@ export class CloudMailComponent extends MailComponent {
       this.#resources.push(new CloudMailResource(this.id, connection.identity, item.mailbox, item.access, profiles[0], discovered.delivery === 'connected', client))
     }
     return super.start()
+  }
+  async #rediscover(client: GatewayClient): Promise<void> {
+    for (let attempt = 0; !this.#stop.signal.aborted; attempt++) {
+      try {await delay(Math.min(60_000, 5000 * 2 ** attempt), undefined, {signal: this.#stop.signal})} catch {return}
+      try {await client.mailboxes(AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15_000)]))}
+      catch {continue}
+      this.#host.reopenRequired?.()
+      return
+    }
+  }
+  override async close(): Promise<void> {
+    this.#stop.abort()
+    await super.close()
   }
 }

@@ -21,6 +21,9 @@ export type ComponentHost = Readonly<{
   // Cloud models the account opens, as saved at opening. Model components
   // route a supplier model through it only when they hold no key of their own.
   accountModels?(): AccountModels | undefined
+  // What a component supplies is fixed for one opening. It asks for the next
+  // one when account resources it could not reach become available.
+  reopenRequired?(): void
   workspace?: Workspace
   secrets?: SecretResolver
   credentials?: ManagedCredentials

@@ -6,6 +6,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {immutable} from '../machine/memory/value.ts'
 import {Logger, logError} from '../utils/log.ts'
 import type {Store} from '../machine/history/store.ts'
+import {IdleReopen} from './idle-reopen.ts'
 
 export type HostStart = Readonly<{
   bundle: Uint8Array | AssemblySource
@@ -76,16 +77,16 @@ export function runHost(start: HostStart, signal: AbortSignal,
       do {
         reopen = false
         let current: Awaited<ReturnType<typeof openAssembly>> | undefined
-        const reopenRequired = () => {
-          // Complete only the existing, unstarted initial account configuration.
-          // Discovery never changes accepted executions, grants or selections.
-          if (!current || !host || stopping || reopen || current.machine.executions.length) return
+        // Discovery never changes accepted executions, grants or selections;
+        // what applies at the next opening waits for an idle moment.
+        const idle = new IdleReopen(() => !!current && !!host && !stopping && !reopen, () => {
           reopen = true
-          const original = host
+          const original = host!
           setImmediate(() => {
             if (!stopping && host === original) void original.server.drain().then(() => original.close()).catch(() => {})
           })
-        }
+        })
+        const reopenRequired = () => idle.request(current?.machine)
         phase = 'components'
         installed = new HostComponents({...components,
           ...(components.hostedAccount ? {accountReopenRequired: reopenRequired} : {})}, undefined, undefined, undefined, undefined, undefined, log)
@@ -117,6 +118,8 @@ export function runHost(start: HostStart, signal: AbortSignal,
             })
           await listening
           const {machine, assembly} = current
+          machine.watch(error => {if (!error) idle.settle(machine)})
+          idle.settle(machine)
           phase = 'startup'
           const executionId = !stopping && machine.available ? await startAssembly(machine, assembly, Date.now()) : undefined
           usage = usageResource(assembly.usage)

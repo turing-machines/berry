@@ -352,7 +352,8 @@ export class HostComponents implements MachineComponents {
     attachment.signal.throwIfAborted()
     const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
       ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
-      ...(account ? {accountConnection: account.accountConnection.bind(account), accountModels: account.accountModels.bind(account)} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+      ...(account ? {accountConnection: account.accountConnection.bind(account), accountModels: account.accountModels.bind(account)} : {}),
+      ...(this.#options?.accountReopenRequired ? {reopenRequired: this.#options.accountReopenRequired} : {}), permissions: grants, ...(services ? {services} : {}), access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
     const expected = new Set(dependencies.values())
     if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
       await component.close()

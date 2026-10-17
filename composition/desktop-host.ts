@@ -13,6 +13,7 @@ import {hostConfiguration} from './host-configuration.ts'
 import {NodeLogging} from '../adapters/log/node.ts'
 import {shareEgress} from '../adapters/http/egress.ts'
 import {logError} from '../utils/log.ts'
+import {IdleReopen} from './idle-reopen.ts'
 
 shareEgress()
 
@@ -61,14 +62,14 @@ try {
     readable = false
     reopen = false
     let current: Awaited<ReturnType<typeof openAssembly>> | undefined
-    const reopenRequired = () => {
-      if (!current || !host || stopping || reopen || current.machine.executions.length) return
+    const idle = new IdleReopen(() => !!current && !!host && !stopping && !reopen, () => {
       reopen = true
-      const original = host
+      const original = host!
       setImmediate(() => {
         if (!stopping && host === original) void original.server.drain().then(() => original.close()).catch(() => {})
       })
-    }
+    })
+    const reopenRequired = () => idle.request(current?.machine)
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
     // A generation reset preserves its configured source. The distribution's
@@ -112,6 +113,8 @@ try {
           await Promise.race([host.server.demanded, delay(500, undefined, {ref: false})])
         })
       const {machine, assembly} = current
+      machine.watch(error => {if (!error) idle.settle(machine)})
+      idle.settle(machine)
       progress('restoring')
       if (!stopping && machine.available) await startAssembly(machine, assembly, Date.now(), true)
       usage = usageResource(assembly.usage)
