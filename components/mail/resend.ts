@@ -10,7 +10,9 @@ import {MailResource, type MailConfiguration, type MailInbox, type Letter} from 
 
 const email = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/
 const endpoint = 'https://api.resend.com'
-const attachmentBytes = 4 * 1048576
+// Resend accepts an email of at most 40 MB with its attachments Base64 encoded
+// (resend.com/docs/dashboard/emails/attachments, checked 2026-10-17).
+const emailBytes = 40_000_000, attachmentBytes = Math.floor(emailBytes / 4) * 3
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)
 const webhookId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
 const attachmentLimits = Object.freeze({maximumCount: 10, maximumBytes: attachmentBytes})
@@ -78,8 +80,8 @@ export class ResendMailResource extends MailResource {
       const filename = item.name ?? item.path.split('/').at(-1)!
       if (!filename || filename.length > 200 || /[\r\n\0]/.test(filename)) throw new Refusal('Invalid mail attachment name')
       const {content: bytes} = await this.#workspace.bytes(item.path, signal, attachmentBytes)
-      total += bytes.length
-      if (total > attachmentBytes) throw new Refusal('Mail attachments exceed 4 MiB together; nothing was sent')
+      total += Math.ceil(bytes.length / 3) * 4
+      if (total + Buffer.byteLength(letter.text) > emailBytes) throw new Refusal('Mail attachments exceed the provider\'s 40 MB email together with the text; nothing was sent')
       attachments.push({filename, content: Buffer.from(bytes).toString('base64')})
     }
     if (letter.operation !== undefined && !operationKey.test(letter.operation)) throw new Refusal('operation must be the operation an earlier send returned. Nothing was sent.')
@@ -172,7 +174,7 @@ export class ResendMailResource extends MailResource {
       if (!isObject(item) || !validId(item.id) || typeof item.filename !== 'string' || typeof item.content_type !== 'string'
         || !Number.isSafeInteger(item.size) || Number(item.size) < 0) throw new Error('Invalid received attachment metadata')
       if (attachments.length >= this.receiving.attachments.maximumCount || total + Number(item.size) > attachmentBytes) {
-        attachments.push({...item, attached: false, reason: 'Attachment exceeds the ten-file or combined 4 MiB observation allowance'})
+        attachments.push({...item, attached: false, reason: 'Attachment exceeds the ten-file or the provider\'s 40 MB email allowance'})
         continue
       }
       const download = await this.#call('/emails/receiving/' + id + '/attachments/' + item.id, signal)

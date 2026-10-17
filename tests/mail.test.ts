@@ -20,6 +20,7 @@ import {buildComposition} from '../native/build.ts'
 import {targetOf, type Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {MailResource} from '../machine/mail.ts'
+import {fileBytes, readFile} from '../machine/files.ts'
 import {Resource} from '../machine/resource.ts'
 import {address} from '../machine/memory/value.ts'
 import type {BindingContext} from '../components/contracts.ts'
@@ -385,4 +386,34 @@ test('Resend event coverage detects missing boundaries and repeated pages withou
   await assert.rejects(mail.scan('missing-event', signal()), /coverage is incomplete/)
   mode = 'repeat'
   await assert.rejects(mail.scan(undefined, signal()), /repeated a message ID/)
+})
+
+test('a received letter of any size reaches its recipient: small pictures inline, larger attachments retained', async t => {
+  const machine = await compose(new MemoryStore(), [], 1)
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64')
+  const report = Buffer.alloc(5 * 1048576 + 9, 3)
+  class Inbox extends MailResource {
+    constructor() {super('mail', 'inbox', 'controlled-large-inbox')}
+    readonly version = this.identity
+    readonly configuration = {id: 'inbox', provider: 'controlled', address: 'fixture@example.com'}
+    readonly sender = undefined
+    readonly inbox = {cursorScope: 'controlled', receiving: {routing: 'controlled', cursor: 'controlled', readId: 'controlled', attachments: null},
+      async scan() {return {ids: ['letter'], cursor: 'letter'}},
+      async read() {return {parts: [{text: 'Quarterly report attached'}, {mediaType: 'image/png', filename: 'logo.png', raw: pixel.toString('base64')},
+        {mediaType: 'application/pdf', filename: 'q3/report.pdf', raw: report.toString('base64')}]}}}
+    async close() {}
+  }
+  const accepted: Json[] = []
+  const access: BindingContext = {...new ComponentAccess(machine, new SystemClock(), 'mail'), inputs: {
+    async authorize() {}, async accept(_scope, _recipient, message) {accepted.push(message.content); return {executionId: 'fixture-execution'}}}}
+  const mail = new Mail(access, [new Inbox()])
+  t.after(async () => {await mail.close(); await machine.close()})
+  const recipient: Recipient = {root: 'sha256:' + '1'.repeat(64), entry: 'receive', limits: {calls: 0, steps: 1, concurrency: 1, timeout: 1000}}
+  const result = await mail.binding.tool.execute({action: 'receive', mailbox: 'inbox', recipient}, {id: 'large-letter', signal: AbortSignal.timeout(10000)})
+  assert.equal(result.isError, false, JSON.stringify(result))
+  const parts = (accepted[0] as {parts: Json[]}).parts as {raw?: string; file?: {$ref: string}; filename?: string; bytes?: number}[]
+  assert.equal(parts[1]!.raw, pixel.toString('base64'), 'A small picture stays in the message for the model to see')
+  assert.deepEqual([parts[2]!.filename, parts[2]!.bytes, 'raw' in parts[2]!], ['q3_report.pdf', report.length, false])
+  const manifest = readFile(await machine.value(parts[2]!.file!.$ref))
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(fileBytes({get: machine.value.bind(machine)}, manifest))), report)
 })
