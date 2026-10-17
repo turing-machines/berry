@@ -7,6 +7,11 @@ import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {encodeSnapshot} from '../machine/history/snapshot.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
+import {FileStore} from '../adapters/stores/file.ts'
+import {FileStorePool} from '../adapters/stores/pool.ts'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
 import type {Snapshot} from '../machine/history/store.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {flush, limits, program, setup, tool} from './helpers.ts'
@@ -120,4 +125,21 @@ test('closing a machine saves a snapshot once its suffix outgrows the threshold,
   for (let i = 0; i < 20; i++) {await opened.control.pump(); await flush()}
   assert.equal(reopened.inspect(session).ports[session]!.records.at(-1)!.direction, 'output')
   await reopened.close()
+})
+
+test('a shared journal keeps the snapshot a closing machine saves and opens the next History from it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-snapshot-journal-')), pool = new FileStorePool(1, root), path = join(root, 'machine.sqlite')
+  t.after(async () => {await pool.close(); await rm(root, {recursive: true, force: true})})
+  const f = await setup(bindings(), new FileStore(path, {}, pool))
+  const machine = new Machine(f.control), settle = async () => {for (let i = 0; i < 20; i++) {await f.control.pump(); await flush()}}
+  const session = await machine.start('main', undefined, [], {...limits, steps: 200})
+  for (let index = 0; index < 40; index++) {await machine.send(session, {id: 'm' + index, content: 'Message ' + index}); await settle()}
+  const revision = f.history.revision
+  await machine.close()
+  const history = await History.open(new FileStore(path, {}, pool), () => 'test-machine', {snapshot: true})
+  try {
+    assert.ok(history.snapshotted > revision - 4 && history.snapshotted <= revision)
+    assert.equal(history.revision, revision)
+    assert.ok(history.takeSection('control') && history.takeSection('state'))
+  } finally {await history.close()}
 })

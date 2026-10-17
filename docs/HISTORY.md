@@ -658,6 +658,11 @@ the links of its pages, never page bodies.
 it. A snapshot is a cache of folds, never a second record: one row per journal
 holding each owner's section (History's index of values, pages, roots and commit
 hashes, State's heads and Control's fold), each with its revision and fold id.
+History's section keeps values and pages as sorted runs of fixed-width records
+that it searches in place, like an LSM tree's sorted run: entries published
+after the snapshot live in an in-memory table over it, and saving a snapshot
+merges the two. Opening decodes only the entries a reader asks for. Snapshot
+bytes cross the storage transport as raw frame attachments, not base64.
 History's section is as of the earliest owner revision, so every owner's suffix
 is resident. The row applies only while the commit before its revision still has
 the hash it names; reset and erasure delete it. An owner discards a section whose

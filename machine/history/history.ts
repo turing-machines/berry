@@ -2,7 +2,8 @@ import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 import {address, encode, immutable, EncodedValue, type Json} from '../memory/value.ts'
 import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
-import {decodeSnapshot, encodeSnapshot, SnapshotReader, SnapshotWriter, type Section} from './snapshot.ts'
+import {decodeSnapshot, encodeSnapshot, type Section} from './snapshot.ts'
+import {SectionReader, SectionWriter, Table} from './index.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
 import {readDocumentSync, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
 import {createRecord, packedRecord, retainedRecord, readIndexedRecord, readJournalEntry, pageIndex, type JournalEntry, type PageLinks, type StoredRecord} from './record.ts'
@@ -17,7 +18,9 @@ type Location = Readonly<{ sequence: number; bytes: number; root?: import('../me
 // A snapshot opening restores History's index and leaves earlier commits in
 // storage; their owners restore from the same snapshot or hydrate History.
 type Options = Readonly<{ bundle?: Uint8Array; capacity?: number; bundleLimits?: BundleLimits; cacheBytes?: number; log?: Logger; snapshot?: boolean }>
+type Block = ReturnType<typeof documentLinks> & Readonly<{sequence: number; bytes: number}>
 class NotResident extends Error {}
+const byRef = ([a]: readonly [string, unknown], [b]: readonly [string, unknown]) => a < b ? -1 : a > b ? 1 : 0
 
 export type Transaction = Readonly<{
   commit(expected: number, events: readonly Json[], values?: readonly Json[]): Promise<Commit>
@@ -40,14 +43,16 @@ export class History {
   #first = 0
   #generation = 0
   #machineId = ''
+  // Commit hashes by sequence: the snapshot's, then those published after it.
+  #snapshotHashes: Readonly<{bytes: Buffer; offset: number; count: number}> | undefined
   #hashes: string[] = []
   readonly #roots = new Map<string, number>()
   #sections: ReadonlyMap<string, Section> | undefined
   #snapshotted = 0
   #hydrating: Promise<void> = Promise.resolve()
-  #index = new Map<string, Location>()
+  #index = new Table<Location>()
   readonly #cache: ValueCache
-  readonly #blocks = new Map<string, ReturnType<typeof documentLinks> & {sequence: number; bytes: number}>()
+  #blocks = new Table<Block>()
   readonly #blockCache: ValueCache
   readonly #reads = new Map<string, Promise<Json>>()
   #hash: string | null = null
@@ -321,9 +326,9 @@ export class History {
       this.#commits = []
       this.#hash = null
       this.#roots.clear()
-      this.#index = new Map()
+      this.#index = new Table()
       this.#cache.clear()
-      this.#blocks.clear()
+      this.#blocks = new Table()
       this.#blockCache.clear()
       this.#publish(record, pageIndex(record.blocks))
     } catch (error) { this.#failed = true; throw error }
@@ -363,7 +368,7 @@ export class History {
     return reading
   }
 
-  async #load(ref: string, location: Location, index: Map<string, Location>): Promise<Json> {
+  async #load(ref: string, location: Location, index: Table<Location>): Promise<Json> {
     const started = this.#log.time()
     try {
       if (!location.root) throw new Error('Committed value is missing')
@@ -403,7 +408,7 @@ export class History {
     }
   }
 
-  async #readBlocks(blocks: readonly string[], index: Map<string, Location>): Promise<Map<string, Json>> {
+  async #readBlocks(blocks: readonly string[], index: Table<Location>): Promise<Map<string, Json>> {
     if (index !== this.#index) throw new Error('Machine generation changed during value read')
     try {
       const locations = blocks.map(ref => {
@@ -555,7 +560,7 @@ export class History {
     const first = this.#first, loaded = await this.#stored(from, first)
     if (first !== this.#first) throw new Error('Machine generation changed while hydrating History')
     for (const [offset, commit] of loaded.entries()) {
-      const hash = this.#hashes[from + offset - this.#generation]!
+      const hash = this.#hashAt(from + offset)
       this.#index.set(hash, {...this.#index.get(hash)!, commit})
     }
     this.#commits = [...loaded, ...this.#commits]
@@ -586,7 +591,7 @@ export class History {
     const generation = this.#generation, commits: Commit[] = []
     for await (const entry of this.#store.entries(from - 1, to - from)) {
       const {commit, hash} = readJournalEntry(entry).record, sequence = from + commits.length
-      if (generation !== this.#generation || commit.sequence !== sequence || hash !== this.#hashes[sequence - generation]
+      if (generation !== this.#generation || commit.sequence !== sequence || hash !== this.#hashAt(sequence)
         || new EncodedValue(commit).ref !== hash) throw new Error('Stored commit differs from its indexed hash')
       commits.push(commit)
     }
@@ -600,7 +605,7 @@ export class History {
     this.#available()
     const revision = Math.min(this.revision, ...[...sections.values()].map(section => section.revision))
     if (revision <= this.generation || sections.has('history')) return false
-    const own = this.#section(revision), head = this.#hashes[revision - 1 - this.generation]!, generation = this.generation
+    const own = this.#section(revision), head = this.#hashAt(revision - 1), generation = this.generation
     const bytes = encodeSnapshot(new Map([['history', own], ...sections]))
     await this.#store.saveSnapshot({revision, head, bytes})
     if (generation === this.generation) this.#snapshotted = revision
@@ -608,70 +613,103 @@ export class History {
     return true
   }
 
+  #hashAt(sequence: number): string {
+    const offset = sequence - this.#generation, base = this.#snapshotHashes
+    if (base && offset < base.count) return 'sha256:' + base.bytes.toString('hex', base.offset + offset * 32, base.offset + offset * 32 + 32)
+    return this.#hashes[offset - (base?.count ?? 0)]!
+  }
+
+  // History's section: values (commits flagged) and pages as sorted runs of
+  // fixed-width records, page links as positions in those runs, commit hashes
+  // by sequence, and content roots, as of `revision`.
   #section(revision: number): Section {
-    const writer = new SnapshotWriter(), generation = this.generation
+    const writer = new SectionWriter(), generation = this.generation
     writer.uint(generation); writer.uint(revision); writer.text(this.machineId)
-    for (let sequence = generation; sequence < revision; sequence++) {
-      const hash = this.#hashes[sequence - generation]!
-      writer.ref(hash); writer.uint(this.#index.get(hash)!.bytes)
-    }
-    const values = [...this.#index].filter(([, location]) => location.commit === undefined && location.sequence < revision)
+    const values = [...this.#index].filter(([, location]) => location.sequence < revision).sort(byRef)
+    const valueIndex = new Map(values.map(([ref], index) => [ref, index]))
     writer.uint(values.length)
-    for (const [ref, location] of values) {writer.ref(ref); writer.uint(location.sequence); writer.uint(location.bytes); writer.ref(location.root!.$ref)}
-    const blocks = [...this.#blocks].filter(([, item]) => item.sequence < revision)
-    writer.uint(blocks.length)
-    for (const [ref, item] of blocks) {
-      writer.ref(ref); writer.uint(item.sequence); writer.uint(item.bytes)
-      writer.uint(item.blocks.length); for (const link of item.blocks) writer.ref(link)
-      writer.uint(item.values.length); for (const link of item.values) writer.ref(link)
+    for (const [ref, location] of values) {
+      writer.ref(ref)
+      writer.uint(location.commit === undefined ? location.sequence : (location.sequence | 0x80000000) >>> 0)
+      writer.uint(location.bytes)
+      if (location.commit === undefined) writer.ref(location.root!.$ref)
+      else writer.zero(32)
     }
+    const blocks = [...this.#blocks].filter(([, block]) => block.sequence < revision).sort(byRef)
+    const blockIndex = new Map(blocks.map(([ref], index) => [ref, index]))
+    writer.uint(blocks.length)
+    let links = 0
+    for (const [ref, block] of blocks) {
+      writer.ref(ref); writer.uint(block.sequence); writer.uint(block.bytes)
+      writer.uint(links); writer.uint(block.blocks.length); writer.uint(block.values.length)
+      links += block.blocks.length + block.values.length
+    }
+    writer.uint(links)
+    for (const [, block] of blocks) {
+      for (const link of block.blocks) writer.uint(blockIndex.get(link)!)
+      for (const link of block.values) writer.uint(valueIndex.get(link)!)
+    }
+    for (let sequence = generation; sequence < revision; sequence++) writer.ref(this.#hashAt(sequence))
     const roots = [...this.#roots].filter(([, sequence]) => sequence < revision)
     writer.uint(roots.length)
     for (const [root, sequence] of roots) {writer.ref(root); writer.uint(sequence)}
     return {revision, fold: History.fold, bytes: writer.finish()}
   }
 
-  // The index as of the snapshot revision; its suffix is restored as usual.
+  // The index as of the snapshot revision, read in place; its suffix is
+  // restored as usual.
   async #resume(): Promise<number> {
     const stored = await this.#store.loadSnapshot()
     if (!stored) return -1
     try {
       const sections = decodeSnapshot(stored.bytes), own = sections.get('history')
       if (!own || own.fold !== History.fold || own.revision !== stored.revision) throw new Error('History snapshot section does not apply')
-      const reader = new SnapshotReader(own.bytes), generation = reader.uint(), revision = reader.uint(), machineId = reader.text()
+      // The runs stay resident: copy them out of the snapshot the other owners
+      // decode and release.
+      const reader = new SectionReader(own.bytes.slice()), generation = reader.uint(), revision = reader.uint(), machineId = reader.text()
       if (revision !== stored.revision || generation >= revision || !/^[a-zA-Z0-9-]{1,128}$/.test(machineId)) throw new Error('Invalid History snapshot')
-      const located = (sequence: number) => {
+      const values = reader.run(72), blocks = reader.run(52), linkCount = reader.uint(), linkOffset = reader.skip(linkCount * 4)
+      const hashOffset = reader.skip((revision - generation) * 32), bytes = reader.bytes
+      const roots = new Map<string, number>()
+      for (let count = reader.uint(); count > 0; count--) {
+        const root = reader.ref(), sequence = reader.uint()
         if (sequence < generation || sequence >= revision) throw new Error('Invalid History snapshot')
-        return sequence
+        roots.set(root, sequence)
       }
-      for (let sequence = generation; sequence < revision; sequence++) {
-        const hash = reader.ref(), bytes = reader.uint()
-        if (this.#index.has(hash)) throw new Error('Invalid History snapshot')
-        this.#hashes.push(hash)
-        this.#index.set(hash, {sequence, bytes, commit: null})
+      if (!reader.done) throw new Error('Invalid History snapshot')
+      // Bounds are checked once here, so a read never meets a foreign position.
+      for (let index = 0; index < blocks.count; index++) {
+        const start = blocks.uint(index, 2), pages = blocks.uint(index, 3), linked = blocks.uint(index, 4)
+        if (blocks.uint(index, 0) < generation || blocks.uint(index, 0) >= revision || start + pages + linked > linkCount) throw new Error('Invalid History snapshot')
+        for (let link = start; link < start + pages + linked; link++)
+          if (bytes.readUInt32LE(linkOffset + link * 4) >= (link < start + pages ? blocks.count : values.count)) throw new Error('Invalid History snapshot')
       }
-      for (let count = reader.uint(); count > 0; count--) {
-        const ref = reader.ref(), sequence = located(reader.uint()), bytes = reader.uint(), root = reader.ref()
-        if (this.#index.has(ref)) throw new Error('Invalid History snapshot')
-        this.#index.set(ref, {sequence, bytes, root: Object.freeze({$ref: root})})
-      }
-      const links = (count: number) => Object.freeze(Array.from({length: count}, () => reader.ref()))
-      for (let count = reader.uint(); count > 0; count--) {
-        const ref = reader.ref(), sequence = located(reader.uint()), bytes = reader.uint(), blocks = links(reader.uint()), values = links(reader.uint())
-        if (this.#blocks.has(ref)) throw new Error('Invalid History snapshot')
-        this.#blocks.set(ref, {blocks, values, bytes, sequence})
-      }
-      for (let count = reader.uint(); count > 0; count--) {
-        const root = reader.ref()
-        this.#roots.set(root, located(reader.uint()))
-      }
-      if (!reader.done || this.#hashes.at(-1) !== stored.head) throw new Error('Invalid History snapshot')
-      this.#generation = generation; this.#first = this.#snapshotted = revision; this.#machineId = machineId; this.#hash = stored.head
-      this.#sections = sections
+      for (let index = 0; index < values.count; index++)
+        if ((values.uint(index, 0) & 0x7fffffff) < generation || (values.uint(index, 0) & 0x7fffffff) >= revision) throw new Error('Invalid History snapshot')
+      const link = (position: number) => bytes.readUInt32LE(linkOffset + position * 4)
+      this.#index = new Table<Location>(values, index => {
+        const sequence = values.uint(index, 0), size = values.uint(index, 1)
+        if (sequence & 0x80000000) return {sequence: sequence & 0x7fffffff, bytes: size, commit: null}
+        const root = values.offset(index) + 40
+        return {sequence, bytes: size, root: Object.freeze({$ref: 'sha256:' + bytes.toString('hex', root, root + 32)})}
+      })
+      this.#blocks = new Table<Block>(blocks, index => {
+        const start = blocks.uint(index, 2), pages = blocks.uint(index, 3), linked = blocks.uint(index, 4)
+        return {sequence: blocks.uint(index, 0), bytes: blocks.uint(index, 1),
+          blocks: Array.from({length: pages}, (_, offset) => blocks.ref(link(start + offset))),
+          values: Array.from({length: linked}, (_, offset) => values.ref(link(start + pages + offset)))}
+      })
+      this.#snapshotHashes = {bytes, offset: hashOffset, count: revision - generation}
+      for (const [root, sequence] of roots) this.#roots.set(root, sequence)
+      this.#generation = generation; this.#first = this.#snapshotted = revision; this.#machineId = machineId
+      this.#hash = this.#hashAt(revision - 1)
+      if (this.#hash !== stored.head) throw new Error('Invalid History snapshot')
+      this.#sections = new Map([...sections].filter(([name]) => name !== 'history'))
       return revision - 1
     } catch (error) {
       this.#log.emit('warn', 'history.snapshot-discarded', logError(error))
-      this.#hashes = []; this.#index = new Map(); this.#blocks.clear(); this.#roots.clear()
+      this.#hashes = []; this.#snapshotHashes = undefined; this.#index = new Table(); this.#blocks = new Table(); this.#roots.clear()
+      this.#hash = null; this.#generation = this.#first = this.#snapshotted = 0; this.#machineId = ''
       return -1
     }
   }
@@ -780,6 +818,7 @@ export class History {
       this.#generation = this.#first = this.#snapshotted = commit.sequence
       this.#machineId = commit.machineId
       this.#hashes = []
+      this.#snapshotHashes = undefined
     }
     for (const [ref, value] of Object.entries(values)) this.#index.set(ref,
       {sequence: commit.sequence, root: value.root, bytes: value.bytes})

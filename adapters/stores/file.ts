@@ -73,12 +73,10 @@ export class FileStore implements Store {
   }
   async loadSnapshot(): Promise<Snapshot | undefined> {
     const {snapshot} = await this.#connection.request({operation: 'load-snapshot'})
-    return snapshot && {revision: snapshot.revision, head: snapshot.head, bytes: new Uint8Array(Buffer.from(snapshot.bytes, 'base64'))}
+    return snapshot && {revision: snapshot.revision, head: snapshot.head, bytes: snapshot.bytes}
   }
   async saveSnapshot(snapshot: Snapshot): Promise<void> {
-    const {bytes} = snapshot
-    await this.#connection.request({operation: 'save-snapshot', revision: snapshot.revision, head: snapshot.head,
-      bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')})
+    await this.#connection.request({operation: 'save-snapshot', revision: snapshot.revision, head: snapshot.head, bytes: snapshot.bytes})
   }
   async initialize(records: readonly StoreRecord[]): Promise<void> {
     await this.#connection.request({operation: 'initialize', records: records.map(({sequence, record}) => ({sequence, record}))})
