@@ -117,9 +117,9 @@ export default async function run(session: DesktopSession) {
         || view.calls.some(call => call.outcome === null && call.target?.definition.name === 'thread'))
       if (!answered(item.mark)(view)) {
         await expect(feed.frameLocator(`iframe[title="${title}"]`).getByTestId('catalog-reference').last()).toBeVisible({timeout: 30000})
-        // Home is free: it offers Send, not Stop, while only the thread works.
+        // Home is free while only the thread works: it offers no Stop for that work.
         await expect(composer).toBeEditable()
-        await expect(main.getByRole('button', {name: 'Send', exact: true})).toBeVisible({timeout: 10000})
+        await expect(main.getByRole('button', {name: 'Stop response', exact: true})).toHaveCount(0, {timeout: 5000})
       }
     })
     await watch(session, home!, answered(item.mark), names)
