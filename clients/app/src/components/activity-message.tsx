@@ -21,15 +21,16 @@ const statusText: Record<ReportStatus, string> = {pending: 'Pending', running: '
 // and the earlier ones open on request; an unfolded finished account is whole.
 // A question the work asks is one of its steps. The whole account reads in one
 // size, set apart by weight and tone, never by a smaller or another typeface.
+// The Activity history shows an account whole: unfolded, every step in view.
 const latest = 3
 // One line of the account, in the style's size.
 const line = (scaled: (value: number) => number) => ({fontSize: scaled(13), lineHeight: scaled(20)})
-export type ActivityState = 'working' | 'waiting' | 'open' | 'done'
+export type ActivityState = 'working' | 'waiting' | 'open' | 'done' | 'history'
 export function ActivityMessage({entries, state, since, until, question}: {entries: readonly ActivityEntry[]; state: ActivityState
   since?: number | undefined; until?: number | undefined; question?: ((source: PresentedSurface) => ReactNode) | undefined}) {
   const {color, font, scaled} = useStyle(), working = state === 'working', now = useNow(working)
   const [expanded, setExpanded] = useState(false), shown = state !== 'done' || expanded
-  const [earlier, setEarlier] = useState(false), hidden = state === 'done' || earlier ? 0 : Math.max(0, entries.length - latest)
+  const [earlier, setEarlier] = useState(false), hidden = state === 'done' || state === 'history' || earlier ? 0 : Math.max(0, entries.length - latest)
   const end = working ? now : until
   const seconds = since !== undefined && end !== undefined ? Math.max(0, Math.round((end - since) / 1000)) : undefined
   const duration = seconds === undefined ? '' : seconds < 1 ? 'a moment' : seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`
