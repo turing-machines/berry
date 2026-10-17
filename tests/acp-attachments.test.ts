@@ -51,6 +51,11 @@ test('native-supported text and images stay embedded; unsupported media is deliv
   assert.equal('type' in result[1]! && result[1].type, 'image')
   const fallback = await prepareAttachments({parts: [image, {mediaType: 'audio/wav', raw: 'AQID'}]}, {}, undefined, signal())
   assert.ok(fallback.every(part => !('type' in part)))
+  // A comment on a selected area carries its Web Annotation as a data part,
+  // which is no message on its own but belongs to the message it comes with.
+  const annotation = {data: {type: 'Annotation', motivation: 'commenting'}, mediaType: 'application/ld+json;profile="http://www.w3.org/ns/anno.jsonld"'}
+  const comment = await prepareAttachments({parts: [{text: 'Change this video'}, image, annotation]}, {promptCapabilities: {image: true}}, undefined, signal())
+  assert.deepEqual(comment.map(part => 'type' in part && part.type), ['text', 'image', 'text'])
   assert.deepEqual(sessionSettings('s', {}, {}, false, true).attachments, ['link', 'image', 'audio', 'file'])
   assert.deepEqual(sessionSettings('s', {}, {}, false).attachments, ['link'], 'Earlier profiles retain their negotiation')
 })

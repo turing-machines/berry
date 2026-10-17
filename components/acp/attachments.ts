@@ -6,7 +6,7 @@ import {fileBytes, readFile} from '../../machine/files.ts'
 import type {ContentReader} from '../../machine/memory/retained.ts'
 import {address, byteDigest, type Json} from '../../machine/memory/value.ts'
 import {MediaType} from '../../utils/media-type.ts'
-import {promptParts, sessionPrompt} from './session.ts'
+import {promptBlock, promptParts} from './session.ts'
 
 export const attachmentBytes = 100 * 1048576
 type FileInput = {name: string; mediaType: string; bytes: number; sha256: string; source: () => AsyncIterable<Uint8Array>}
@@ -19,7 +19,7 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
   let total = 0
   for (const part of promptParts(content)) {
     signal.throwIfAborted()
-    if ('text' in part || 'data' in part || 'url' in part) {result.push(...sessionPrompt({parts: [part]}, capabilities)); continue}
+    if ('text' in part || 'data' in part || 'url' in part) {result.push(promptBlock(part, capabilities)); continue}
     if ('file' in part) {
       if (!memory) throw new Error('The attached file is not available to this operation. Nothing was sent.')
       const file = readFile(await memory.get(part.file.$ref))
@@ -34,7 +34,7 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
       if (media.type === 'image' && capabilities.promptCapabilities?.image
         || media.type === 'audio' && capabilities.promptCapabilities?.audio
         || media.textual && capabilities.promptCapabilities?.embeddedContext) {
-        result.push(...sessionPrompt({parts: [part]}, capabilities))
+        result.push(promptBlock(part, capabilities))
       } else {
         const hash = byteDigest(); hash.update(bytes)
         result.push({name: part.filename ?? 'attachment', mediaType: part.mediaType, bytes: bytes.length, sha256: hash.finish(),

@@ -72,35 +72,39 @@ export function promptParts(content: Json): readonly Part[] {
 // Validate the complete input before returning anything that can be dispatched.
 // Resource links are references, never host paths or automatically fetched bytes.
 export function sessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
-  return promptParts(content).map(part => {
-    if ('text' in part) return {type: 'text', text: part.text}
-    // An agent reads a data part, such as where a quote came from, as its JSON text.
-    if ('data' in part) return {type: 'text', text: encode(part.data)}
-    if ('file' in part) return {type: 'text', text: mediaEvidence(part)}
-    if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
-    const media = new MediaType(part.mediaType), kind = media.type
-    if (kind === 'image' || kind === 'audio') {
-      if (!capabilities.promptCapabilities?.[kind]) throw new Error(`This agent does not accept ${kind} attachments. Nothing was sent.`)
-      return {type: kind, data: part.raw, mimeType: part.mediaType}
-    }
-    if (!capabilities.promptCapabilities?.embeddedContext) throw new Error('This agent does not accept embedded files. Nothing was sent.')
-    const resource = {uri: 'urn:berry:attachment:' + address({mediaType: part.mediaType, raw: part.raw}).slice(7), mimeType: part.mediaType}
-    // ACP distinguishes text resources from opaque bytes. Preserve the exact
-    // admitted Unicode, including BOM/CRLF; never substitute invalid sequences.
-    if (media.textual) {
-      const charset = media.parameters.charset?.toLowerCase()
-      if (charset && !['utf-8', 'utf8', 'us-ascii'].includes(charset))
-        throw new Error('Text attachments require UTF-8 or US-ASCII encoding. Nothing was sent.')
-      const bytes = Buffer.from(part.raw, 'base64')
-      if (charset === 'us-ascii' && bytes.some(byte => byte > 127)) throw new Error('The attachment is not valid US-ASCII. Nothing was sent.')
-      let text: string
-      try {text = decodeUtf8(bytes)}
-      catch {throw new Error('The attachment is not valid UTF-8 text. Nothing was sent.')}
-      return {type: 'resource', resource: {...resource, text}}
-    }
-    if (!embeddedBlob) throw new Error('This connection accepts text files, but not binary documents. Nothing was sent.')
-    return {type: 'resource', resource: {...resource, blob: part.raw}}
-  })
+  return promptParts(content).map(part => promptBlock(part, capabilities, embeddedBlob))
+}
+
+// One part of validated content as its ACP block. Content is validated whole:
+// a part such as the annotation of a quote is not a message on its own.
+export function promptBlock(part: Part, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock {
+  if ('text' in part) return {type: 'text', text: part.text}
+  // An agent reads a data part, such as where a quote came from, as its JSON text.
+  if ('data' in part) return {type: 'text', text: encode(part.data)}
+  if ('file' in part) return {type: 'text', text: mediaEvidence(part)}
+  if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
+  const media = new MediaType(part.mediaType), kind = media.type
+  if (kind === 'image' || kind === 'audio') {
+    if (!capabilities.promptCapabilities?.[kind]) throw new Error(`This agent does not accept ${kind} attachments. Nothing was sent.`)
+    return {type: kind, data: part.raw, mimeType: part.mediaType}
+  }
+  if (!capabilities.promptCapabilities?.embeddedContext) throw new Error('This agent does not accept embedded files. Nothing was sent.')
+  const resource = {uri: 'urn:berry:attachment:' + address({mediaType: part.mediaType, raw: part.raw}).slice(7), mimeType: part.mediaType}
+  // ACP distinguishes text resources from opaque bytes. Preserve the exact
+  // admitted Unicode, including BOM/CRLF; never substitute invalid sequences.
+  if (media.textual) {
+    const charset = media.parameters.charset?.toLowerCase()
+    if (charset && !['utf-8', 'utf8', 'us-ascii'].includes(charset))
+      throw new Error('Text attachments require UTF-8 or US-ASCII encoding. Nothing was sent.')
+    const bytes = Buffer.from(part.raw, 'base64')
+    if (charset === 'us-ascii' && bytes.some(byte => byte > 127)) throw new Error('The attachment is not valid US-ASCII. Nothing was sent.')
+    let text: string
+    try {text = decodeUtf8(bytes)}
+    catch {throw new Error('The attachment is not valid UTF-8 text. Nothing was sent.')}
+    return {type: 'resource', resource: {...resource, text}}
+  }
+  if (!embeddedBlob) throw new Error('This connection accepts text files, but not binary documents. Nothing was sent.')
+  return {type: 'resource', resource: {...resource, blob: part.raw}}
 }
 
 export function sessionSettings(session: string, metadata: SessionMetadata, capabilities: AgentCapabilities, embeddedBlob = true, files = false): ConversationSettings {
