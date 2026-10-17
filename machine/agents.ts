@@ -144,6 +144,9 @@ export type Configuration = Readonly<{
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   executionId?: string
 }>
+// The installed app's own package for a selection it ships, and the grants the
+// app gives its agents. Undefined for an agent the person installed.
+export type Distribution = (id: string) => Promise<Readonly<{bytes: Uint8Array; grants: readonly string[]}> | undefined>
 
 // Host startup and explicit opening both project the original Home from History.
 // A host that started before setup finished has no captured execution pointer.
@@ -198,8 +201,10 @@ export class Agents {
   #startupRevision = -1
   #startupId: string | undefined
   readonly #renewed = new Set<string>()
+  readonly #distribution: Distribution | undefined
+  readonly #shipped = new Map<string, Promise<Readonly<{bytes: Uint8Array; root: string; grants: readonly string[]}> | undefined>>()
 
-  constructor(machine: Machine, configuration: Configuration, clock: Clock) {
+  constructor(machine: Machine, configuration: Configuration, clock: Clock, distribution?: Distribution) {
     if (configuration.executionId !== undefined) {
       const initial = machine.inspect(machine.queries.first(configuration.executionId)), selection = configuration.entrySelection
       const origin = initial.origin, configured = configuration.entry?.origin
@@ -210,6 +215,7 @@ export class Agents {
     this.#machine = machine
     this.#configuration = immutable(configuration)
     this.#clock = clock
+    this.#distribution = distribution
   }
   get entry(): string | undefined {
     const configured = this.#configuration.entry
@@ -530,7 +536,9 @@ export class Agents {
   // program it was admitted with until it ends.
   async follow(instanceId: string): Promise<boolean> {
     const machine = this.#machine
-    const {previous, desired, selection, agent} = await machine.agentPermissions.read(instanceId)
+    const owned = await machine.agentPermissions.read(instanceId)
+    if (!owned) return false
+    const {previous, desired, selection, agent} = owned
     if (!desired.available || previous.status === 'running') return false
     const origin = machine.executionOrigin(previous.id)
     const current = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
@@ -572,8 +580,7 @@ export class Agents {
     this.instance(instanceId)
     const previous = machine.inspect(machine.queries.latest(instanceId)), origin = machine.executionOrigin(previous.id)
     const applied = retainedExports(machine.installations, {...previous, ...(origin === undefined ? {} : {origin})})[0]?.prepared
-    const desired = machine.state && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
-      ? (await machine.agentPermissions.read(instanceId)).desired : undefined
+    const desired = (await machine.agentPermissions.read(instanceId))?.desired
     const pending = new Set([applied, desired].flatMap(item => item?.preparing ? [item.root] : []))
     await Promise.all([...pending].map(root => machine.readyPreparation(root, signal)))
     signal?.throwIfAborted()
@@ -581,22 +588,30 @@ export class Agents {
     // Waiting for a preparation neither pins a selection nor grants its Tools.
   }
 
-  // A selected agent whose preparation this machine no longer supplies, such
-  // as after a Tool it uses changed, is prepared again from the same package
-  // with the same grants and selected. It gains no access; an agent that still
-  // cannot load keeps its reason. Each attempt is made once per supplied set.
+  // A selected agent runs what its source supplies now: an agent the app ships
+  // follows the app's own package, as platforms update their bundled apps; any
+  // other is prepared again from its own package when this machine no longer
+  // supplies its preparation, such as after a Tool it uses changed. Grants are
+  // kept, and a shipped package adds only what it requires within the app's
+  // grants. A removal stays. Only an available preparation is selected, so a
+  // move never leaves an agent worse off; each attempt is made once per
+  // supplied set.
   async renewSelections(): Promise<void> {
     const machine = this.#machine, supplied = machine.targets.map(target => target.id + '@' + target.version).join('\n')
     for (const selection of machine.selections) {
       const prepared = selection.preparation === undefined ? undefined : machine.installations.find(item => item.root === selection.preparation)
-      if (!prepared || prepared.available || prepared.preparing) continue
-      const attempt = address([selection.preparation!, supplied])
+      if (!prepared || prepared.preparing) continue
+      const shipped = await this.#package(selection.id)
+      if (prepared.available && (!shipped || shipped.root === selection.root)) continue
+      const attempt = address([selection.preparation!, supplied, shipped?.root ?? null])
       if (this.#renewed.has(attempt)) continue
       this.#renewed.add(attempt)
       try {
         const {installation} = prepared
-        const root = await machine.prepare(await machine.export(installation.package?.$ref ?? installation.composition.$ref),
-          installation.permissions, installation.connections)
+        const required = shipped ? (await machine.inspectBundle(shipped.root)).permissions
+          .filter(choice => !choice.optional && shipped.grants.includes(choice.id)).map(choice => choice.id) : []
+        const root = await machine.prepare(shipped?.bytes ?? await machine.export(installation.package?.$ref ?? installation.composition.$ref),
+          [...new Set([...installation.permissions, ...required])], installation.connections)
         if (root === selection.preparation || !machine.installations.find(item => item.root === root)?.available) continue
         await machine.selectInstallation(selection.id, selection.version, root)
       } catch (error) {
@@ -604,6 +619,16 @@ export class Agents {
         if (!machine.available) throw error
       }
     }
+  }
+
+  // The app's package is built and admitted once per opening; its source does
+  // not change while the app runs. A package it cannot build is not shipped.
+  #package(id: string) {
+    if (!this.#distribution) return undefined
+    let shipped = this.#shipped.get(id)
+    if (!shipped) this.#shipped.set(id, shipped = this.#distribution(id)
+      .then(async item => item && {...item, root: await this.#machine.admit(item.bytes)}).catch(() => undefined))
+    return shipped
   }
 
   // Every opened conversation follows its agent when the machine opens or a

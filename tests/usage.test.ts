@@ -74,24 +74,28 @@ test('failed classification retains its whole-request exposure, original unknown
   const classification = catalog.models.find(d => d.operation === 'classification')!
   assert.equal(classification.operation, 'classification')
   if (classification.operation !== 'classification') throw new Error('Missing classification fixture')
+  // The catalog's classification tariff changes; the witness is its exposure,
+  // a budget that admits one failed attempt and stops at the second.
+  const reserve = finiteReserve(classification)!, budget = addUSD(reserve.usd, '0.000001')
   const store = new MemoryStore(), history = await History.open(store, () => 'classification-exposure'), state = new State(history)
   t.after(() => history.close())
-  const usage = new Usage(state, 0, '0.005'), failure = {isError: true,
+  const usage = new Usage(state, 0, budget), failure = {isError: true,
     content: {error: {type: 'api_error', message: 'OpenRouter classification connection failed', status: null, retryable: true}}}
   await usage.bind(classification, {...operation, execute: async () => failure}).execute({}, call('first'))
   const before = await usage.read() as any
-  assert.equal(before.provisional_usd, '0.002688'); assert.equal(before.unknown, 1)
+  assert.equal(before.provisional_usd, reserve.usd); assert.equal(before.unknown, 1)
   assert.equal(before.uncovered, 0); assert.equal(before.stopped, false)
   const receipt = (await state.get('model-usage', address('first'))).value as any
-  assert.deepEqual(receipt.capacity, {input: 64000}, 'Use total request capacity, not the smaller per-question window')
+  assert.deepEqual(receipt.capacity, {input: classification.max_input_tokens ?? classification.context_length},
+    'Use total request capacity, not the smaller per-question window')
   assert.equal(receipt.cost.usd, null); assert.deepEqual(receipt.evidence, failure.content)
   const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'reopened-exposure')
   t.after(() => restored.close())
-  const reopened = new Usage(new State(restored), 0, '0.005')
+  const reopened = new Usage(new State(restored), 0, budget)
   assert.deepEqual(await reopened.read(), before)
   await reopened.bind(classification, {...operation, execute: async () => failure}).execute({}, call('second'))
   const after = await reopened.read() as any
-  assert.equal(after.provisional_usd, '0.005376'); assert.equal(after.unknown, 2); assert.equal(after.stopped, true)
+  assert.equal(after.provisional_usd, addUSD(reserve.usd, reserve.usd)); assert.equal(after.unknown, 2); assert.equal(after.stopped, true)
   let dispatched = false
   const refused = await reopened.bind(classification, {...operation, execute: async () => {dispatched = true; return response}}).execute({}, call('third'))
   assert.equal(refused.isError, true); assert.equal(dispatched, false)

@@ -3,7 +3,7 @@ import type { Machine } from '../machine/machine.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import {AdmissionClosed} from '../machine/control/control.ts'
 import { Server, type Configuration as ServerConfiguration } from '../server/http.ts'
-import { Agents, type Configuration as AgentConfiguration } from '../machine/agents.ts'
+import { Agents, type Configuration as AgentConfiguration, type Distribution } from '../machine/agents.ts'
 import type { HostChannel } from '../server/channel.ts'
 import {Logger, logError} from '../utils/log.ts'
 
@@ -35,7 +35,7 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>, initialization?: Promise<void>, residency?: () => Readonly<{busy: boolean; wakeAt?: number}>) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration & Readonly<{distribution?: Distribution}>, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>, log = Logger.silent(), release?: () => Promise<void>, initialization?: Promise<void>, residency?: () => Readonly<{busy: boolean; wakeAt?: number}>) {
     this.#log = log.scope('host').with({machineId: machine.id})
     this.#machine = machine
     this.#finalize = finalize
@@ -45,7 +45,7 @@ export class Host {
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
-      ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
+      ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock, configuration.distribution)
     this.#agents = agents
     const supplied = typeof resources === 'function' ? resources : [...resources]
     const channel = agUI(machine, agents)

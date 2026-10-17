@@ -210,6 +210,36 @@ test('a conversation whose exact program is no longer supplied follows its agent
   assert.equal(await reopened.follow(id), false, 'A conversation on its agent stays where it is')
 })
 
+// Incident 2026-10-17: an app update left its bundled agents on the package of
+// the machine's first opening, and a separate follower then raced renewal, so
+// one opening made three preparations and moved Home three times. One owner
+// now decides what a selection runs, and moves only to an available program.
+test('an agent the app ships follows the app\'s own package, while a removal and an unavailable package stay', async t => {
+  const shipping: CompositionLoader = (read, root) => {
+    if ((read(root) as {revision: string}).revision === 'broken') throw new Error('This program needs a resource the machine lacks')
+    return composition(read, root)
+  }
+  shipping.describe = () => ({entry: 'entry'})
+  shipping.inspect = async () => ({permissions: [], problems: [], exports: ['entry']})
+  const machine = await compose(new MemoryStore(), [], 1, {load: shipping, clock})
+  t.after(() => machine.close())
+  for (const id of ['diary', 'removed', 'waiting']) await machine.selectInstallation(id, 0, await machine.prepare(bytes('first'), []))
+  await machine.selectInstallation('removed', machine.selections.find(item => item.id === 'removed')!.version, null)
+  const shipped = new Map([['diary', bytes('second')], ['removed', bytes('second')], ['waiting', bytes('broken')]])
+  const before = new Map(machine.selections.map(item => [item.id, item]))
+  const agents = new Agents(machine, {limits}, clock, async id => shipped.has(id) ? {bytes: shipped.get(id)!, grants: []} : undefined)
+
+  await agents.renewSelections()
+  const diary = machine.selections.find(item => item.id === 'diary')!
+  assert.equal(machine.installations.find(item => item.root === diary.preparation)!.agents.entry!.description, 'second',
+    'The agent now runs the app\'s package')
+  assert.deepEqual(machine.selections.find(item => item.id === 'removed'), before.get('removed'), 'A removal is the person\'s choice')
+  assert.deepEqual(machine.selections.find(item => item.id === 'waiting'), before.get('waiting'), 'An agent never moves to a program it cannot run')
+  const revision = machine.revision
+  await agents.renewSelections()
+  assert.equal(machine.revision, revision, 'Once on the app\'s package, renewal changes nothing')
+})
+
 test('a conversation whose recorded grant outgrew its agent continues with only the agent\'s grant', async t => {
   const tool: Binding = {id: 'extra', version: '1', tool: {definition: {name: 'extra', description: 'Granted once'}, execute: async () => ({isError: false, content: null})}}
   const machine = await compose(new MemoryStore(), [tool], 1, {load: variant({permissions: ['extra']}), clock})

@@ -12,7 +12,7 @@ import {MachinePermissions, admits, authorized, joinOptional} from '../machine/p
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
-import {startupExecution, type Configuration as AgentConfiguration} from '../machine/agents.ts'
+import {startupExecution, type Configuration as AgentConfiguration, type Distribution} from '../machine/agents.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ModelOperationResource} from '../machine/models/resource.ts'
 import { compositionLoader } from './native.ts'
@@ -210,7 +210,7 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 // the published owner's History behind its shutdown/finalization boundary.
 export async function openAssembly(path: string | Store, source: Uint8Array | AssemblySource, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string, log = Logger.silent(),
-  restored?: (machine: Machine, configuration: AgentConfiguration) => void | Promise<void>) {
+  restored?: (machine: Machine, configuration: AgentConfiguration & Readonly<{distribution?: Distribution}>) => void | Promise<void>) {
   // A retained machine never needs the distribution's declaration. Validate
   // those bytes only when this opening actually initializes from them.
   const distributed = () => source instanceof AssemblySource ? source : source = new AssemblySource(source)
@@ -329,6 +329,23 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
       }
       changed.resolve(); changed = Promise.withResolvers<void>()
     }
+    // The installed app's own package for each agent it ships. Renewal builds
+    // it off the opening path; a retained machine keeps its own package list.
+    const shipped = (machine: Machine): Distribution => async id => {
+      const selector = content.data.packages.find(item => item.id === id)?.package
+      const manifest = selector === undefined ? undefined : distribution.manifest(selector)
+      if (!manifest) return undefined
+      const building = lifecycle.time()
+      try {
+        const bytes = await buildFile(manifest, machine.targets.map(target => target.id))
+        lifecycle.emit('info', 'assembly.distribution', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(building)})
+        return {bytes, grants: assembly.grants}
+      } catch (error) {
+        lifecycle.emit('warn', 'assembly.distribution', {machineId: machine.id, outcome: 'failed', durationMs: lifecycle.elapsed(building),
+          errorType: error instanceof Error ? error.name : 'Error'})
+        return undefined
+      }
+    }
     let published = false
     const publish = async () => {
       if (published) return
@@ -336,7 +353,8 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
       const selection = applicationEntry(data)
       if (expose && restored) {
         await restored(machine, {limits: data.limits, ...(data.startup ? {startup: true} : {}),
-          ...(selection ? {entrySelection: selection} : data.entry ? {entry: {target: data.entry, permissions: data.permissions}} : {})})
+          ...(selection ? {entrySelection: selection} : data.entry ? {entry: {target: data.entry, permissions: data.permissions}} : {}),
+          ...(managed ? {distribution: shipped(machine)} : {})})
         handoff()
       }
       lifecycle.emit('info', 'assembly.readable', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started)})
@@ -430,17 +448,6 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     const started = lifecycle.time()
     assembly = await initializeAssembly(machine, assembly, content, managed)
     lifecycle.emit('info', 'assembly.initialized', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(started), count: machine.selections.length})
-    if (managed) {
-      // Off the opening path: conversations move to an updated agent at their
-      // next idle boundary, so nothing waits for this.
-      const following = lifecycle.time(), targets = machine.targets.map(target => target.id)
-      void followDistribution(machine, content.data.packages, assembly.grants, selector => {
-        const manifest = distribution.manifest(selector)
-        return manifest ? buildFile(manifest, targets) : Promise.resolve(undefined)
-      }).then(count => lifecycle.emit('info', 'assembly.distribution', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(following), count}),
-        error => {if (machine.available) lifecycle.emit('warn', 'assembly.distribution', {machineId: machine.id, outcome: 'failed', durationMs: lifecycle.elapsed(following),
-          errorType: error instanceof Error ? error.name : 'Error'})})
-    }
     return { machine, assembly }
   } catch (error) {
     if (!handedOff) try {await machine.close(undefined, async () => {await release(machine)})}
@@ -493,32 +500,6 @@ function bindAssembly(source: AssemblyDeclaration, installed: readonly Binding[]
     ...(selected ? {entrySelection: selected} : {}),
     entry: entry === undefined ? undefined : immutable({target: entry.id, permissions: ceiling}),
     permissions: ceiling, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
-}
-
-// A bundled agent follows the installed app, as platforms do: the host decides
-// its version when it opens, the person's grants are kept, and its open
-// conversations move at their next idle boundary. A removal is the person's
-// own choice and stays; a slot holds one package name by construction.
-// Returns how many selections it moved.
-export async function followDistribution(machine: Machine, packages: readonly Readonly<{id: string; package?: string}>[],
-  grants: readonly string[], build: (selector: string) => Promise<Uint8Array | undefined>): Promise<number> {
-  let moved = 0
-  for (const item of packages) {
-    const current = machine.selections.find(selection => selection.id === item.id)
-    if (!item.package || !current?.root) continue
-    const bytes = await build(item.package)
-    if (!bytes) continue
-    const root = await machine.admit(bytes)
-    if (root === current.root) continue
-    const after = await machine.inspectBundle(root)
-    const prepared = current.preparation ? machine.installations.find(entry => entry.root === current.preparation) : undefined
-    const required = after.permissions.filter(choice => !choice.optional && grants.includes(choice.id)).map(choice => choice.id)
-    const preparation = await machine.prepare(bytes, [...new Set([...prepared?.installation.permissions ?? grants, ...required])],
-      prepared?.installation.connections)
-    await machine.selectInstallation(item.id, current.version, preparation)
-    moved++
-  }
-  return moved
 }
 
 async function initializeAssembly(machine: Machine, assembly: Assembly, source: AssemblyDeclaration, managed = false): Promise<Assembly> {

@@ -213,16 +213,19 @@ test('startup metadata updates launch new work while retaining original work and
   assert.equal(fixture.machine.installations.find(item => item.root === updated)!.installation.exports[0]!.target, entry.target,
     'Only package metadata changes; the executable binding is identical')
   const selected = await fixture.machine.selectInstallation(selection.id, selection.version, updated)
+  // Opened work belongs to its agent: at its idle boundary it continues on the new preparation.
+  await until(() => fixture.machine.queries.latest(startup) !== startup)
+  const continued = fixture.machine.queries.latest(startup)
+  assert.deepEqual(fixture.machine.inspect(continued).origin, {preparation: reference(updated), agent: 'assistant', selection: selection.id})
   const info = await api.info(signal), published = info.agents.find(agent => agent.id === publicId)!
   assert.equal(info.entry, publicId, 'The logical startup agent survives its preparation metadata change')
   assert.equal(published.title, 'Renamed assistant')
   assert.equal(published.instanceId, startup)
-  assert.equal(published.executionId, startup)
+  assert.equal(published.executionId, continued)
   await client.refreshAgents()
   await client.selectInstance(startup)
   assert.equal(client.conversation!.snapshot().draft.text, 'Keep this startup draft')
-  assert.equal(selectedAgent(client.snapshot())!.title, original.agents.assistant!.title,
-    'Already opened work keeps its original product metadata')
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Renamed assistant', 'Opened work belongs to its agent and shows its current metadata')
   assert.deepEqual(fixture.machine.inspect(startup).origin, origin)
 
   const count = fixture.machine.executions.length
@@ -247,7 +250,7 @@ test('startup metadata updates launch new work while retaining original work and
   await client.selectInstance(newInstance)
   await client.selectHome()
   assert.equal(client.conversation!.snapshot().draft.text, 'Keep this startup draft')
-  assert.equal(selectedAgent(client.snapshot())!.title, original.agents.assistant!.title)
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Renamed assistant')
   assert.equal(JSON.parse(saved.get(`${scope}/instances/${newInstance}`)!).draft.text, 'New instance draft')
 
   await api.selectInstallation(selection.id, selected.version, null, signal)
@@ -262,13 +265,13 @@ test('startup metadata updates launch new work while retaining original work and
   fixture = await agentFixture(path)
   server = new Host(fixture.machine, {entry, executionId: startup, token, limits}, new SystemClock())
   await server.listen(Number(new URL(url).port))
-  await until(() => [startup, newInstance].every(id => fixture.machine.inspect(id).status === 'idle'))
+  await until(() => [startup, newInstance].every(id => fixture.machine.inspect(fixture.machine.queries.latest(id)).status === 'idle'))
   const before = fixture.machine.revision
   client = create()
   await client.connect()
   assert.equal(client.snapshot().entry, undefined)
   assert.equal(client.snapshot().instanceId, startup)
-  assert.equal(client.snapshot().executionId, startup)
+  assert.equal(client.snapshot().executionId, continued)
   assert.equal(client.conversation!.snapshot().draft.text, 'Keep this startup draft')
   assert.equal(JSON.parse(saved.get(key)!).draft.text, 'Keep this startup draft')
   assert.equal(fixture.machine.revision, before, 'Reopening retained work only reads accepted state')

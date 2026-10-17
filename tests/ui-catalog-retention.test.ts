@@ -191,7 +191,7 @@ tools: [load]
 export default (input,tools)=>tools.load({from:input})`}],'read',[],["machine.ui.publish"])
   const readRoot=await machine.prepare(readBytes,["machine.ui.publish"])
   const previousReader=machine.installations.find(item=>item.root===readRoot)!.installation
-  assert.ok(previousReader.exports.every(entry=>entry.permissions.includes("machine.ui.publish")), 'Nested work retains its admitted workflow authority')
+  assert.deepEqual(previousReader.permissions,["machine.ui.publish"],'The reader holds the catalog through its admitted grant, not its own Tools')
   const input={format:'json-render',title:'Original',fallback:'Original',document:{catalogId:catalog.descriptor.id,catalogVersion:catalog.descriptor.version,
     spec:{root:'root',state:{},elements:{root:{type:'Card',props:{title:'Original catalog'}}}}}}
   const limits=()=>({calls:12,steps:40,concurrency:2,deadline:Date.now()+30000})
