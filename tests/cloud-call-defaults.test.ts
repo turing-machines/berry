@@ -166,7 +166,12 @@ test('fresh voice defaults never add selections or limits to an existing predece
   await f.close(); opened = await f.open(await buildAssembly(resolve('assemblies/assistant/machine.yaml')))
   assert.equal(opened.machine.id, id)
   assert.deepEqual(opened.assembly.limits, oldLimits)
-  assert.deepEqual(await opened.machine.state!.get('machine.configuration', 'source'), source)
+  // The retained declaration changes only by the capability the newer app declares; its packages, limits and models stay.
+  const declaration = async (held: typeof source) => opened.machine.value((held.value as {$ref: string}).$ref) as Promise<Record<string, unknown>>
+  const before = await declaration(source), {capabilities: followed, ...after} = await declaration(await opened.machine.state!.get('machine.configuration', 'source'))
+  const {capabilities: original, ...kept} = before
+  assert.deepEqual(after, kept)
+  assert.deepEqual(followed, [...original as string[], 'webrtc-audio.open_audio'])
   // The ceiling follows the newer app; the voice component itself stays unselected.
   assert.deepEqual((await new MachinePermissions(opened.machine.state!).read()).permissions, [...permissions.permissions, 'webrtc-audio.open_audio'])
   assert.deepEqual(opened.machine.selections, selections)

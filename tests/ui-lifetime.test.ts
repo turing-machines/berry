@@ -46,7 +46,7 @@ test('many retained desktop frames share one native failure listener and unsubsc
   let api!: {onFrameFailure(listener: (failure: unknown) => void): () => void}
   runInNewContext(await readFile(new URL('../clients/desktop/preload.cjs', import.meta.url), 'utf8'), {
     require: () => ({ipcRenderer: ipc, contextBridge: {exposeInMainWorld: (_name: string, value: typeof api) => {api = value}}}),
-    Buffer, process: {platform: 'win32', argv: ['--berry-view=' + Buffer.from('{"id":"fixture","dedicated":true}').toString('base64')]},
+    Buffer, process: {platform: 'win32', isMainFrame: true, argv: ['--berry-view=' + Buffer.from('{"id":"fixture","dedicated":true}').toString('base64')]},
   })
   const close = Array.from({length: 48}, (_, index) => api.onFrameFailure(() => {seen.push(index)}))
   assert.equal(ipc.listenerCount('view:frame-failure'), 1)

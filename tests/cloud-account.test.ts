@@ -594,7 +594,7 @@ test('the user profile follows the verified session, outlives an unreachable Clo
 
 test('a newly enrolled machine starts with read and send access to the default address and reopens to use it', async t => {
   const f = await fixture(t)
-  f.mail.handle('/api/mailboxes/default', 'POST', {})
+  f.mail.handle('/api/services/account/v1/mailboxes/default', 'POST', {})
   f.state.request = async path => {if (path === '/api/machines' && !f.mail.machines.length) f.mail.machines.push({id: f.state.machineId, accountId: f.state.accountId, kind: 'local'})}
   let reopen = 0
   Object.assign(f.host, {reopenRequired: () => {reopen++}})

@@ -403,16 +403,24 @@ export default async function(input, tools) { return tools['echo']('Hello') }
   }
   await assert.rejects(compose(path, [echo], 1, { load: () => { throw new Error('Broken loader') } }), /Broken loader/)
   // A composition recorded under a vocabulary this runtime no longer reads is
-  // unavailable with its reason; the machine still opens.
-  const native = compositionLoader(catalog, ['echo'], javascript)
+  // unavailable with its reason; the machine still opens. An earlier runtime
+  // recorded it, so this process has never read its content.
+  const native = compositionLoader(catalog, ['echo'], javascript), recorded = join(directory(), 'earlier.sqlite')
+  const recorder = await compose(recorded, [echo], 1, { load: (read, composition) => (read(composition), {
+    bindings: [{ id: 'code', version: composition, definition: { name: 'code', description: 'Recorded by an earlier runtime' }, step: ({ state }) => ({ state, consume: [], calls: [], wait: true }), resume: ({ state }) => state }],
+    exports: [{ name: 'code', target: 'code', permissions: [] }] }) })
+  t.after(() => recorder.close())
+  await recorder.prepare(buildComposition([{ path: 'code.md', content: '---\nname: code\ndescription: Recorded by an earlier runtime\nlanguage: javascript\n---\nexport default async function() { return null }\n' }], 'code', [], []), [])
+  const recording = await recorder.export()
+  await recorder.close()
   const earlier = Object.assign((...[read, composition, ...rest]: Parameters<typeof native>) =>
     native(ref => {const value = read(ref); return ref === composition ? {...value as object, interfaces: [{name: 'old', actions: [{access: {state: 'instance'}}]}]} : value}, composition, ...rest),
   {describe: native.describe, inspect: native.inspect})
-  const stale = await compose(path, [echo], 1, { load: earlier })
+  const stale = await compose(recorded, [echo], 1, { load: earlier })
   t.after(() => stale.close())
   assert.equal(stale.installations[0]!.available, false)
   assert.match(stale.installations[0]!.reason!, /^Recorded composition does not read on this runtime: /)
-  assert.deepEqual((await stale.export()), snapshot)
+  assert.deepEqual((await stale.export()), recording)
   await stale.close()
 })
 
