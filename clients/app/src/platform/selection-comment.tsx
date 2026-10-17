@@ -254,7 +254,12 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
       if (selected.width < 8 || selected.height < 8) {setArea(undefined); return}
       setArea(selected); setHeld(true)
       const located = areaAnnotation(selected, layer.current!)
-      void Promise.all([capture(selected), located]).then(([bytes, annotation]) => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'}),
+      // The capture waits until the window has painted this final frame outside
+      // the area: a capture at once can see a frame painted during the drag,
+      // inside the area, with its shade. A window that paints nothing, as a
+      // minimized one, is captured after a short bound instead.
+      const painted = new Promise<void>(resolve => {requestAnimationFrame(() => requestAnimationFrame(() => resolve())); setTimeout(resolve, 250)})
+      void painted.then(() => Promise.all([capture(selected), located])).then(([bytes, annotation]) => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'}),
         ...annotation && {annotation}}, anchor: selected, framed: true, clear: done}),
         // A capture that fails keeps the selection and says why; dragging again or Escape goes on.
         error => {setHeld(false); setError(failure(error, 'The area could not be captured'))})
