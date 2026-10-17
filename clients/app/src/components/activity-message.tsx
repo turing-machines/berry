@@ -16,7 +16,9 @@ const statusText: Record<ReportStatus, string> = {pending: 'Pending', running: '
 // between a message and its reply. While the work runs it shows its steps, the
 // running one pulsing, and how long it has taken; while it waits for the person
 // it says so. Once the reply or the person's next message follows, it folds into
-// one line that opens in place, like a thought summary. Nothing scrolls inside
+// one line that opens in place, like a thought summary. Folding hides the work,
+// never what it asks the person: its questions stay in view below that line,
+// an answered one as its own quiet line. Nothing scrolls inside
 // it: while it is open only its latest steps stay in view, following the work,
 // and the earlier ones open on request; an unfolded finished account is whole.
 // A question the work asks is one of its steps. The whole account reads in one
@@ -30,6 +32,7 @@ export function ActivityMessage({entries, state, since, until, question}: {entri
   since?: number | undefined; until?: number | undefined; question?: ((source: PresentedSurface) => ReactNode) | undefined}) {
   const {color, font, scaled} = useStyle(), working = state === 'working', now = useNow(working)
   const [expanded, setExpanded] = useState(false), shown = state !== 'done' || expanded
+  const asked = entries.filter(entry => 'question' in entry)
   const [earlier, setEarlier] = useState(false), hidden = state === 'done' || state === 'history' || earlier ? 0 : Math.max(0, entries.length - latest)
   const end = working ? now : until
   const seconds = since !== undefined && end !== undefined ? Math.max(0, Math.round((end - since) / 1000)) : undefined
@@ -52,6 +55,9 @@ export function ActivityMessage({entries, state, since, until, question}: {entri
     {shown && !!entries.length && <View>
       {entries.slice(hidden).map((entry, index) => <Step key={entry.id} entry={entry} current={working && hidden + index === entries.length - 1 && running(entry)}
         last={hidden + index === entries.length - 1} question={question} />)}
+    </View>}
+    {!shown && !!asked.length && <View>
+      {asked.map((entry, index) => <Step key={entry.id} entry={entry} current={false} last={index === asked.length - 1} question={question} />)}
     </View>}
   </View>
 }
