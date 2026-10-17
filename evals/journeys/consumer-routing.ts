@@ -116,7 +116,8 @@ export default async function run(session: DesktopSession) {
       const view = await session.wait(() => current(session, home!), view => answered(item.mark)(view)
         || view.calls.some(call => call.outcome === null && call.target?.definition.name === 'thread'))
       if (!answered(item.mark)(view)) {
-        await expect(feed.frameLocator(`iframe[title="${title}"]`).getByTestId('catalog-reference').last()).toBeVisible({timeout: 30000})
+        // Each delivery shows its own card; this question's is the latest.
+        await expect(feed.frameLocator(`iframe[title="${title}"]`).last().getByTestId('catalog-reference')).toBeVisible({timeout: 30000})
         // Home is free while only the thread works: it offers no Stop for that work.
         await expect(composer).toBeEditable()
         await expect(main.getByRole('button', {name: 'Stop response', exact: true})).toHaveCount(0, {timeout: 5000})
@@ -155,7 +156,7 @@ export default async function run(session: DesktopSession) {
     await session.step('Open the thread', async () => {
       await expect(page.getByRole('button', {name: `Switch to ${title}`})).toHaveCount(0)
       // The card says what the thread is doing now; it has answered by this point.
-      const card = feed.frameLocator(`iframe[title="${title}"]`)
+      const card = feed.frameLocator(`iframe[title="${title}"]`).first()
       await expect(card.getByTestId('catalog-reference-status').first()).toHaveText('Ready', {timeout: 30000})
       await card.getByTestId('catalog-reference').first().click()
       await expect(dock.getByRole('heading', {name: title, exact: true})).toBeVisible({timeout: 30000})
