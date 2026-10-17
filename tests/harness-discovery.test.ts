@@ -468,14 +468,15 @@ test("Berry's own connector change is in effect without review and reported quie
 })
 
 // An older Berry conversation setup: the same package name at a previous
-// version, prepared with the given grants, then reopened.
-async function olderSetup(f: Awaited<ReturnType<typeof fixture>>, version: string, keep: (id: string) => boolean) {
+// version, prepared with the given grants, then reopened. An extra grant is
+// held without the composition using it.
+async function olderSetup(f: Awaited<ReturnType<typeof fixture>>, version: string, keep: (id: string) => boolean, extra: readonly string[] = []) {
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
   const connection = prepared.installation.connections!['acp.session']!
   const permissions = prepared.installation.permissions.filter(keep)
   const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
   const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
-    {name:prepared.package!.name, version}, prepared.package!.agents), permissions, {'acp.session': connection})
+    {name:prepared.package!.name, version}, prepared.package!.agents), [...permissions, ...extra], {'acp.session': connection})
   await f.owner.machine.selectInstallation(selected.id, selected.version, original)
   await f.reopen()
   return {selected, connection, permissions, original}
@@ -534,6 +535,29 @@ for (const version of ['1','9']) test(`a version-${version} setup needing more a
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
   assert.deepEqual((await f.scan()).candidates.find(item => item.id === candidate.id)!.changes, [])
   assert.deepEqual(await f.trace(), [], 'A package update never starts inference or replays a conversation')
+})
+
+// Incident 2026-10-17: Claude Code and Codex prepared by an earlier setup held
+// grants of machine Tools the app had since renamed, so their reviewed update
+// refused itself as needing access that is no longer granted.
+test('an earlier setup\'s grant of a machine Tool the app no longer supplies is dropped by its reviewed upgrade', linux, async t => {
+  const f = await fixture(t), added = await f.review()
+  await f.add(added); await f.reopen()
+  const ceiling = await f.owner.authority.read()
+  await f.owner.authority.select(ceiling.version, [...ceiling.permissions, 'machine.retired.read'])
+  const {selected, original} = await olderSetup(f, '13', id => id !== 'machine.session.read', ['machine.retired.read'])
+  const candidate = (await f.scan()).candidates.find(item => item.id === added.candidate)!
+  const change = candidate.changes?.find(item => item.kind === 'setup') as {review: boolean; access: readonly {id: string}[]}
+  assert.deepEqual([change.review, change.access.map(item => item.id)], [true, ['machine.session.read']], 'Only the capability the setup now needs is asked for')
+  const review = readHarnessReview(await f.owner.discovery.send({action:'review-update', candidate:candidate.id}, signal()))
+  assert.equal(review.permissions.includes('machine.retired.read'), false)
+  await f.owner.discovery.send({action:'update', candidate:candidate.id, review:review.review}, signal())
+  await f.reopen()
+  const next = f.owner.machine.selections.find(item => item.id === selected.id)!
+  const upgraded = f.owner.machine.installations.find(item => item.root === next.preparation)!
+  assert.notEqual(next.preparation, original)
+  assert.equal(upgraded.available, true, upgraded.reason)
+  assert.equal(upgraded.installation.permissions.includes('machine.retired.read'), false)
 })
 
 test('several changes are reported together; only those needing the person ask', linux, async t => {

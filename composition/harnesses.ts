@@ -153,7 +153,7 @@ export class HarnessDiscovery implements HostChannel {
     const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
     const prepared = this.#machine.installations.find(entry => entry.root === selected?.preparation)
     if (!selected || prepared?.package?.name !== 'berry/harness-' + item.profile.id || !previousConversationVersions.includes(prepared.package.version)) return undefined
-    return setupUpgrade(prepared.installation, item.component, saved, (await this.#authority.read()).permissions)
+    return setupUpgrade(this.#machine, prepared.installation, item.component, saved, (await this.#authority.read()).permissions)
   }
   // A newer conversation setup within the access the agent already has needs
   // no decision: it is prepared now and selected for new conversations, while
@@ -222,10 +222,10 @@ export class HarnessDiscovery implements HostChannel {
       const connections = prepared.connections
       if (!connections || connections['acp.session']?.split('.').slice(0, -1).join('.') !== component)
         throw new Error('This agent no longer uses the detected installation')
-      if (prepared.permissions.some(permission => !granted.has(permission)
+      if (prepared.permissions.some(permission => !granted.has(permission) && !retired(machine, permission)
         && (requestedAccess === undefined || capabilities.includes(permission) || requestedAccess.includes(permission))))
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
-      const setup = upgrade ? setupUpgrade(prepared, component, saved, ceiling.permissions) : undefined
+      const setup = upgrade ? setupUpgrade(machine, prepared, component, saved, ceiling.permissions) : undefined
       const originalPermissions = setup?.permissions ?? prepared.permissions
       const access = requestedAccess ?? originalPermissions.filter(id => !capabilities.includes(id) && !id.startsWith(component + '.'))
       const permissions = requestedAccess === undefined ? originalPermissions : [...new Set([
@@ -327,12 +327,21 @@ export class HarnessDiscovery implements HostChannel {
 // Berry's newer conversation setup: the agent's own grants with the
 // connection's current Tool and the conversation Tools. `added` is the access
 // it would gain, including a session capability the agent was not given.
-function setupUpgrade(prepared: Installation, component: string, saved: HarnessConfiguration, ceiling: readonly string[]) {
+// A machine Tool this app no longer supplies grants nothing. An earlier setup's
+// grant of it is dropped on upgrade, never asked for again or kept as access.
+function retired(machine: Machine, id: string): boolean {
+  return id.startsWith('machine.') && !machine.targets.some(target => target.id === id)
+}
+
+// The newer setup keeps the agent's still-supplied grants and asks for every
+// capability it needs that the earlier preparation lacks.
+function setupUpgrade(machine: Machine, prepared: Installation, component: string, saved: HarnessConfiguration, ceiling: readonly string[]) {
   const connections = prepared.connections ?? {}, connection = component + '.session'
-  const permissions = [...new Set([...prepared.permissions.map(id => id === connections['acp.session'] ? connection : id), ...conversationTools])]
-  const capabilities = Object.entries(sessionCapabilities).filter(([key, value]) => value && !saved.session[key as keyof typeof sessionCapabilities])
+  const permissions = [...new Set([...prepared.permissions.filter(id => !retired(machine, id))
+    .map(id => id === connections['acp.session'] ? connection : id), ...capabilities])]
+  const sessions = Object.entries(sessionCapabilities).filter(([key, value]) => value && !saved.session[key as keyof typeof sessionCapabilities])
   const added = [...new Set([...permissions.filter(id => !prepared.permissions.includes(id)),
-    ...[...permissions, component + '.sessions'].filter(id => !ceiling.includes(id)), ...capabilities.map(([key]) => 'session.' + key)])]
+    ...[...permissions, component + '.sessions'].filter(id => !ceiling.includes(id)), ...sessions.map(([key]) => 'session.' + key)])]
   return {permissions, connections: {...connections, 'acp.session': connection}, added}
 }
 
