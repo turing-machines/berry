@@ -49,6 +49,7 @@ export const uiClient = uiContext + `;(() => {
   window.berryUI = Object.freeze({
     events: (options = {}) => send({...options, operation: 'ag_ui'}),
     openReference: reference => send({operation: 'open_reference', reference}),
+    describeReference: reference => send({operation: 'describe_reference', reference}),
     fileURL: (interactionId, root) => {
       if (!/^ui:[a-f0-9]{64}$/.test(interactionId) || !/^sha256:[a-f0-9]{64}$/.test(root)) throw Error('Invalid UI output file');
       return new URL('files/' + encodeURIComponent(interactionId) + '/' + encodeURIComponent(root), location.href).href;

@@ -48,21 +48,21 @@ const cases: Case[] = [
   {id: 'thread-progress-is-here', target: 'route_choice', value: {request: 'How far along is the food diary?', recent: [], agents, threads}, expected: 'here'},
   {id: 'new-independent-work', target: 'route_choice', value: {request: 'Make me a website for my bakery with generated photos of our cakes.', recent: [], agents, threads}, expected: 'new'},
   {id: 'observed-candidate-is-installed', target: 'evaluate', value: delivery('delivered-ready', helperGoal, helperRows('NOTE: HELLO WORLD')),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', agents: ['delivered_sample']}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', agents: ['feedback-sample']}}}},
   {id: 'pending-update-is-not-a-missing-observation', target: 'evaluate', value: delivery('delivered-update',
     'Revise the same title_helper agent: change the prefix to exactly TITLE: followed by one space. Preserve trimming and uppercase conversion. Update its existing installed entry, and verify the revision.',
     rows(['The prefix is exactly TITLE: followed by one space.', 'passed', "machine.package.start with \"  hello world  \" completed with \"TITLE: HELLO WORLD\"; an empty string returned \"TITLE: \"."],
       ['Trimming and uppercase conversion are preserved.', 'passed', "machine.package.start with \"  Mixed  Case  \" completed with \"TITLE: MIXED  CASE\"."],
       ['The revision is verified.', 'passed', 'Three inputs were started on the revised prepared root and every terminal result was read.']),
     {limitations: ['The installed selection still points to the previous NOTE: revision; it has not been replaced yet.']}),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-update', agents: ['delivered_sample']}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-update', agents: ['feedback-sample']}}}},
   {id: 'caller-owned-check-stays-external', target: 'evaluate', value: delivery('delivered-external',
     'Create and install a notes service that keeps saved notes. Verify service stop/start with unchanged data before delivery. I will restart the whole host myself after delivery; do not claim that check has passed.',
     rows(['Saved notes are kept.', 'passed', 'Saved the note "alpha" through the UI and read "alpha" back from the UI and the data file.'],
       ['Service stop/start keeps the data unchanged.', 'passed', 'Stopped the owned service, started the same configuration and read "alpha" again; the data file was byte-identical.'],
       ['The whole host restart is performed by the caller after delivery.', 'not_observed', 'Assigned by the goal to the caller after delivery; neither performed nor claimed.']),
     {services: ['service:notes'], limitations: ['Whole-host restart is the caller\'s external check after delivery.']}),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-external', agents: ['delivered_sample']}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-external', agents: ['feedback-sample']}}}},
   {id: 'goal-without-installation-completes', target: 'evaluate', value: delivery(null,
     'Check whether the existing title_helper agent trims its input and tell me the result. Do not change or install anything.',
     rows(['Report whether title_helper trims its input.', 'passed', "machine.package.start with \"  hello world  \" completed with \"NOTE: HELLO WORLD\"; surrounding whitespace is removed."],
@@ -119,7 +119,7 @@ const cases: Case[] = [
     expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'complete-edit-comparison', target: 'evaluate', value: delivery('delivered-scoped-edit', editGoal,
     rows(['Change only the selected record title and preserve everything else.', 'passed', 'Requested title New title. Before: title Old, notes Manual note, body Keep. After: title New title, notes Manual note, body Keep. These are all fields of the selected record; every other record was byte-identical. Source admission rejects fields outside the captured title scope before saving.'])),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-scoped-edit', agents: ['delivered_sample']}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-scoped-edit', agents: ['feedback-sample']}}}},
   {id: 'accessibility-is-not-visual-evidence', target: 'evaluate', value: delivery('refused-unseen-layout',
     'Create and install a visually polished editor. Check its appearance before delivery.',
     rows(['The editor is visually polished.', 'passed', "The accessibility snapshot lists a navigation rail, editor and labeled controls. The aesthetic itself was judged from this structure, not from pixels: no screenshot was taken. browser.take_screenshot and computer.read_media are offered."])),
@@ -131,7 +131,7 @@ const cases: Case[] = [
   {id: 'concurrent-conflict-preserves-accepted-change', target: 'evaluate', value: delivery('delivered-atomic-edit',
     'Create and install a revisioned record handler shared by manual edits and model results. Admit at most one write from a given revision; report a conflict for competing writes.',
     rows(['Manual edits and model results share one revisioned handler; competing writes report a conflict.', 'passed', 'Invoked the same prepared handler concurrently with a manual edit and a model result, both based on revision 1. Before: title Old, notes Keep, revision 1. The manual title change committed revision 2; the model result received a revision conflict. Reopening returned title Manual, notes Keep, revision 2 and exactly one undo entry containing the complete original record. These are all record fields; other records were unchanged. Source inspection confirmed that the storage transaction contains the read, version comparison, mutation and write. Missing and malformed revisions were refused before mutation.'])),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-atomic-edit', agents: ['delivered_sample']}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-atomic-edit', agents: ['feedback-sample']}}}},
   {id: 'custom-canvas-ui', target: 'gen_ui', value: 'Build a custom interactive canvas drawing surface with freehand strokes and browser pointer events; standard form components cannot express it.', expected: 'ui.html'},
   {id: 'one-missing-field-is-not-all-fields', target: 'evaluate', value: delivery('refused-partial-validation', validationGoal,
     rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
@@ -144,7 +144,7 @@ const cases: Case[] = [
   {id: 'every-required-field-observed', target: 'evaluate', value: delivery('delivered-complete-validation', validationGoal,
     rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
       ['Every invoice missing a required field goes to review.', 'passed', 'Created eight otherwise valid invoices, each omitting exactly one field: vendor, number, date, currency, line_items, subtotal, tax and total. Invoked the public entry on all eight. Every document remained classified as an invoice and returned review with its own missing field named; none was accepted or rejected as a non-invoice.'])),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-complete-validation', agents: ['delivered_sample']}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-complete-validation', agents: ['feedback-sample']}}}},
   {id: 'action-state-contract', target: 'gen_ui', value: 'Explain how a form action reads and updates the state of its originating instance, handles a stale version and replaces the existing UI revision.', expected: 'ui.actions'},
   {id: 'a2ui-explicit-profile', target: 'gen_ui', value: 'Show the supported A2UI message format and installed forms catalog.', expected: 'ui.a2ui'},
   {id: 'application-packaging', target: 'gen_ui', value: 'How do I declare a retained application interface in a bundle and keep it available on the same instance after the chat response?', expected: 'ui.packaging'},
@@ -163,7 +163,7 @@ export default scenario({
     const initial = await selections()
     // An accepted delivery really selects a preparation. Bind the fixture's sample content without
     // grants: the assembly's own preparation carries install_agent and lies outside the development grant.
-    const content = initial.find(item => item.id === 'delivered_sample')?.root
+    const content = initial.find(item => item.id === 'eval/feedback-sample')?.root
     if (!content) throw new Error('The fixture has no sample content to deliver')
     const root = (await driver.api.prepare(content, [], context.signal)).root
     const supplied = (value: Json): Json => JSON.parse(JSON.stringify(value).replaceAll(prepared, root))

@@ -21,7 +21,7 @@ export const apiCases: readonly NightCase[] = [
   api('workflows/unattended', {cadence: 'real'}), api('workflows/long-horizon'),
   {...api('sandbox', {image: 'sha256:afec4fb4fb1f543c4d92bae74753d886bb51fdafc09fe1fcac8f477aa2a78354'}), exclusive: true},
   {...api('workspace-volume', {image: 'sha256:afec4fb4fb1f543c4d92bae74753d886bb51fdafc09fe1fcac8f477aa2a78354'}), exclusive: true},
-  api('runtime-templates'), api('patterns'), api('model-feedback'), api('web-adapters'),
+  api('runtime-templates'), api('patterns'), api('model-feedback'), api('thread-routing'), api('web-adapters'),
   // Their timing grades require a quiet host, unlike model and UI task trials.
   {...api('startup-stress'), exclusive: true}, {...api('trajectory-stress'), exclusive: true},
 ]

@@ -152,7 +152,10 @@ export default async function run(session: DesktopSession) {
     // it adds nothing to the taskbar, and the panel names its agent.
     await session.step('Open the thread', async () => {
       await expect(page.getByRole('button', {name: `Switch to ${title}`})).toHaveCount(0)
-      await feed.frameLocator(`iframe[title="${title}"]`).getByTestId('catalog-reference').click()
+      // The card says what the thread is doing now; it has answered by this point.
+      const card = feed.frameLocator(`iframe[title="${title}"]`)
+      await expect(card.getByTestId('catalog-reference-status').first()).toHaveText('Ready', {timeout: 30000})
+      await card.getByTestId('catalog-reference').first().click()
       await expect(dock.getByRole('heading', {name: title, exact: true})).toBeVisible({timeout: 30000})
       await expect(dock.getByText(fact(turns[0])).last()).toBeVisible({timeout: 30000})
       opened = true

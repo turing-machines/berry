@@ -290,6 +290,14 @@ callers and code workers with a live classifier**; they do not measure Assistant
 generation, native harness behavior or the packaged renderer. Keep the exact
 installed source snapshot when qualifying an installed app.
 
+`thread-routing.ts` grades fifty routing decisions in seven conversations of a
+controlled caller with nine controlled agents, through the shipped thread router
+and the live classifier: answers here, new threads, follow-ups, an answer to a
+thread's question, a thread that is still working, attachments, confirmations,
+ambiguity, other agents' domains, Russian text and more threads than one
+comparison holds. Expectations follow the routing contract and were written
+before any run; each case retains its decision, delivery and classifier calls.
+
 Run live cases with the ordinary `eval run` command and explicit private provider
 credentials. The scenario bounds both request count and conservative classifier
 exposure, retains all quality failures, and stops on provider/evaluator errors.

@@ -18,3 +18,23 @@ test('catalog actions only open existing work; agent access is not a catalog ope
   assert.deepEqual(await catalogAction({operation: 'open_reference', reference: {kind: 'instance', id: 'original-conversation'}}, context), {opened: true})
   assert.deepEqual(opened, ['original-conversation'])
 })
+
+test('a referenced thread reports whether it works, has answered or ended', async () => {
+  const source = {surface: 'surface:' + 'b'.repeat(64), revision: 1}
+  const machine = {machineId: 'machine', generation: 7}
+  const value: ResolvedSurface = {...source, title: 'Thread', fallback: '', active: true, current: true,
+    format: 'json-render', instanceId: 'home'}
+  let instance: object = {status: 'running', outcome: null}
+  const api = {workspace: async () => instance} as unknown as Api
+  const context = {api, source, opened: true, value, machine, current: () => machine, onInstance: undefined, onFile: undefined}
+  const describe = () => catalogAction({operation: 'describe_reference', reference: {kind: 'instance', id: 'thread'}}, context)
+  assert.deepEqual(await describe(), {status: 'working'})
+  instance = {status: 'idle', outcome: null}
+  assert.deepEqual(await describe(), {status: 'ready'})
+  instance = {status: 'terminated', outcome: {status: 'cancelled'}}
+  assert.deepEqual(await describe(), {status: 'stopped'})
+  instance = {status: 'terminated', outcome: {status: 'failed'}}
+  assert.deepEqual(await describe(), {status: 'failed'})
+  await assert.rejects(catalogAction({operation: 'describe_reference', reference: {kind: 'instance', id: 'thread'}}, {...context, opened: false})!,
+    /opened catalog interface/)
+})

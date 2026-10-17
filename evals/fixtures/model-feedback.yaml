@@ -6,11 +6,20 @@ permissions:
   - machine.context.read
   - machine.package.select
   - '@models.classification'
+  # The imported thread library carries its router's requirements.
+  - machine.catalog.read
+  - machine.execution.list
+  - machine.execution.start
+  - machine.execution.send
+  - machine.execution.subscribe
+  - machine.execution.inspect
+  - machine.instance.read
 limits:
   calls: 16
   steps: 48
   concurrency: 1
   timeout: 60000
+# The shipped thread library is built whole: its router's Tools are part of it.
 capabilities:
   - machine.context.read
   - machine.catalog.read
@@ -19,6 +28,7 @@ capabilities:
   - machine.execution.send
   - machine.execution.subscribe
   - machine.execution.inspect
+  - machine.instance.read
   - machine.ui.publish
   - machine.package.select
 packages:

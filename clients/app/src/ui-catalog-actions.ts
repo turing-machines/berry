@@ -15,11 +15,23 @@ type CatalogContext = {api: Api; source: SurfaceReference; opened: boolean; valu
 // Integration of trusted installed catalog controls with application services.
 // Generic surface publication, rendering and action delivery own no grant policy.
 export function catalogAction(command: unknown, context: CatalogContext): Promise<Json> | undefined {
-  if (!isObject(command) || command.operation !== 'open_reference') return
+  if (!isObject(command) || command.operation !== 'open_reference' && command.operation !== 'describe_reference') return
   return apply(command, context)
 }
 async function apply(command: unknown, context: CatalogContext): Promise<Json> {
   const {api, onInstance, onFile} = context
+  // A referenced instance's state as its card shows it: the work runs, has
+  // answered and waits for the person, or ended.
+  if (isObject(command) && command.operation === 'describe_reference') {
+    if (!hasKeys(command, ['operation', 'reference']) || !context.opened || context.value?.format !== 'json-render' || !context.machine)
+      throw new Error('Reference state requires an opened catalog interface')
+    const reference = readUIReference(command.reference)
+    if (reference.kind === 'file') return {status: null}
+    const instance = await api.workspace(reference.id, AbortSignal.timeout(15000))
+    return {status: instance.status === 'running' ? 'working' : instance.status === 'idle' ? 'ready'
+      : instance.status === 'unknown' ? 'unknown' : instance.outcome?.status === 'completed' ? 'done'
+      : instance.outcome?.status === 'cancelled' ? 'stopped' : 'failed'}
+  }
   if (isObject(command) && command.operation === 'open_reference') {
     if (!hasKeys(command, ['operation', 'reference']) || !context.opened || context.value?.format !== 'json-render' || !context.machine)
       throw new Error('Reference navigation requires an opened catalog interface')

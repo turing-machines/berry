@@ -3,8 +3,8 @@ import {Pressable, Text, View} from 'react-native'
 
 // The installed Gen UI catalog and the conversation's closed publications share
 // this leaf. Opening belongs to the enclosing presentation host, never to model code.
-export function ReferenceChip({title, detail, icon, onOpen, hint, testID, color}: {
-  title: string; detail: string; icon?: ReactNode; onOpen(): void; hint: string; testID?: string
+export function ReferenceChip({title, detail, status, icon, onOpen, hint, testID, color}: {
+  title: string; detail: string; status?: string | undefined; icon?: ReactNode; onOpen(): void; hint: string; testID?: string
   color: {border: string; fill: string; panel: string; ink: string; secondary: string; muted: string}
 }) {
   // A reference with nothing to describe is its name on one quiet line, as a
@@ -21,7 +21,10 @@ export function ReferenceChip({title, detail, icon, onOpen, hint, testID, color}
       borderWidth: 1, borderColor: color.border, backgroundColor: pressed ? color.fill : color.panel, padding: 12})}>
     {icon}
     <View style={{flex: 1, minWidth: 0, gap: 4}}>
-      <Text numberOfLines={1} ellipsizeMode="middle" style={{color: color.ink, fontSize: 14, fontWeight: '600'}}>{title}</Text>
+      <View style={{flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0}}>
+        <Text numberOfLines={1} ellipsizeMode="middle" style={{flexShrink: 1, color: color.ink, fontSize: 14, fontWeight: '600'}}>{title}</Text>
+        {!!status && <Text testID={testID && testID + '-status'} style={{color: color.secondary, fontSize: 12}}>{status}</Text>}
+      </View>
       <Text numberOfLines={2} style={{color: color.secondary, fontSize: 12}}>{detail}</Text>
     </View>
     <Text style={{fontSize: 20, color: color.muted}} aria-hidden>›</Text>

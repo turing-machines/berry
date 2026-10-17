@@ -7,10 +7,29 @@ import {shadcnComponents} from '@json-render/shadcn'
 import {componentDefinitions} from './catalog.mjs'
 import {ReferenceChip} from '../app/src/ui/reference-chip.tsx'
 
+// A referenced instance shows its current state, read again while it works.
+const states={working:'Working',ready:'Ready',done:'Done',failed:'Failed',stopped:'Stopped',unknown:'Interrupted'}
 function Reference({props}){
-  const [error,setError]=React.useState('')
+  const [error,setError]=React.useState(''),[state,setState]=React.useState(null)
   const {title,detail,reference}=props
-  return <div><ReferenceChip title={title} detail={detail} testID="catalog-reference"
+  const key=JSON.stringify(reference)
+  React.useEffect(()=>{
+    if(!reference || reference.kind==='file')return
+    let active=true,timer
+    const read=()=>{
+      clearTimeout(timer)
+      if(document.visibilityState!=='visible')return
+      berryUI.describeReference(reference).then(value=>{
+        if(!active)return
+        setState(value.status)
+        if(value.status==='working')timer=setTimeout(read,4000)
+      }).catch(()=>{})
+    }
+    read()
+    document.addEventListener('visibilitychange',read)
+    return ()=>{active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',read)}
+  },[key])
+  return <div><ReferenceChip title={title} detail={detail} status={state?states[state]:undefined} testID="catalog-reference"
     color={{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)'}}
     hint="Open work workspace"
     onOpen={()=>{void berryUI.openReference(reference).then(()=>setError('')).catch(error=>setError(error.message))}} />

@@ -186,7 +186,8 @@ Answer the person.`
     await machine.send(id, {id: 'm4', content: 'Make the background black'})
     await settle(async () => named('thread').length === 2 && (await kept()).length === 2)
     assert.equal(designers().length, 1, 'No second thread for a follow-up')
-    assert.equal((await kept()).at(-1)!.content, 'Make the background black')
+    assert.match(text((await kept()).at(-1)!.content), /^Make the background black\n\nEarlier in the conversation[\s\S]*What is 3\+3\?/,
+      'A follow-up carries the exchange just before it')
 
     // Both deliveries return the thread's answer when its turn ends.
     const before = generations.length

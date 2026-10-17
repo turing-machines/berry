@@ -43,10 +43,11 @@ const textOf = content => typeof content === 'string' ? content
 const preview = text => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 const parts = content => typeof content === 'string' ? [{text: content}] : content.parts
 
-// A thread continues from its own record: a follow-up is delivered as written.
 // A new thread starts from the request and the exchange it came from, with
-// every original file, so that it need not ask what was already said.
-const followUp = messages => messages.length === 1 ? messages[0] : {parts: messages.flatMap(parts)}
+// every original file, so that it need not ask what was already said. A thread
+// continues from its own record, but a follow-up still carries the last two
+// exchanges: "the café one" or "yes, do it" means what this conversation just
+// said, which the thread did not see.
 function brief(messages, request, recent) {
   const lines = recent.flatMap(turn => [...turn.messages.map(text => 'Person: ' + text.slice(0, 600)),
     ...(turn.response.trim() ? ['Agent: ' + turn.response.slice(0, 600)] : [])])
@@ -104,11 +105,14 @@ export default async function (input, tools) {
     if (choice === 'ambiguous') return {route: 'here', notice: 'This message may continue several threads: '
       + batch.map(item => item.title).join(', ') + '. Ask the person which one they mean, in one short question.'}
     if (choice === 'here' || choice === 'new') {chosen = null; decision ??= choice; if (!threads.length) break; continue}
+    // A label beyond this batch names no thread; the person is asked which one.
     const index = Number(choice.slice('thread_'.length)) - 1
-    if (!/^thread_[1-8]$/.test(choice) || !batch[index]) throw new Error('The classifier selected an unavailable thread; nothing was delivered.')
+    if (!/^thread_[1-8]$/.test(choice) || !batch[index]) return {route: 'here', notice: 'This message may continue several threads: '
+      + threads.map(item => item.title).join(', ') + '. Ask the person which one they mean, in one short question.'}
     chosen = batch[index]
   }
-  if (chosen) return {route: 'thread', thread: chosen.id, title: chosen.title, request: preview(request), message: followUp(input.messages)}
+  if (chosen) return {route: 'thread', thread: chosen.id, title: chosen.title, request: preview(request),
+    message: brief(input.messages, request, input.recent.slice(-2))}
   if (decision === 'here') return {route: 'here'}
   // The previous winner competes with each following batch of eight.
   let agent = available.length === 1 ? available[0] : null
