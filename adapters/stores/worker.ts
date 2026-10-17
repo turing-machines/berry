@@ -174,7 +174,10 @@ const server = !parentPort ? createServer((request, response) => {
 }) : undefined
 const listening = server ? new Promise<void>((resolve, reject) => {
   server.once('error', reject)
-  server.requestTimeout = 30000; server.headersTimeout = 5000; server.keepAliveTimeout = 5000
+  // The granted client owns an idle connection's lifetime and destroys it on
+  // release. A server-side idle close races the client's next request on that
+  // socket; the reset fails an append that cannot be safely repeated.
+  server.requestTimeout = 30000; server.headersTimeout = 5000; server.keepAliveTimeout = 0
   server.listen(0, '127.0.0.1', () => {
     origin = 'http://127.0.0.1:' + (server.address() as {port: number}).port
     resolve()

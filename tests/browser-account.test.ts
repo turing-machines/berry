@@ -37,19 +37,19 @@ function fixture() {
     assert.equal(headers.get('x-berry-session-id'), sessionId)
     if (changed) return Response.json({error: 'session changed'}, {status: 401})
     if (path === '/api/auth/sign-out') {if (lostSignout) throw new TypeError('unknown signout'); signedIn = false; return Response.json({success: true})}
-    if (path === '/api/account') return Response.json({account: {id}, credits: {available: '0', reserved: '0', charged: '0'}, periods: []})
-    if (path === '/api/catalog') return Response.json({offers: [], checkout: [], next: null})
-    if (path === '/api/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
-    if (path === '/api/account/export') return Response.json({contract: 'berry-account-export-v1', accountId: id, section: new URL(String(url)).searchParams.get('section'), items: [], next: null})
-    if (path === '/api/account/closure') {if (lost) throw new TypeError('unknown closure outcome'); return Response.json({closure: method === 'DELETE' ? null : {id: data.id}})}
-    if (path === '/api/billing/checkouts') {if (lost) throw new TypeError('unknown effect'); return Response.json({id: data.id})}
-    if (path === '/api/billing/changes') {if (refusedChange) return Response.json({error: 'stale'}, {status: 409}); if (lost) throw new TypeError('unknown subscription effect'); return Response.json({id: data.id, phase: 'prepared'})}
-    if (path === '/api/billing/refresh') return Response.json({scheduled: true})
-    if (path === '/api/hosting') return Response.json({profile: null})
-    if (path === '/api/machines') return Response.json(machines)
-    if (path === '/api/application') return detail ? Response.json(detail, {status: 202}) : Response.json({}, {status: 409})
-    if (detail && path === `/api/hosted-machines/${detail.id}`) return Response.json(detail)
-    if (detail && path === `/api/hosted-machines/${detail.id}/access`) return Response.json({contract: 'berry-hosted-connection-v1', origin: cloud,
+    if (path === '/api/services/account/v1') return Response.json({account: {id}, credits: {available: '0', reserved: '0', charged: '0'}, periods: []})
+    if (path === '/api/services/account/v1/offers') return Response.json({offers: [], checkout: [], next: null})
+    if (path === '/api/services/account/v1/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
+    if (path === '/api/services/account/v1/export') return Response.json({contract: 'berry-account-export-v1', accountId: id, section: new URL(String(url)).searchParams.get('section'), items: [], next: null})
+    if (path === '/api/services/account/v1/closure') {if (lost) throw new TypeError('unknown closure outcome'); return Response.json({closure: method === 'DELETE' ? null : {id: data.id}})}
+    if (path === '/api/services/account/v1/billing/checkouts') {if (lost) throw new TypeError('unknown effect'); return Response.json({id: data.id})}
+    if (path === '/api/services/account/v1/billing/changes') {if (refusedChange) return Response.json({error: 'stale'}, {status: 409}); if (lost) throw new TypeError('unknown subscription effect'); return Response.json({id: data.id, phase: 'prepared'})}
+    if (path === '/api/services/account/v1/billing/refresh') return Response.json({scheduled: true})
+    if (path === '/api/services/account/v1/hosting') return Response.json({profile: null})
+    if (path === '/api/services/account/v1/machines' && method === 'GET') return Response.json(machines)
+    if (path === '/api/services/account/v1/application') return detail ? Response.json(detail, {status: 202}) : Response.json({}, {status: 409})
+    if (detail && path === `/api/services/account/v1/machines/${detail.id}/hosting`) return Response.json(detail)
+    if (detail && path === `/api/services/account/v1/machines/${detail.id}/access`) return Response.json({contract: 'berry-hosted-connection-v1', origin: cloud,
       accountId: id, machineId: detail.id, token: 'bha1.isolated-transport-ticket', expiresAt: Date.now() + 300000})
     if (path === '/api/auth/update-user') return Response.json({success: true})
     throw new Error('Unexpected route: ' + path)
@@ -98,7 +98,7 @@ test('verified account entry and sign-out finish while commercial observations r
   const f = fixture(), held = Promise.withResolvers<void>(), started = new Set<string>()
   const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
     const path = new URL(String(url)).pathname
-    if (['/api/catalog', '/api/billing'].includes(path)) {started.add(path); await held.promise}
+    if (['/api/services/account/v1/offers', '/api/services/account/v1/billing'].includes(path)) {started.add(path); await held.promise}
     return f.request(url, init)
   }) as typeof fetch)
   t.after(() => {held.resolve(); account.close(); f.account.close()})
@@ -107,9 +107,9 @@ test('verified account entry and sign-out finish while commercial observations r
   assert.equal(account.snapshot().value.accountId, f.id)
   assert.equal(account.snapshot().working, false, 'Commercial loading cannot disable account actions')
   assert.equal(account.snapshot().loadingDetails, true)
-  assert.deepEqual([...started].sort(), ['/api/billing', '/api/catalog'], 'Independent observations start concurrently')
+  assert.deepEqual([...started].sort(), ['/api/services/account/v1/billing', '/api/services/account/v1/offers'], 'Independent observations start concurrently')
   assert.equal(account.snapshot().value.billing, null)
-  assert.equal(f.requests.some(item => item.path === '/api/application'), false, 'Account entry allocates no machine')
+  assert.equal(f.requests.some(item => item.path === '/api/services/account/v1/application'), false, 'Account entry allocates no machine')
   await account.act({action: 'disconnect'})
   const signedOut = account.snapshot()
   assert.equal(signedOut.authenticated, false)
@@ -122,7 +122,7 @@ test('verified account entry and sign-out finish while commercial observations r
 test('a failed billing projection does not discard the session or the independent catalog', async t => {
   const f = fixture()
   const account = new BrowserAccount(cloud, web, f.storage, (async (url, init) => {
-    if (new URL(String(url)).pathname === '/api/billing') throw new TypeError('controlled billing outage')
+    if (new URL(String(url)).pathname === '/api/services/account/v1/billing') throw new TypeError('controlled billing outage')
     return f.request(url, init)
   }) as typeof fetch)
   t.after(() => {account.close(); f.account.close()})
@@ -147,7 +147,7 @@ test('logout retires a blocked machine opening without waiting or following its 
     // Capture the real response, then lose its acknowledgement. Cancellation is
     // not proof the original provisioning operation did not happen.
     const response = await f.request(url, init)
-    if (new URL(String(url)).pathname === '/api/application') {opening.resolve(); await held.promise}
+    if (new URL(String(url)).pathname === '/api/services/account/v1/application') {opening.resolve(); await held.promise}
     return response
   }) as typeof fetch)
   t.after(() => {held.resolve(); account.close(); f.account.close()})
@@ -160,8 +160,8 @@ test('logout retires a blocked machine opening without waiting or following its 
   assert.equal(account.snapshot().value.phase, 'signed-out')
   held.resolve()
   assert.equal(await pending, undefined)
-  assert.equal(f.requests.filter(item => item.path === '/api/application').length, 1)
-  assert.equal(f.requests.filter(item => item.path.includes('/api/hosted-machines/')).length, 0)
+  assert.equal(f.requests.filter(item => item.path === '/api/services/account/v1/application').length, 1)
+  assert.equal(f.requests.filter(item => item.path.includes('/api/services/account/v1/machines/')).length, 0)
 })
 
 test('transient session observation loss retains verified presentation but a definitive refusal clears it', async t => {
@@ -236,7 +236,7 @@ test('account records and closure use the current session without retaining the 
   const id = randomUUID(), password = 'private-close-password'
   f.setLost(); assert.equal(await f.account.act({action: 'close-account', id, password}), undefined)
   await f.account.act({action: 'refresh'})
-  assert.equal(f.requests.filter(r => r.path === '/api/account/closure').length, 1)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/closure').length, 1)
   assert.ok(!JSON.stringify([...f.stored, f.account.snapshot()]).includes(password))
   f.setLost(false); assert.deepEqual(await f.account.act({action: 'close-account', id, password}), {closure: {id}})
   assert.deepEqual(await f.account.act({action: 'withdraw-closure', id}), {closure: null})
@@ -254,8 +254,8 @@ test('application entry follows the server destination and polls only the accept
   f.setMachines([], {...machine, hosting: {...machine.hosting, observed: {phase: 'running', expiresAt: new Date(Date.now() + 60000).toISOString()}}})
   const result = await f.account.act({action: 'open-status', id: machine.id}) as {status: string; connection: {accountId: string; machineId: string}}
   assert.equal(result.status, 'ready'); assert.equal(result.connection.accountId, f.id); assert.equal(result.connection.machineId, machine.id)
-  assert.equal(f.requests.filter(r => r.path === '/api/application').length, 1)
-  assert.equal(f.requests.filter(r => r.path === '/api/machines').length, 0, 'The client must not independently choose from the directory')
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/application').length, 1)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/machines' && r.method === 'GET').length, 0, 'The client must not independently choose from the directory')
   assert.ok(!JSON.stringify({stored: [...f.stored], state: f.account.snapshot()}).includes('isolated-transport-ticket'))
   f.setMachines([], {...machine, accountId: randomUUID()})
   assert.equal(await f.account.act({action: 'open-status', id: machine.id}), undefined)
@@ -296,13 +296,13 @@ test('subscription changes retain their account-scoped identity across lost repl
   const second = new BrowserAccount(cloud, web, f.storage, f.request); t.after(() => second.close())
   await second.act({action: 'session'}); assert.deepEqual(second.snapshot().value.pendingSubscription, proposal)
   await second.act({action: 'subscription', ...proposal, id: randomUUID()})
-  assert.equal(f.requests.filter(r => r.path === '/api/billing/changes').length, 1)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/billing/changes').length, 1)
   f.setLost(false); await second.act({action: 'subscription', ...proposal})
   assert.equal(second.snapshot().value.pendingSubscription, null)
-  const requests = f.requests.filter(r => r.path === '/api/billing/changes')
+  const requests = f.requests.filter(r => r.path === '/api/services/account/v1/billing/changes')
   assert.equal(requests.length, 2); assert.deepEqual(requests[0]!.data, requests[1]!.data)
   await second.act({action: 'billing-refresh'})
-  assert.equal(f.requests.filter(r => r.path === '/api/billing/changes').length, 2)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/billing/changes').length, 2)
 })
 
 test('lost purchase retains its original account-scoped intent across reload and observation never replays it', async t => {
@@ -314,9 +314,9 @@ test('lost purchase retains its original account-scoped intent across reload and
   await second.act({action: 'session'})
   assert.deepEqual(second.snapshot().value.pendingPurchase, {id, priceId: f.price})
   await second.act({action: 'checkout', id: randomUUID(), priceId: f.price})
-  assert.equal(f.requests.filter(r => r.path === '/api/billing/checkouts').length, 1)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/billing/checkouts').length, 1)
   await second.act({action: 'checkout', id, priceId: f.price})
-  assert.equal(f.requests.filter(r => r.path === '/api/billing/checkouts').length, 2)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/billing/checkouts').length, 2)
   assert.ok([...f.stored.values()].every(value => !value.includes(f.secret) && !value.includes('isolated-password')))
 })
 
@@ -400,5 +400,5 @@ test('a definitive stale subscription refusal clears only that saved proposal an
     await f.account.act({action: 'subscription', id: randomUUID(), subscriptionId: 'sub_fixture', expected: `sha256:${'a'.repeat(64)}`, change: 'cancel'})
     assert.equal(f.account.snapshot().value.pendingSubscription, null)
   }
-  assert.equal(f.requests.filter(r => r.path === '/api/billing/changes').length, 2)
+  assert.equal(f.requests.filter(r => r.path === '/api/services/account/v1/billing/changes').length, 2)
 })

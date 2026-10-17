@@ -2,7 +2,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {validateInput, type ToolDefinition} from '../machine/control/tool-definition.ts'
-import {address, type Json} from '../machine/memory/value.ts'
+import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {Surfaces, UIRefusal, type Publication} from '../machine/ui/surfaces.ts'
@@ -12,9 +12,9 @@ import type {SurfaceReference} from '../machine/ui/content.ts'
 import {isObject, hasKeys} from '../utils/object.ts'
 import type {UIActions} from './ui-actions.ts'
 
-const request: ToolDefinition = {name:'machine.user.request',description:'Ask the user one question, present a bounded form, or request consent to open an HTTPS link. A question supplies question, options [{id,label}], multiple and allowText; empty options require allowText:true. A form or link supplies kind, title, message and fields or url. Forms collect non-sensitive values only, never credentials. Link acceptance records consent, not authentication success. Finish this turn after requesting. Requires an explicitly forwarded output Port; one validated answer returns only to this thread. No separate UI publication is needed.',input:{oneOf:[inputRequestSchema,interactionRequestSchema]},output:{type:'object'}}
-const respond: ToolDefinition = {name:'machine.user.respond',visibility:'contextual',description:'Deliver the single validated answer of its admitted host-owned question, form, link or terminal publication. Host action only; no recipient argument.',input:{oneOf:[inputAnswerSchema,interactionAnswerSchema]},output:{type:'object'}}
-const terminal: ToolDefinition = {name:'machine.user.terminal',description:'Present an already admitted, task-scoped interactive terminal for the user. Supply kind: terminal, title, message, channel and use. The host channel owns the original process and input lease; this document cannot launch or replay a process. Terminal input goes directly to its host, never through this conversation or saved form drafts. The user may finish, decline or cancel.',input:terminalRequestSchema,output:{type:'object'}}
+const request: ToolDefinition = immutable({name:'machine.user.request',description:'Ask the user one question, present a bounded form, or request consent to open an HTTPS link. A question supplies question, options [{id,label}], multiple and allowText; empty options require allowText:true. A form or link supplies kind, title, message and fields or url. Forms collect non-sensitive values only, never credentials. Link acceptance records consent, not authentication success. Finish this turn after requesting. Requires an explicitly forwarded output Port; one validated answer returns only to this thread. No separate UI publication is needed.',input:{oneOf:[inputRequestSchema,interactionRequestSchema]},output:{type:'object'}})
+const respond: ToolDefinition = immutable({name:'machine.user.respond',visibility:'contextual',description:'Deliver the single validated answer of its admitted host-owned question, form, link or terminal publication. Host action only; no recipient argument.',input:{oneOf:[inputAnswerSchema,interactionAnswerSchema]},output:{type:'object'}})
+const terminal: ToolDefinition = immutable({name:'machine.user.terminal',description:'Present an already admitted, task-scoped interactive terminal for the user. Supply kind: terminal, title, message, channel and use. The host channel owns the original process and input lease; this document cannot launch or replay a process. Terminal input goes directly to its host, never through this conversation or saved form drafts. The user may finish, decline or cancel.',input:terminalRequestSchema,output:{type:'object'}})
 
 // An input request is an ordinary retained publication with one bounded action.
 // No waiting Promise, question registry, agent build or separate continuation.

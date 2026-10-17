@@ -46,6 +46,9 @@ function allowed(from: string, to: string): boolean {
       'machine/components.ts', 'machine/agents.ts', 'machine/agent-welcome.ts', 'machine/icon.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
+  // The Cloud API table is the one source of account service paths (cloud/docs/API.md).
+  if (['composition/cloud-account.ts', 'clients/app/src/browser-account.ts', 'clients/shared/account-session.ts', 'clients/shared/connection.ts'].includes(from)
+    && to === '@berry/cloud-client/api') return true
   if (['composition/cloud-account.ts', 'adapters/models/cloud-operation.ts', 'components/models/account.ts', 'components/openrouter/component.ts', 'components/openrouter/cloud-generation.ts',
     'components/openrouter/cloud-classification.ts', 'components/openrouter/cloud-media.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts',
     'components/gemini-live/cloud.ts', 'components/gemini-live/component.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true

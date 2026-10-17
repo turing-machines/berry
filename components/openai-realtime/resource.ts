@@ -11,11 +11,11 @@ import {address, encode, immutable, type Json} from '../../machine/memory/value.
 import {isObject} from '../../utils/object.ts'
 import {readGeneration, type GenerationResult} from '../../machine/models/generation.ts'
 
-const request: ToolDefinition = {name: 'open_model_session',
+const request: ToolDefinition = immutable({name: 'open_model_session',
   description: 'Open a bounded text model session. It produces no response until an admitted respond command arrives through its Port. Send input text or complete tool results. Only the caller executes tools. Close joins transport cleanup; loss cannot be resumed or replayed.',
   input: {type: 'object', properties: {instructions: {type: 'string'},
     tools: {type: 'array', maxItems: 16, items: {type: 'object'}}, max_output_tokens: {type: 'integer', minimum: 1, maximum: 4096}},
-    required: ['instructions', 'tools', 'max_output_tokens'], additionalProperties: false}}
+    required: ['instructions', 'tools', 'max_output_tokens'], additionalProperties: false}})
 type Prepared = Readonly<{instructions: string; tools: readonly ToolDefinition[]; max_output_tokens: number}>
 
 export class OpenAIRealtimeResource extends ModelSessionResource {

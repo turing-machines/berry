@@ -106,6 +106,10 @@ test('catalog rejects malformed declarations even when that provider has no cred
     packaged.replace('max_output_tokens: 1024', 'max_output_tokens: 0'),
     packaged.replace('  - haiku', '  - absent-connection'),
   ]) assert.throws(() => readProviderDescriptions('anthropic', bad))
+  // An inventory is shared by instance name and packaged source, never across names.
+  assert.equal(readProviderDescriptions('anthropic', packaged), readProviderDescriptions('anthropic', packaged))
+  assert.notEqual(readProviderDescriptions('anthropic', packaged), readProviderDescriptions('anthropic-second', packaged))
+  assert.ok(Object.isFrozen(readProviderDescriptions('anthropic', packaged)))
   const owner = new OpenRouterComponent(), original = owner.describe()
   owner.describe = () => ({...original, models: original.models.map(model => ({...model, provider: 'another-owner'}))})
   assert.throws(() => models([owner], {}, send), /another provider/)

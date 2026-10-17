@@ -111,6 +111,19 @@ test('shared content lookup is scoped even when peer records reuse identical phy
   assert.deepEqual(a.get([{sequence: 0, ref}]), [encode(first.blocks[ref]!)])
   assert.deepEqual(b.get([{sequence: 0, ref}]), a.get([{sequence: 0, ref}]))
   assert.deepEqual(missing.get([{sequence: 0, ref}]), [undefined])
+  // A page returns each record exactly as written, its pages included.
+  assert.equal(a.page(-1)[0]!.record, encode(first))
+  assert.ok(Object.keys(first.blocks).length > 1)
+  // Several records on one page each receive exactly their own content pages.
+  const several = shard.open('several')
+  const records = Array.from({length: 3}, (_, sequence) => {
+    const content = new EncodedValue({text: ('record ' + sequence + ' ').repeat(3000)})
+    return createRecord({version: 1, machineId: 'several', sequence, previous: null, values: [], events: []}, {[content.ref]: content}, () => false)
+  })
+  several.initialize(records.map((record, sequence) => ({sequence, record: encode(record)})))
+  assert.deepEqual(several.page(-1).map(item => item.record), records.map(record => encode(record)))
+  assert.ok(records.every(record => Object.keys(record.blocks).length > 1))
+  several.close()
 })
 
 test('shared activation refuses an existing private History instead of creating an empty replacement', async t => {
@@ -203,4 +216,29 @@ test('History Reset retains configured State in its shared namespace while the n
   assert.deepEqual((await new State(restored).get('configuration', 'keep')).value, setup[0]!.value)
   assert.equal(restored.has(address('old private content')), false)
   assert.equal(await peer.value(address('neighbor content')), 'neighbor content')
+})
+
+test('a damaged value in a shared journal refuses only its own History, while the journal opens and its neighbor reads on', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-shared-damage-'))
+  let pool = new FileStorePool(1, root)
+  const histories: History[] = []
+  t.after(async () => {await Promise.allSettled(histories.map(h => h.close())); await pool.close(); await rm(root, {recursive: true, force: true})})
+  const values = ['damaged-'.repeat(2000), 'neighbor-'.repeat(2000)]
+  for (const [i, value] of values.entries()) {
+    const history = await History.open(new FileStore(join(root, i + '.sqlite'), {}, pool), () => 'machine-' + i)
+    await history.commit(history.revision, [{type: 'accepted', i}], [value])
+    await history.close()
+  }
+  await pool.close()
+  const journal = (await readdir(join(root, '.journals'))).find(name => name.endsWith('.sqlite'))!
+  const db = new DatabaseSync(join(root, '.journals', journal))
+  assert.ok(Number(db.prepare(`UPDATE blocks SET value = replace(value, 'damaged-', 'altered-') WHERE value LIKE '%damaged-%'`).run().changes) >= 1)
+  db.close()
+  pool = new FileStorePool(1, root)
+  const damaged = new FileStore(join(root, '0.sqlite'), {}, pool)
+  await assert.rejects(History.open(damaged, () => assert.fail('Must recover original History')), /Corrupt history record/)
+  await damaged.close()
+  const neighbor = await History.open(new FileStore(join(root, '1.sqlite'), {}, pool), () => assert.fail('Must recover original History'))
+  histories.push(neighbor)
+  assert.equal(await neighbor.value(address(values[1])), values[1])
 })

@@ -32,7 +32,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     page.on('response', response => {
       const path = new URL(response.url()).pathname
       if (path.startsWith('/api/')) requests.push({path, method: response.request().method(), status: response.status()})
-      if (!response.ok() && /^\/api\/machines\/[a-f0-9-]+\//.test(path)) {
+      if (!response.ok() && /^\/api\/services\/machines\/v1\/machines\/[a-f0-9-]+\/proxy\//.test(path)) {
         const observation = response.json().then(value => {
           const error = value.error
           if (error && ['authority', 'state', 'capacity', 'invalid', 'absent', 'conflict'].includes(error.code)
@@ -41,7 +41,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
         }).catch(() => {}).finally(() => observations.delete(observation))
         observations.add(observation)
       }
-      const match = path.match(/^\/api\/hosted-machines\/([a-f0-9-]+)\/access$/)
+      const match = path.match(/^\/api\/services\/account\/v1\/machines\/([a-f0-9-]+)\/access$/)
       if (match && response.ok() && !api) {
         connecting = response.json().then(value => {
           assert.ok(accountId)
@@ -52,7 +52,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
       }
     })
     const account = async () => {
-      const response = await profile.request.get(apiOrigin + '/api/account', {timeout: 15000, maxRetries: 0})
+      const response = await profile.request.get(apiOrigin + '/api/services/account/v1', {timeout: 15000, maxRetries: 0})
       assert.equal(response.status(), 200)
       const value = await response.json() as Account
       accountId = value.account.id
@@ -61,7 +61,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     const credits = (value: Account) => value.credits
     const charged = (value: Account) => BigInt(value.credits.charged)
     const billing = async () => {
-      const response = await profile.request.get(apiOrigin + '/api/billing', {timeout: 15000, maxRetries: 0})
+      const response = await profile.request.get(apiOrigin + '/api/services/account/v1/billing', {timeout: 15000, maxRetries: 0})
       assert.equal(response.status(), 200)
       const value = await response.json()
       assert.equal(value.mode, 'test', 'Refuse live payments before opening Checkout')
@@ -126,7 +126,7 @@ export default scenario({id: 'cloud-commercial-live', version: '1', boundary: 'a
     await page.getByLabel('Email', {exact: true}).fill(email)
     await page.getByLabel('Password', {exact: true}).fill(password)
     // Capture the account before automatic hosted entry returns access.
-    const admission = page.waitForResponse(response => new URL(response.url()).pathname === '/api/account' && response.ok())
+    const admission = page.waitForResponse(response => new URL(response.url()).pathname === '/api/services/account/v1' && response.ok())
     await button(page, 'Sign in').click()
     const admitted = await admission
     const value = await admitted.json(); accountId = value.account?.id ?? value.id

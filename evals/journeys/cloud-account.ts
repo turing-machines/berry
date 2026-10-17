@@ -348,7 +348,7 @@ export default async function run(session: DesktopSession) {
   await noInference('before-reset')
   await session.evidence.save('before-reset-history.bundle', Buffer.concat(await Array.fromAsync(session.api.export(undefined, session.signal))), 'application/octet-stream')
   const otherMachine = randomUUID()
-  assert.equal((await fetch(service.origin + '/api/local-machines', {method: 'POST', headers: {
+  assert.equal((await fetch(service.origin + '/api/services/account/v1/machines', {method: 'POST', headers: {
     authorization: 'Bearer ' + service.state.session, 'content-type': 'application/json'}, body: JSON.stringify({id: otherMachine})})).status, 200)
   const mutations = {signups: service.state.signups, signins: service.state.signins, logouts: service.state.logouts, rotations: service.state.rotations}
   const machines = structuredClone(service.mail.machines)

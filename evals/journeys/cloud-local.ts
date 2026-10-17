@@ -125,7 +125,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
   if (input.hosted) {
     stage = 'hosted entry'
     page = session.page
-    for (const path of ['/__dev/status', '/api/account']) {
+    for (const path of ['/__dev/status', '/api/services/account/v1']) {
       const refused = await fetch(input.origin + path, {headers: {origin: new URL(page.url()).origin, 'sec-fetch-site': 'cross-site'}, signal: session.signal})
       assert.equal(refused.status, 403, path)
     }

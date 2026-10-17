@@ -30,8 +30,12 @@ const shell = `.build-cache/desktop-shell-${platform}-${arch}`
 const shellInputs = () => desktopShellFingerprint(process.cwd()) + fingerprint(process.cwd(), ['scripts/desktop-assemble.ts'])
 function generate() {
   mkdirSync('clients/desktop/generated', {recursive: true})
+  // Each Cloud client module a shell source imports ships beside it; the
+  // client's public modules are self-contained ESM.
+  const cloudModules = new Set<string>()
   for (const [name, source] of Object.entries(desktopSources)) {
-    let code = stripTypeScriptTypes(readFileSync(source, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'")
+    let code = stripTypeScriptTypes(readFileSync(source, 'utf8'))
+      .replace(/'@berry\/cloud-client\/([a-z]+)'/g, (_, module: string) => {cloudModules.add(module); return `'./cloud-${module}.mjs'`})
     for (const [dependency, path] of Object.entries(desktopSources)) {
       let specifier = relative(dirname(source), path).replaceAll('\\', '/')
       if (!specifier.startsWith('.')) specifier = './' + specifier
@@ -39,7 +43,8 @@ function generate() {
     }
     writeFileSync(`clients/desktop/generated/${name}`, code)
   }
-  writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
+  for (const module of cloudModules)
+    writeFileSync(`clients/desktop/generated/cloud-${module}.mjs`, readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/' + module), 'utf8'))
 }
 if (platform === 'win32') await cachedBuild({name: `shell-${platform}-${arch}`, inputs: shellInputs,
   outputs: () => [shell + '/' + application], build() {

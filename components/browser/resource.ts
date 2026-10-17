@@ -1,10 +1,10 @@
 import {BrowserResource} from '../../machine/browser.ts'
 import {fitImage} from '../../adapters/images/image.ts'
-import { createConnection } from '@playwright/mcp'
+import type { createConnection } from '@playwright/mcp'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { chromium, type BrowserContext } from 'playwright-core'
+import type { BrowserContext } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { resolve, join, relative, isAbsolute } from 'node:path'
@@ -94,6 +94,9 @@ export class PlaywrightBrowserResource extends BrowserResource {
       const {workspace} = configuration
       const client = this.#client = new Client({name: 'berry', version: '0.1.0'}, {capabilities: {roots: {}}})
       client.setRequestHandler(ListRootsRequestSchema, () => ({roots: [{uri: pathToFileURL(workspace).href, name: 'Workspace'}]}))
+      // The browser driver loads with the first opening, not with every
+      // runtime process that only declares this component.
+      const {createConnection} = await import('@playwright/mcp')
       const server = this.#server = await createConnection({webmcp: false, codegen: 'none', imageResponses: 'allow', snapshot: {mode: 'none'},
         outputDir: join(workspace, 'browser'), outputMaxSize: 64 * 1024 * 1024,
         timeouts: {action: 10000, navigation: 20000, settle: 250},
@@ -137,7 +140,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
     if (!this.#context) {
       const configuration = this.#configuration, sandbox = this.#sandbox
       if (!sandbox) mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
-      const pending = sandbox ? sandbox.browser().then(endpoint => chromium.connectOverCDP(endpoint, {timeout: 20000}))
+      const pending = import('playwright-core').then(({chromium}) => sandbox ? sandbox.browser().then(endpoint => chromium.connectOverCDP(endpoint, {timeout: 20000}))
         .then(browser => browser.contexts()[0] ?? browser.newContext())
         : configuration.cdpEndpoint ? chromium.connectOverCDP(configuration.cdpEndpoint, {
         // CDP attachment keeps the native viewport. Apply the driver's ordinary
@@ -148,7 +151,7 @@ export class PlaywrightBrowserResource extends BrowserResource {
         viewport: { width: 1280, height: 800 }, timeout: 20000,
         env: { ...configuration.environment },
         ...(configuration.executablePath ? { executablePath: configuration.executablePath } : {}),
-      })
+      }))
       this.#context = pending
       void pending.then(context => {
         if (!this.#closed) this.view.attach(context)

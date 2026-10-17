@@ -283,7 +283,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       })
     })
     // The buffered predecessor is an explicit negative control for this grader.
-    const selected = funded ? cloudModelSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), funded.profile, funded.account.origin + '/api/device/models', new Date().toISOString())
+    const selected = funded ? cloudModelSessionDescriptor(geminiLiveDescriptor('gemini-live', 'conversation'), funded.profile, funded.account.origin + '/api/services/models/v1/models', new Date().toISOString())
       : geminiLiveDescriptor('gemini-live', conversation ? 'conversation' : live ? 'live' : context.input.profile === 'duplex' ? 'duplex' : 'stream')
     const descriptor = live && !conversation ? {...selected, session: {...selected.session, max_responses: real ? 1 : 2}} : selected
     const usage = new Usage(state, history.revision, funded ? '0' : conversation && (!real || duration! > 1200000) ? '5' : '1', context.log)

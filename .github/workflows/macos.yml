@@ -92,6 +92,9 @@ jobs:
           npm run check -- "${BERRY_MACOS_TEST_ARGUMENTS[@]}" --test-timeout=300000
       - name: Build and inspect the actual application bundle
         if: github.event_name != 'workflow_dispatch' || inputs.package_application
+        # The development identity is ad-hoc ("-"): no credential exists to
+        # protect, so a pull request signs exactly like a push.
+        env: {CSC_FOR_PULL_REQUEST: 'true'}
         run: |
           npm run desktop:build -- darwin ${{ matrix.arch }}
           node scripts/macos-package.ts clients/desktop/release/${{ matrix.output }}/Berry.app

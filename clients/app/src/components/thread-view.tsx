@@ -15,6 +15,7 @@ import type {Conversation} from '../conversation.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
+import {cloudRefusal} from '../activity.ts'
 import {WorkspacePane, useHeldWorkspace, type PaneView} from './workspace-pane.tsx'
 import {SelectionComment} from '../platform/selection-comment'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
@@ -246,6 +247,8 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   const headerStatus = !connected ? state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
     : status && status.label !== 'Ready' && !(conversation && status.working) ? status.label : undefined
   const failure = connected && !!status?.problem
+  // Cloud's refusal of an unadmitted model call is the response's outcome, shown as such.
+  const outcome = state.execution?.outcome, refusal = outcome?.status === 'failed' ? cloudRefusal(outcome.content) : undefined
   const closePanel = () => setPanel(undefined)
   const openSite: LinkResolver = href => {
     const site = serviceAt(services, href)
@@ -346,6 +349,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     <OpenedReferences.Provider value={opened}>
     {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{presentationError}</Text>}
+    {!!refusal && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{refusal}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{viewState.error}</Text>}
     {state.work && <Text style={{color:color.secondary,padding:scaled(12)}}>This work is observed here. Send changes to its coordinating agent.</Text>}
     {/* Hosted interface documents survive navigation. The feed's measurements

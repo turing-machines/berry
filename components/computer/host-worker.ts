@@ -1,5 +1,5 @@
-import {homedir, userInfo} from 'node:os'
-import {mkdir, realpath} from 'node:fs/promises'
+import {homedir, hostname, userInfo} from 'node:os'
+import {mkdir, readlink, realpath, rm} from 'node:fs/promises'
 import {StringDecoder} from 'node:string_decoder'
 import {dirname, delimiter, join} from 'node:path'
 import {execFile, spawn} from 'node:child_process'
@@ -28,7 +28,9 @@ const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>
 async function accountPath(): Promise<string | undefined> {
   const run = promisify(execFile)
   if (process.platform === 'win32') return (await registeredEnvironment(lifetime.signal)).Path
-  const shell = userInfo().shell
+  // A process may run as an account the system's database does not name, as
+  // a hosted sandbox runs as its storage owner's uid; it has no login shell.
+  const shell = (() => {try {return userInfo().shell} catch {return null}})()
   if (!shell) return
   // Startup files may print; only the text between the markers is the path.
   // A failing or slow startup file leaves the system path, not a broken Computer.
@@ -66,6 +68,12 @@ async function launchBrowser(): Promise<string> {
   const [{chromium}] = await Promise.all([import('playwright-core'), prepareEnvironment()])
   const profile = join(await realpath(homedir()), '.config', 'berry', 'browser')
   await mkdir(profile, {recursive: true, mode: 0o700})
+  // The profile outlives each sandbox, and every sandbox has its own host name.
+  // Chromium refuses a profile locked on another host, so a lock left by a
+  // sandbox that no longer exists is removed; one held in this sandbox is kept.
+  const lock = await readlink(join(profile, 'SingletonLock')).catch(() => undefined)
+  if (lock !== undefined && !lock.startsWith(hostname() + '-'))
+    await Promise.all(['SingletonLock', 'SingletonCookie', 'SingletonSocket'].map(name => rm(join(profile, name), {force: true})))
   lifetime.signal.throwIfAborted()
   const child = spawn(chromium.executablePath(), ['--headless', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--disable-dev-shm-usage', 'about:blank'],

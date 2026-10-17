@@ -14,9 +14,9 @@ import {sessionPresentation, retiredInput, type HostedServiceDriver} from '../ma
 import {InvocationAccess, readInvocationAuthority} from '../machine/invocation-authority.ts'
 import type {Tool} from '../machine/control/tool.ts'
 
-export const web: ToolDefinition = { name: "machine.service.serve", description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Serving continues after Berry or the computer restarts until machine.service.stop; closing its view does not stop it. Inspect the returned service and open its actual URL to verify readiness and behavior. A listening HTTP service alone does not prove that the interface renders or that its application actions work.',
+export const web: ToolDefinition = immutable({ name: "machine.service.serve", description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Serving continues after Berry or the computer restarts until machine.service.stop; closing its view does not stop it. Inspect the returned service and open its actual URL to verify readiness and behavior. A listening HTTP service alone does not prove that the interface renders or that its application actions work.',
   input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: "Accepted sha256: installation root containing the site resources, not a workspace path. Use machine.service.start for a workspace server."},
-    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: sessionPresentation}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
+    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: sessionPresentation}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} })
 const exportAuthority = 'admitted-exports'
 
 export class HttpServiceDriver implements HostedServiceDriver {

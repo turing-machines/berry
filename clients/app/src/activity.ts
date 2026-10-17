@@ -110,3 +110,12 @@ export function outcomeText(content: unknown): string {
   }
   return JSON.stringify(content)
 }
+
+// Cloud refused a response before admitting it, such as for exhausted credits.
+// Its own message tells the person what to do; nothing ran or was charged.
+export function cloudRefusal(content: unknown): string | undefined {
+  const error = content && typeof content === 'object' ? (content as {error?: unknown}).error : undefined
+  if (!error || typeof error !== 'object') return undefined
+  const {type, message} = error as {type?: unknown; message?: unknown}
+  return type === 'cloud_refusal' && typeof message === 'string' && message ? message : undefined
+}

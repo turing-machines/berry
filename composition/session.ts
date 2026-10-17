@@ -2,7 +2,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ExecutionView} from '../machine/control/execution.ts'
 import {validateInput, type ToolDefinition} from '../machine/control/tool-definition.ts'
-import {address, type Json} from '../machine/memory/value.ts'
+import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {stateTools} from '../machine/state.ts'
 import {retainedExports} from '../machine/installations.ts'
 import {sessionOpening, threadStatus} from '../machine/agents.ts'
@@ -15,8 +15,8 @@ export type SessionScope = Readonly<{
     Readonly<{sessionId: string; source?: Json}> | Readonly<{error: string}> | undefined>
 }>
 
-const read: ToolDefinition = {name: 'machine.session.read', description: 'Read this call\'s own session: its ID, the thread this call runs in and the thread that spawned it, how the session was opened (startup, conversation, session, delegation from another session\'s work, or schedule), the prepared root of the installation it runs as preparation, and each of its threads with its status. For attached UI actions, returns their explicitly bound session and source. This is naming and state, not a grant to another session, files or state. Standalone UI actions have no attached session.',
-  input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
+const read: ToolDefinition = immutable({name: 'machine.session.read', description: 'Read this call\'s own session: its ID, the thread this call runs in and the thread that spawned it, how the session was opened (startup, conversation, session, delegation from another session\'s work, or schedule), the prepared root of the installation it runs as preparation, and each of its threads with its status. For attached UI actions, returns their explicitly bound session and source. This is naming and state, not a grant to another session, files or state. Standalone UI actions have no attached session.',
+  input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}})
 
 export async function resolveSession(machine: Machine, callId: string, target: string, access: 'context' | 'state', scope?: SessionScope) {
   const accepted = await machine.queries.atCall(callId), caller = machine.inspect(accepted.id)

@@ -6,7 +6,7 @@ export type Connection = Readonly<{url: string; token: string; sameHost?: boolea
 /** Only the private action response supplies a hosted transport credential. */
 export function hostedConnection(value: unknown, expected: Pick<HostedAccount, 'origin' | 'accountId' | 'machineId'>): Connection {
   const access = readHostedConnection(value, expected)
-  return Object.freeze({url: access.origin + '/api/machines/' + access.machineId, token: access.token, sameHost: false,
+  return Object.freeze({url: access.origin + prefix('machines.proxy', {machine: access.machineId}), token: access.token, sameHost: false,
     hosted: Object.freeze({accountId: access.accountId, machineId: access.machineId, expiresAt: access.expiresAt})})
 }
 
@@ -33,3 +33,4 @@ export function connection(value: unknown): Connection {
   return Object.freeze({url: url.origin, token: item.token, ...(item.sameHost === undefined ? {} : {sameHost: item.sameHost})})
 }
 import {readHostedConnection, type HostedAccount, type HostedConnection} from '@berry/cloud-client/machines'
+import {prefix} from '@berry/cloud-client/api'

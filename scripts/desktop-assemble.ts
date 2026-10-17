@@ -1,6 +1,6 @@
-import {constants, cpSync} from 'node:fs'
+import {constants, cpSync, readdirSync} from 'node:fs'
 import {mkdir, mkdtemp, rename, rm, lstat, writeFile} from 'node:fs/promises'
-import {basename, dirname, join, resolve, sep} from 'node:path'
+import {dirname, join, resolve, sep} from 'node:path'
 import {writeDesktopManifest} from './desktop-deploy.ts'
 import {createRequire} from 'node:module'
 import {fingerprint, sourceOnly, buildEnvironment} from './build-cache.ts'
@@ -10,7 +10,7 @@ import {desktopSources} from '../clients/desktop/sources.ts'
 export function desktopShellFingerprint(root: string): string {
   const sdk = createRequire(resolve(root, 'clients/desktop/package.json')).resolve('@berry/cloud-client/machines')
   return fingerprint(root, ['clients/desktop', 'clients/shared', 'scripts/desktop-build.ts'], sourceOnly)
-    + fingerprint(root, Object.values(desktopSources)) + fingerprint(dirname(sdk), [basename(sdk)])
+    + fingerprint(root, Object.values(desktopSources)) + fingerprint(dirname(sdk), readdirSync(dirname(sdk)).filter(file => file.endsWith('.js')).sort())
     + fingerprint(root, ['clients/app/dist', 'clients/app/assets/icon.png', 'clients/desktop/node_modules/.package-lock.json']) + buildEnvironment()
 }
 

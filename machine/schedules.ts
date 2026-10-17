@@ -10,7 +10,7 @@ import {agentId, canAccessExecution, selectedAgentEntries} from './agents.ts'
 import {retainedExports} from './installations.ts'
 import {ThreadBusy} from './control/control.ts'
 
-export const scheduleDefinition: ToolDefinition = {
+export const scheduleDefinition: ToolDefinition = immutable({
   name: "machine.schedule.create", description: 'Schedule bounded work from an installed public export. Omit interval for one occurrence; supply interval for recurring work until paused or an optional bound is reached. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
   input: {type: 'object', properties: {
     name: {type: 'string', description: 'Nonempty user-facing schedule name, at most 128 characters. The returned schedule ID, not this label, identifies it for inspection or pause.'}, root: {type: 'string', description: 'Exact available prepared root exporting the scheduled routine. Copy it from preparation; a content root or filesystem path does not identify the accepted binding.'}, entry: {type: 'string', description: 'Exact public export name in that prepared root.'}, input: {description: 'Exact JSON input passed to every occurrence. It must match the selected export schema; no automatic interpolation or per-occurrence rewriting is performed.'},
@@ -23,7 +23,7 @@ export const scheduleDefinition: ToolDefinition = {
     limits: {type: 'object', properties: {calls: {type: 'integer', minimum: 0, maximum: 1024}, steps: {type: 'integer', minimum: 1, maximum: 3072},
       concurrency: {type: 'integer', minimum: 1, maximum: 8}, timeout: {type: 'integer', minimum: 1, maximum: 86400000, description: 'Milliseconds from the occurrence time to its execution deadline, at most one day. An occurrence is bounded work; a longer task continues from checkpoints across occurrences.'}}, required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false},
   }, required: ['name', 'root', 'entry', 'start', 'missed', 'limits'], additionalProperties: false}, output: {type: 'object'},
-}
+})
 export type ScheduleConfiguration = Readonly<{
   name: string; root: string; entry: string; input?: Json; agent?: string; session?: string
   start: number; interval?: number; until?: number; maxRuns?: number; missed: 'skip' | 'latest'

@@ -1,4 +1,4 @@
-import {GatewayClient, GatewayFailure, type MediaProfile} from '@berry/cloud-client/gateway'
+import {GatewayClient, GatewayFailure, type CloudRefusal, type MediaProfile} from '@berry/cloud-client/gateway'
 import type {FileReference} from '@berry/cloud-client/files'
 import {MediaGenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {MediaGenerationDescriptor} from '../../machine/models/descriptor.ts'
@@ -9,7 +9,7 @@ import {byteDigest, immutable, type Json} from '../../machine/memory/value.ts'
 import {fastStart} from '../../utils/mp4.ts'
 import {fileBytes, fileLimits, readFile, retainFile} from '../../machine/files.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
+import {cloudSubmission, refusedSubmission} from '../../adapters/models/cloud-operation.ts'
 
 type Call = Parameters<Tool['execute']>[1]
 type Prepared = Readonly<{serviceRevision: string; prompt: string; settings: Readonly<Record<string, Json>>
@@ -74,11 +74,11 @@ export class CloudMedia extends MediaGenerationResource {
     const last = prepared.last_frame === undefined ? undefined : await reference(prepared.last_frame, references.length + 1)
     const submission = cloudSubmission(operation, {serviceRevision: prepared.serviceRevision, input: JSON.stringify({prompt: prepared.prompt,
       settings: prepared.settings, ...(references.length ? {references} : {}), ...(first ? {first_frame: first} : {}), ...(last ? {last_frame: last} : {})})})
-    let status: number | undefined
+    let status: number | undefined, refusal: CloudRefusal | undefined
     const submit = async () => {
-      try {await this.#client.submit(submission, call.signal); status = undefined} catch (error) {
+      try {await this.#client.submit(submission, call.signal); status = undefined; refusal = undefined} catch (error) {
         call.signal.throwIfAborted()
-        if (error instanceof GatewayFailure) status = error.status
+        if (error instanceof GatewayFailure) {status = error.status; refusal = error.refusal}
       }
     }
     // Recovery never creates an operation; it continues only one Cloud holds.
@@ -99,6 +99,8 @@ export class CloudMedia extends MediaGenerationResource {
     const replay = await this.#client.wait(submission, call.signal, 300_000)
     if (replay.state === 'pending') return {isError: true, content: {message: 'The original Cloud media operation is still running; it was not resubmitted'},
       retry: {kind: 'transient', mode: 'recover'}}
+    const refused = refusedSubmission(refusal, replay.state)
+    if (refused) return refused
     if (replay.state !== 'complete' || !replay.success) throw new Error(`Cloud media operation is ${replay.state}${status === undefined ? '' : ` after HTTP ${status}`}; no generated file was established`)
     const listed = (await this.#client.files(submission.id, call.signal)).files.find(file => file.direction === 'output' && file.complete)
     if (!listed) throw new Error('The completed Cloud media operation retained no output file')

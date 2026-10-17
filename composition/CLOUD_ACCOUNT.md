@@ -106,7 +106,7 @@ A projection grants no human session or model access. Hosted sign-in first check
 the verified session's existing account before retaining its subject or credential.
 It then observes the exact owned hosted directory record and uses ordinary
 Secrets custody and session-bound enrollment. It never registers a local machine.
-Both kinds recover the exact enrollment with `GET /api/enrollments/<id>`;
+Both kinds recover the exact enrollment with `account.enrollment`;
 inventory size cannot change the identity or select a different key. Failed or
 unknown issuance retains the original proposal for explicit Resume.
 

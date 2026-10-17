@@ -29,16 +29,16 @@ import {executionEvidence} from '../machine/agents.ts'
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
 const preparedRootSchema = {type:'string',description:"Exact prepared composition containing this action handler. An computer.retain_directory snapshot is not a prepared composition. UI documents themselves do not require a composition."} as const
 const publicationActionSchema = {...actionSchema,properties:{...actionSchema.properties,tool:{type:'string' as const,description:'Already granted Tool. Its action limits require at least calls:1 and steps:2 for dispatch and completion.'},root:preparedRootSchema},required:['name','uses','limits']}
-const show: ToolDefinition = {name:"machine.ui.publish", description:'Display a UI document in this conversation. Supply an installed format, its structured document, title, fallback and optional actions. No resource files, publication call or agent build. Output must be explicitly connected. Returns the retained source after emission, not proof of rendering. previous replaces an exact owned revision.',
+const show: ToolDefinition = immutable({name:"machine.ui.publish", description:'Display a UI document in this conversation. Supply an installed format, its structured document, title, fallback and optional actions. No resource files, publication call or agent build. Output must be explicitly connected. Returns the retained source after emission, not proof of rendering. previous replaces an exact owned revision.',
   input:{type:'object',properties:{format:{type:'string'},document:{},title:{type:'string'},fallback:{type:'string'},actions:{type:'array',items:publicationActionSchema},previous:sourceSchema},required:['format','document','title','fallback'],additionalProperties:false},
-  output:sourceSchema}
+  output:sourceSchema})
 const outputPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
-const unpublish: ToolDefinition = {name: "machine.ui.unpublish", description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
-  input: sourceSchema, output: {type: 'object'}}
-const inspect: ToolDefinition = {name: "machine.ui.inspect", description: "Read this thread’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits machine.ui.publish(previous:source); attached interfaces keep their original owner.",
+const unpublish: ToolDefinition = immutable({name: "machine.ui.unpublish", description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
+  input: sourceSchema, output: {type: 'object'}})
+const inspect: ToolDefinition = immutable({name: "machine.ui.inspect", description: "Read this thread’s retained UI publications and accepted user actions without rendering, submitting, retrying or starting inference. With no source, lists current publications; with an exact source, reads its document and action input/results. after and limit page the corresponding list. Observations are bounded and marked when truncated. Local unsent edits are not accepted actions; publication is not proof of rendering. owned:true permits machine.ui.publish(previous:source); attached interfaces keep their original owner.",
   input: {type: 'object', properties: {source: sourceSchema,
     after: {type: 'string'}, limit: {type: 'integer', minimum: 1, maximum: 8}}, additionalProperties: false},
-  output: {type: 'object'}}
+  output: {type: 'object'}})
 const publicationSummary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format,
   ...(p.threadId ? {threadId: p.threadId} : {})})
 // An observation identity is data, not a Content edge: decoded documents and
@@ -47,11 +47,11 @@ const uiObservation = (value: Json, limit: number) => {
   const {value: identity, ...shown} = executionEvidence(value,limit)
   return {identity: identity.$ref, ...shown}
 }
-const send: ToolDefinition = {name: "machine.ui.send", visibility: 'contextual', description: 'Deliver the user\'s submitted content to the thread that published this UI action. Requires publisher access.input: thread. Returns an input receipt, not the agent answer. Resumes the same retained thread when supported; never routes to the selected chat.',
-  input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}}
-const update: ToolDefinition = {name: "machine.ui.update", visibility: 'contextual', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
+const send: ToolDefinition = immutable({name: "machine.ui.send", visibility: 'contextual', description: 'Deliver the user\'s submitted content to the thread that published this UI action. Requires publisher access.input: thread. Returns an input receipt, not the agent answer. Resumes the same retained thread when supported; never routes to the selected chat.',
+  input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}})
+const update: ToolDefinition = immutable({name: "machine.ui.update", visibility: 'contextual', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
   input: {type: 'object', properties: {source: sourceSchema, document:{}, format: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}},
-    required: ['format', 'document', 'title', 'fallback'], additionalProperties: false}, output: sourceSchema}
+    required: ['format', 'document', 'title', 'fallback'], additionalProperties: false}, output: sourceSchema})
 type DocumentInput = {format:string;document:Json}
 type PublicationInput = DocumentInput & {title:string;fallback:string;previous?:SurfaceReference;
   actions?: {name:string;entry?:string;tool?:string;root?:string;uses:number;limits:UIAction['limits'];access?:NonNullable<UIAction['access']>}[]}

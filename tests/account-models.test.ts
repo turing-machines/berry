@@ -46,7 +46,7 @@ const signal = () => AbortSignal.timeout(30000)
 const clock = new SystemClock()
 
 function funding(profiles: readonly ModelProfile[]): AccountModels {
-  return {source: 'https://cloud.example/api/device/models', observedAt: '2026-10-15T00:00:00.000Z', profiles,
+  return {source: 'https://cloud.example/api/services/models/v1/models', observedAt: '2026-10-15T00:00:00.000Z', profiles,
     gateway: send => new GatewayClient('https://cloud.example', 'cf0e6d98-3ba5-4a42-8b8a-79ddc08f69e2', async () => 'x'.repeat(43), send),
     access: profile => ({identity: address({account: 'controlled', profile: profile.revision})}),
     live: {origin: 'https://cloud.example', enrollmentId: 'cf0e6d98-3ba5-4a42-8b8a-79ddc08f69e2', credential: async () => 'x'.repeat(43)}}

@@ -39,20 +39,27 @@ export class SqliteRecords {
   page(namespace: string, after: number): readonly StoreRecord[] {
     const result: StoreRecord[] = []
     let bytes = 0
-    const read = this.#statement("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits "
-      + this.#where('sequence > ?') + ' ORDER BY sequence LIMIT 128')
-    const blocks = this.#statement('SELECT ref, value FROM blocks ' + this.#where('sequence = ?') + ' ORDER BY ref')
-    for (const row of read.iterate(...this.#args(namespace, after))) {
+    const rows = this.#statement("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits "
+      + this.#where('sequence > ?') + ' ORDER BY sequence LIMIT 128').all(...this.#args(namespace, after))
+    if (!rows.length) return result
+    // One range read for the page's content: a query per record cost about
+    // two thirds of reopening a History of a few hundred records.
+    const pages = new Map<number, string[]>()
+    const blocks = this.#statement('SELECT sequence, ref, value FROM blocks ' + this.#where('sequence > ? AND sequence <= ?') + ' ORDER BY sequence, ref')
+    for (const block of blocks.iterate(...this.#args(namespace, after, rows.at(-1)!.sequence as number))) {
+      if (typeof block.sequence !== 'number' || typeof block.ref !== 'string' || typeof block.value !== 'string') throw new Error('Invalid stored content block')
+      const list = pages.get(block.sequence)
+      if (list) list.push(JSON.stringify(block.ref) + ':' + block.value)
+      else pages.set(block.sequence, [JSON.stringify(block.ref) + ':' + block.value])
+    }
+    for (const row of rows) {
       if (typeof row.sequence !== 'number' || typeof row.record !== 'string' || row.recorded_sequence !== row.sequence)
         throw new Error('Invalid journal sequence')
-      const value = parse(row.record)
-      if (!value || typeof value !== 'object' || Array.isArray(value) || !hasKeys(value, ['checksum', 'commit', 'hash', 'values']))
-        throw new Error('Invalid journal record')
-      const pages = Object.fromEntries(blocks.all(...this.#args(namespace, row.sequence)).map(block => {
-        if (typeof block.ref !== 'string' || typeof block.value !== 'string') throw new Error('Invalid stored content block')
-        return [block.ref, parse(block.value)]
-      }))
-      const record = encode({...value, blocks: pages}), size = Buffer.byteLength(record)
+      if (!row.record.startsWith('{"checksum":')) throw new Error('Invalid journal record')
+      // insert stores each record and page as its canonical encoding, and
+      // "blocks" orders before "checksum": the complete canonical record is
+      // their concatenation. History verifies that text and its checksum.
+      const record = '{"blocks":{' + (pages.get(row.sequence) ?? []).join(',') + '},' + row.record.slice(1), size = Buffer.byteLength(record)
       if (result.length && bytes + size > 1_048_576) break
       result.push({sequence: row.sequence, record}); bytes += size
     }

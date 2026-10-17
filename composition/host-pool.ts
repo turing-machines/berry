@@ -263,7 +263,8 @@ type Artifact = {bytes: Uint8Array<SharedArrayBuffer>; root: string; uses: numbe
 type Observer = Readonly<{response: ServerResponse; wake(): void; close(): void}>
 
 // The coordinator retains logical uses, immutable source and wake intent. Only
-// active kernels enter V8 groups; an empty group releases its complete heap.
+// active kernels enter V8 groups; an empty group releases its complete heap
+// once its idle residence ends.
 export class HostPool {
   readonly #root: string
   readonly #storage: FileStorePool
@@ -280,6 +281,11 @@ export class HostPool {
   readonly #layout: ReturnType<typeof journalLayout>
   readonly #groups: (Group | undefined)[]
   readonly #standby = new Map<string, Group>()
+  readonly #idleGroups = new Map<Group, ReturnType<typeof setTimeout>>()
+  readonly #members = new Map<Group, Set<Record>>()
+  // Logical machines per runtime that are not stopping, kept on their
+  // transitions so residency maintenance never enumerates the inventory.
+  readonly #served = new Map<string, {runtime: RuntimeSource | undefined; machines: number}>()
   readonly #retiring: (Promise<void> | undefined)[]
   readonly #runtimeSlots: (string | undefined)[]
   readonly #records = new Map<string, Record>()
@@ -336,7 +342,7 @@ export class HostPool {
     const groups = await Promise.all(this.#groups.map(group => group?.statistics()))
     const resident = [...this.#records.values()].filter(record => record.active).length
     return {machines: this.#records.size, resident, sleeping: this.#records.size - resident,
-      retiring: this.#retiring.filter(Boolean).length + Number(!!this.#storageRetiring), groups,
+      retiring: this.#retiring.filter(Boolean).length + Number(!!this.#storageRetiring), idleGroups: this.#idleGroups.size, groups,
       restoring: {queued: this.#bootstrap.size, active: this.#inspecting},
       observations: [...this.#observers.values()].reduce((sum, values) => sum + values.size, 0),
       artifacts: {count: this.#artifacts.size, bytes: [...this.#artifacts.values()].reduce((sum, artifact) => sum + artifact.bytes.byteLength, 0)},
@@ -385,6 +391,8 @@ export class HostPool {
       artifact.uses++; record.artifact = key!
       record.protection = keyProtection && {id: keyProtection.id, seal: keyProtection.seal.bind(keyProtection), open: keyProtection.open.bind(keyProtection)}
       record.start = {...settings, bundle: artifact.bytes, ...(keyProtection ? {protection: keyProtection.id} : {})}
+      const served = this.#served.get(runtimeKey(record.start.runtime))
+      if (served) served.machines++; else this.#served.set(runtimeKey(record.start.runtime), {runtime: record.start.runtime, machines: 1})
       void this.#begin(record, () => this.#inspectWhenReady(record)).catch(() => {})
     } catch (error) {this.#finish(record, [{status: 'rejected', reason: error}, {status: 'fulfilled', value: undefined}])}
     return record.use
@@ -411,8 +419,21 @@ export class HostPool {
     return group
   }
 
-  #retire(index: number, group: Group): void {
+  #retire(index: number, group: Group, idle = false): void {
     if (this.#closing || this.#groups[index] !== group || !group.empty) return
+    // An emptied group stays idle for the pool's idle residence, as a machine
+    // does: a wake in that window reuses its process instead of paying another
+    // start (about 3 CPU-seconds per sparse wake on staging, 2026-10-17). A
+    // runtime without machines keeps no process.
+    if (!idle && this.#idleMs && this.#serves(group.runtime)) {
+      if (!this.#idleGroups.has(group)) {
+        const timer = setTimeout(() => {this.#idleGroups.delete(group); this.#retire(index, group, true)}, this.#idleMs)
+        timer.unref()
+        this.#idleGroups.set(group, timer)
+      }
+      return
+    }
+    clearTimeout(this.#idleGroups.get(group)); this.#idleGroups.delete(group)
     this.#groups[index] = undefined
     const stopped: Promise<void> = group.close().then(() => {
       if (this.#retiring[index] === stopped) {this.#retiring[index] = undefined; this.#runtimeSlots[index] = undefined}
@@ -429,21 +450,31 @@ export class HostPool {
 
   #configuration() {return {root: this.#root, codeWorkers: 1, codeQueue: this.#queue, logging: this.#log.configuration}}
 
+  #halt(record: Record): void {
+    if (record.stopping) return
+    record.stopping = true
+    if (!record.start) return
+    const key = runtimeKey(record.start.runtime), served = this.#served.get(key)!
+    if (--served.machines === 0) this.#served.delete(key)
+  }
+
+  #serves(key: string): boolean {return this.#served.has(key)}
+
   // While a compute slot is free, one fresh process waits for the next wake of
   // that runtime, keeping process start (about 0.8 s, measured 2026-10-15) off
-  // the wake path. A group that empties still exits with its heap; the
-  // prepared process exists only while a logical machine of that runtime remains.
+  // the wake path. It exists only while a logical machine of that runtime remains.
   #prepare(key: string): void {
-    if (this.#closing || this.#standby.has(key)
-      || this.#runtimeSlots.filter(slot => slot === key).length >= this.#workers) return
-    const record = [...this.#records.values()].find(record => !record.stopping && runtimeKey(record.start?.runtime) === key)
-    if (!record) return
-    this.#standby.set(key, new Group(this.#configuration(), this.#storage, this.#log, () => {}, record.start!.runtime))
+    if (this.#closing || this.#standby.has(key) || this.#runtimeSlots.filter(slot => slot === key).length >= this.#workers) return
+    const served = this.#served.get(key)
+    if (!served) return
+    this.#standby.set(key, new Group(this.#configuration(), this.#storage, this.#log, () => {}, served.runtime))
   }
 
   #discard(key: string): void {
+    // A runtime without machines keeps no idle process either.
+    if (!this.#serves(key)) this.#groups.forEach((group, index) => {if (group?.runtime === key) this.#retire(index, group)})
     const prepared = this.#standby.get(key)
-    if (!prepared || [...this.#records.values()].some(record => !record.stopping && runtimeKey(record.start?.runtime) === key)) return
+    if (!prepared || this.#serves(key)) return
     this.#standby.delete(key)
     void prepared.close().then(() => this.#retireStorage()).catch(() => {})
   }
@@ -552,7 +583,23 @@ export class HostPool {
 
   #resident(record: Record, active: Activation | undefined): void {
     this.#residents += Number(!!active) - Number(!!record.active)
+    if (record.active) {
+      const members = this.#members.get(record.active.group)!
+      members.delete(record)
+      if (!members.size) this.#members.delete(record.active.group)
+    }
+    if (active) {
+      const members = this.#members.get(active.group)
+      if (members) members.add(record); else this.#members.set(active.group, new Set([record]))
+    }
     record.active = active
+  }
+
+  // Requests a group is serving, counting a wake until its kernel is ready.
+  #load(group: Group | undefined): number {
+    let load = 0
+    for (const record of group && this.#members.get(group) || []) load += record.requests + Number(!record.active!.ready)
+    return load
   }
 
   // A kernel beyond the resident bound first returns the least recently used
@@ -587,11 +634,24 @@ export class HostPool {
     const runtime = record.start!.runtime, key = runtimeKey(runtime)
     for (;;) {
       const matching = this.#runtimeSlots.flatMap((runtime, index) => runtime === key ? [index] : [])
-      if (matching.length < this.#workers) {
+      // A live group of this runtime that serves no request takes the wake; a
+      // process start costs about 3 CPU-seconds (staging, 2026-10-17), so
+      // another starts only when every live group is busy. Among live groups the
+      // one with the fewest machines wins: filling the fullest first saved 7–12%
+      // more CPU per wake but raised p50 at 5 requests/s from about 4 to 25–31
+      // ms in three of four runs, as resident machines waited behind wakes in
+      // one event loop.
+      let packed: number | undefined
+      for (const index of matching) {
+        const group = this.#groups[index]
+        if (group && !this.#load(group) && (packed === undefined || group.size < this.#groups[packed]!.size)) packed = index
+      }
+      if (packed !== undefined) record.index = packed
+      else if (matching.length < this.#workers) {
         let free = this.#groups.findIndex((group, index) => !group && !this.#retiring[index])
         if (free < 0) {free = this.#groups.length; this.#groups.push(undefined); this.#retiring.push(undefined); this.#runtimeSlots.push(undefined)}
         record.index = free
-      } else record.index = matching.reduce((selected, index) => (this.#groups[index]?.size ?? 0) < (this.#groups[selected]?.size ?? 0) ? index : selected)
+      } else record.index = matching.reduce((selected, index) => this.#load(this.#groups[index]) < this.#load(this.#groups[selected]) ? index : selected)
       const retiring = this.#retiring[record.index]
       if (!retiring) break
       await retiring
@@ -600,6 +660,7 @@ export class HostPool {
     // Selection and registration are one synchronous admission. A cancelled
     // waiter cannot retire an empty group already selected by another waiter.
     const group = this.#group(record.index, runtime)
+    clearTimeout(this.#idleGroups.get(group)); this.#idleGroups.delete(group)
     const readable = Promise.withResolvers<HostAnnouncement>(), closed = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
     void readable.promise.catch(() => {})
     const settled = Promise.allSettled([closed.promise, released.promise])
@@ -638,7 +699,7 @@ export class HostPool {
 
   #finish(record: Record, results: Completion): void {
     if (record.finished) return
-    record.finished = true; record.stopping = true
+    record.finished = true; this.#halt(record)
     for (const observer of this.#observers.get(record) ?? []) observer.close()
     const failure = results[0].status === 'rejected' ? results[0].reason : undefined
     const release = results[1].status === 'rejected' ? results[1].reason : undefined
@@ -662,7 +723,7 @@ export class HostPool {
 
   #stop(record: Record): Promise<void> {
     if (!record.stopping) {
-      record.stopping = true
+      this.#halt(record)
       this.#arm(record)
       if (record.active) {
         try {record.active.group.stop(record.active.handle)}
@@ -971,6 +1032,8 @@ export class HostPool {
       const candidate = this.#candidate
       candidate?.stop.abort()
       clearTimeout(this.#timer); clearInterval(this.#heartbeat)
+      for (const timer of this.#idleGroups.values()) clearTimeout(timer)
+      this.#idleGroups.clear()
       this.#idle.clear(); this.#scheduled.clear()
       for (const observers of this.#observers.values()) for (const observer of observers) observer.close()
       const results = await Promise.allSettled([...this.#records.values()].map(record => record.use.close()).concat([...this.#maintenance.values()].map(value => value.task), candidate ? [candidate.task.then(() => {})] : []))

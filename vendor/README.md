@@ -2,8 +2,8 @@
 
 `berry-cloud-client-0.1.0.tgz` contains only the public Node client package from
 `turing-machines/berry-cloud`, public contract commit
-`6d0bd3c`. Its SHA-256 is
-`3ea8e2bd0e2db28b6e67a3aaee520dcf707d12deb9d1faa47e6207e0d2ed251b`.
+`68ca21b`. Its SHA-256 is
+`b61d89139a3057eff1e318b4f3ceaccca8effcc1b4fbfa5e53800157510d549b`.
 The root lockfile also pins npm's archive integrity. Server code and credentials
 are not included. Cloud implementation is reviewed in its own worktree and then
 integrated into the submodule's `main`; Berry pins that reviewed commit.

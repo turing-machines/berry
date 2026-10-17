@@ -24,7 +24,7 @@ const controlled: ModelProfile[] = [
   {...profile, profile: 'berry-cloud-chat-request-v1', model: 'x-ai/grok-4.7', outputTokens: 16384, contextTokens: 200000}, classificationProfile]
 const credential = async () => live ? process.env.BERRY_CLOUD_ENROLLMENT_KEY! : 'x'.repeat(43), enrollment = live?.enrollmentId ?? enrollmentId
 const provider = new OpenRouterComponent({clock: new SystemClock(), environment: {}, accountModels: () => ({
-  source: origin + '/api/device/models', observedAt: new Date().toISOString(), profiles: live?.models ?? controlled,
+  source: origin + '/api/services/models/v1/models', observedAt: new Date().toISOString(), profiles: live?.models ?? controlled,
   gateway: send => new GatewayClient(origin, enrollment, credential, send),
   access: profile => ({identity: address({account: enrollment, profile: profile.revision})}),
   live: {origin, enrollmentId: enrollment, credential}})})

@@ -32,7 +32,9 @@ function windows(command: string, args: readonly string[], options: Readonly<{in
     let output = '', errors = ''
     child.stdout!.on('data', chunk => {output += chunk})
     child.stderr!.on('data', chunk => {errors = (errors + chunk).slice(-4000)})
-    if (options.input) options.input.pipe(child.stdin!)
+    // A child that exits early closes its input; its exit status and stderr,
+    // not the writer's EPIPE, report why.
+    if (options.input) {child.stdin!.on('error', () => {}); options.input.pipe(child.stdin!)}
     const timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs)
     child.on('error', error => {clearTimeout(timer); fail(error)})
     child.on('close', (code, signal) => {
@@ -64,9 +66,12 @@ export async function stageDesktop(distribution: string): Promise<string> {
   const partial = `${destination}.${randomUUID().slice(0, 8)}.partial`
   await mkdir(hostPath(partial), {recursive: true})
   try {
-    const packing = spawn(process.platform === 'win32' ? 'tar.exe' : 'tar', ['-cf', '-', '-C', distribution, '.'], {stdio: ['ignore', 'pipe', 'inherit']})
+    // Windows' own bsdtar on both ends: a Git or MSYS tar earlier on PATH does
+    // not open native drive paths.
+    const systemTar = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+    const packing = spawn(process.platform === 'win32' ? systemTar : 'tar', ['-cf', '-', '-C', distribution, '.'], {stdio: ['ignore', 'pipe', 'inherit']})
     const packed = new Promise<void>((done, fail) => packing.on('close', code => code === 0 ? done() : fail(new Error(`tar exited with ${code}`))))
-    await windows(process.platform === 'win32' ? 'tar.exe' : '/mnt/c/Windows/System32/tar.exe', ['-xf', '-', '-C', partial], {input: packing.stdout!, timeoutMs: 600000})
+    await windows(process.platform === 'win32' ? systemTar : '/mnt/c/Windows/System32/tar.exe', ['-xf', '-', '-C', partial], {input: packing.stdout!, timeoutMs: 600000})
     await packed
     // Write-VolumeCache writes the file system cache of the build's volume to disk.
     const volume = /^([A-Za-z]):\\/.exec(partial)?.[1]
