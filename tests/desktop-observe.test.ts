@@ -12,13 +12,16 @@ const observation = () => ({
 const cancelled = () => ({key: 'receipt', version: 15,
   call: {id: 'original', dispatched: true, outcome: {status: 'cancelled'}}})
 
-test('live preparation selection preserves financial uncertainty from a terminal cancellation', () => {
+test('live preparation selection preserves financial uncertainty from a cancelled or unknown original call', () => {
   const data = observation()
-  data['/resources/usage'].outstanding = 1
-  data.global.outstandingUsageReceipts.push(cancelled())
+  data['/resources/usage'].outstanding = 2
+  data.global.outstandingUsageReceipts.push(cancelled(),
+    {key: 'stopped', version: 16, call: {id: 'stopped', dispatched: true, outcome: {status: 'unknown'}}})
   const original = JSON.stringify(data)
   requireQuiescent(data)
   assert.equal(JSON.stringify(data), original)
+  data.global.outstandingUsageReceipts[1]!.call.outcome = null as any
+  assert.throws(() => requireQuiescent(data), /original terminal outcome/)
 })
 
 test('live preparation selection refuses detached Control work even when the UI is idle', () => {
@@ -35,7 +38,7 @@ test('live preparation selection refuses active Usage and missing original finan
   data['/resources/usage'].outstanding = 1
   assert.throws(() => requireQuiescent(data), /Every outstanding Usage/)
   data.global.outstandingUsageReceipts.push({...cancelled(), call: null})
-  assert.throws(() => requireQuiescent(data), /original terminal cancellation/)
+  assert.throws(() => requireQuiescent(data), /original terminal outcome/)
 })
 
 test('live preparation selection refuses duplicated receipts and a changing machine', () => {

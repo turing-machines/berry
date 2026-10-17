@@ -44,11 +44,12 @@ export function requireQuiescent(data) {
   assert.equal(receipts.length, usage.outstanding, 'Every outstanding Usage receipt needs original Control evidence')
   assert.equal(new Set(receipts.map(item => item.key)).size, receipts.length, 'Usage observations must be distinct')
   assert.equal(new Set(receipts.map(item => item.call?.id)).size, receipts.length, 'Each receipt needs its own original call')
-  // A cancelled original call cannot be interrupted again. Its unreported
-  // external charge remains outstanding across delivery; never settle or erase
-  // it to make the runtime appear idle. Missing evidence still refuses delivery.
+  // An original call that ended without a reported charge, cancelled or left
+  // unknown by a stop, cannot be interrupted again. Its external charge remains
+  // outstanding across delivery; never settle or erase it to make the runtime
+  // appear idle. Missing evidence still refuses delivery.
   assert.ok(receipts.every(item => item.version >= usage.since && item.call?.dispatched === true
-    && item.call.outcome?.status === 'cancelled'), 'Usage has work without an original terminal cancellation')
+    && ['cancelled', 'unknown'].includes(item.call.outcome?.status)), 'Usage has work without an original terminal outcome')
   assert.equal(data.global.unresolvedCalls, 0, 'The machine work has unresolved calls')
   assert.ok(data.global.executions.every(item => item.status === 'idle' && item.waitingInput && item.unresolved === 0),
     'Control contains active or non-input waiting work')
