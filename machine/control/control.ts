@@ -64,6 +64,7 @@ export class Control {
   #quiescing = false
   #fault: unknown = null
   #published: number
+  #checkpointed = false
 
   private constructor(history: History, bindings: Bindings, clock: Clock, capacity: number, log: Logger) {
     this.#log = log.scope('control').with({machineId: history.machineId})
@@ -115,12 +116,17 @@ export class Control {
   }
 
   // A snapshot taken at close lets the next opening fold only the suffix after
-  // it. One is saved once the suffix outgrows max(64, revision/32) commits, so
-  // its size stays a bounded multiple of the commits it saves replaying. It is
-  // a cache: a failed save is logged and the next opening replays History.
+  // it. One is saved when an owner opened without its section, or once the
+  // suffix outgrows max(64, revision/32) commits, so its size stays a bounded
+  // multiple of the commits it saves replaying. It is a cache: a failed save is
+  // logged and the next opening replays History.
   async #snapshot(): Promise<void> {
     const history = this.#history
-    if (!history.available || history.revision - history.snapshotted < Math.max(64, history.revision >> 5)) return
+    // An owner that replayed History instead of its section, after a fold
+    // change or without one, saves a snapshot it can open from next time.
+    const current = this.#checkpointed && State.restored(history)
+    if (!history.available || history.revision <= history.generation
+      || current && history.revision - history.snapshotted < Math.max(64, history.revision >> 5)) return
     try {await history.saveSnapshot(new Map([['state', State.section(history)], ['control', this.checkpoint()]]))}
     catch (error) {this.#log.emit('warn', 'control.snapshot-failed', logError(error))}
   }
@@ -139,6 +145,7 @@ export class Control {
       for (const [id, item] of usage) this.#usage.set(id, {...item})
       for (const id of unresolved) this.#unresolved.add(id)
       this.#published = checkpoint.revision
+      this.#checkpointed = true
     }
     // Read a group ahead of its ordered application. Storage round trips
     // overlap without changing event order, temporal references or effects;

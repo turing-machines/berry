@@ -669,9 +669,12 @@ the hash it names; reset and erasure delete it. An owner discards a section whos
 fold id or bytes it does not accept and makes History resident from its
 generation for a full fold. Commits before the snapshot stay in storage: owners
 and queries read them through `History.read` or `History.hydrate`, and export
-hydrates History when its closure reaches them. Closing saves a snapshot once
-the suffix outgrows max(64, revision/32) commits, which bounds the snapshot
-bytes written per commit; a failed save is logged and the next opening replays.
+hydrates History when its closure reaches them. Once the owners have folded,
+commits leave memory, and an in-memory index of more than 4096 entries is
+merged into sorted runs. Closing saves a snapshot when an owner opened without
+its section (none yet, or a changed fold), or once the suffix outgrows
+max(64, revision/32) commits, which bounds the snapshot bytes written per
+commit; a failed save is logged and the next opening replays.
 Ordinary values are then released. A cache miss asks the same Store for groups
 of at most 32 indexed physical pages in their accepted record sequences. History
 checks page encoding and addresses, bounded expanded bytes/entries/traversal,

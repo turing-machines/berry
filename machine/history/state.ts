@@ -41,7 +41,7 @@ export function stateUpdates(writes: readonly StateWrite[], maxBytes = 1024 * 10
 }
 
 // The heads of one History generation, shared by every State view of it.
-type Index = {readonly generation: number; observed: number; readonly heads: Map<string, Head>}
+type Index = {readonly generation: number; observed: number; readonly heads: Map<string, Head>; readonly restored: boolean}
 const indexes = new WeakMap<History, Index>()
 
 // Mutable names point to accepted immutable values. There is no second store.
@@ -70,8 +70,14 @@ export class State {
     const heads = new Map<string, Head>()
     for (const [name, version, ref] of JSON.parse(new TextDecoder().decode(section.bytes)) as [string, number, string][])
       heads.set(name, Object.freeze({version, value: reference(ref)}))
-    indexes.set(history, {generation: history.generation, observed: section.revision, heads})
+    indexes.set(history, {generation: history.generation, observed: section.revision, heads, restored: true})
     return true
+  }
+
+  // Whether this History's heads came from a snapshot section.
+  static restored(history: History): boolean {
+    const index = indexes.get(history)
+    return index?.generation === history.generation && index.restored
   }
 
   // The shared heads as a snapshot section, as of the current revision.
@@ -84,7 +90,7 @@ export class State {
   #index(): Index {
     let index = indexes.get(this.#history)
     if (!index || index.generation !== this.#generation)
-      indexes.set(this.#history, index = {generation: this.#generation, observed: this.#generation, heads: new Map()})
+      indexes.set(this.#history, index = {generation: this.#generation, observed: this.#generation, heads: new Map(), restored: false})
     return index
   }
 

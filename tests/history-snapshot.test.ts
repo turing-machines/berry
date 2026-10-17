@@ -5,7 +5,7 @@ import {Control} from '../machine/control/control.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
-import {encodeSnapshot} from '../machine/history/snapshot.ts'
+import {decodeSnapshot, encodeSnapshot} from '../machine/history/snapshot.ts'
 import {address} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {FileStore} from '../adapters/stores/file.ts'
@@ -36,7 +36,7 @@ async function open(records: readonly string[], clock: Setup['clock'], snapshot?
   new State(history)
   const control = await Control.open(history, new Bindings(bindings()), clock, 4, undefined, history.takeSection('control'))
   history.evict()
-  return {history, control}
+  return {history, control, store}
 }
 
 async function observe({history, control}: Awaited<ReturnType<typeof open>>) {
@@ -168,4 +168,22 @@ test('evicting a large fully opened History merges its index into runs that answ
     await evicted.commit(evicted.revision, [{type: 'after'}], [{text: 'after eviction'}])
     assert.equal(evicted.has(address({text: 'after eviction'})), true)
   } finally {await full.close(); await evicted.close()}
+})
+
+test('an owner that replays History instead of its section saves a snapshot it opens from next time', async () => {
+  const f = await setup(bindings())
+  const machine = new Machine(f.control), settle = async () => {for (let i = 0; i < 20; i++) {await f.control.pump(); await flush()}}
+  const session = await machine.start('main', undefined, [], {...limits, steps: 200})
+  for (let index = 0; index < 4; index++) {await machine.send(session, {id: 'm' + index, content: 'Message ' + index}); await settle()}
+  await machine.close()
+  const saved = (await f.store.loadSnapshot())!, records = await Array.fromAsync(f.store.read())
+  assert.ok(saved, 'A machine that never opened from a snapshot saves one at close, however short its History')
+  const sections = new Map(decodeSnapshot(saved.bytes))
+  sections.set('control', {...sections.get('control')!, fold: 'an earlier fold'})
+  const opened = await open(records, f.clock, {...saved, bytes: encodeSnapshot(sections)})
+  await opened.control.close()
+  const refreshed = decodeSnapshot((await opened.store.loadSnapshot())!.bytes)
+  assert.equal(refreshed.get('control')!.fold, Control.fold)
+  const again = await open(records, f.clock, (await opened.store.loadSnapshot())!)
+  try {assert.equal(again.history.snapshotted, again.history.revision)} finally {await again.control.close()}
 })
