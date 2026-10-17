@@ -48,3 +48,4 @@
 - ./components/higgsfield/package.yaml
 - ./components/higgsfield/higgsfield-api/package.yaml
 - ./components/ffmpeg/package.yaml
+- ./components/images/package.yaml

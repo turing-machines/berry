@@ -5,14 +5,19 @@ import sharp from 'sharp'
 // Reading media, preparing assets and fitting observations share it.
 export const imageFormats = Object.freeze({jpeg: 'image/jpeg', webp: 'image/webp', png: 'image/png', avif: 'image/avif'})
 export type ImageFormat = keyof typeof imageFormats
-export type ImageEncoding = Readonly<{format: ImageFormat; maxWidth?: number; maxHeight?: number; quality?: number}>
+export type ImageRegion = Readonly<{left: number; top: number; width: number; height: number}>
+// Applied in this order: orientation, rotation, crop, then fitting inside the bounds.
+export type ImageEncoding = Readonly<{format: ImageFormat; rotate?: number; crop?: ImageRegion; maxWidth?: number; maxHeight?: number; quality?: number}>
 export type EncodedImage = Readonly<{bytes: Buffer; mediaType: string; width: number; height: number}>
 
 // Decoding is bounded by pixels, not file size: a small file can declare a huge canvas.
 const maxInputPixels = 100_000_000
 
 export async function encodeImage(input: Uint8Array, encoding: ImageEncoding): Promise<EncodedImage> {
-  let image = sharp(input, {limitInputPixels: maxInputPixels, failOn: 'error'}).rotate()
+  // The vendor's default failure level is the one it advises for untrusted input.
+  let image = sharp(input, {limitInputPixels: maxInputPixels, autoOrient: true})
+  if (encoding.rotate) image = image.rotate(encoding.rotate, {background: '#ffffff'})
+  if (encoding.crop) image = image.extract(encoding.crop)
   if (encoding.maxWidth !== undefined || encoding.maxHeight !== undefined) image = image.resize({fit: 'inside', withoutEnlargement: true,
     ...(encoding.maxWidth === undefined ? {} : {width: encoding.maxWidth}), ...(encoding.maxHeight === undefined ? {} : {height: encoding.maxHeight})})
   const quality = encoding.quality ?? 82

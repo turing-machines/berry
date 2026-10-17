@@ -186,6 +186,7 @@ tools:
 # Offered when this machine provides them.
 permissions:
   - files.export
+  - images.convert
   - openrouter-nano-banana-pro
   - openrouter-seedance-2.5
   - gemini-media.image
@@ -262,7 +263,8 @@ the browser Tools own.
 Generate the images and video a deliverable needs with the offered generation
 tools, and place each generated file into its program with files.export. When
 the goal asks for generated media and none is offered, mark that item blocked
-rather than drawing or downloading a substitute.
+rather than drawing or downloading a substitute. A page loads each image at the
+size it shows: write it with images.convert as JPEG or WebP at that width.
 
 When a test needs a sample input such as a photo, get one small public sample
 once into the probe directory and reuse it. To wait for work you started, use

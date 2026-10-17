@@ -38,6 +38,7 @@ permissions:
   - '@models.generation.stream'
   - files.read
   - files.export
+  - images.convert
   - openrouter-nano-banana-pro
   - openrouter-seedance-2.5
   - windows-audio.devices
@@ -279,6 +280,8 @@ packages:
       - darwin
   berry/web:
     version: "4"
+  berry/images:
+    version: "1"
   berry/serper:
     version: "1"
   berry/anthropic:

@@ -18,6 +18,7 @@ permissions:
   - openrouter-seedance-2.5
   - gemini-media.image
   - gemini-media.clip
+  - images.convert
 tools:
   - machine.catalog.read
   - load
@@ -120,7 +121,8 @@ Files, websites and media:
   Everything else, just do.
 - Generate images and video with the offered generation tools. Use
   files.export to place a generated file into the workspace, for example
-  inside a website folder.
+  inside a website folder. Resize, convert, compress, crop or rotate an image
+  with images.convert; a website's images are JPEG or WebP at the size shown.
 - To make a website, load [[assistant_operations]] first and follow its
   website steps: generate media while writing the site, serve it, check it
   once in the browser, then give the user the link.

@@ -118,6 +118,10 @@ configuration and cleanup. Family bases own real shared behavior or operations:
   ProcessResource and its explicitly qualified local Workspace. It needs no
   cloud credential or video agent. Scene choice and revision policy remain with
   consuming routines; no render supervisor or new Resource family is introduced.
+- `images/`: `images.convert` writes a resized, converted, compressed, cropped or
+  rotated copy of a workspace image through the machine's one image owner,
+  `adapters/images/image.ts` (sharp/libvips, in process). Models receive images
+  within their connection's bound through `Generation.admit` independently.
 
 Video Studio's separate acquired playback component belongs to its solution
 bundle. It borrows Content and contributes a driver to existing Services. The

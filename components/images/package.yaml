@@ -1,0 +1,18 @@
+kind: component
+name: berry/images
+version: "1"
+component:
+  contributes: {}
+  module: ./component.ts#ImagesComponent
+  descriptor:
+    id: images
+    revision: "1"
+    presentation:
+      name: Berry Images
+      description: Resize, convert, compress, crop and rotate images in the workspace, in process. No cloud credentials.
+      publisher: Berry
+      version: "1"
+      family: tools
+    dependencies: []
+    capabilities:
+      - "{id}.convert"
