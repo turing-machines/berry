@@ -46,11 +46,11 @@ type Observed = 'here' | 'ambiguous' | {new: string; thread: string} | {thread: 
 type Case = {id: string; conversation: string; say: string; expected: Expected; observed: Observed; delivered: string | null;
   attached: boolean | null; passed: boolean; classifierCalls: number; elapsedMs: number}
 
-export default scenario({id: 'thread-routing', version: '1', boundary: 'api', modelMode: 'live', timeoutMs: 1200000, evidenceBytes: 67108864,
-  description: 'Fifty routing decisions in seven conversations through the shipped thread router and the live classifier: answers here, new threads with nine agents, follow-ups, answers to a thread\'s question, a thread that is still working, attachments, confirmations, ambiguity and more threads than one comparison holds. Caller and agents are controlled; this grades routing, not the answers.',
+export default scenario({id: 'thread-routing', version: '2', boundary: 'api', modelMode: 'live', timeoutMs: 1200000, evidenceBytes: 67108864,
+  description: 'Fifty-one routing decisions in seven conversations through the shipped thread router and the live classifier: answers here, new threads with nine agents, follow-ups, answers to a thread\'s question, a thread that is still working, work taken back from a thread, attachments, confirmations, ambiguity and more threads than one comparison holds. Caller and agents are controlled; this grades routing, not the answers.',
   async run(context) {
     assert.ok(process.env.OPENROUTER_API_KEY, 'Explicit provider credential required')
-    assert.equal(turns.length, 50, 'The fixture holds fifty routing decisions')
+    assert.equal(turns.length, 51, 'The fixture holds fifty-one routing decisions')
     const budget = String(context.input.budgetUSD ?? '0.05')
     assert.ok(Number(budget) > 0 && Number(budget) <= 0.1)
     const clock = new SystemClock(), code = new JavaScript(), requests: Json[] = [], cases: Case[] = []
@@ -180,10 +180,10 @@ export default scenario({id: 'thread-routing', version: '1', boundary: 'api', mo
     assert.equal(accounting.pending, 0); assert.equal(accounting.uncovered, 0)
     assert.ok(Number(accounting.budget_estimate_usd) <= Number(budget))
   },
-  graders: [{id: 'fifty-routing-decisions', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'routing-decisions', version: '2', required: true, async assess(evidence) {
     const value = await evidence.json<{cases: Case[]}>('results')
     const failed = value.cases.filter(item => !item.passed)
-    return {status: value.cases.length === 50 && !failed.length ? 'pass' : 'fail',
+    return {status: value.cases.length === turns.length && !failed.length ? 'pass' : 'fail',
       explanation: `${value.cases.length - failed.length}/${value.cases.length} routing decisions matched the routing contract`
         + (failed.length ? '; failed: ' + failed.map(item => `${item.id} (expected ${JSON.stringify(item.expected)}, observed ${JSON.stringify(item.observed)})`).join('; ') : '')
         + '. Controlled caller and agents; live classifier with the shipped router.',

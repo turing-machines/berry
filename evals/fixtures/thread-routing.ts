@@ -1,4 +1,4 @@
-// Fifty routing decisions in seven conversations. Each conversation starts
+// Fifty-one routing decisions in seven conversations. Each conversation starts
 // empty; its turns run in order, so later turns depend on the threads, answers
 // and questions of earlier ones. Expectations were written from the routing
 // contract before any run: a conversational exchange is answered here, long or
@@ -80,6 +80,9 @@ export const conversations: readonly Conversation[] = [
     {say: 'It should also show a weekly chart of what I ate.', expect: {thread: 'calories'}},
     {say: 'In my project at ~/repos/shop, fix the failing checkout test.', expect: {new: 'coder', as: 'shop'}},
     {say: 'Run the whole test suite in that project too.', expect: {thread: 'shop'}},
+    // The person takes work back from a thread that cannot do it.
+    {say: 'Claude Code has no tools to generate images, so make the product photos for the shop yourself.', expect: 'here',
+      answer: 'I will make the product photos here.'},
     {say: 'Explain briefly what a unit test is.', expect: 'here', answer: 'A unit test checks one small piece of code in isolation.'},
     {say: 'The calorie tracker should show kilojoules instead of kilocalories.', expect: {thread: 'calories'}},
   ]},
