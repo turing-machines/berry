@@ -40,7 +40,7 @@ const descriptor:GenerationDescriptor={version:'1',provider:'controlled',connect
 const answer=(text:string):GenerationResult=>({status:'completed',text,calls:[],continuation:null,usage:{prompt_tokens:0,completion_tokens:0},metadata:null})
 const text=(value:any):string=>typeof value==='string'?value:value?.parts?.filter((p:any)=>p.text).map((p:any)=>p.text).join('\n')??''
 
-export default scenario({id:'routing-team',version:'7',boundary:'api',modelMode:'live',timeoutMs:600000,evidenceBytes:67108864,
+export default scenario({id:'routing-team',version:'8',boundary:'api',modelMode:'live',timeoutMs:600000,evidenceBytes:67108864,
   description:'One conversation starts ten threads with ten distinct public worker agents, which concurrently own different computations; with phase amend its amendments then reach those threads. The shipped thread router and live Jev classifier receive similar projects, more threads than one comparison holds, original attachments and duplicate transport delivery. Caller and workers are controlled; this does not grade Assistant generation or native harnesses.',
   async run(context){
     assert.ok(context.input.preflight===true||process.env.OPENROUTER_API_KEY,'Explicit provider credential required')
@@ -138,6 +138,10 @@ export default scenario({id:'routing-team',version:'7',boundary:'api',modelMode:
       const calls=(await Promise.all(machine.executions.map(view=>machine.details(view.id)))).flatMap(view=>view.calls).filter(call=>!before.has(call.id))
       const route=routed(before).find(call=>call.target?.definition.name==='route')!
       const decision=(await machine.outcome(route.outcome!)).content as any
+      // A thread decision delivers asynchronously: count deliveries once it has
+      // reached a worker, not 50 ms after the decision.
+      if(decision?.route==='thread')await wait(async()=>(await peers()).some(peer=>peer.state.inputs.some((value:Json)=>text(value).includes(original))),
+        'A thread decision must deliver its message')
       const classification=calls.filter(call=>call.target?.definition.name==='classify')
       assert.equal(routed(before).filter(call=>call.target?.definition.name==='route').length,1,'One routing call owns each input')
       assert.ok(classification.length>0,'Routing must invoke its classifier')
