@@ -25,7 +25,7 @@ test('upload retains exact file receipt across lost State acknowledgement and re
     signal.throwIfAborted(); assert.equal(maximum, uploadLimits.responseBytes)
     assert.equal(options?.method, 'PUT'); assert.equal(options?.redirects, false)
     assert.deepEqual(options?.headers, {'content-type': 'image/png', 'content-length': String(bytes.length)})
-    assert.deepEqual(options?.body, bytes)
+    assert.deepEqual(Buffer.concat(await Array.fromAsync(options!.body as AsyncIterable<Uint8Array>)), bytes, 'The verified file streams as the body')
     await options!.dispatch!(); requests++
     return {url, status: 200, headers: {etag: 'original-etag'}, bytes: Buffer.alloc(0)}
   }}
@@ -113,8 +113,6 @@ test('upload validates bytes and destination before dispatch and refuses redirec
   await assert.rejects(binding.tool.execute({url: 'http://uploads.example.com/file', file}, call('http')), /HTTPS/)
   const bad = {$ref: await machine.retain({...manifest, sha256: 'sha256:' + '0'.repeat(64)})}
   await assert.rejects(binding.tool.execute({url: 'https://uploads.example.com/file', file: bad}, call('digest')), /digest/)
-  const tooLarge = {$ref: await machine.retain({...manifest, bytes: uploadLimits.bytes + 1, chunks: Array(101).fill(manifest.chunks[0])})}
-  await assert.rejects(binding.tool.execute({url: 'https://uploads.example.com/file', file: tooLarge}, call('size')), /100 MiB/)
   assert.equal(received.length, 0)
   const result = await binding.tool.execute({url: 'https://uploads.example.com/file', file}, call('exact'))
   assert.equal(result.isError, false); assert.deepEqual(received[0], {path: '/file', body: bytes, method: 'PUT'})

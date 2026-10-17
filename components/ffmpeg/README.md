@@ -39,7 +39,7 @@ retained MP4, FFprobe observations and contact sheet with exact sampling times.
 Scene selection, film duration, revision policy and quality judgement belong to
 the consuming agent. Libx264, AAC and libass are executable prerequisites.
 
-Limits are per use: 256 MiB per input, configured retained output allowance and
-process timeout. A process cancellation is not successful rendering. Failed
+Limits are per use: the configured retained output allowance and process
+timeout; an input of any size streams into the workspace. A process cancellation is not successful rendering. Failed
 cleanup remains an error; partial workspace files are not published as a complete
 retained result. This profile is not GPU qualification or artistic acceptance.

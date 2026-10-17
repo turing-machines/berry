@@ -19,8 +19,8 @@ ordinary explicit selection, including after Reset.
 
 The caller supplies a direct public URL and filename. PublicHttp owns anonymous
 GET, address pinning and redirect checks. One 120-second allowance bounds the
-complete body (at most 256 MiB, including decoded content); this finite profile
-buffers the bounded response before retaining chunks. It adds no credentials,
+transfer; a body of any size streams into retained chunks as it arrives and is
+never held whole. It adds no credentials,
 cookies, upload endpoint or provider operation. A successful result contains an
 ordinary Content file reference, byte count, MIME metadata and digest. MIME
 metadata is not proof that the bytes decode or meet the creative brief.
@@ -41,9 +41,9 @@ vendor account, live generation or media quality.
 ## Boundaries
 
 `web.upload` is an independently granted operation of the same Web component.
-It sends one retained file (at most 100 MiB) to an explicit public HTTPS URL with
-its original MIME type. The complete bounded source buffer is checked against
-the retained digest before dispatch. No cookie, authorization header, shell,
+It sends one retained file of any size to an explicit public HTTPS URL with
+its original MIME type. One stream of the file is checked against the retained
+digest before dispatch, and a second stream is sent. No cookie, authorization header, shell,
 provider name or redirect forwarding is involved. This supports presigned upload
 URLs whose supplying component owns authorization and confirmation.
 

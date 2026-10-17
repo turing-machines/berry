@@ -140,8 +140,8 @@ historical references cannot reopen a process or repeat uncertain input.
 Workspace callbacks resolve through the selected Computer. Replacing an existing
 file requires the version read during that same use. Terminal handles belong to
 the original use and are released with it. Attachments are validated before any
-prompt dispatch; scoped retained files use verified bytes and digests, up to
-100 MiB total. File delivery proves neither model understanding nor media quality.
+prompt dispatch; scoped retained files of any size stream with verified bytes
+and digests. File delivery proves neither model understanding nor media quality.
 
 ## Bounds and evidence
 

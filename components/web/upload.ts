@@ -8,13 +8,13 @@ import {fileBytes, readFile} from '../../machine/files.ts'
 import {isObject} from '../../utils/object.ts'
 import {webFailure, webURL, type WebReader} from '../../adapters/http/client.ts'
 
-export const uploadLimits = Object.freeze({bytes: 100 * 1024 * 1024, responseBytes: 64 * 1024, timeout: 120000})
+export const uploadLimits = Object.freeze({responseBytes: 64 * 1024, timeout: 120000})
 
 // One granted public PUT over exact retained bytes. State owns original dispatch
 // and response; Control owns pre-dispatch retries. Never replay an uncertain PUT
 // merely because its remote storage semantics may be idempotent.
 export function uploadTool(installation: string, http: WebReader, {state}: BindingContext): Binding {
-  const definition = {name: `${installation}.upload`, description: 'PUT one exact retained file, up to 100 MiB, to a supplied public HTTPS upload URL. Uses the file MIME type, no cookies or separate credentials, and never follows redirects. Only upload files authorized for that destination. Returns the original HTTP receipt and file digest, not inline bytes. A lost response leaves the upload uncertain; inspect the receiving resource before new work. Completed recovery is inert.',
+  const definition = {name: `${installation}.upload`, description: 'PUT one exact retained file of any size to a supplied public HTTPS upload URL. Uses the file MIME type, no cookies or separate credentials, and never follows redirects. Only upload files authorized for that destination. Returns the original HTTP receipt and file digest, not inline bytes. A lost response leaves the upload uncertain; inspect the receiving resource before new work. Completed recovery is inert.',
     input: {type: 'object' as const, properties: {url: {type: 'string' as const}, file: {type: 'object' as const,
       properties: {$ref: {type: 'string' as const}}, required: ['$ref'], additionalProperties: false}}, required: ['url', 'file'], additionalProperties: false},
     output: {type: 'object' as const}}
@@ -33,13 +33,15 @@ export function uploadTool(installation: string, http: WebReader, {state}: Bindi
     }
     if (!call.memory) throw new Error('Upload requires an admitted retained file operand')
     const file = readFile(await call.memory.get(input.file.$ref))
-    if (file.bytes > uploadLimits.bytes) throw new Error('Upload exceeds the 100 MiB byte allowance')
     const signal = AbortSignal.any([call.signal, AbortSignal.timeout(uploadLimits.timeout)])
-    // Validate the complete source before sending any bytes. The bounded buffer
-    // never enters a Tool result, State record, model request or process argv.
-    const body = Buffer.concat(await Array.fromAsync(fileBytes(call.memory, file, 0, file.bytes, signal)))
-    const digest = byteDigest(); digest.update(body)
-    if (body.length !== file.bytes || digest.finish() !== file.sha256) throw new Error('Upload source does not match its retained file digest')
+    // Validate the complete source before sending any bytes, then send it as a
+    // second stream. No pass holds the file; its bytes never enter a Tool
+    // result, State record, model request or process argv.
+    const digest = byteDigest(), memory = call.memory
+    let checked = 0
+    for await (const chunk of fileBytes(memory, file, 0, file.bytes, signal)) {digest.update(chunk); checked += chunk.length}
+    if (checked !== file.bytes || digest.finish() !== file.sha256) throw new Error('Upload source does not match its retained file digest')
+    const body = fileBytes(memory, file, 0, file.bytes, signal)
     const claim = randomUUID()
     const save = async (value: Json) => {
       try {held = await state.set('uploads', key, held.version, value, call.signal)}

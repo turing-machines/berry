@@ -8,7 +8,6 @@ import {address, byteDigest, type Json} from '../../machine/memory/value.ts'
 import {MediaType} from '../../utils/media-type.ts'
 import {promptBlock, promptParts} from './session.ts'
 
-export const attachmentBytes = 100 * 1048576
 type FileInput = {name: string; mediaType: string; bytes: number; sha256: string; source: () => AsyncIterable<Uint8Array>}
 
 // The call's explicit operands supply bytes; Workspace owns bounded, verified,
@@ -16,7 +15,6 @@ type FileInput = {name: string; mediaType: string; bytes: number; sha256: string
 export async function prepareAttachments(content: Json, capabilities: AgentCapabilities, memory: ContentReader | undefined,
   signal: AbortSignal): Promise<readonly (ContentBlock | FileInput)[]> {
   const result: (ContentBlock | FileInput)[] = []
-  let total = 0
   for (const part of promptParts(content)) {
     signal.throwIfAborted()
     if ('text' in part || 'data' in part || 'url' in part) {result.push(promptBlock(part, capabilities)); continue}
@@ -25,12 +23,10 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
       const file = readFile(await memory.get(part.file.$ref))
       if (file.bytes !== part.bytes || file.mediaType !== part.mediaType || part.filename !== undefined && file.filename !== part.filename)
         throw new Error('The attachment metadata does not match its retained file. Nothing was sent.')
-      total += file.bytes
       result.push({name: file.filename, mediaType: file.mediaType, bytes: file.bytes, sha256: file.sha256,
         source: () => fileBytes(memory, file, 0, file.bytes, signal)})
     } else {
       const media = new MediaType(part.mediaType), bytes = Buffer.from(part.raw, 'base64')
-      total += bytes.length
       if (media.type === 'image' && capabilities.promptCapabilities?.image
         || media.type === 'audio' && capabilities.promptCapabilities?.audio
         || media.textual && capabilities.promptCapabilities?.embeddedContext) {
@@ -41,7 +37,6 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
           source: async function* () {yield bytes}})
       }
     }
-    if (total > attachmentBytes) throw new Error('Attachments can total up to 100 MiB per message. Nothing was sent.')
   }
   return result
 }

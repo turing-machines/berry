@@ -76,9 +76,9 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
   const grants = ['model', 'creative.mcp', "web.download"]
   const open = () => compose(path, machine => {
     mcp = provider(new ComponentAccess(machine, clock, 'creative'))
-    return [mcp.scope('creative.mcp', ['account']), downloadTool('web', {read: async url => {
+    return [mcp.scope('creative.mcp', ['account']), downloadTool('web', {stream: async (url, _signal, receive) => {
     downloads++; assert.equal(url, 'https://assets.example.com/original.mp4')
-    return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
+    return receive({url, status: 200, headers: {'content-type': 'video/mp4'}}, (async function* () {yield bytes})())
   }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants, code)})
   let machine = await open()
   await mcp.open()

@@ -41,7 +41,7 @@ test('retained downloads preserve MIME parameters and original text bytes', asyn
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const mediaType = 'Text/Plain; charset=windows-1251; profile="a;b"', bytes = Buffer.from([0xef, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])
-  const binding = downloadTool('web', {read: async url => ({url, status: 200, headers: {'content-type': mediaType}, bytes})},
+  const binding = downloadTool('web', {stream: async (url, _signal, receive) => receive({url, status: 200, headers: {'content-type': mediaType}}, (async function* () {yield bytes})())},
     new ComponentAccess(machine, new SystemClock(), 'web'))
   assert.ok('tool' in binding)
   const result = await binding.tool.execute({url: 'https://example.com/file.txt', filename: 'file.txt'}, {id: 'download', signal: AbortSignal.timeout(5000)})

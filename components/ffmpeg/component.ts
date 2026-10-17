@@ -85,7 +85,6 @@ export class FFmpegComponent extends Component<ComponentContribution> {
       const readAsset = async (file: {$ref: string}, path: string, call: Parameters<Tool['execute']>[1]) => {
         if (!call.memory) throw new Error('Media requires an admitted retained operand')
         const manifest = readFile(await call.memory.get(file.$ref))
-        if (manifest.bytes > 256 * 1024 * 1024) throw new Error('This processing profile allows 256 MiB per input')
         await workspace.restoreFile(path, fileBytes(call.memory, manifest, 0, manifest.bytes, call.signal), manifest, call.signal)
         return manifest
       }

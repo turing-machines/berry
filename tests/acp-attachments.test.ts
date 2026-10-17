@@ -4,7 +4,7 @@ import {mkdtemp, readFile as readBytes, readdir, rm, symlink, writeFile} from 'n
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {prepareAttachments, publishAttachments, attachmentBytes} from '../components/acp/attachments.ts'
+import {prepareAttachments, publishAttachments} from '../components/acp/attachments.ts'
 import {sessionSettings} from '../components/acp/session.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {retainFile} from '../machine/files.ts'
@@ -65,10 +65,11 @@ test('all attachment metadata and encodings validate before publication; referen
   await assert.rejects(prepareAttachments({parts: [f.part]}, {}, undefined, signal()), /not available/)
   for (const part of [{...f.part, bytes: 1}, {...f.part, mediaType: 'text/plain'}, {...f.part, filename: 'other.pdf'}])
     await assert.rejects(prepareAttachments({parts: [part]}, {}, f.memory, signal()), /metadata/)
-  const big = {...f.held.manifest, bytes: attachmentBytes + 1,
-    chunks: Array.from({length: 101}, () => f.held.manifest.chunks[0]!)}
+  // A file's size refuses nothing: a 101 MiB reference is prepared for delivery as it streams.
+  const big = {...f.held.manifest, bytes: 101 * 1048576, chunks: Array.from({length: 101}, () => f.held.manifest.chunks[0]!)}
   const id = address(big); f.values.set(id, big)
-  await assert.rejects(prepareAttachments({parts: [{...f.part, file: {$ref: id}, bytes: big.bytes}]}, {}, f.memory, signal()), /100 MiB/)
+  const prepared = await prepareAttachments({parts: [{...f.part, file: {$ref: id}, bytes: big.bytes}]}, {}, f.memory, signal())
+  assert.equal(!('type' in prepared[0]!) && prepared[0]!.bytes, big.bytes)
   await assert.rejects(prepareAttachments({parts: [{mediaType: 'text/plain', raw: '/w=='}]},
     {promptCapabilities: {embeddedContext: true}}, undefined, signal()), /UTF-8/)
 })

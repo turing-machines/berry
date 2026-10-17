@@ -5,17 +5,18 @@ import {validateInput} from '../../machine/control/tool-definition.ts'
 import {address, type Json} from '../../machine/memory/value.ts'
 import {readFile, retainFile} from '../../machine/files.ts'
 import {isObject} from '../../utils/object.ts'
-import {webFailure, type WebReader} from '../../adapters/http/client.ts'
+import {webFailure, type WebStream} from '../../adapters/http/client.ts'
 
-export const downloadLimits = Object.freeze({bytes: 256 * 1024 * 1024, timeout: 120000})
+export const downloadLimits = Object.freeze({timeout: 120000})
 
 // Anonymous HTTP bytes use the same public-address/redirect policy as Web fetch.
+// A file of any size streams into Content as it arrives; none is held whole.
 // Content owns files; component-scoped State retains the original successful
 // read. Recovery can repeat this GET, never the operation that produced its URL.
-export function downloadTool(installation: string, http: WebReader, {content, state}: BindingContext): Binding {
+export function downloadTool(installation: string, http: WebStream, {content, state}: BindingContext): Binding {
   if (!content.retain) throw new Error('Web downloads require incremental Content admission')
   const retain = content.retain.bind(content)
-  const definition = {name: `${installation}.download`, description: 'Download one complete public HTTP(S) file, up to 256 MiB, into retained Content. Returns a file reference and digest, never inline bytes. Accepts a direct URL from the user or an original resource result; does not run generation, discover private assets, use cookies or credentials. Private/local addresses and unsafe redirects are refused. A resumed successful call returns its retained file without downloading again. Use the retained-file reader or exporter for subsequent processing.',
+  const definition = {name: `${installation}.download`, description: 'Download one complete public HTTP(S) file of any size into retained Content. Returns a file reference and digest, never inline bytes. Accepts a direct URL from the user or an original resource result; does not run generation, discover private assets, use cookies or credentials. Private/local addresses and unsafe redirects are refused. A resumed successful call returns its retained file without downloading again. Use the retained-file reader or exporter for subsequent processing.',
     input: {type: 'object' as const, properties: {url: {type: 'string' as const}, filename: {type: 'string' as const, description: 'A filename of 1–255 characters, without path separators or control characters.'}}, required: ['url', 'filename'], additionalProperties: false},
     output: {type: 'object' as const}}
   const version = address({implementation: 'web-download-v1', definition, limits: downloadLimits})
@@ -34,19 +35,25 @@ export function downloadTool(installation: string, http: WebReader, {content, st
     const original = await state.get('downloads', key), known = accepted(original.value)
     if (known) return known
     const signal = AbortSignal.any([call.signal, AbortSignal.timeout(downloadLimits.timeout)])
-    let response
-    try {response = await http.read(input.url, downloadLimits.bytes, signal)}
-    catch (error) {
+    // A failure to retain is Content's, not the web's: it is not a transfer to repeat.
+    const failures = new WeakSet<object>()
+    const store = (value: Json) => retain(value).catch((error: unknown) => {if (error && typeof error === 'object') failures.add(error); throw error})
+    let received
+    try {
+      received = await http.stream(input.url, signal, async (head, body) => {
+        if (head.status < 200 || head.status >= 300) return {status: head.status}
+        return {retained: await retainFile(store, body, {mediaType: head.headers['content-type'] ?? 'application/octet-stream', filename: input.filename}, signal)}
+      })
+    } catch (error) {
+      if (error && typeof error === 'object' && failures.has(error)) throw error
       call.signal.throwIfAborted()
       const content = webFailure(error, signal)
       return {isError: true, content, ...(['transport_error', 'timeout'].includes(content.error.type)
         ? {retry: {kind: 'transient' as const, mode: 'recover' as const}} : {})}
     }
-    if (response.status < 200 || response.status >= 300) return {isError: true, content: {error: 'Download returned an unsuccessful HTTP status', status: response.status},
-      ...([408, 429, 502, 503, 504].includes(response.status) ? {retry: {kind: 'transient' as const, mode: 'recover' as const}} : {})}
-    if (response.bytes.length > downloadLimits.bytes) throw new Error('Download exceeded its byte allowance')
-    const mediaType = response.headers['content-type'] ?? 'application/octet-stream'
-    const {file, manifest} = await retainFile(retain, (async function* () {yield response.bytes})(), {mediaType, filename: input.filename}, signal)
+    if (!('retained' in received)) return {isError: true, content: {error: 'Download returned an unsuccessful HTTP status', status: received.status},
+      ...([408, 429, 502, 503, 504].includes(received.status) ? {retry: {kind: 'transient' as const, mode: 'recover' as const}} : {})}
+    const {file, manifest} = received.retained
     const result = {file, bytes: manifest.bytes, sha256: manifest.sha256, mediaType: manifest.mediaType, filename: manifest.filename}
     try {return accepted((await state.set('downloads', key, original.version, {input: inputHash, result}, call.signal)).value)!}
     catch (error) {

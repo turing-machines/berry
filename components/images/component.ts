@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {constants} from 'node:buffer'
 import {componentDescriptor} from '../descriptor.ts'
 import {Component} from '../../machine/component.ts'
 import type {ComponentContribution} from '../contracts.ts'
@@ -46,7 +47,8 @@ export class ImagesComponent extends Component<ComponentContribution> {
         validateInput(tool, args)
         const input = args as Readonly<{path: string; output: string} & ImageEncoding>
         try {
-          const source = await workspace.bytes(input.path, call.signal, 256 * 1048576)
+          // The encoder decodes from memory, so a source is bounded by what one buffer holds.
+          const source = await workspace.bytes(input.path, call.signal, constants.MAX_LENGTH - 1)
           let image
           try {
             image = await encodeImage(source.content, {format: input.format, ...(input.maxWidth === undefined ? {} : {maxWidth: input.maxWidth}),

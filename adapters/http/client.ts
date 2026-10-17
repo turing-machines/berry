@@ -5,6 +5,7 @@ import {request as https} from 'node:https'
 import {BlockList, isIP} from 'node:net'
 import {createBrotliDecompress, createGunzip, createInflate} from 'node:zlib'
 import type {Readable} from 'node:stream'
+import {once} from 'node:events'
 
 export class WebError extends Error {
   readonly code: string
@@ -33,18 +34,25 @@ export function webURL(raw: string, base?: string): URL {
   return url
 }
 
-export type WebResponse = Readonly<{url: string; status: number; headers: Readonly<Record<string, string>>; bytes: Buffer}>
+export type WebHead = Readonly<{url: string; status: number; headers: Readonly<Record<string, string>>}>
+export type WebResponse = WebHead & Readonly<{bytes: Buffer}>
+// A body is sent as given: bytes, or a stream of a length its headers declare.
 export type WebRequest = Readonly<{method?: 'GET' | 'HEAD' | 'POST' | 'PUT'; headers?: Readonly<Record<string, string>>;
-  body?: string | Uint8Array; redirects?: boolean; dispatch?: () => Promise<void>}>
+  body?: string | Uint8Array | AsyncIterable<Uint8Array>; redirects?: boolean; dispatch?: () => Promise<void>}>
 export interface WebReader {
   read(url: string, maximum: number, signal: AbortSignal, request?: WebRequest): Promise<WebResponse>
+}
+// A response of any size: its decoded body streams to receive while the
+// connection is open, under the same address and redirect policy as read.
+export interface WebStream {
+  stream<T>(url: string, signal: AbortSignal, receive: (head: WebHead, body: AsyncIterable<Buffer>) => Promise<T>, request?: WebRequest): Promise<T>
 }
 type Request = (url: URL, options: RequestOptions, receive: (message: IncomingMessage) => void) => ReturnType<typeof http>
 
 // A single deadline supplied by the caller spans DNS, redirects and decoded
 // body consumption. DNS answers are checked once and pinned to this connection.
 // There are no cookies, proxy environment variables or implicit retries.
-export class PublicHttp implements WebReader {
+export class PublicHttp implements WebReader, WebStream {
   readonly #lookup: typeof lookup
   readonly #request: Request
   constructor(options: {lookup?: typeof lookup; request?: Request} = {}) {
@@ -54,6 +62,25 @@ export class PublicHttp implements WebReader {
 
   async read(raw: string, maximum: number, signal: AbortSignal, options: WebRequest = {}): Promise<WebResponse> {
     if (!Number.isSafeInteger(maximum) || maximum < 1) throw new Error('Invalid HTTP byte allowance')
+    const limit = () => new WebError('response_too_large', `Response exceeds ${maximum} bytes; no partial content was accepted`)
+    return this.#respond(raw, signal, options, async (head, body, declared) => {
+      if (declared > maximum) throw limit()
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of body) {
+        if ((size += chunk.length) > maximum) throw limit()
+        chunks.push(chunk)
+      }
+      return {...head, bytes: Buffer.concat(chunks, size)}
+    }, maximum)
+  }
+
+  stream<T>(raw: string, signal: AbortSignal, receive: (head: WebHead, body: AsyncIterable<Buffer>) => Promise<T>, options: WebRequest = {}): Promise<T> {
+    return this.#respond(raw, signal, options, (head, body) => receive(head, body))
+  }
+
+  async #respond<T>(raw: string, signal: AbortSignal, options: WebRequest,
+    receive: (head: WebHead, body: AsyncIterable<Buffer>, declared: number) => Promise<T>, maximum = Infinity): Promise<T> {
     let url = webURL(raw)
     for (let hop = 0; hop <= 5; hop++) {
       signal.throwIfAborted()
@@ -74,29 +101,29 @@ export class PublicHttp implements WebReader {
           const value = response.headers[key]
           if (typeof value === 'string') headers[key] = value
         }
-        if (options.method === 'HEAD') return {url: url.href, status, headers, bytes: Buffer.alloc(0)}
+        const head = {url: url.href, status, headers}
+        if (options.method === 'HEAD') return await receive(head, (async function* () {})(), 0)
         const encoding = response.headers['content-encoding']?.toLowerCase() ?? 'identity'
         const decoder = encoding === 'gzip' ? createGunzip() : encoding === 'br' ? createBrotliDecompress()
           : encoding === 'deflate' ? createInflate() : undefined
         if (!decoder && encoding !== 'identity') throw new WebError('unsupported_encoding', 'Unsupported HTTP content encoding')
-        const declared = Number(response.headers['content-length'])
-        if (declared > maximum) { decoder?.destroy(); throw new WebError('response_too_large', `Response exceeds ${maximum} bytes; no partial content was accepted`) }
         let received = 0
-        const limit = () => new WebError('response_too_large', `Response exceeds ${maximum} bytes; no partial content was accepted`)
-        response.on('data', (chunk: Buffer) => { if ((received += chunk.length) > maximum) response.destroy(limit()) })
+        // A bounded reader stops the encoded transfer too, before decoding it.
+        response.on('data', (chunk: Buffer) => {
+          if ((received += chunk.length) > maximum) response.destroy(new WebError('response_too_large', `Response exceeds ${maximum} bytes; no partial content was accepted`))
+        })
         const stream: Readable = decoder ? response.pipe(decoder) : response
         const failed = (error: Error) => { decoder?.destroy(error) }
         response.on('error', failed)
-        const chunks: Buffer[] = []
-        let size = 0
         try {
-          for await (const chunk of stream) {
-            signal.throwIfAborted()
-            if ((size += chunk.length) > maximum) throw limit()
-            chunks.push(chunk)
+          const body = async function* () {
+            for await (const chunk of stream) {
+              signal.throwIfAborted()
+              yield chunk as Buffer
+            }
+            if (!response.complete) throw new WebError('interrupted', 'HTTP body ended before the response completed')
           }
-          if (!response.complete) throw new WebError('interrupted', 'HTTP body ended before the response completed')
-          return {url: url.href, status, headers, bytes: Buffer.concat(chunks, size)}
+          return await receive(head, body(), Number(response.headers['content-length']))
         } finally { decoder?.destroy(); response.removeListener('error', failed) }
       } finally { response.destroy() }
     }
@@ -128,7 +155,16 @@ export class PublicHttp implements WebReader {
           },
         }, response => finish(resolve, response))
         request.once('error', error => finish(reject, error))
-        request.end(options.body)
+        const body = options.body
+        if (body === undefined || typeof body === 'string' || body instanceof Uint8Array) request.end(body)
+        else {
+          // A streamed body keeps to the connection's pace.
+          for await (const chunk of body) {
+            signal.throwIfAborted()
+            if (!request.write(chunk)) await once(request, 'drain', {signal})
+          }
+          request.end()
+        }
       }).catch(error => finish(reject, error))
     })
   }
