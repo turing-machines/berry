@@ -35,7 +35,7 @@ import {Api} from '../../clients/shared/api.ts'
 // The one prompt the conversation sends by itself to continue a turn its native process lost.
 const continuation = 'Your previous turn was interrupted before it finished. Continue the task from where you stopped. Check what was already done and do not repeat completed steps.'
 
-export default scenario({id: 'acp-client-projection', version: '16', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '17', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, a lost turn that continues its own session, and inert reload.',
   async run(context) {
@@ -182,10 +182,12 @@ export default scenario({id: 'acp-client-projection', version: '16', boundary: '
     await input.fill('Attachment check'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Reply 1: Attachment check', {exact: true}).waitFor()
     const attached = (await trace()).find(event => event.type === 'prompt')
-    assert.equal(attached.parts[1].type, 'resource_link')
-    assert.deepEqual(await readFile(new URL(attached.parts[1].uri)), Buffer.from('Independent attachment bytes'))
-    assert.equal(attached.parts[3].type, 'resource_link')
-    assert.deepEqual(await readFile(new URL(attached.parts[3].uri)), uploaded)
+    // A message's parts precede the person's typed text; each file is a link and its reference.
+    assert.equal(attached.parts[0].type, 'resource_link')
+    assert.deepEqual(await readFile(new URL(attached.parts[0].uri)), Buffer.from('Independent attachment bytes'))
+    assert.equal(attached.parts[2].type, 'resource_link')
+    assert.deepEqual(await readFile(new URL(attached.parts[2].uri)), uploaded)
+    assert.deepEqual(attached.parts.at(-1), {type: 'text', text: 'Attachment check'})
     assert.deepEqual(attached.settings.map((option: {currentValue: unknown}) => option.currentValue), ['careful', true])
     await writeFile(join(home, 'hold-rich'), '')
     await input.fill('rich'); await page.getByRole('button', {name: 'Send', exact: true}).click()

@@ -171,8 +171,10 @@ for await (const line of createInterface({input: process.stdin})) {
     result(message.id, {configOptions: options})
   } else if (message.method === 'session/prompt') {
     prompt = message.id
-    // The command is the first text block that is not a statement of where a message or a part came from.
-    const text = message.params.prompt.find(block => block.type === 'text' && !/^(Message provenance|Source of the next part) \(/.test(block.text))?.text
+    // The command is the first text block Berry did not write: not a statement of where a message or a part
+    // came from, and not the reference to an attached file, which precedes the person's own text.
+    const text = message.params.prompt.find(block => block.type === 'text'
+      && !/^(Message provenance|Source of the next part) \(|^Attached file available to your native file tools: /.test(block.text))?.text
     log({type: 'prompt', native: message.params.sessionId, text, ...(modern ? {parts: message.params.prompt, settings: settings()} : {})})
     if (modern) writeFileSync(join(process.env.HOME, native + '.parts.json'), JSON.stringify(message.params.prompt))
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
