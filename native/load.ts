@@ -22,6 +22,16 @@ import {joinOptional} from '../machine/permissions.ts'
 import {toolNames} from './links.ts'
 import type {Target} from '../machine/control/call.ts'
 
+// A recorded composition this runtime no longer reads, such as one prepared
+// under an earlier vocabulary, is unavailable: it never fails the machine.
+function recorded(read: (ref: string) => Json, ref: string): ReturnType<typeof readComposition> {
+  try {return readComposition(read, ref)}
+  catch (error) {
+    if (error instanceof UnavailableBinding) throw error
+    throw new UnavailableBinding(`Recorded composition does not read on this runtime: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 // One preparation selects external dependencies across its complete import
 // closure. Names remain authored names; authority always names actual bindings.
 function selectedConnections(read: (ref: string) => Json, root: string, input?: InstallationConnections): InstallationConnections | undefined {
@@ -32,7 +42,7 @@ function selectedConnections(read: (ref: string) => Json, root: string, input?: 
     if (depth > 128) throw new UnavailableBinding('Composition import depth exceeds 128 levels')
     if (visited.has(ref)) return
     visited.add(ref)
-    const composition = readComposition(read, ref)
+    const composition = recorded(read, ref)
     for (const id of composition.definition.requirements) required.add(id)
     for (const source of composition.sources.values()) local.add(source.source.definition.name)
     for (const item of composition.definition.imports ?? []) {
@@ -83,7 +93,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
       if (depth > 128) throw new Error('Composition import depth exceeds 128 levels')
       if (visited.has(ref)) return
       visited.add(ref)
-      const source = readComposition(read, ref)
+      const source = recorded(read, ref)
       for (const name of source.definition.requirements) {
         const id = selected && Object.hasOwn(selected, name) ? selected[name]! : name
         requirements.set(name, id)
@@ -133,7 +143,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
       for (const imported of source.definition.imports ?? []) if ('composition' in imported) inspect(imported.composition.$ref, depth + 1)
     }
     inspect(root, 0)
-    const source = readComposition(read, root)
+    const source = recorded(read, root)
     return {permissions: [...permissions.values()], requirements: [...requirements].map(([name, binding]) => ({name, binding})), problems,
       exports: [...new Set([source.definition.entry, ...source.exports.map(item => item.definition.name)].filter((name): name is string => name !== null))]}
   }
@@ -154,7 +164,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     if (known) return known
     if (active.has(ref) || active.size >= 128) throw new Error('Composition import cycle or depth exceeds 128 levels')
     active.add(ref)
-    const source = readComposition(read, ref)
+    const source = recorded(read, ref)
     for (const name of source.definition.requirements) {
       const id = selected && Object.hasOwn(selected, name) ? selected[name]! : name
       if (!permissions.includes(id)) throw new UnavailableBinding(`Composition requirement is not granted: ${id}`)
@@ -212,7 +222,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     }
     for (const item of source.definition.imports ?? []) {
       if ('content' in item) continue
-      const library = readComposition(read, item.composition.$ref), exported = exportedReference(library, item.export)
+      const library = recorded(read, item.composition.$ref), exported = exportedReference(library, item.export)
       if (!exported) throw new Error(`Import is not a public export: ${item.export}`)
       const definition = library.sources.get(exported)!.source
       const dependency = libraries.get(item.composition.$ref)!

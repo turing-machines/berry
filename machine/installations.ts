@@ -329,14 +329,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
             const target = expected.get(binding.id)
             return target ? this.#bindings.get(target)?.implementation ?? binding : binding
           })
-          let bound: Awaited<ReturnType<typeof load>>
-          try {bound = await load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze(resources), installation.bindings, captures, installation.connections, this.#lifetime.signal)}
-          catch (error) {
-            // A package recorded under an earlier vocabulary no longer reads on
-            // this runtime: it is unavailable, never the machine's failure.
-            if (this.#lifetime.signal.aborted) throw error
-            throw new UnavailableBinding(`Installed package does not load on this runtime: ${error instanceof Error ? error.message : String(error)}`)
-          }
+          const bound = await load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze(resources), installation.bindings, captures, installation.connections, this.#lifetime.signal)
           this.#lifetime.signal.throwIfAborted()
           const rebound = new Map(boundTargets(bound).map(target => [target.id, target]))
           const changed = installation.bindings.filter(target => !rebound.has(target.id) || address(rebound.get(target.id)) !== address(target))

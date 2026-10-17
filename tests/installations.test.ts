@@ -402,6 +402,18 @@ export default async function(input, tools) { return tools['echo']('Hello') }
     await reopened.close()
   }
   await assert.rejects(compose(path, [echo], 1, { load: () => { throw new Error('Broken loader') } }), /Broken loader/)
+  // A composition recorded under a vocabulary this runtime no longer reads is
+  // unavailable with its reason; the machine still opens.
+  const native = compositionLoader(catalog, ['echo'], javascript)
+  const earlier = Object.assign((...[read, composition, ...rest]: Parameters<typeof native>) =>
+    native(ref => {const value = read(ref); return ref === composition ? {...value as object, interfaces: [{name: 'old', actions: [{access: {state: 'instance'}}]}]} : value}, composition, ...rest),
+  {describe: native.describe, inspect: native.inspect})
+  const stale = await compose(path, [echo], 1, { load: earlier })
+  t.after(() => stale.close())
+  assert.equal(stale.installations[0]!.available, false)
+  assert.match(stale.installations[0]!.reason!, /^Recorded composition does not read on this runtime: /)
+  assert.deepEqual((await stale.export()), snapshot)
+  await stale.close()
 })
 
 test('a revoked installation cannot dispatch a previously planned Tool even when that Tool remains configured', async t => {
