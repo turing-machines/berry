@@ -145,7 +145,8 @@ export default async (input, tools) => tools.read({key: "project"})`}], 'entry',
   assert.deepEqual((await after.machine.state!.get('machine.configuration', 'source')).value, source.value)
   const limits = (await host!.channels(after.machine).find(channel => channel.name === 'configuration')!.read(signal()) as any).limits
   assert.deepEqual(limits.selected, reviewedLimits); assert.deepEqual(limits.applied, reviewedLimits); assert.equal(limits.reopenRequired, false)
-  assert.deepEqual((await new MachinePermissions(after.machine.state!).read()).permissions, ceiling)
+  // The ceiling follows the newer app: the permission it newly declares joins.
+  assert.deepEqual((await new MachinePermissions(after.machine.state!).read()).permissions, [...ceiling, 'rtc.open_audio'])
   assert.equal(after.machine.selections.find(item => item.id === 'home')!.root, selectedHome.root)
   assert.deepEqual(after.machine.selections.map(({version: _version, ...selection}) => selection).sort((a, b) => a.id.localeCompare(b.id)),
     selections.sort((a, b) => a.id.localeCompare(b.id)))

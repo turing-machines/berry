@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { parseYaml } from '../utils/yaml.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
-import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
+import { bundleRoot, exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import { Bindings, UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
 import {MachinePermissions, admits, authorized, joinOptional} from '../machine/permissions.ts'
@@ -246,6 +246,9 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
         await machine.state!.set('machine.configuration', 'source', 0, reference(root))
       }
     } else await machine.admit(await content.bundle(content.root))
+    // The host ceiling follows the installed app, as its bundled agents do.
+    if (managed) await new MachinePermissions(machine.state!).follow(source instanceof AssemblySource ? source.root : bundleRoot(source),
+      () => distributed().data.permissions, data.permissions)
     if ('bind' in installed) installed.validate?.(data.capabilities,
       data.entry === null || applicationEntry(data) ? undefined : data.entry)
     // Only host Steps need a configured entry. Prepared applications are

@@ -2903,7 +2903,10 @@ binding ready never proves service/model readiness or task quality.
 
 Machine authorization (2026-10-04): `machine/permissions.ts` stores the explicit
 host ceiling in versioned State. Distribution permissions initialize only its
-absence. Settings Agent access edits that ceiling with CAS; the next opening
+absence. Superseded 2026-10-17 by user decision: the ceiling follows the
+installed app as its bundled agents do. A permission a newer distribution
+declares joins it at opening; one the person removed stays removed
+(`machine.permissions/declared` keeps the declaration last followed). Settings Agent access edits that ceiling with CAS; the next opening
 captures it for new preparation and delegation. Installation grants nothing,
 and revocation does not rewrite accepted grants. Removal leaves original evidence
 and refuses unavailable bindings. The class, independent-provider, second-agent,

@@ -73,4 +73,21 @@ export class MachinePermissions {
   selectionWrite(version: number, requested: readonly string[]): StateWrite {
     return immutable({namespace: 'machine.permissions', key: 'host', version, value: {permissions: permissions(requested)}})
   }
+
+  // The ceiling follows the installed app, as its bundled agents do: a
+  // permission the app's distribution newly declares joins it, and one the
+  // person removed stays removed. The declaration last followed is kept beside
+  // the ceiling; a machine without one follows from the declaration it was
+  // initialized from. An unchanged distribution is not read again.
+  async follow(distribution: string, declared: () => readonly string[], initialized: readonly string[]): Promise<void> {
+    const held = await this.#state.get('machine.permissions', 'declared')
+    if (held.version && (!isObject(held.value) || !hasKeys(held.value, ['distribution', 'permissions']) || typeof held.value.distribution !== 'string'))
+      throw new Error('Invalid retained distribution permissions')
+    if (held.version && (held.value as {distribution: string}).distribution === distribution) return
+    const followed = held.version ? permissions((held.value as {permissions: unknown}).permissions) : permissions(initialized)
+    const current = await this.read(), next = permissions(declared())
+    const added = next.filter(id => !followed.includes(id) && !current.permissions.includes(id))
+    await this.#state.setBatch([{namespace: 'machine.permissions', key: 'declared', version: held.version, value: {distribution, permissions: [...next]}},
+      ...current.version && added.length ? [this.selectionWrite(current.version, [...current.permissions, ...added])] : []])
+  }
 }

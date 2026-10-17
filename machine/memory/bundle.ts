@@ -113,6 +113,13 @@ export function collectBundle(chunks: readonly Uint8Array[]): Uint8Array {
   return bytes
 }
 
+// A canonical bundle names its root in its header, readable without its values.
+export function bundleRoot(bytes: Uint8Array): string {
+  const match = /^\{"root":"(sha256:[a-f0-9]{64})","values":\[/.exec(String.fromCharCode(...bytes.subarray(0, 92)))
+  if (!match) throw new Error('Invalid canonical bundle header')
+  return match[1]!
+}
+
 export function importBundle(bytes: Uint8Array, allowance: BundleLimits = bundleLimits): Readonly<{ memory: Memory; root: string }> {
   const reader = new BundleReader(allowance)
   const entries = reader.write(bytes)

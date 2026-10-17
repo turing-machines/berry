@@ -144,12 +144,12 @@ test('voice-only setup keeps voice inert until ordinary sign-in and separate exa
   assert.equal(peer.state.signins, 1); assert.equal(peer.state.rotations, 1)
 })
 
-test('fresh voice defaults never add selections, authority or limits to an existing predecessor machine', async t => {
+test('fresh voice defaults never add selections or limits to an existing predecessor machine, and its ceiling takes the newly declared voice permission', async t => {
   const f = await fixture(t), current = parse(await readFile(resolve('assemblies/assistant/machine.yaml'), 'utf8'))
   const oldLimits = {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}
   const predecessor = {...current, limits: oldLimits,
     // cancel_call is also a Builder capability; only voice-specific authority
-    // is absent here. Reopening still must retain the entire original grant set.
+    // is absent here. Reopening retains the entire original grant set.
     permissions: current.permissions.filter((id: string) => id !== 'webrtc-audio.open_audio'),
     capabilities: current.capabilities.filter((id: string) => id !== 'webrtc-audio.open_audio'),
     packages: Object.fromEntries(Object.entries(current.packages).filter(([name]) => !['berry/webrtc-audio', 'berry/gemini-live', 'berry/cloud-call'].includes(name)))}
@@ -167,7 +167,8 @@ test('fresh voice defaults never add selections, authority or limits to an exist
   assert.equal(opened.machine.id, id)
   assert.deepEqual(opened.assembly.limits, oldLimits)
   assert.deepEqual(await opened.machine.state!.get('machine.configuration', 'source'), source)
-  assert.deepEqual(await new MachinePermissions(opened.machine.state!).read(), permissions)
+  // The ceiling follows the newer app; the voice component itself stays unselected.
+  assert.deepEqual((await new MachinePermissions(opened.machine.state!).read()).permissions, [...permissions.permissions, 'webrtc-audio.open_audio'])
   assert.deepEqual(opened.machine.selections, selections)
   assert.deepEqual(await new ComponentManager(opened.machine.state!, []).list(), components)
   assert.equal(opened.machine.targets.some(item => item.id === 'webrtc-audio.open_audio'), false)
