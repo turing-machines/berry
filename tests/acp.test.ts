@@ -707,6 +707,28 @@ test('the shipped conversation continues an interrupted turn in the same native 
   assert.equal((await f.trace()).filter(event=>event.type==='prompt' && event.text==='Do not write').length,0,'An answer is not sent as a prompt')
 })
 
+// Incident 2026-10-17: every step replayed the whole ACP conversation from a
+// fresh heap, so a long conversation crossed the two-second compute deadline
+// and failed. A finished request continues the conversation as a new position.
+test('each finished turn continues the shipped conversation as a new position, so a step replays only its own turn',linux,async t=>{
+  const {f,machine,id,replies}=await shippedConversation(t)
+  const current=[] as number[]
+  for(let n=1;n<=4;n++){
+    const before=machine.inspect(id).position?.offset ?? 0
+    await machine.send(id,{id:'turn-'+n,content:'Turn '+n})
+    for(let i=0;i<2000 && !(await replies()).includes('Reply '+n+': Turn '+n);i++)await delay(10)
+    for(let i=0;i<2000 && (machine.inspect(id).position?.offset ?? 0)===before;i++)await delay(10)
+    const view=machine.inspect(id)
+    assert.ok((view.position?.offset ?? 0)>before,'Turn '+n+' ends its position')
+    current.push(view.calls.length-view.position!.offset)
+  }
+  assert.deepEqual((await replies()).filter(content=>String(content).startsWith('Reply ')),['Reply 1: Turn 1','Reply 2: Turn 2','Reply 3: Turn 3','Reply 4: Turn 4'])
+  assert.deepEqual(new Set(current).size,1,'Each new position starts from the same few calls, however long the conversation')
+  const trace=await f.trace()
+  assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['Turn 1','Turn 2','Turn 3','Turn 4'],'Nothing is sent twice')
+  assert.equal(trace.filter(event=>event.type==='new').length,1,'One native session serves every position')
+})
+
 test('without native restoration the shipped conversation answers that it cannot continue and starts fresh only on request',linux,async t=>{
   const {f,machine,id,replies,records}=await shippedConversation(t,async home=>{await writeFile(join(home,'no-resume'),'');await writeFile(join(home,'no-resume-mcp'),'')})
   await machine.send(id,{id:'lost',content:'loss'})

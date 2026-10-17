@@ -23,9 +23,11 @@ port:
   input: true
   output: true
   limits: {messages: 4096, bytes: 8388608, pending: 16}
+next: conversation
 ---
 export default async function(input, tools, context) {
-  context.emit({type: 'conversation.activity', state: 'preparing'}, 'progress');
+  const resume = input && typeof input === 'object' && input.resume && typeof input.resume.session === 'string' ? input.resume : undefined;
+  if (!resume?.opened) context.emit({type: 'conversation.activity', state: 'preparing'}, 'progress');
   const own = await tools["machine.session.read"]({});
   const controls = new Set(['acp.session', 'machine.call.read', 'machine.call.send', 'machine.call.cancel', 'machine.user.request', 'machine.user.terminal', 'machine.ui.unpublish', 'machine.session.read']);
   const a2uiReply = 'For this prepared A2UI input handler, use machine.ui.publish format:"a2ui", not a catalog or renderer version. The document is an array: {version:"v0.9.1",createSurface:{surfaceId:"form",catalogId:theLoadedCatalogId}}, {version:"v0.9.1",updateComponents:{surfaceId:"form",components:yourComponents}}, {version:"v0.9.1",updateDataModel:{surfaceId:"form",value:{note:""}}}. Define root and all children using the loaded component schemas. Set the Button action to {event:{name:yourBoundActionName,context:{content:{path:"/note"}}}}. The user click produces the original A2UI envelope; a2ui_input validates it and forwards its content text.';
@@ -33,12 +35,13 @@ export default async function(input, tools, context) {
     ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call machine.ui.publish with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "machine.ui.send"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"machine.ui.send" with access:{input:"thread"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:own.preparation,entry:'a2ui_input',access:{input:'thread'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call machine.ui.send yourself to simulate a click; wait for the user. Use machine.session.state.read/machine.session.state.write for retained session data. Reading the catalog grants no other tools.'}
     : item);
   const offered = new Set(catalog.map(item => item.name));
-  const resume = input && typeof input === 'object' && input.resume && typeof input.resume.session === 'string' ? input.resume : undefined;
-  let session = resume?.session, configuration = resume?.configuration, blocked = false, pending, opening = true, reconnectable = false;
+  let session = resume?.session, configuration = resume?.configuration, blocked = false, pending, opening = !resume?.opened, reconnectable = false;
   // Public invocation can carry its first request in the accepted arguments.
   // Ordinary chat opening has no input and waits for its first Port message.
-  const imported = input && typeof input === 'object' && input.type === 'conversation.open'
-    && input.session && typeof input.session.$ref === 'string' && Object.keys(input).length === 2;
+  // An imported conversation keeps the native session it opened.
+  const native = resume ? resume.native : input && typeof input === 'object' && input.type === 'conversation.open'
+    && input.session && typeof input.session.$ref === 'string' && Object.keys(input).length === 2 ? input.session : undefined;
+  const imported = native !== undefined;
   const queued = input === undefined || imported || resume ? [] : [{id: 'invocation-input', content: input}];
   const receive = () => pending ??= context.receive();
   const take = async () => {const value = await receive(); pending = undefined; return value;};
@@ -47,7 +50,15 @@ export default async function(input, tools, context) {
   // record shows what was already done, so this is a new prompt, never a replay.
   const continuation = 'Your previous turn was interrupted before it finished. Continue the task from where you stopped. Check what was already done and do not repeat completed steps.';
   const continued = new Map();
+  // Every step replays this position's calls from a fresh heap. A finished
+  // request ends the position, and the conversation continues as a new one
+  // from its open session, so a step recomputes only the current turn, never
+  // the whole conversation. A message already taken stays in this position.
+  let settled = false;
   for (;;) {
+    if (settled && !queued.length && pending === undefined && typeof session === 'string')
+      return {resume: {session, ...(configuration === undefined ? {} : {configuration}), ...(imported ? {native} : {}), opened: true}};
+    settled = false;
     // Explicitly opening this agent inspects its native session without a prompt.
     // Reopening the client reads the same retained execution, not a new session.
     const starting = opening; opening = false;
@@ -61,7 +72,7 @@ export default async function(input, tools, context) {
     if (message.content && typeof message.content === 'object' && (message.content.inputResponse || message.content.interactionResponse)) continue;
     if (blocked) continue;
     const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
-    const request = initial ? imported ? {operation: 'open', native: input.session} : {operation: 'inspect', ...(session ? {session} : {}), ...(configuration ? {configuration} : {})} : change ? {operation: 'configure', session,
+    const request = initial ? imported ? {operation: 'open', native} : {operation: 'inspect', ...(session ? {session} : {}), ...(configuration ? {configuration} : {})} : change ? {operation: 'configure', session,
       revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
       // Another thread's, a schedule's or an endpoint's message tells the agent where it came from.
       : {operation: 'prompt', content: message.content, ...(message.source ? {from: {id: message.id, source: message.source,
@@ -247,6 +258,7 @@ export default async function(input, tools, context) {
       await Promise.all([...delegated.values()].map(item => item.work));
       if (callbackFailure) throw new Error('Original Tool callback delivery is unconfirmed');
       finished = true;
+      settled = true;
       session = result.session;
       configuration = result.configuration;
       continued.delete(owed.id);

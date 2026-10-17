@@ -105,6 +105,10 @@ there is no text-only fallback. Refusal returns current settings and permits a
 new explicit input. Oversized permission descriptions refuse before approval.
 Ordinary code continuation restores prior receipts and outputs without
 dispatching accepted calls again.
+Since version 15 each finished request ends the conversation's position: it
+continues as a new one from its open session (`resume` with `opened`), so a
+step replays only the current turn and its compute stays bounded however long
+the conversation grows. A message taken during the turn stays in its position.
 Version 13 continues an interrupted turn (host restart, lost process, failed
 admission) in the same native session: its result stays unknown, the component
 releases the session once its processes are confirmed stopped, and the
