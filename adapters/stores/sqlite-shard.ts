@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite'
 import {closeSync, openSync} from 'node:fs'
-import {SqliteRecords, journalSchema, journalVersion, upgradeJournal} from './sqlite-records.ts'
+import {SqliteRecords, journalSchema, journalVersion} from './sqlite-records.ts'
 import {durableSync} from './sqlite.ts'
 import {readRecord} from '../../machine/history/record.ts'
 import {encode, address} from '../../machine/memory/value.ts'
@@ -26,7 +26,6 @@ export class SqliteShard {
       const version = db.prepare('PRAGMA user_version').get()!.user_version
       if (id === 0 && version === 0 && !db.prepare('SELECT name FROM sqlite_schema').all().length)
         db.exec(journalSchema(true) + `PRAGMA application_id=${applicationId}; PRAGMA user_version=${journalVersion}`)
-      else if (id === applicationId && version === 2) upgradeJournal(db, true)
       else if (id !== applicationId || version !== journalVersion) throw new Error('Not a supported shared Berry journal')
       db.exec('COMMIT')
       // Opening never scans the whole file: a pool's journal holds thousands of

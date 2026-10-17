@@ -7,7 +7,7 @@ import {address, encode} from '../../machine/memory/value.ts'
 import {type StoreBoundary, type ContentLocation, type StoreRecord} from '../../machine/history/store.ts'
 import {hasKeys} from '../../utils/object.ts'
 import {readRecord} from '../../machine/history/record.ts'
-import {SqliteRecords, journalSchema, journalVersion, upgradeJournal} from './sqlite-records.ts'
+import {SqliteRecords, journalSchema, journalVersion} from './sqlite-records.ts'
 
 const applicationId = 0x42455259
 // synchronous=EXTRA selects when to sync. On macOS, fullfsync separately asks
@@ -73,7 +73,6 @@ export class SqliteStore {
       const version = this.#db.prepare('PRAGMA user_version').get()!['user_version']
       const tables = this.#db.prepare('SELECT name FROM sqlite_schema').all()
       if (!this.#readOnly && id === 0 && version === 0 && tables.length === 0) this.#db.exec(schema)
-      else if (!this.#readOnly && id === applicationId && version === 2) upgradeJournal(this.#db, false)
       else if (id !== applicationId || version !== journalVersion) throw new Error('Not a supported Berry history database')
       // The read transaction pins one database snapshot for the complete probe.
       // Its connection cannot create a database, repair it, or acquire a writer.

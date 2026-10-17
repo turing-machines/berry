@@ -489,12 +489,15 @@ inline bytes as base64 inside content parts under this same JSON contract.
 URL parts retain references, not fetched snapshots. Dedicated large-object
 storage and binary streaming remain future work.
 
-**Commits.** A Store record is canonical JSON `{commit, hash, values, blocks,
-checksum}`. `hash` addresses the unchanged logical commit; `values` maps new
-logical addresses to `{root, bytes}` descriptors; `blocks` carries only newly
-admitted shared pages. `checksum` covers the complete physical envelope except
-itself. SQLite schema 2 keeps commit metadata and indexed pages in the same
-transaction. A commit has exactly these fields:
+**Commits.** A Store record is canonical JSON `{commit, hash, values, blocks}`.
+`hash` addresses the unchanged logical commit; `values` maps new logical
+addresses to `{root, bytes}` descriptors; `blocks` carries only newly admitted
+shared pages. The commit hash chain and content addresses carry integrity; a
+record has no separate checksum. SQLite journal layout 3 keeps each commit's
+envelope and its pages (body, size and links) in the same transaction, in
+rowid tables. Opening reads envelopes and page links only; a page body is read
+and verified against its address when a value needs it. A commit has exactly
+these fields:
 
 ```text
 version:   1
@@ -643,11 +646,13 @@ to identify exact caller JSON. Physical roots, byte lengths and page links are
 derived indexes; a physical link never grants access to another logical value.
 Text and collection pages share unchanged content across revisions. Preparing
 a commit validates explicit content edges before IO; publication follows the
-single storage acknowledgement. Logical commits remain version 1, SQLite is
-schema 2, and portable bundles use version 2. Old physical formats require the
-explicit offline repacker; normal opening never converts or resets them.
+single storage acknowledgement. Logical commits remain version 1, SQLite journals
+use layout 3, and portable bundles use version 2. Old physical formats (schema 1
+and layout 2) require the explicit offline repacker; normal opening never
+converts or resets them.
 
-**Reading content on demand.** Opening still scans and validates every record.
+**Reading content on demand.** Opening scans every commit envelope and the links
+of its pages, never page bodies.
 Ordinary values are then released. A cache miss asks the same Store for groups
 of at most 32 indexed physical pages in their accepted record sequences. History
 checks page encoding and addresses, bounded expanded bytes/entries/traversal,

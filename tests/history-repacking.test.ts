@@ -8,7 +8,8 @@ import {tmpdir} from 'node:os'
 import {repackHistory} from '../scripts/repack-history.ts'
 import {History} from '../machine/history/history.ts'
 import {FileStore} from '../adapters/stores/file.ts'
-import {address, encode, type Json} from '../machine/memory/value.ts'
+import {address, encode, EncodedValue, type Json} from '../machine/memory/value.ts'
+import {createRecord} from '../machine/history/record.ts'
 import {reference} from '../machine/memory/reference.ts'
 import type {Commit} from '../machine/history/store.ts'
 
@@ -70,4 +71,34 @@ test('corruption, active writer and pending replacement never publish or replace
   await assert.rejects(repackHistory(source, output), /pending History replacement/)
   await assert.rejects(stat(output), {code: 'ENOENT'})
   assert.deepEqual(await readFile(source), before)
+})
+
+test('a layout 2 History repacks into the current journal with every commit, page and value', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-history-layout2-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const source = join(directory, 'layout2.sqlite'), output = join(directory, 'packed.sqlite')
+  const values = new Map<string, Json>(), db = new DatabaseSync(source)
+  db.exec(`CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
+    CREATE TABLE blocks (ref TEXT PRIMARY KEY, sequence INTEGER NOT NULL REFERENCES commits(sequence), value TEXT NOT NULL) STRICT;
+    CREATE INDEX blocks_sequence ON blocks(sequence); PRAGMA application_id=1111839321; PRAGMA user_version=2`)
+  let previous: string | null = null
+  const written = new Set<string>()
+  for (let sequence = 3; sequence < 9; sequence++) {
+    const value = {text: 'layout two source\n'.repeat(900 + sequence)}, ref = address(value), entries = sequence === 3 ? {} : {[ref]: new EncodedValue(value)}
+    const commit: Commit = {version: 1, machineId: 'layout-two', sequence, previous: previous === null ? null : reference(previous),
+      events: sequence === 3 ? [] : [{type: 'kept', value: reference(ref)}], values: Object.keys(entries).map(reference)}
+    const {blocks, ...envelope} = createRecord(commit, entries, page => written.has(page))
+    db.prepare('INSERT INTO commits VALUES (?, ?)').run(sequence, encode({...envelope, checksum: address({...envelope, blocks})}))
+    for (const [page, body] of Object.entries(blocks)) {db.prepare('INSERT INTO blocks VALUES (?, ?, ?)').run(page, sequence, encode(body)); written.add(page)}
+    previous = envelope.hash
+    if (sequence !== 3) values.set(ref, value)
+  }
+  db.close()
+  const report = await repackHistory(source, output)
+  assert.equal(report.head, previous); assert.equal(report.generation, 3); assert.equal(report.revision, 9)
+  const history = await History.open(new FileStore(output), () => assert.fail('Must retain original identity'))
+  try {
+    assert.equal(history.machineId, 'layout-two')
+    for (const [ref, value] of values) assert.deepEqual(await history.value(ref), value)
+  } finally {await history.close()}
 })

@@ -2,7 +2,6 @@ import {type DatabaseSync, type StatementSync, type SQLInputValue} from 'node:sq
 import {validateReadBatch, type ContentLocation, type StoreBoundary, type StoreRecord} from '../../machine/history/store.ts'
 import {journalParts, journalEntry, type PageLinks} from '../../machine/history/record.ts'
 import {address, encode, parse, type Json} from '../../machine/memory/value.ts'
-import {validateBlock} from '../../machine/memory/document.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 
 // Journal layout 3. A commit row holds its envelope; a page row holds the
@@ -22,27 +21,6 @@ export function journalSchema(scoped: boolean): string {
     CREATE INDEX blocks_sequence ON blocks(${key}sequence);` + (scoped ? `
     CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL, head TEXT NOT NULL, value TEXT NOT NULL) STRICT;
     CREATE UNIQUE INDEX checkpoints_key ON checkpoints(namespace, key);` : '')
-}
-
-// Layout 2 stored complete records under a checksum in WITHOUT ROWID tables.
-// Upgrading rewrites each record once into layout 3 inside the caller's
-// exclusive transaction; it keeps every commit and page.
-export function upgradeJournal(db: DatabaseSync, scoped: boolean): void {
-  const machine = scoped ? 'namespace, ' : ''
-  db.exec('ALTER TABLE commits RENAME TO commits_2; ALTER TABLE blocks RENAME TO blocks_2; DROP INDEX blocks_sequence;'
-    + (scoped ? ' ALTER TABLE checkpoints RENAME TO checkpoints_2;' : '') + journalSchema(scoped))
-  const commit = db.prepare(`INSERT INTO commits(${machine}sequence, envelope) VALUES (${scoped ? '?, ' : ''}?, ?)`)
-  const block = db.prepare(`INSERT INTO blocks(${machine}sequence, ref, bytes, linked_blocks, linked_values, body) VALUES (${scoped ? '?, ' : ''}?, ?, ?, ?, ?, ?)`)
-  for (const row of db.prepare(`SELECT ${machine}sequence, record FROM commits_2 ORDER BY ${machine}sequence`).iterate()) {
-    const {checksum: _, ...envelope} = parse(row.record as string) as Record<string, Json>
-    commit.run(...(scoped ? [row.namespace as string] : []), row.sequence as number, encode(envelope))
-  }
-  for (const row of db.prepare(`SELECT ${machine}ref, sequence, value FROM blocks_2`).iterate()) {
-    const ref = row.ref as string, links = validateBlock(ref, parse(row.value as string))
-    block.run(...(scoped ? [row.namespace as string] : []), row.sequence as number, refBytes(ref), ...pageColumns(links), row.value as string)
-  }
-  if (scoped) db.exec('INSERT INTO checkpoints SELECT namespace, key, head, value FROM checkpoints_2; DROP TABLE checkpoints_2;')
-  db.exec(`DROP TABLE blocks_2; DROP TABLE commits_2; PRAGMA user_version=${journalVersion}`)
 }
 
 const pageColumns = (links: PageLinks): [number, string | null, string | null] =>

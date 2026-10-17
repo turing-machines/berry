@@ -53,27 +53,3 @@ test('SQLite keeps one indexed payload copy and rolls back metadata with a rejec
   } finally {database.close()}
 })
 
-test('a layout 2 History upgrades once in place and keeps every commit and page', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'berry-journal-upgrade-')), path = join(directory, 'history.sqlite')
-  t.after(() => rm(directory, {recursive: true, force: true}))
-  const data = {text: 'retained source\n'.repeat(4096)}, ref = address(data)
-  const first: Commit = {version: 1, machineId: 'upgrade', sequence: 0, previous: null, values: [], events: []}
-  const second: Commit = {version: 1, machineId: 'upgrade', sequence: 1, previous: reference(address(first)), values: [reference(ref)], events: [{type: 'kept'}]}
-  const records = [createRecord(first, {}, () => false), createRecord(second, {[ref]: new EncodedValue(data)}, () => false)]
-  const legacy = new DatabaseSync(path)
-  legacy.exec(`CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
-    CREATE TABLE blocks (ref TEXT PRIMARY KEY, sequence INTEGER NOT NULL REFERENCES commits(sequence), value TEXT NOT NULL) STRICT;
-    CREATE INDEX blocks_sequence ON blocks(sequence); PRAGMA application_id=${0x42455259}; PRAGMA user_version=2`)
-  for (const {blocks, ...envelope} of records) {
-    legacy.prepare('INSERT INTO commits VALUES (?, ?)').run(envelope.commit.sequence, encode({...envelope, checksum: address('layout 2')}))
-    for (const [page, body] of Object.entries(blocks)) legacy.prepare('INSERT INTO blocks VALUES (?, ?, ?)').run(page, envelope.commit.sequence, encode(body))
-  }
-  legacy.close()
-  const store = new SqliteStore(path)
-  try {
-    assert.deepEqual(store.page(-1), records.map(record => ({sequence: record.commit.sequence, record: encode(record)})))
-    for (const [page, body] of Object.entries(records[1]!.blocks)) assert.deepEqual(store.get([{sequence: 1, ref: page}]), [encode(body)])
-  } finally {store.close()}
-  const upgraded = new DatabaseSync(path, {readOnly: true})
-  try {assert.equal(upgraded.prepare('PRAGMA user_version').get()!.user_version, 3)} finally {upgraded.close()}
-})

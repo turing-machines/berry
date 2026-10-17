@@ -30,15 +30,37 @@ export async function repackHistory(source: string, output: string) {
     }
     original = new DatabaseSync(source, {readOnly: true, allowExtension: false})
     original.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN')
-    if (original.prepare('PRAGMA application_id').get()!.application_id !== 0x42455259
-      || original.prepare('PRAGMA user_version').get()!.user_version !== 1) throw new Error('Expected a Berry schema-1 History snapshot')
+    const layout = original.prepare('PRAGMA user_version').get()!.user_version
+    if (original.prepare('PRAGMA application_id').get()!.application_id !== 0x42455259 || layout !== 1 && layout !== 2)
+      throw new Error('Expected a Berry schema-1 or layout-2 History snapshot')
     const integrity = original.prepare('PRAGMA quick_check').all()
     if (integrity.length !== 1 || integrity[0]!.quick_check !== 'ok') throw new Error('Corrupt source History')
     target = new SqliteStore(candidate)
     const values = new Set<string>(), blocks = new Set<string>()
     let previous: string | null = null, sequence: number | undefined, generation = 0, machineId = '', commits = 0, logicalBytes = 0
+    if (layout === 2) {
+      // Layout 2 kept each record's pages beside a checksummed envelope. Copy
+      // every verified record; layout 3 storage re-verifies each page.
+      const pagesOf = original.prepare('SELECT ref, value FROM blocks WHERE sequence = ? ORDER BY ref')
+      for (const row of original.prepare('SELECT sequence, record FROM commits ORDER BY sequence').iterate()) {
+        if (typeof row.sequence !== 'number' || typeof row.record !== 'string') throw new Error('Invalid source record')
+        const value = parse(row.record)
+        if (!isObject(value) || !hasKeys(value, ['checksum', 'commit', 'hash', 'values']) || encode(value) !== row.record) throw new Error('Invalid source envelope')
+        const {checksum, ...envelope} = value, pages: Record<string, Json> = {}
+        for (const page of pagesOf.iterate(row.sequence)) pages[page.ref as string] = parse(page.value as string)
+        const record = {...envelope, blocks: pages}
+        if (address(record) !== checksum) throw new Error('Corrupt source record')
+        const commit = envelope.commit as unknown as Commit
+        if (commits === 0) {generation = commit.sequence; target.initialize([{sequence: commit.sequence, record: encode(record)}])}
+        else target.append(commit.sequence, encode(record))
+        for (const [ref, stored] of Object.entries(envelope.values as Record<string, {bytes: number}>)) {values.add(ref); logicalBytes += stored.bytes}
+        for (const ref of Object.keys(pages)) blocks.add(ref)
+        values.add(envelope.hash as string)
+        machineId = commit.machineId; previous = envelope.hash as string; sequence = commit.sequence + 1; commits++
+      }
+    }
     const read = original.prepare('SELECT record FROM commits WHERE sequence = ?')
-    for (const row of original.prepare('SELECT sequence, length(CAST(record AS BLOB)) AS bytes FROM commits ORDER BY sequence').iterate()) {
+    if (layout === 1) for (const row of original.prepare('SELECT sequence, length(CAST(record AS BLOB)) AS bytes FROM commits ORDER BY sequence').iterate()) {
       if (typeof row.sequence !== 'number' || typeof row.bytes !== 'number' || row.bytes > 256 * 1024 * 1024)
         throw new Error('Source record exceeds the offline conversion allowance')
       const text = read.get(row.sequence)!.record
