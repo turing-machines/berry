@@ -1,0 +1,11 @@
+{
+  "description": "Commenting on a selection and dragging content into the composer: the packaged Windows journey with system-pointer drags. Run it when that code changes, not with every client change.",
+  "tests": [
+    "tests/client-annotation.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/selection-comment.ts"
+    }
+  ]
+}
