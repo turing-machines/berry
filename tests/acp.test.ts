@@ -717,9 +717,12 @@ test('each finished turn continues the shipped conversation as a new position, s
     const before=machine.inspect(id).position?.offset ?? 0
     await machine.send(id,{id:'turn-'+n,content:'Turn '+n})
     for(let i=0;i<2000 && !(await replies()).includes('Reply '+n+': Turn '+n);i++)await delay(10)
-    for(let i=0;i<2000 && (machine.inspect(id).position?.offset ?? 0)===before;i++)await delay(10)
+    // The new position settles once it waits for the next message with every call it made answered.
+    const settled=()=>{const view=machine.inspect(id)
+      return (view.position?.offset ?? 0)>before && view.waitingInput && view.calls.slice(view.position!.offset).every(call=>call.outcome)}
+    for(let i=0;i<2000 && !settled();i++)await delay(10)
     const view=machine.inspect(id)
-    assert.ok((view.position?.offset ?? 0)>before,'Turn '+n+' ends its position')
+    assert.ok(settled(),'Turn '+n+' ends its position and the next one waits for input')
     current.push(view.calls.length-view.position!.offset)
   }
   assert.deepEqual((await replies()).filter(content=>String(content).startsWith('Reply ')),['Reply 1: Turn 1','Reply 2: Turn 2','Reply 3: Turn 3','Reply 4: Turn 4'])
