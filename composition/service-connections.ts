@@ -6,7 +6,7 @@ import type { Clock } from '../machine/control/clock.ts'
 import {immutable, type Json} from '../machine/memory/value.ts'
 import { JsonLines } from '../components/computer/json-lines.ts'
 import { InvalidParams } from '../machine/control/tool-definition.ts'
-import { validateMessage } from '../machine/ports/port.ts'
+import { portRecord, validateMessage } from '../machine/ports/port.ts'
 import {RecipientAccess} from './recipient.ts'
 import type {CallAuthority, InvocationAuthority} from '../machine/invocation-authority.ts'
 
@@ -246,7 +246,8 @@ export class ServiceConnections {
   async #ended(id: string, service: string, execution: string, error?: string): Promise<void> {
     if (!this.#machine.available) return
     const view = this.#machine.inspect(execution), messageId = `${id}:closed`
-    if (view.outcome || view.ports[execution]?.records.some(record => record.id === messageId && record.direction === 'input')) return
+    const port = view.ports[execution]
+    if (view.outcome || port && portRecord(port, 'input', messageId)) return
     await this.#machine.send(execution, { id: messageId, content: { service, connection: id, closed: true,
       ...(error ? {error} : {}) }, source: {endpoint: service} })
   }

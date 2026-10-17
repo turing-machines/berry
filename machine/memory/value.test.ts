@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {address, encode, immutable, EncodedValue, type Json} from './value.ts'
+import {address, append, encode, immutable, EncodedValue, type Json} from './value.ts'
 
 test('encoded values bind an owned snapshot to canonical identity and UTF-8 size without retaining payload encodings', () => {
   const source = {text: '🍓\n"exact"', nested: [{a: 1}]}, prepared = new EncodedValue(source)
@@ -57,4 +57,20 @@ test('snapshot sharing preserves canonical values, hostile property checks and t
     assert.throws(() => immutable(value))
     assert.throws(() => immutable({held, value}))
   }
+})
+
+test('appending to a snapshot array equals snapshotting the extended array without walking its prefix again', () => {
+  const held: readonly Json[] = immutable([{a: 1}, 'b']), item = {z: 1, a: [2]}
+  const appended = append(held, item)
+  item.a.push(3)
+  assert.deepEqual(appended, [{a: 1}, 'b', {z: 1, a: [2]}], 'The element is snapshotted as it was appended')
+  assert.ok(Object.isFrozen(appended) && Object.isFrozen(appended[2]))
+  assert.equal(immutable(appended), appended, 'The extension is an owned snapshot')
+  assert.equal(encode(appended), '[{"a":1},"b",{"a":[2],"z":1}]')
+  assert.deepEqual(held, [{a: 1}, 'b'], 'The prefix is unchanged')
+  assert.deepEqual(append([1], 2), [1, 2], 'An array this codec did not snapshot is validated whole')
+  let deep: Json = null
+  for (let i = 0; i < 127; i++) deep = [deep]
+  assert.equal(append(immutable([]), deep).length, 1)
+  assert.throws(() => append(immutable([]), [deep]), /nesting exceeds 128/)
 })

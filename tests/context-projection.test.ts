@@ -22,7 +22,7 @@ test('conversation projection preserves current-input provenance outside recent 
   const calls = [{id: 'turn-0', target: {id: 'model', definition: {name: 'generate'}}, childId: null},
     {id: 'route-first', target: {id: 'route', definition: {name: 'route_request'}}, childId: 'earlier'},
     {id: 'route-current', target: {id: 'route', definition: {name: 'route_request'}}, childId: 'current'}]
-  const caller = {id: 'caller', ports: {caller: {records: [{...message, direction: 'input'}], pending: []}}, input: 'original-input', calls} as unknown as ExecutionView
+  const caller = {id: 'caller', ports: {caller: {records: [{...message, sequence: 1, direction: 'input'}], pending: []}}, input: 'original-input', calls} as unknown as ExecutionView
   const access = {atCall: async (id: string) => id === 'read' ? {parentCallId: 'route-current'} as ExecutionView : caller,
     value: async () => ({parts: [{text: 'Earlier invocation input'}, {mediaType: 'image/png', raw: message.content.parts[1]!.raw!}]}),
     describeState: async () => ({context})}

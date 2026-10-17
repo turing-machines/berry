@@ -1,6 +1,6 @@
 import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
-import { encode, immutable, type Json } from '../memory/value.ts'
+import { append, encode, immutable, type Json } from '../memory/value.ts'
 
 export type PortDefinition = Readonly<{
   input: boolean
@@ -82,28 +82,48 @@ export function messageProvenance(value: Pick<Message, 'source' | 'correlation'>
   return {...(value.source ? {source: value.source} : {}), ...(value.correlation !== undefined ? {correlation: value.correlation} : {})}
 }
 
-// Replay owns both the mutable records and their identity set until Control
-// seals the projection. Ordinary admissions never receive that ownership.
+// Records extended from one another share an index of each identity's
+// positions: every sequence at which some extension placed it, as a draft and a
+// retried transaction may place it differently. An identity is in records
+// exactly when it stands at one of its positions.
+const indexes = new WeakMap<readonly PortRecord[], Map<string, number[]>>()
+function indexed(records: readonly PortRecord[]): Map<string, number[]> {
+  let index = indexes.get(records)
+  if (!index) indexes.set(records, index = new Map(records.map(record => [`${record.direction}/${record.id}`, [record.sequence]])))
+  return index
+}
+
+export function portRecord(state: PortState, direction: PortRecord['direction'], id: string): PortRecord | undefined {
+  for (const sequence of indexed(state.records).get(`${direction}/${id}`) ?? []) {
+    const record = state.records[sequence - 1]
+    if (record?.direction === direction && record.id === id) return record
+  }
+  return undefined
+}
+
+// Replay owns the mutable records until Control seals the projection. Ordinary
+// admissions never receive that ownership.
 // The quota counts each record's canonical encoding with its content inline:
 // the content's canonical size replaces the spelling of its reference.
-export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, contentBytes: number, replay?: Set<string>): PortState {
+export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, contentBytes: number, replay = false): PortState {
   validatePort(definition)
   if (!record || !hasKeys(record, ['content', 'direction', 'id', 'kind', 'sequence'], ['source', 'correlation'])
     || !['input', 'output'].includes(record.direction) || !['message', 'progress'].includes(record.kind)
     || record.direction === 'input' && record.kind !== 'message' || !definition[record.direction]
     || typeof record.id !== 'string' || !record.id || record.id.length > 256 || typeof record.content !== 'string'
-    || record.sequence !== state.records.length + 1
-    || (replay ? replay.has(`${record.direction}/${record.id}`)
-      : state.records.some(prior => prior.direction === record.direction && prior.id === record.id))) throw new Error('Invalid port record or sequence')
+    || record.sequence !== state.records.length + 1 || portRecord(state, record.direction, record.id)) throw new Error('Invalid port record or sequence')
   validateProvenance(record)
   if (!Number.isSafeInteger(contentBytes) || contentBytes < 1) throw new Error('Invalid port content size')
   const bytes = state.bytes + utf8Length(encode(record)) - utf8Length(JSON.stringify(record.content)) + contentBytes
   if (state.records.length >= definition.limits.messages || bytes > definition.limits.bytes
     || record.direction === 'input' && state.pending.length >= definition.limits.pending) throw new Error('Port allowance exceeded')
-  const records = replay ? state.records as PortRecord[] : [...state.records]
-  records.push(record)
+  const index = indexed(state.records), key = `${record.direction}/${record.id}`, positions = index.get(key)
+  if (!positions) index.set(key, [record.sequence])
+  else if (!positions.includes(record.sequence)) positions.push(record.sequence)
+  let records = state.records
+  if (replay) (records as PortRecord[]).push(record)
+  else indexes.set(records = append(records, record), index)
   const next = { records, bytes, pending: record.direction === 'input' ? [...state.pending, record.id] : state.pending }
-  replay?.add(`${record.direction}/${record.id}`)
   return replay ? next : immutable(next)
 }
 

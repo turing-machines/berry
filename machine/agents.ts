@@ -654,15 +654,16 @@ export class Agents {
   }
 
   // Every opened session follows its agent when the machine opens or a
-  // selection changes, so none waits for input to move to its current program.
+  // selection changes, so none waits for input to move to its current program:
+  // input from endpoints and schedules reaches a session without Agents.send.
+  // A session follows once, not once per continuation or thread.
   async followSelections(): Promise<void> {
     const machine = this.#machine
     if (!machine.state) return
     let after = 0
     for (;;) {
       const page = machine.queries.list({roots: true, after, limit: 128})
-      for (const view of page.items) if (this.#opened(machine.inspect(machine.queries.first(view.id))))
-        await this.#follow(machine.queries.first(view.id))
+      for (const view of page.items) if (machine.queries.session(view.id) === view.id && this.#opened(view)) await this.#follow(view.id)
       if (!page.more) return
       after = page.cursor
     }

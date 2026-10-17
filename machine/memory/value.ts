@@ -3,7 +3,7 @@ import {jsonCodec, type Json} from './json.ts'
 import {utf8Length} from '../../utils/utf8.ts'
 export type {Json} from './json.ts'
 
-export const {encode, immutable, parse} = jsonCodec()
+export const {encode, immutable, append, parse} = jsonCodec()
 
 export function digest(text: string): string {
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
