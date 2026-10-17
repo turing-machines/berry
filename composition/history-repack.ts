@@ -12,6 +12,9 @@ import {address, encode, parse, EncodedValue, type Json} from '../machine/memory
 import {isReference, reference, references} from '../machine/memory/reference.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
+// The History layouts this conversion reads: schema 1 and journal layout 2.
+export const repackedLayouts: readonly number[] = [1, 2]
+
 // Explicit offline conversion, never imported by the runtime. The source is a
 // read-only pinned snapshot; publication creates a separate verified file and
 // refuses replacement. Desktop delivery retains ownership of installation.
@@ -31,7 +34,7 @@ export async function repackHistory(source: string, output: string) {
     original = new DatabaseSync(source, {readOnly: true, allowExtension: false})
     original.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN')
     const layout = original.prepare('PRAGMA user_version').get()!.user_version
-    if (original.prepare('PRAGMA application_id').get()!.application_id !== 0x42455259 || layout !== 1 && layout !== 2)
+    if (original.prepare('PRAGMA application_id').get()!.application_id !== 0x42455259 || !repackedLayouts.includes(Number(layout)))
       throw new Error('Expected a Berry schema-1 or layout-2 History snapshot')
     const integrity = original.prepare('PRAGMA quick_check').all()
     if (integrity.length !== 1 || integrity[0]!.quick_check !== 'ok') throw new Error('Corrupt source History')

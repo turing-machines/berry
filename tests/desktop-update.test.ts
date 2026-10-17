@@ -28,7 +28,7 @@ test('installer bootstrap has no dependency on worktree packages or generated UI
   assert.equal(result.status, 0, result.stderr)
 })
 
-test('explicit desktop repacking preserves original bytes and all logical records under continuous writer exclusion', async t => {
+for (const layout of [1, 2] as const) test(`explicit desktop repacking of a ${layout === 1 ? 'schema 1' : 'layout 2'} History preserves original bytes and all logical records under continuous writer exclusion`, async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-desktop-repacking-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   symlinkSync(realpathSync('node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
@@ -64,14 +64,26 @@ test('explicit desktop repacking preserves original bytes and all logical record
   const original = await compose(join(root, 'fixture.sqlite'), [], 1)
   await original.state!.set('user', 'document', 0, {text: 'The exact original document'})
   await original.close()
-  const history = await History.open(new FileStore(join(root, 'fixture.sqlite'), {readOnly: true}), () => assert.fail())
-  const rows = []
+  const fixture = new FileStore(join(root, 'fixture.sqlite'), {readOnly: true}), history = await History.open(fixture, () => assert.fail())
+  const rows = [], records = await Array.fromAsync(fixture.read())
   for (const commit of history.commits) rows.push({commit, hash: address(commit), values: Object.fromEntries(
     await Promise.all(commit.values.map(async ref => [ref.$ref, await history.value(ref.$ref)])))})
   await history.close()
   const old = new DatabaseSync(state)
-  old.exec('CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT; PRAGMA application_id=1111839321; PRAGMA user_version=1')
-  for (const row of rows) old.prepare('INSERT INTO commits VALUES (?, ?)').run(row.commit.sequence, encode(row))
+  if (layout === 1) {
+    old.exec('CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT; PRAGMA application_id=1111839321; PRAGMA user_version=1')
+    for (const row of rows) old.prepare('INSERT INTO commits VALUES (?, ?)').run(row.commit.sequence, encode(row))
+  } else {
+    // Layout 2 kept each record's envelope with a checksum and its pages beside it.
+    old.exec(`CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
+      CREATE TABLE blocks (ref TEXT PRIMARY KEY, sequence INTEGER NOT NULL REFERENCES commits(sequence), value TEXT NOT NULL) STRICT;
+      CREATE INDEX blocks_sequence ON blocks(sequence); PRAGMA application_id=1111839321; PRAGMA user_version=2`)
+    for (const text of records) {
+      const {blocks, ...envelope} = JSON.parse(text) as {blocks: Record<string, unknown>; commit: {sequence: number}}
+      old.prepare('INSERT INTO commits VALUES (?, ?)').run(envelope.commit.sequence, encode({...envelope, checksum: address({...envelope, blocks} as never)} as never))
+      for (const [page, body] of Object.entries(blocks)) old.prepare('INSERT INTO blocks VALUES (?, ?, ?)').run(page, envelope.commit.sequence, encode(body as never))
+    }
+  }
   old.close()
   const bytes = readFileSync(state), target = join(root, 'installed'), head = rows.at(-1)!.hash
   await assert.rejects(updateDesktop(source, target, state, () => {}), /supported Berry history/)
