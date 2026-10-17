@@ -6,6 +6,7 @@ import {Bindings} from '../machine/control/bindings.ts'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {encodeSnapshot} from '../machine/history/snapshot.ts'
+import {address} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {FileStorePool} from '../adapters/stores/pool.ts'
@@ -32,7 +33,9 @@ async function open(records: readonly string[], clock: Setup['clock'], snapshot?
   if (snapshot) await store.saveSnapshot(snapshot)
   const history = await History.open(store, () => 'test-machine', {snapshot: true})
   if (!State.restore(history, history.takeSection('state'))) await history.hydrate()
+  new State(history)
   const control = await Control.open(history, new Bindings(bindings()), clock, 4, undefined, history.takeSection('control'))
+  history.evict()
   return {history, control}
 }
 
@@ -142,4 +145,27 @@ test('a shared journal keeps the snapshot a closing machine saves and opens the 
     assert.equal(history.revision, revision)
     assert.ok(history.takeSection('control') && history.takeSection('state'))
   } finally {await history.close()}
+})
+
+test('evicting a large fully opened History merges its index into runs that answer as the full index did', async () => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'large-index')
+  for (let batch = 0; batch < 6; batch++)
+    await history.commit(history.revision, [{type: 'note', batch}], Array.from({length: 1000}, (_, index) => ({batch, index, text: 'value ' + batch + '.' + index})))
+  const records = await Array.fromAsync(store.read())
+  await history.close()
+  const full = await History.open(new MemoryStore(records), () => 'large-index'), evicted = await History.open(new MemoryStore(records), () => 'large-index')
+  evicted.evict()
+  try {
+    assert.throws(() => evicted.at(evicted.revision - 1), /not resident/)
+    for (const commit of full.commits) for (const {$ref} of commit.values) {
+      assert.equal(evicted.has($ref), true)
+      assert.equal(evicted.size($ref), full.size($ref))
+    }
+    const sample = full.commits.at(-1)!.values.slice(0, 20).map(value => value.$ref)
+    assert.deepEqual(await Promise.all(sample.map(ref => evicted.value(ref))), await Promise.all(sample.map(ref => full.value(ref))))
+    assert.deepEqual(await evicted.read([1, 3]), [full.at(1), full.at(3)])
+    assert.deepEqual(Buffer.from(await evicted.export()), Buffer.from(await full.export()))
+    await evicted.commit(evicted.revision, [{type: 'after'}], [{text: 'after eviction'}])
+    assert.equal(evicted.has(address({text: 'after eviction'})), true)
+  } finally {await full.close(); await evicted.close()}
 })

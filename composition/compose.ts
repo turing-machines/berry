@@ -37,6 +37,7 @@ async function restore(history: History, bindings: readonly Binding[], capacity:
   const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
   const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, options.log,
     history.takeSection('control')), installations, state)
+  history.evict()
   const release = preparing ? resources.defer([...machine.installations.flatMap(item => item.installation.bindings),
     ...machine.executions.flatMap(execution => [execution.target,
       ...(execution.position ? [execution.position.target] : []), ...execution.calls.flatMap(call => call.target ? [call.target] : [])])]) : () => {}

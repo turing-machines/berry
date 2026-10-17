@@ -72,6 +72,8 @@ export class Table<V> {
   }
 
   get size(): number { return (this.#run?.count ?? 0) + this.#added }
+  // Entries held in memory over the run.
+  get overlay(): number { return this.#overlay.size }
 
   *[Symbol.iterator](): IterableIterator<[string, V]> {
     if (this.#run) for (let index = 0; index < this.#run.count; index++) {
@@ -87,6 +89,7 @@ export class SectionWriter {
   #bytes = Buffer.alloc(1 << 16)
   #length = 0
 
+  // Callers take the offset before touching #bytes: reserving may replace it.
   #reserve(count: number): number {
     if (this.#length + count > this.#bytes.byteLength) {
       const grown = Buffer.alloc(Math.max(this.#bytes.byteLength * 2, this.#length + count))
@@ -107,15 +110,20 @@ export class SectionWriter {
   text(value: string): void {
     const bytes = Buffer.from(value, 'utf8')
     this.uint(bytes.byteLength)
-    bytes.copy(this.#bytes, this.#reserve(bytes.byteLength))
+    const offset = this.#reserve(bytes.byteLength)
+    bytes.copy(this.#bytes, offset)
   }
 
   ref(value: string): void {
     if (!/^sha256:[0-9a-f]{64}$/.test(value)) throw new Error('Invalid content reference')
-    this.#bytes.write(value.slice(7), this.#reserve(keyBytes), 'hex')
+    const offset = this.#reserve(keyBytes)
+    this.#bytes.write(value.slice(7), offset, 'hex')
   }
 
-  zero(count: number): void { this.#bytes.fill(0, this.#reserve(count), this.#length) }
+  zero(count: number): void {
+    const offset = this.#reserve(count)
+    this.#bytes.fill(0, offset, offset + count)
+  }
 
   finish(): Uint8Array { return new Uint8Array(this.#bytes.buffer, this.#bytes.byteOffset, this.#length).slice() }
 }
