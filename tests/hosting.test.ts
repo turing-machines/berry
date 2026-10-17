@@ -42,7 +42,11 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
       {id: 'publish', version: '1', definition: {name: 'publish', description: 'Explicitly publish a site under reviewed permissions'},
         step: ({input, calls, results}) => calls.length
           ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
-          : {state: null, consume: [], calls: [{target: "machine.service.serve", args: input!}]}}]
+          : {state: null, consume: [], calls: [{target: "machine.service.serve", args: input!}]}},
+      {id: 'replace', version: '1', definition: {name: 'replace', description: 'Explicitly replace a site under reviewed permissions'},
+        step: ({input, calls, results}) => calls.length
+          ? {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
+          : {state: null, consume: [], calls: [{target: "machine.service.replace", args: input!}]}}]
   }, 2, {load: compositionLoader(new ModelCatalog([]), ["machine.state.read", "machine.state.write"], code)})
   const host = new Host(machine, {token: 'x'.repeat(32), entry: {target: 'main', permissions: []}, limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}, clock, [hosting.resource, hosting.scheduleResource])
   await host.listen()
@@ -342,4 +346,28 @@ test('the replacement Tool identity does not depend on driver activation order',
   }
   t.after(async () => {await workspace.close(); await rm(directory, {recursive: true, force: true})})
   assert.equal(await replacement(drivers => drivers), await replacement(drivers => drivers.toReversed()))
+})
+
+test('a replacement takes the configuration inspection shows, and an invalid one is refused before any effect', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.prepare(buildComposition([], null, [], [], [], files), [])
+  const first = await f.serve(root)
+  const shown = ((await f.hosting.services.list()).find(item => (item as {id: string}).id === first.id) as {configuration: Record<string, Json>}).configuration
+  assert.ok('authority' in shown, 'Inspection shows what the driver derived')
+  const strings = (value: Json): Json => Array.isArray(value) ? value.map(strings) : value && typeof value === 'object'
+    ? typeof (value as {$ref?: unknown}).$ref === 'string' ? (value as {$ref: string}).$ref : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, strings(item)])) : value
+  const replace = async (configuration: Json) => {
+    const id = await f.machine.start('replace', {id: first.id, configuration}, ["machine.service.replace", "machine.state.read", "machine.state.write"],
+      {calls: 4, steps: 8, concurrency: 2, deadline: clock.now() + 10000})
+    return f.machine.run(id)
+  }
+  const replaced = await replace(strings(shown))
+  assert.equal(replaced.status, 'completed', JSON.stringify(replaced))
+  const current = replaced.content as {id: string}
+  assert.notEqual(current.id, first.id)
+  const item = (await f.hosting.services.list()).find(item => (item as {id: string}).id === current.id) as {observation: {url: string}}
+  assert.match(await (await fetch(item.observation.url)).text(), /Tracker/)
+  const refused = await replace({name: 'Tracker', index: 'file:///index.html'})
+  assert.equal(refused.status, 'failed', 'A configuration the start Tool refuses is a refusal, not an unknown effect')
+  assert.deepEqual(f.machine.unresolvedCalls, [])
 })

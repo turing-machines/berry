@@ -2,6 +2,10 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {builderMachine, candidate, observation} from './fixtures/agent-builder.ts'
 import type {Json} from '../machine/memory/value.ts'
+import {mkdirSync, writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {buildFile} from '../composition/build.ts'
+import {modelCalls} from './fixtures/model-calls.ts'
 
 const goal = 'Create and install delivered_sample. It returns the supplied text. Preserve this exact request.'
 
@@ -228,4 +232,42 @@ test('handoff records the exact checkpoint and schedules continue_development, w
   // A second occurrence finds the delivered record and does nothing.
   const idle = await run.machine.run(await run.machine.invoke(preparation, 'continue_development', {key: handed.key}, {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 60000}))
   assert.deepEqual(idle, {status: 'completed', content: {status: 'idle', detail: 'The work record is delivered; nothing to continue.'}})
+})
+
+test('a repair round that reports a new build of a served root has its service replaced before observation', async t => {
+  let first = '', second = '', served = '', observed = ''
+  const run = await builderMachine(t, {
+    develop: (round, _text, request) => {
+      const results = modelCalls(request.messages).messages.filter((message: any) => message.role === 'tool')
+      if (round === 1 && !results.length) return {call: 'machine.service.serve', args: {name: 'Sample site', root: first, index: 'file:///index.html', scope: 'instance'}}
+      if (round === 1) {served = JSON.parse(results[0].content).id; return {answer: {...candidate({id: 'sample', version: 0, root: first}) as object, services: [served]}}}
+      // The builder rebuilt and prepared the site again, but did not replace its service.
+      return {answer: {...candidate({id: 'sample', version: 0, root: second}) as object, services: [served]}}
+    },
+    verify: (round, text) => {
+      if (round === 2) observed = text
+      return {answer: round === 1 ? observation('failed', 'The heading reads Old.') : observation('passed', 'The heading reads New.')}
+    },
+    evaluate: ['revise', 'accepted'],
+  })
+  const site = async (heading: string) => {
+    const source = join(run.directory, 'site-' + heading)
+    mkdirSync(source, {recursive: true})
+    writeFileSync(join(source, 'package.yaml'), 'kind: agent\nname: test/delivered-sample\nversion: "1"\ntitle: Delivered sample\ndescription: Show the sample site.\nentry: delivered_sample\n'
+      + 'resources:\n  - uri: file:///index.html\n    mimeType: text/html\n    path: index.html\n')
+    writeFileSync(join(source, 'delivered_sample.md'), '---\nname: delivered_sample\ndescription: Return the supplied text.\nlanguage: javascript\ninput:\n  type: string\n---\nexport default function(input) { return input }\n')
+    writeFileSync(join(source, 'index.html'), `<!doctype html><title>Sample</title><h1>${heading}</h1>`)
+    return run.machine.prepare(await buildFile(join(source, 'package.yaml')), [])
+  }
+  first = await site('Old'); second = await site('New')
+  const outcome = await run.ask(goal)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const replacements = run.machine.executions.flatMap(execution => run.machine.inspect(execution.id).calls)
+    .filter(call => call.target?.definition.name === 'machine.service.replace')
+  assert.equal(replacements.length, 1, 'The service running the superseded root was replaced once')
+  const replaced = await run.machine.value(replacements[0]!.args!) as {id: string; configuration: {root: string}}
+  assert.deepEqual([replaced.id, replaced.configuration.root], [served, second])
+  const current = (await run.machine.outcome(replacements[0]!.outcome!)).content as {id: string}
+  assert.ok(current.id && current.id !== served, 'The replacement runs as a new service')
+  assert.ok(observed.includes(current.id) && !observed.includes(served), 'The observer receives the service that runs the new build')
 })

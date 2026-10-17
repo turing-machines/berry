@@ -105,7 +105,9 @@ export class Hosting {
     for (const driver of drivers) driver.connect?.(this.connections)
     this.schedules = new Schedules(machine, clock, log)
     const launch = async (definition: ToolDefinition, driver: HostedServiceDriver, input: unknown, call: {id: string; signal: AbortSignal}, previous?: Service) => {
-      validateInput(definition, input)
+      // Arguments are judged before any effect: a refusal, never an unknown outcome.
+      try {validateInput(definition, input)}
+      catch (error) {return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}}
       call.signal.throwIfAborted()
       const configuration = input as {name: string; scope?: 'instance'}
       let instanceId: string | undefined = previous?.instanceId
@@ -175,8 +177,13 @@ export class Hosting {
           const previous = (await this.services.list()).find(value => (value as Service).id === args.id) as Service | undefined
           const driver = drivers.find(driver => driver.name === previous?.driver)
           if (!previous || previous.component || !driver?.definition) return {isError: true, content: {error: 'Replacement requires an existing application service with an available driver. No service was changed.'}}
-          // A configuration copied from an earlier service may hold its retired restore input.
-          try {return await launch(driver.definition, driver, isObject(args.configuration) ? retiredInput(args.configuration) : args.configuration, call, previous)}
+          // A configuration copied from machine.service.inspect holds what its driver
+          // derived, such as captured authority or a retired restore input; only the
+          // original start arguments are given again, and the driver derives the rest.
+          const declared = driver.definition.input?.properties ?? {}
+          const original = isObject(args.configuration)
+            ? Object.fromEntries(Object.entries(retiredInput(args.configuration)).filter(([key]) => Object.hasOwn(declared, key))) : args.configuration
+          try {return await launch(driver.definition, driver, original, call, previous)}
           catch (error) {
             if (!(error instanceof ServiceRefusal)) throw error
             return {isError: true, content: {error: error.message}}
