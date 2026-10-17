@@ -12,6 +12,14 @@ export const uiContext = `(() => {
       const color = value.colors?.[key];
       if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) root.style.setProperty('--berry-' + key, color);
     }
+    // The host style's corners, typeface and weights; values are checked, never trusted as CSS.
+    if (typeof value.radius === 'number' && value.radius >= 0 && value.radius <= 4) root.style.setProperty('--berry-radius', String(value.radius));
+    const sans = value.font?.sans;
+    if (typeof sans === 'string' && sans.length <= 300 && /^[A-Za-z0-9 _",.-]+$/.test(sans)) root.style.setProperty('--berry-font-sans', sans);
+    for (const weight of ['normal', 'medium', 'semibold', 'bold']) {
+      const number = value.font?.weight?.[weight];
+      if (/^[1-9]00$/.test(String(number))) root.style.setProperty('--berry-font-weight-' + weight, String(number));
+    }
   });
   const observeSize = () => {
     let scheduled = false, previous = 0;

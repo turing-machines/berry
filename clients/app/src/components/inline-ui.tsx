@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react'
-import {Text} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import type {OutputSource} from '../../../../server/protocol.ts'
 import type {Api} from '../../../shared/api.ts'
 import {Preview} from '../platform/preview'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {publicationUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {FeedContent,PresentationSlot} from './feed-entry.tsx'
@@ -18,7 +18,7 @@ export function InlineUI({api,source,text,provisional,renderSurface,renderText}:
   const [ready,setReady]=useState(false)
   const latest=useRef(text);latest.current=text
   const refresh=useRef(()=>{})
-  const {color}=useTheme()
+  const {color}=useStyle()
   const unavailable=publicationUnavailable('json-render',formats,api.sameHost)
   useEffect(()=>{
     if(unavailable)return

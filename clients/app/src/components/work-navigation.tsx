@@ -1,15 +1,16 @@
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Conversation} from '../conversation.ts'
 import {readNavigation, type Navigation} from '../../../../machine/ui/navigation.ts'
 import {destination} from '../../../shared/destination.ts'
 import {Button} from '../ui/button.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 
 export function WorkNavigation({api, conversation, messageId, navigation, onInstance}: {api: Api; conversation: Conversation;
   messageId: string; navigation: Navigation; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined}) {
-  const {color} = useTheme(), [valid, setValid] = useState(false), [error, setError] = useState('')
+  const {color, scaled} = useStyle(), [valid, setValid] = useState(false), [error, setError] = useState('')
   const navigate = useRef(onInstance)
   navigate.current = onInstance
   useEffect(() => {
@@ -27,6 +28,6 @@ export function WorkNavigation({api, conversation, messageId, navigation, onInst
     })().catch(error => {if (!lifetime.signal.aborted) setError(error instanceof Error ? error.message : 'Work could not be opened')})
     return () => lifetime.abort()
   }, [api, conversation, messageId, navigation])
-  return <View style={{gap: 4}}><Button label={'Open ' + navigation.title} disabled={!valid || !onInstance} onPress={() => onInstance?.(navigation.destination.id)} />
-    {!!error && <Text style={{color: color.secondary, fontSize: 12}}>{error}</Text>}</View>
+  return <View style={{gap: scaled(4)}}><Button label={'Open ' + navigation.title} disabled={!valid || !onInstance} onPress={() => onInstance?.(navigation.destination.id)} />
+    {!!error && <Text style={{color: color.secondary, fontSize: scaled(12)}}>{error}</Text>}</View>
 }

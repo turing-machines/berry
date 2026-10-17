@@ -6,7 +6,7 @@ export const desktopSources = Object.freeze({
   'lifetime.mjs': 'clients/desktop/lifetime.ts',
   'destination.mjs': 'clients/shared/destination.ts',
   'connection.mjs': 'clients/shared/connection.ts',
-  'appearance.mjs': 'clients/app/src/ui/tokens.ts',
+  'styles.mjs': 'clients/app/src/ui/styles.ts',
   'log.mjs': 'utils/log.ts',
   'utf8.mjs': 'utils/utf8.ts',
   'log-queue.mjs': 'adapters/log/queue.ts',

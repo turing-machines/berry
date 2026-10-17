@@ -1,7 +1,8 @@
 import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
-import {ScrollView, Text, TextInput, View} from 'react-native'
+import {ScrollView, View} from 'react-native'
+import {Text, TextInput} from '../ui/text.tsx'
 import type {Api, Preparation, ExecutionStatus} from '../../../shared/api.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
@@ -10,7 +11,7 @@ import type {Schema} from '../../../../machine/control/tool-definition.ts'
 import {readComponents, readCorpus, type CorpusPage, type RetrievalResult} from '../../../../server/observations.ts'
 import {immutable} from '../../../../server/protocol.ts'
 import {useResource} from '../resource.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
 import {ConfigurationForm, initialConfiguration} from './configuration-form.tsx'
@@ -21,11 +22,11 @@ type Operation = {root: string; entry: string; requestId: string; input: Json; e
 type Choice = {preparation: Preparation; entry: string; schema: Schema; title: string; description: string}
 
 function SearchResults({result}: {result: RetrievalResult}) {
-  const {color} = useTheme()
-  return <View style={{gap: 10}}>
+  const {color, scaled, radius} = useStyle()
+  return <View style={{gap: scaled(10)}}>
     <Text style={{color: color.secondary}}>{result.hits.length} results · {result.omitted} omitted · corpus version {result.corpus.version}</Text>
     {result.mode === 'semantic' && <Text style={{color: color.secondary}}>Ranked candidates may not answer your question. Compare the original sources.</Text>}
-    {result.hits.map(hit => <View key={hit.id} style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, gap: 8}}>
+    {result.hits.map(hit => <View key={hit.id} style={{padding: scaled(12), borderWidth: 1, borderColor: color.border, borderRadius: radius(10), gap: scaled(8)}}>
       <Text selectable style={{color: color.ink}}>{hit.text}</Text>
       <Text selectable style={{color: color.secondary}}>{hit.origin ?? hit.id}</Text>
       <Details><Text selectable style={{color: color.muted}}>Source: {hit.source}{'\n'}Declared revision: {hit.provenance?.revision ?? 'Not supplied'}</Text></Details>
@@ -34,7 +35,7 @@ function SearchResults({result}: {result: RetrievalResult}) {
 }
 
 function OperationResult({value}: {value: Json}) {
-  const {color} = useTheme()
+  const {color} = useStyle()
   if (isObject(value)) {
     if (['lexical', 'semantic'].includes(String(value.mode)) && isObject(value.corpus)
       && Number.isSafeInteger(value.corpus.version) && Number.isSafeInteger(value.omitted)
@@ -55,7 +56,7 @@ function OperationResult({value}: {value: Json}) {
 export function RetrievalPane({api, view, environment, close}: {
   api: Api; view: InstalledComponentView; environment: Environment; close(): void
 }) {
-  const {color} = useTheme(), observed = useResource(api, view.resource, view.available, readCorpus)
+  const {color, scaled, radius, font} = useStyle(), observed = useResource(api, view.resource, view.available, readCorpus)
   const components = useResource(api, 'components', view.available, readComponents)
   const [page, setPage] = useState<CorpusPage>(), [result, setResult] = useState<RetrievalResult>()
   const [query, setQuery] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
@@ -68,7 +69,7 @@ export function RetrievalPane({api, view, environment, close}: {
   const models = components.value?.activation.bindings.flatMap(binding => binding.resources ?? [])
     .flatMap(resource => 'model' in resource && resource.model.operation === 'embedding' && !resource.unavailable
       ? [resource.model] : []) ?? []
-  const style = {color: color.ink, backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}
+  const style = {color: color.ink, backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: radius(10), padding: scaled(12)}
   useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
@@ -154,11 +155,11 @@ export function RetrievalPane({api, view, environment, close}: {
     setOperation({...original, executionId})
   }
   const selectedEmbedding = (model: (typeof models)[number]) => choice?.preparation.installation.permissions.includes(model.connection)
-  return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 16, maxWidth: 900, width: '100%'}}>
+  return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: scaled(24), gap: scaled(16), maxWidth: scaled(900), width: '100%'}}>
     <PanelHeader title={view.title} close={close} closeLabel="Close corpus" />
     {!observed.connected && <Text style={{color: color.secondary}}>Reconnecting. The displayed corpus may have changed.</Text>}
     {corpus && <Text style={{color: color.secondary}}>{corpus.passages} passages · {corpus.indexed} indexed · {corpus.missing} awaiting indexing</Text>}
-    <Text style={{color: color.secondary, lineHeight: 21}}>Only explicitly saved sources are searched. Saving copies text into this corpus. Removing a passage removes current membership; retained history and the original source remain.</Text>
+    <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Only explicitly saved sources are searched. Saving copies text into this corpus. Removing a passage removes current membership; retained history and the original source remain.</Text>
     <TextInput accessibilityLabel="Search corpus" placeholder="Search saved words" value={query} onChangeText={setQuery} style={style} />
     <Button label="Search by words" disabled={busy || !observed.connected || !query.trim()} onPress={() => {void run(async signal => {
       const next = await command({action: 'search', version: corpus!.version, mode: 'lexical', query}, signal) as RetrievalResult
@@ -166,9 +167,9 @@ export function RetrievalPane({api, view, environment, close}: {
     })}} />
     {result && <SearchResults result={result} />}
     <Button label="Browse saved passages" disabled={busy || !observed.connected} onPress={() => {void run(signal => readPage(0, signal))}} />
-    {page && <View style={{gap: 12}}>
+    {page && <View style={{gap: scaled(12)}}>
       {page.corpus.version !== corpus?.version && <Text style={{color: color.noticeInk}}>This page is from an earlier version. Browse again before changing membership.</Text>}
-      {page.items.map(({passage, source, indexed}) => <View key={passage.id} style={{...style, gap: 8}}>
+      {page.items.map(({passage, source, indexed}) => <View key={passage.id} style={{...style, gap: scaled(8)}}>
         <Text selectable style={{color: color.ink}}>{passage.text}</Text>
         <Text style={{color: color.secondary}}>{passage.origin ?? passage.provenance?.document ?? passage.id} · {indexed ? 'Indexed' : 'Awaiting indexing'}</Text>
         <Details><Text selectable style={{color: color.muted}}>Source: {source}{'\n'}Revision: {passage.provenance?.revision ?? 'Not supplied'}</Text></Details>
@@ -177,14 +178,14 @@ export function RetrievalPane({api, view, environment, close}: {
       </View>)}
       {page.next !== null && <Button label="Next passages" disabled={busy || page.corpus.version !== corpus?.version} onPress={() => {void run(signal => readPage(page.next!, signal))}} />}
     </View>}
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>Save sources and use semantic search</Text>
-    <Text style={{color: color.secondary, lineHeight: 21}}>Install a publication, indexing or search library from All agents → Add agent. Connect it to this corpus and the chosen embedding provider, then review its access. These operations run only when you start them below.</Text>
+    <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(18), fontWeight: font.weight.semibold}}>Save sources and use semantic search</Text>
+    <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Install a publication, indexing or search library from All agents → Add agent. Connect it to this corpus and the chosen embedding provider, then review its access. These operations run only when you start them below.</Text>
     <Button label="Load installed operations" disabled={busy} onPress={() => {void run(refreshChoices)}} />
     {choices.map(item => <Button key={`${item.preparation.root}/${item.entry}`} label={item.title} selected={choice === item} disabled={busy || !!operation}
       onPress={() => {setChoice(item); setInput(initialConfiguration(item.schema))}} />)}
-    {choice && !operation && <View style={{gap: 12}}>
-      <Text style={{color: color.secondary, lineHeight: 21}}>{choice.description}</Text>
-      {choice.schema.properties?.space && models.filter(selectedEmbedding).map(model => <View key={model.connection} style={{gap: 8}}>
+    {choice && !operation && <View style={{gap: scaled(12)}}>
+      <Text style={{color: color.secondary, lineHeight: scaled(21)}}>{choice.description}</Text>
+      {choice.schema.properties?.space && models.filter(selectedEmbedding).map(model => <View key={model.connection} style={{gap: scaled(8)}}>
         <Button label={`Use ${model.provider} / ${model.id} space`} disabled={busy} onPress={() => setInput(previous => ({...(previous as Record<string, Json>),
           space: model.embedding.space, dimensions: model.embedding.dimensions, normalization: model.embedding.normalization}))} />
         <Text style={{color: color.secondary}}>Text is sent to this configured provider. Indexing and semantic queries may incur usage costs.</Text>
@@ -193,7 +194,7 @@ export function RetrievalPane({api, view, environment, close}: {
       <Button label="Run selected operation" primary disabled={busy || !loaded || !observed.connected} onPress={() => {void run(signal => dispatch({root: choice.preparation.root,
         entry: choice.entry, input, requestId: environment.identity()}, signal))}} />
     </View>}
-    {operation && <View style={{gap: 10}}>
+    {operation && <View style={{gap: scaled(10)}}>
       <Text style={{color: color.ink}}>{operation.entry}: {status?.outcome?.status ?? (operation.executionId ? 'Accepted — waiting for result' : 'Acceptance not yet confirmed')}</Text>
       {!operation.executionId && <Button label="Resolve original request" disabled={busy} onPress={() => {void run(signal => dispatch(operation, signal))}} />}
       {status?.outcome && <>

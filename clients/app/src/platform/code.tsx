@@ -1,14 +1,13 @@
 import {memo, useEffect, useMemo, useState} from 'react'
 import hljs from 'highlight.js/lib/common'
 import {codeLines, codeParts, displayCode} from '../rendering.ts'
-import {metrics} from '../ui/tokens.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {setStringAsync} from './clipboard.ts'
 
 // A filled block is a whole file in its viewer: unfolded, unframed, scrolling
 // within the height it is given.
 export const Code = memo(function Code({text, language = '', title, embedded = false, fill = false}: {text: string; language?: string; title?: string; embedded?: boolean; fill?: boolean}) {
-  const {color, scheme} = useTheme(), [expanded, setExpanded] = useState(false), [message, setMessage] = useState('')
+  const {color, theme, scaled, radius, font, measure} = useStyle(), [expanded, setExpanded] = useState(false), [message, setMessage] = useState('')
   // The copy button reports its own outcome briefly, then offers copying again.
   useEffect(() => {
     if (!message) return
@@ -23,21 +22,21 @@ export const Code = memo(function Code({text, language = '', title, embedded = f
     if (preview.length > 32768 || !part.language || !hljs.getLanguage(part.language)) return undefined
     try {return hljs.highlight(part.text, {language: part.language, ignoreIllegals: true}).value} catch {return undefined}
   }), [parts, preview.length])
-  const button = {minHeight: 36, padding: '0 10px', color: color.secondary, background: 'none', border: 0, cursor: 'pointer', font: 'inherit'}
+  const button = {minHeight: scaled(36), padding: `0 ${scaled(10)}px`, color: color.secondary, background: 'none', border: 0, cursor: 'pointer', font: 'inherit'}
   // A file's path names the source of text dragged or quoted from it.
-  return <figure data-code-block="" data-source={fill ? title : undefined} style={{margin: framed ? '10px 0' : 0, minWidth: 0, maxWidth: '100%', borderRadius: framed ? 12 : 0, overflow: 'hidden', border: framed ? `1px solid ${color.border}` : undefined, background: embedded ? undefined : color.panel, color: color.ink,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', ...(fill ? {display: 'flex', flexDirection: 'column', height: '100%'} : {})}}>
-    <figcaption style={{display: 'flex', alignItems: 'center', justifyContent: embedded ? 'flex-end' : 'space-between', gap: 8, padding: embedded ? 0 : '2px 8px 2px 14px', color: color.secondary, fontSize: 12, borderBottom: embedded ? undefined : `1px solid ${color.border}`}}>
+  return <figure data-code-block="" data-source={fill ? title : undefined} style={{margin: framed ? '10px 0' : 0, minWidth: 0, maxWidth: '100%', borderRadius: radius(framed ? 12 : 0), overflow: 'hidden', border: framed ? `1px solid ${color.border}` : undefined, background: embedded ? undefined : color.panel, color: color.ink,
+    fontFamily: font.sans, ...(fill ? {display: 'flex', flexDirection: 'column', height: '100%'} : {})}}>
+    <figcaption style={{display: 'flex', alignItems: 'center', justifyContent: embedded ? 'flex-end' : 'space-between', gap: scaled(8), padding: embedded ? 0 : '2px 8px 2px 14px', color: color.secondary, fontSize: scaled(12), borderBottom: embedded ? undefined : `1px solid ${color.border}`}}>
       {!embedded && <span style={{minWidth: 0, overflowWrap: 'anywhere'}}>{title || language || 'Plain text'}</span>}
       <span style={{display: 'flex', alignItems: 'center', flexShrink: 0}}>
         {folded && <button type="button" aria-expanded={expanded} aria-label={expanded ? 'Collapse code' : lines.length > 18 ? `Show all ${lines.length} lines` : 'Show full code'}
-          onClick={() => setExpanded(value => !value)} style={{...button, width: 74, color: color.accent}}>{expanded ? 'Collapse' : 'Expand'}</button>}
+          onClick={() => setExpanded(value => !value)} style={{...button, width: scaled(74), color: color.accent}}>{expanded ? 'Collapse' : 'Expand'}</button>}
         <button type="button" aria-label="Copy code" aria-live="polite" onClick={() => {
         void setStringAsync(text).then(ok => setMessage(ok ? 'Copied' : 'Could not copy')).catch(() => setMessage('Could not copy'))
       }} style={button}>{message || 'Copy'}</button></span>
     </figcaption>
-    <div tabIndex={0} role="region" aria-label={`${language || 'Plain text'} code`} data-code-theme={scheme}
-      style={{display: 'flex', overflow: 'auto', maxHeight: embedded ? 480 : undefined, padding: embedded ? '4px 0' : '12px 0', fontFamily: 'monospace', fontSize: metrics.codeSize, lineHeight: '21px',
+    <div tabIndex={0} role="region" aria-label={`${language || 'Plain text'} code`} data-code-theme={theme}
+      style={{display: 'flex', overflow: 'auto', maxHeight: embedded ? scaled(480) : undefined, padding: embedded ? '4px 0' : '12px 0', fontFamily: font.mono, fontSize: measure.codeSize, lineHeight: '21px',
         ...(fill ? {flex: 1, minHeight: 0} : {})}}>
       <div aria-hidden="true" style={{position: 'sticky', left: 0, flexShrink: 0, padding: '0 12px', textAlign: 'right', color: color.muted, background: color.panel, userSelect: 'none', borderRight: `1px solid ${color.border}`}}>
         {(expanded || !folded ? lines : lines.slice(0, 12)).map((_, i) => <div key={i}>{i + 1}</div>)}

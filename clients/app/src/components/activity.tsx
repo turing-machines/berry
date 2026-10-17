@@ -1,9 +1,10 @@
 import {Notice} from '../ui/notice.tsx'
 import {PanelHeader} from '../ui/panel-header.tsx'
 import { useEffect, useState } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import {ScrollView, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type { Api, Observation, Page } from '../../../shared/api.ts'
-import { useTheme } from '../ui/theme.tsx'
+import { useStyle } from '../ui/style.tsx'
 import {ActivityReports, activityRows, activityUsage, activityWait} from '../activity.ts'
 import {ActivityMessage} from './activity-message.tsx'
 import { useAutoScroll } from '../scroll.ts'
@@ -20,7 +21,7 @@ import {Value} from './value.tsx'
 // closing or switching it aborts reads without cancelling execution.
 export function Activity({api, executionId, instanceId, output, close}: {api: Api; executionId: string | undefined; instanceId?: string | undefined;
   output?: {cursor: number; environment: Environment; onOpen(parts: readonly MediaPart[], index: number): void} | undefined; close?(): void}) {
-  const {color} = useTheme()
+  const {color, scaled} = useStyle()
   const activityId = instanceId ?? executionId
   const {scroll} = useAutoScroll(activityId)
   const [view, setView] = useState<Observation>()
@@ -99,13 +100,13 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
   const failed = outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
   return <View style={{flex: 1, backgroundColor: color.surface}}>
     <PanelHeader title="Activity" close={close} closeLabel="Close activity" />
-    <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
+    <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: scaled(18), gap: scaled(14)}}>
       {!!error && <Notice>{error}</Notice>}
       {!!outputError && <Notice>{outputError}</Notice>}
       {!!reportError && <Notice>{reportError}</Notice>}
-      {view?.input!==undefined && <View style={{gap:6}}><Text style={{color:color.muted}}>Original request</Text>
+      {view?.input!==undefined && <View style={{gap:scaled(6)}}><Text style={{color:color.muted}}>Original request</Text>
         <Value value={view.input} /></View>}
-      {!!records.length && <View testID="execution-output" style={{gap: 8}}>
+      {!!records.length && <View testID="execution-output" style={{gap: scaled(8)}}>
         <Text style={{color: color.muted}}>Recent output</Text>
         {records.map(record => audioInvitation(record.content) && executionId
           ? <AudioInvitation key={record.sequence} audio={audio} source={{executionId, recordId: record.id}} />
@@ -113,26 +114,26 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
             source={executionId ? {executionId, recordId: record.id} : undefined} onOpen={output.onOpen}
             renderSurface={source => <Surface key={`${source.surface}/${source.revision}`} api={api} source={source} identity={output.environment.identity} />} />)}
       </View>}
-      {outcome && <View style={{gap: 6}}>
-        <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
+      {outcome && <View style={{gap: scaled(6)}}>
+        <Text style={{color: failed ? color.danger : color.muted, fontSize: scaled(13)}}>{outcome.status}</Text>
         {(failed || outcome.status === 'completed') && <Value value={outcome.content} />}
       </View>}
       {!!reports.length && <ActivityMessage entries={reports.map(({id, report}) => ({id, report}))} state="open" />}
       {rows.map(({call, depth}, index) => {
         const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
         return <View key={call.id} accessibilityLabel={`${call.title ?? call.name ?? 'Call'}: ${call.status}`}
-        style={{flexDirection: 'row', gap: depthWidth ? 6 : 0}}>
-        <View accessibilityLabel={`Nesting level ${depth}`} style={{width: depthWidth, flexDirection: 'row', gap: 3}}>
-          {Array.from({length: depth}, (_, index) => <View key={index} style={{width: 1, backgroundColor: color.muted}} />)}
+        style={{flexDirection: 'row', gap: scaled(depthWidth ? 6 : 0)}}>
+        <View accessibilityLabel={`Nesting level ${depth}`} style={{width: depthWidth, flexDirection: 'row', gap: scaled(3)}}>
+          {Array.from({length: depth}, (_, index) => <View key={index} style={{width: scaled(1), backgroundColor: color.muted}} />)}
         </View>
-        <View style={{flex: 1, gap: 4}}>
-          <Text selectable style={{color: color.ink, fontSize: 13}}>{call.title ?? call.name ?? 'Call'}</Text>
-          <Text style={{color: call.status === 'failed' || call.status === 'unknown' ? color.danger : color.muted, fontSize: 12}}>{call.status}</Text>
-          {usage && <Text selectable style={{color: color.secondary, fontSize: 12, fontVariant: ['tabular-nums']}}>{usage.tokens}</Text>}
-          {usage?.detail && <Text style={{color: color.muted, fontSize: 11}}>{usage.detail}</Text>}
-          {wait ? <Text style={{color: color.muted, fontSize: 11}}>{wait}</Text>
+        <View style={{flex: 1, gap: scaled(4)}}>
+          <Text selectable style={{color: color.ink, fontSize: scaled(13)}}>{call.title ?? call.name ?? 'Call'}</Text>
+          <Text style={{color: call.status === 'failed' || call.status === 'unknown' ? color.danger : color.muted, fontSize: scaled(12)}}>{call.status}</Text>
+          {usage && <Text selectable style={{color: color.secondary, fontSize: scaled(12), fontVariant: ['tabular-nums']}}>{usage.tokens}</Text>}
+          {usage?.detail && <Text style={{color: color.muted, fontSize: scaled(11)}}>{usage.detail}</Text>}
+          {wait ? <Text style={{color: color.muted, fontSize: scaled(11)}}>{wait}</Text>
             : !usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
-              && <Text style={{color: color.muted, fontSize: 11}}>Waiting for provider data…</Text>}
+              && <Text style={{color: color.muted, fontSize: scaled(11)}}>Waiting for provider data…</Text>}
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
             && <Value value={call.outcome.content} />}
           {!['generate', 'classify'].includes(call.name ?? '') && activityId && <Disclosure label="Call details">
@@ -147,7 +148,7 @@ export function Activity({api, executionId, instanceId, output, close}: {api: Ap
 }
 
 function CallDetails({api, id, offset, call, scope}: {api: Api; id: string; offset: number; call: Observation['calls'][number]; scope: 'instances' | 'executions'}) {
-  const {color} = useTheme(), [detail, setDetail] = useState<Observation['calls'][number]>(), [error, setError] = useState('')
+  const {color, scaled} = useStyle(), [detail, setDetail] = useState<Observation['calls'][number]>(), [error, setError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     void api.callDetails(id, offset, call.id, controller.signal, scope).then(value => {
@@ -155,11 +156,11 @@ function CallDetails({api, id, offset, call, scope}: {api: Api; id: string; offs
     }).catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Call details are unavailable')})
     return () => controller.abort()
   }, [api, id, offset, call.id, call.status, scope])
-  return <View style={{gap: 8, minWidth: 0}}>
+  return <View style={{gap: scaled(8), minWidth: 0}}>
     {!!error && <Notice>{error}</Notice>}
-    {!detail && !error && <Text style={{color: color.muted, fontSize: 12}}>Loading call details…</Text>}
-    {detail?.args !== undefined && <><Text style={{color: color.muted, fontSize: 11}}>Input</Text><Value value={detail.args} /></>}
-    {detail?.progress && <><Text style={{color: color.muted, fontSize: 11}}>Progress</Text><Value value={detail.progress.content} /></>}
-    {detail?.outcome && <><Text style={{color: color.muted, fontSize: 11}}>Result · {detail.outcome.status}</Text><Value value={detail.outcome.content} /></>}
+    {!detail && !error && <Text style={{color: color.muted, fontSize: scaled(12)}}>Loading call details…</Text>}
+    {detail?.args !== undefined && <><Text style={{color: color.muted, fontSize: scaled(11)}}>Input</Text><Value value={detail.args} /></>}
+    {detail?.progress && <><Text style={{color: color.muted, fontSize: scaled(11)}}>Progress</Text><Value value={detail.progress.content} /></>}
+    {detail?.outcome && <><Text style={{color: color.muted, fontSize: scaled(11)}}>Result · {detail.outcome.status}</Text><Value value={detail.outcome.content} /></>}
   </View>
 }

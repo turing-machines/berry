@@ -1,9 +1,10 @@
 import type {Storage} from '../../../shared/storage.ts'
 import {useEffect, useState, type ReactNode} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 
 import {Splitter} from '../platform/splitter'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 
@@ -33,20 +34,20 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
   title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined;
   auxiliary?: ((resizing: boolean) => ReactNode) | undefined; wide?: boolean; storage?: Storage; children: ReactNode; header?: boolean
 }) {
-  const {color} = useTheme(), under = useWindowInset()
+  const {color, scaled, font} = useStyle(), under = useWindowInset()
   const [width, setWidth] = useState(0)
   const dock = usePaneSize(storage, 'dock-width', 280), resizing = dock.resizing
   const maximum = Math.max(280, width - 8 - 320)
   const size = Math.max(280, Math.min(maximum, dock.size ?? (wide ? width * 0.55 : 420)))
   const docked = width >= 832
   return <View style={{flex: 1, minWidth: 0, minHeight: 0, backgroundColor: color.ground}}>
-    {header && <View nativeID="workspace-header" style={{minHeight: 52, paddingHorizontal: 12, paddingVertical: 2,
-      flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: color.border, backgroundColor: color.panel}}>
-      <View style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10}}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.ink}}>{title}</Text>
-        {!!status && <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{flexShrink: 1, fontSize: 12, color: problem ? color.danger : color.secondary}}>{status}</Text>}
+    {header && <View nativeID="workspace-header" style={{minHeight: scaled(52), paddingHorizontal: scaled(12), paddingVertical: scaled(2),
+      flexDirection: 'row', alignItems: 'center', gap: scaled(8), borderBottomWidth: 1, borderColor: color.border, backgroundColor: color.panel}}>
+      <View style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: scaled(10)}}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{flexShrink: 1, fontSize: scaled(15), fontWeight: font.weight.semibold, color: color.ink}}>{title}</Text>
+        {!!status && <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{flexShrink: 1, fontSize: scaled(12), color: problem ? color.danger : color.secondary}}>{status}</Text>}
       </View>
-      <View style={{flexDirection: 'row', gap: 4, alignItems: 'center'}}>
+      <View style={{flexDirection: 'row', gap: scaled(4), alignItems: 'center'}}>
         {actions}
         {close && <Button label="Close view" icon="close" compact onPress={close} />}
       </View>

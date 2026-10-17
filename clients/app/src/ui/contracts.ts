@@ -1,6 +1,7 @@
+import type {ResolvedStyle} from './styles.ts'
 import type {ReactNode, Ref} from 'react'
 import type {TextInputProps, TextProps, View} from 'react-native'
-import type {IconName} from './icon.tsx'
+import type {IconName} from './glyphs.ts'
 
 // Presentation values and callbacks only. Platform implementations provide
 // interaction/focus behavior; feature owners decide what an action does.
@@ -29,7 +30,7 @@ export type SplitterProps = {value: number; min: number; max: number; onChange(v
 // A window's own menu is its title, opening what the window shows.
 export type WindowBarProps = {title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode
   menu?: Omit<ActionMenuProps, 'trigger'> | undefined}
-export type ThemeStylesProps = {dark: boolean; thumb: string; hover: string; track: string; focus: string}
+export type ThemeStylesProps = {style: ResolvedStyle}
 export type TextFieldProps = Omit<TextInputProps, 'accessibilityLabel'> & {
   accessibilityLabel: string
   label?: string

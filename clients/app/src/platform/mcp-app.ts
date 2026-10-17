@@ -4,6 +4,7 @@ import {parseJSONRPCMessage,type Transport,type JSONRPCMessage} from '@modelcont
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
 import type {UIAppearance} from '../ui-appearance.ts'
+import {mcpHostStyles} from './mcp-styles.ts'
 
 // SDK protocol semantics over a host-selected window AND origin. A sibling,
 // parent, or navigated-away document cannot use the mounted app's capability.
@@ -36,9 +37,7 @@ export async function connectMcpApp(target:Window,url:string,send:(value:unknown
   const lifetime=new AbortController(),session=crypto.randomUUID()
   const transport=new FrameTransport(target,new URL(url).origin)
   const context=(value:UIAppearance)=>{
-    const variables=McpUiHostContextSchema.parse({styles:{variables:{'--color-background-primary':value.colors.background,'--color-background-secondary':value.colors.card,
-      '--color-background-tertiary':value.colors.muted,'--color-text-primary':value.colors.foreground,'--color-text-secondary':value.colors['muted-foreground'],
-      '--color-border-primary':value.colors.border,'--color-text-danger':value.colors.destructive,'--color-ring-primary':value.colors.primary,'--font-sans':'system-ui'}}}).styles!.variables!
+    const variables=McpUiHostContextSchema.parse({styles:{variables:mcpHostStyles(value.style)}}).styles!.variables!
     return {theme:value.scheme,styles:{variables}}
   }
   const base={platform:'web' as const,displayMode:'inline' as const,availableDisplayModes:['inline' as const],locale:navigator.language}

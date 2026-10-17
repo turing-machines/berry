@@ -11,11 +11,13 @@
   --color-muted: var(--muted); --color-muted-foreground: var(--berry-muted-foreground, #5b6270);
   --color-accent: var(--muted); --color-accent-foreground: var(--foreground);
   --color-destructive: var(--berry-destructive, #c94f3f); --color-border: var(--border); --color-input: var(--border); --color-ring: var(--primary);
-  --radius-sm: .375rem; --radius-md: .5rem; --radius-lg: .75rem; --radius-xl: 1rem;
+  --radius-sm: calc(.375rem * var(--berry-radius, 1)); --radius-md: calc(.5rem * var(--berry-radius, 1)); --radius-lg: calc(.75rem * var(--berry-radius, 1)); --radius-xl: calc(1rem * var(--berry-radius, 1));
+  --font-weight-normal: var(--berry-font-weight-normal, 400); --font-weight-medium: var(--berry-font-weight-medium, 500);
+  --font-weight-semibold: var(--berry-font-weight-semibold, 600); --font-weight-bold: var(--berry-font-weight-bold, 700);
 }
-:root{--background:var(--berry-background,#fff);--foreground:var(--berry-foreground,#1c1f26);--card:var(--berry-card,#fff);--primary:var(--berry-primary,#1d6ef2);--muted:var(--berry-muted,#eef1f5);--border:var(--berry-border,#e3e7ee);font:15px/1.4667 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--foreground);background:transparent;color-scheme:light dark}
+:root{--background:var(--berry-background,#fff);--foreground:var(--berry-foreground,#1c1f26);--card:var(--berry-card,#fff);--primary:var(--berry-primary,#1d6ef2);--muted:var(--berry-muted,#eef1f5);--border:var(--berry-border,#e3e7ee);font:15px/1.4667 var(--berry-font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif);color:var(--foreground);background:transparent;color-scheme:light dark}
 *{border-color:var(--border);scrollbar-color:var(--berry-scrollbar-thumb,#8a8f99) var(--berry-scrollbar-track,#f2f4f7);scrollbar-width:thin}
-body{display:flow-root;margin:0;padding:20px;overflow-wrap:anywhere}main,footer{max-width:960px;margin:auto;min-width:0}main :where(.flex,.grid){min-width:0}footer{margin-top:20px;padding-top:14px;border-top:1px solid var(--border);font-size:13px}footer button{padding:8px 12px;border:1px solid var(--border);border-radius:8px;margin-right:8px;background:var(--card);cursor:pointer}button:disabled{opacity:.5;cursor:default}#ui-status{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}#ui-status:empty{display:none}
+body{display:flow-root;margin:0;padding:20px;overflow-wrap:anywhere}main,footer{max-width:960px;margin:auto;min-width:0}main :where(.flex,.grid){min-width:0}footer{margin-top:20px;padding-top:14px;border-top:1px solid var(--border);font-size:13px}footer button{padding:8px 12px;border:1px solid var(--border);border-radius:calc(8px * var(--berry-radius, 1));margin-right:8px;background:var(--card);cursor:pointer}button:disabled{opacity:.5;cursor:default}#ui-status{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}#ui-status:empty{display:none}
 /* Conversation placement owns its spacing. Domain components keep their own
    internal overflow; the output itself follows the conversation's scroll. */
 :root[data-inline=true]{overflow:hidden}
@@ -33,18 +35,18 @@ body{display:flow-root;margin:0;padding:20px;overflow-wrap:anywhere}main,footer{
 
 /* Catalog surfaces share Berry's live semantic colors, including nested cards,
    popovers and native controls. No independent light/dark palette. */
-[data-slot=card]{background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:16px;box-shadow:none;gap:18px;padding-block:20px}
-[data-slot=card-title]{font-size:16px;line-height:1.4;font-weight:600}
+[data-slot=card]{background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:calc(16px * var(--berry-radius, 1));box-shadow:none;gap:18px;padding-block:20px}
+[data-slot=card-title]{font-size:16px;line-height:1.4;font-weight:var(--font-weight-semibold)}
 [data-slot=card-description]{line-height:1.5}
 [data-slot=card]>:is([data-slot=card-header],[data-slot=card-content],[data-slot=card-footer]){padding-inline:20px}
 :is(input,textarea,select){color:var(--foreground);accent-color:var(--primary);transition-property:box-shadow,border-color}
 :where(button,summary,input,textarea,select,a):focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-.access-card{max-width:520px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:14px;padding:12px 14px;overflow:hidden}
+.access-card{max-width:520px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:calc(14px * var(--berry-radius, 1));padding:12px 14px;overflow:hidden}
 .access-reason{font-size:13px;line-height:1.45;margin:0 0 8px}
 .access-suggestions{display:flex;flex-direction:column;gap:2px;min-width:0}
 .access-choice{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:4px 0;min-width:0}
-.access-choice-title{font-size:14px;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere}
-.access-toggle{font:inherit;font-size:12px;font-weight:600;min-height:32px;min-width:104px;padding:6px 10px;border:1px solid transparent;border-radius:8px;background:var(--primary);color:var(--color-primary-foreground);cursor:pointer}
+.access-choice-title{font-size:14px;font-weight:var(--font-weight-semibold);flex:1;min-width:0;overflow-wrap:anywhere}
+.access-toggle{font:inherit;font-size:12px;font-weight:var(--font-weight-semibold);min-height:32px;min-width:104px;padding:6px 10px;border:1px solid transparent;border-radius:calc(8px * var(--berry-radius, 1));background:var(--primary);color:var(--color-primary-foreground);cursor:pointer}
 .access-toggle[aria-checked=true]{background:var(--muted);color:var(--foreground);border-color:var(--border)}
 .access-toggle:disabled{cursor:default}
 .access-tool-description{display:flex;flex-direction:column;gap:8px;padding:10px 0 2px;overflow-wrap:anywhere}
@@ -57,5 +59,5 @@ body{display:flow-root;margin:0;padding:20px;overflow-wrap:anywhere}main,footer{
 .access-status:empty{display:none}
 .access-unavailable{flex-basis:100%}
 .access-error{font-size:12px;line-height:1.5;margin-top:12px;color:var(--berry-destructive)}
-.access-error button{font:inherit;color:var(--foreground);padding:8px 12px;margin-top:8px;border:1px solid var(--border);border-radius:8px;background:var(--muted);cursor:pointer}
+.access-error button{font:inherit;color:var(--foreground);padding:8px 12px;margin-top:8px;border:1px solid var(--border);border-radius:calc(8px * var(--berry-radius, 1));background:var(--muted);cursor:pointer}
 @media(pointer:coarse){.access-toggle{min-height:44px}}

@@ -1,8 +1,9 @@
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {ApiError, type Api, type PendingAgent} from '../../../shared/api.ts'
 import {pendingAgentSetupStatus, reviewPendingAgent, type PendingSetup} from '../pending-agent-setup.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details, StatusLabel} from '../ui/collection.tsx'
 import {SettingRow} from '../ui/settings.tsx'
@@ -10,7 +11,7 @@ import {SettingRow} from '../ui/settings.tsx'
 export function PendingAgentSetup({api, pending, connected, updated}: {
   api: Api; pending: PendingAgent; connected: boolean; updated(): Promise<void>
 }) {
-  const {color} = useTheme()
+  const {color, scaled, font} = useStyle()
   const [proposal, setProposal] = useState<PendingSetup>(), [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false), [error, setError] = useState(''), [complete, setComplete] = useState(false)
   const active = useRef(false), sent = useRef(false), lifetime = useRef<AbortController | undefined>(undefined)
@@ -59,26 +60,26 @@ export function PendingAgentSetup({api, pending, connected, updated}: {
     }
     await check(proposal, signal)
   })
-  return <View style={{gap: 12}}>
+  return <View style={{gap: scaled(12)}}>
     {complete ? <StatusLabel label="Setup ready" /> : proposal ? <>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Review required access</Text>
-      <Text style={{color: color.secondary, lineHeight: 22}}>Allow {titles.length ? titles.join(', ') : pending.title} to use the connections below? Confirming makes {titles.length > 1 ? 'these configured agents' : 'this configured agent'} available. It does not start an agent.</Text>
-      {titles.length > 1 && <Text style={{color: color.secondary, lineHeight: 22}}>These agents are installed together. This access review applies to the whole bundle.</Text>}
+      <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>Review required access</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>Allow {titles.length ? titles.join(', ') : pending.title} to use the connections below? Confirming makes {titles.length > 1 ? 'these configured agents' : 'this configured agent'} available. It does not start an agent.</Text>
+      {titles.length > 1 && <Text style={{color: color.secondary, lineHeight: scaled(22)}}>These agents are installed together. This access review applies to the whole bundle.</Text>}
       {proposal.inspection.permissions.filter(item => !item.optional).map(item => <SettingRow key={item.id} label={item.title === item.id
           ? item.id.split('.').at(-1)!.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()) : item.title} description={item.description}>
         {!item.available && <StatusLabel label="Needs setup" attention />}
-        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
+        <Details><Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>{item.id}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
       </SettingRow>)}
-      {proposal.inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.danger, lineHeight: 21}}>{problem}</Text>)}
+      {proposal.inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.danger, lineHeight: scaled(21)}}>{problem}</Text>)}
       {!!proposal.prepared?.reason && <Text selectable style={{color: color.danger}}>{proposal.prepared.reason}</Text>}
-      {!proposal.review && <Text style={{color: color.secondary, lineHeight: 22}}>Finish the required connection setup before confirming this agent.</Text>}
-      {uncertain && <Text accessibilityRole="alert" style={{color: color.noticeInk, backgroundColor: color.notice, padding: 12}}>Confirmation has not been acknowledged. Check the machine’s current selection; this confirmation will not be sent again.</Text>}
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      {!proposal.review && <Text style={{color: color.secondary, lineHeight: scaled(22)}}>Finish the required connection setup before confirming this agent.</Text>}
+      {uncertain && <Text accessibilityRole="alert" style={{color: color.noticeInk, backgroundColor: color.notice, padding: scaled(12)}}>Confirmation has not been acknowledged. Check the machine’s current selection; this confirmation will not be sent again.</Text>}
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         {uncertain ? <Button label="Check setup status" primary disabled={busy || !connected} onPress={() => {void run(signal => check(proposal, signal))}} />
           : <Button label={busy ? 'Confirming…' : 'Confirm setup'} accessibilityLabel={`Confirm setup for ${pending.title}`} primary disabled={busy || !connected || !proposal.review} onPress={() => {void confirm()}} />}
         <Button label="Cancel setup review" disabled={busy || uncertain} onPress={() => {setProposal(undefined); setError('')}} />
       </View>
     </> : <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Review setup'} accessibilityLabel={`Review required access for ${pending.title}`} primary disabled={busy || !connected} onPress={() => {void review()}} /></View>}
-    {!!error && <Text accessibilityRole="alert" selectable style={{color: color.danger, lineHeight: 21}}>{error}</Text>}
+    {!!error && <Text accessibilityRole="alert" selectable style={{color: color.danger, lineHeight: scaled(21)}}>{error}</Text>}
   </View>
 }

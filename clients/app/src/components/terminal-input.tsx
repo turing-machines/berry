@@ -1,11 +1,12 @@
 import {Notice} from '../ui/notice.tsx'
 import {useCallback, useEffect, useRef, useState} from 'react'
-import {AppState, ScrollView, Text, TextInput, View} from 'react-native'
+import {AppState, ScrollView, View} from 'react-native'
+import {Text, TextInput} from '../ui/text.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
 import {Button} from '../ui/button.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {environment} from '../platform/environment'
 
 // A human view of an existing terminal. Keystrokes bypass conversation input,
@@ -13,7 +14,7 @@ import {environment} from '../platform/environment'
 export function TerminalInput({api, channel, use, enabled, completed}: {
   api:Api; channel:string; use:string; enabled:boolean; completed(value:boolean):void
 }) {
-  const {color}=useTheme(), [screen,setScreen]=useState(''), [status,setStatus]=useState('Connecting…')
+  const {color, scaled, radius, font}=useStyle(), [screen,setScreen]=useState(''), [status,setStatus]=useState('Connecting…')
   const [text,setText]=useState(''), [error,setError]=useState(''), [controlling,setControlling]=useState(false), [busy,setBusy]=useState(false)
   const held=useRef<{token:string;sequence:number}|undefined>(undefined)
   const epoch=useRef(0), active=useRef(false), writing=useRef(false)
@@ -64,18 +65,18 @@ export function TerminalInput({api, channel, use, enabled, completed}: {
     catch{release();setError('Input delivery is unconfirmed. It was not repeated. Inspect the screen before taking control again.')}
     finally{writing.current=false;setBusy(false)}
   }
-  return <View style={{gap:8}}>
+  return <View style={{gap:scaled(8)}}>
     <Text accessibilityLiveRegion="polite" style={{color:color.secondary}}>{status}</Text>
-    <ScrollView horizontal style={{maxHeight:360,backgroundColor:color.ground,borderRadius:8}}>
-      <ScrollView style={{maxHeight:360}}><Text selectable accessibilityLabel="Sign-in terminal" style={{fontFamily:'monospace',fontSize:12,color:color.ink,padding:12}}>{screen}</Text></ScrollView>
+    <ScrollView horizontal style={{maxHeight:scaled(360),backgroundColor:color.ground,borderRadius:radius(8)}}>
+      <ScrollView style={{maxHeight:scaled(360)}}><Text selectable accessibilityLabel="Sign-in terminal" style={{fontFamily:font.mono,fontSize:scaled(12),color:color.ink,padding:scaled(12)}}>{screen}</Text></ScrollView>
     </ScrollView>
     {!!error && <Notice>{error}</Notice>}
     <Text style={{color:color.secondary}}>Input goes directly to this terminal. It is not saved as a chat message or a form draft.</Text>
     {!controlling ? <Button label="Take terminal control" disabled={!enabled || busy} onPress={()=>{void claim()}} /> : <>
       <TextInput accessibilityLabel="Terminal input" secureTextEntry autoComplete="off" autoCorrect={false} autoCapitalize="none" value={text}
         onChangeText={setText} editable={!busy} maxLength={8192} onSubmitEditing={()=>{void write(text+'\r')}}
-        style={{color:color.ink,borderWidth:1,borderColor:color.border,borderRadius:8,padding:10}} />
-      <View style={{flexDirection:'row',flexWrap:'wrap',gap:6}}>
+        style={{color:color.ink,borderWidth:1,borderColor:color.border,borderRadius:radius(8),padding:scaled(10)}} />
+      <View style={{flexDirection:'row',flexWrap:'wrap',gap:scaled(6)}}>
         <Button label="Send to terminal" disabled={busy} onPress={()=>{void write(text+'\r')}} />
         {[['↑','\u001b[A'],['↓','\u001b[B'],['Tab','\t'],['Enter','\r'],['Escape','\u001b']].map(([label,chars])=>
           <Button key={label} label={label!} disabled={busy} onPress={()=>{void write(chars!)}} />)}

@@ -32,7 +32,7 @@ function allowed(from: string, to: string): boolean {
     || ['react', 'react-native', 'clients/shared/storage.ts'].includes(to)
     // One icon owner draws every glyph from the app's own font.
     || from === 'clients/app/src/ui/icon.tsx' && ['@expo/vector-icons/createIconSet', 'clients/app/assets/icons/lucide.ttf'].includes(to)
-    || from === 'clients/app/src/ui/theme.tsx' && /^clients\/app\/src\/platform\/theme-styles(?:\.native)?\.tsx$/.test(to)
+    || from === 'clients/app/src/ui/style.tsx' && /^clients\/app\/src\/platform\/theme-styles(?:\.native)?\.tsx$/.test(to)
   if (from.startsWith('clients/app/src/platform/') && to.startsWith('clients/app/src/components/')) return false
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
   if (to === 'adapters/log/queue.ts' && from === 'clients/shared/logging.ts') return true
@@ -83,6 +83,8 @@ function allowed(from: string, to: string): boolean {
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts', 'machine/icon.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
+    // The host's style crosses into MCP Apps as the specification's own variables.
+    if (from === 'clients/app/src/platform/mcp-styles.ts') return to === '@modelcontextprotocol/ext-apps/app-bridge'
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
     if (from === 'clients/app/src/platform/code.tsx' && to === 'highlight.js/lib/common') return true
     if (from === 'clients/app/src/platform/conversation-list.tsx' && to === 'react-virtuoso') return true

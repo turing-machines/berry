@@ -1,10 +1,11 @@
 import {useState, type ReactNode} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {SettingRow, SettingsToggle} from '../ui/settings.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import type {Schema} from '../../../../machine/control/tool-definition.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {mergeConfiguration} from '../../../../utils/object.ts'
 import {Button} from '../ui/button.tsx'
 
@@ -39,14 +40,14 @@ function resembles(schema: Schema, value: Json | undefined): boolean {
 type Props = {defaults?: Json | undefined; path?: readonly string[]; credential?: ((path: readonly string[], value: Json | undefined, onChange: (value: Json) => void) => ReactNode) | undefined; schema: Schema; value: Json | undefined; onChange(value: Json): void; label: string; disabled?: boolean; depth?: number}
 
 export function ConfigurationForm({schema, value, onChange, label, disabled = false, depth = 0, defaults, path = [], credential}: Props) {
-  const {color} = useTheme(), [alternative, setAlternative] = useState<number>(), [property, setProperty] = useState('')
+  const {color, scaled, radius, font} = useStyle(), [alternative, setAlternative] = useState<number>(), [property, setProperty] = useState('')
   const effective = mergeConfiguration(defaults, value)
   const credentialField = credential?.(path, effective, onChange)
   if (credentialField) return credentialField
   if (depth > 64) return <Text style={{color: color.danger}}>Configuration exceeds the supported nesting depth.</Text>
   if ('const' in schema) return <Text selectable style={{color: color.secondary}}>{label}: {JSON.stringify(schema.const)}</Text>
-  if (schema.enum) return <View style={{gap: 6}}>{!!schema.description && <Text style={{color: color.secondary, lineHeight: 20}}>{schema.description}</Text>}
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>{schema.enum.map((item, index) => <Button key={index}
+  if (schema.enum) return <View style={{gap: scaled(6)}}>{!!schema.description && <Text style={{color: color.secondary, lineHeight: scaled(20)}}>{schema.description}</Text>}
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>{schema.enum.map((item, index) => <Button key={index}
       label={`${JSON.stringify(effective) === JSON.stringify(item) ? 'Selected: ' : ''}${typeof item === 'string' ? item : JSON.stringify(item)}`}
       selected={JSON.stringify(effective) === JSON.stringify(item)} disabled={disabled} onPress={() => onChange(item)} />)}</View></View>
   if (schema.oneOf) {
@@ -56,8 +57,8 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
     const selected = {...base, ...oneOf[index]}
     if (base.properties && oneOf[index]?.properties) selected.properties = {...base.properties, ...oneOf[index]!.properties}
     if (base.required || oneOf[index]?.required) selected.required = [...new Set([...base.required ?? [], ...oneOf[index]?.required ?? []])]
-    return <View style={{gap: 8}}><Text style={{color: color.secondary}}>{label}{schema.description ? ` · ${schema.description}` : ''}</Text>
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>{oneOf.map((option, position) => <Button key={position}
+    return <View style={{gap: scaled(8)}}><Text style={{color: color.secondary}}>{label}{schema.description ? ` · ${schema.description}` : ''}</Text>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>{oneOf.map((option, position) => <Button key={position}
         label={`${index === position ? 'Selected: ' : ''}${option.description ?? `Option ${position + 1}`}`} disabled={disabled}
         onPress={() => {setAlternative(position); onChange(initialConfiguration({...base, ...option}))}} />)}</View>
       <ConfigurationForm key={index} schema={selected} value={value} defaults={defaults} path={path} credential={credential} onChange={onChange} label={label} disabled={disabled} depth={depth + 1} />
@@ -65,9 +66,9 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
   }
   if (!schema.type) {
     const selected = kind(effective)
-    return <View style={{gap: 8}}>
+    return <View style={{gap: scaled(8)}}>
       <Text style={{color: color.secondary}}>{schema.description ?? label}</Text>
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>{(['string', 'number', 'boolean', 'object', 'array', 'null'] as const).map(type =>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>{(['string', 'number', 'boolean', 'object', 'array', 'null'] as const).map(type =>
         <Button key={type} label={`${selected === type ? 'Selected: ' : ''}${type}`} disabled={disabled}
           onPress={() => onChange(initialConfiguration({type, ...(type === 'array' ? {items: {}} : {})}))} />)}</View>
       <ConfigurationForm schema={{type: selected, ...(selected === 'array' ? {items: {}} : {})}} value={value} defaults={defaults} path={path} credential={credential} onChange={onChange} label={label} disabled={disabled} depth={depth + 1} />
@@ -88,12 +89,12 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
           stacked={field.type === 'object' || field.type === 'array' || !!field.oneOf}>
           {(present || Object.hasOwn(inherited, name)) ? <><ConfigurationForm schema={control} value={object[name]} defaults={inherited[name]} path={[...path, name]} credential={credential} label={`${label} ${name}`} disabled={disabled} depth={depth + 1}
             onChange={next => onChange({...object, [name]: next})} />
-            {!present && <Text style={{color: color.muted, fontSize: 12}}>Using default value</Text>}
+            {!present && <Text style={{color: color.muted, fontSize: scaled(12)}}>Using default value</Text>}
             {present && (!required || Object.hasOwn(inherited, name)) && <View style={{alignItems: 'flex-start'}}><Button label={Object.hasOwn(inherited, name) ? "Use default" : "Remove value"} accessibilityLabel={`Unset ${name}`} disabled={disabled} onPress={() => {const next = {...object}; delete next[name]; onChange(next)}} /></View>}</>
             : <View style={{alignItems: 'flex-start'}}><Button label={`Set ${title.toLowerCase()}`} accessibilityLabel={`Set ${name}`} icon="add" disabled={disabled} onPress={() => onChange({...object, [name]: initialConfiguration(field)})} /></View>}
         </SettingRow>
       })}
-      {schema.additionalProperties !== false && <View style={{gap: 6}}>
+      {schema.additionalProperties !== false && <View style={{gap: scaled(6)}}>
         <TextField accessibilityLabel={`${label} new field name`} placeholder="Field name" value={property} onChangeText={setProperty} editable={!disabled} />
         <Button label={`Add field to ${label}`} disabled={disabled || !property || Object.hasOwn(object, property)} onPress={() => {
           onChange({...object, [property]: null}); setProperty('')
@@ -103,12 +104,12 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
   }
   if (schema.type === 'array') {
     const array = Array.isArray(effective) ? effective : []
-    return <View style={{gap: 10}}>{!!schema.description && <Text style={{color: color.secondary}}>{schema.description}</Text>}
-      {array.map((item, index) => <View key={index} style={{gap: 12, padding: 14, borderColor: color.border, borderWidth: 1, borderRadius: 12}}>
-        <Text style={{color: color.ink, fontWeight: '500'}}>Item {index + 1}</Text>
+    return <View style={{gap: scaled(10)}}>{!!schema.description && <Text style={{color: color.secondary}}>{schema.description}</Text>}
+      {array.map((item, index) => <View key={index} style={{gap: scaled(12), padding: scaled(14), borderColor: color.border, borderWidth: 1, borderRadius: radius(12)}}>
+        <Text style={{color: color.ink, fontWeight: font.weight.medium}}>Item {index + 1}</Text>
         <ConfigurationForm schema={schema.items!} value={item} path={[...path, String(index)]} credential={credential} label={`${label} ${index + 1}`} disabled={disabled} depth={depth + 1}
           onChange={next => onChange(array.map((held, at) => at === index ? next : held))} />
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>
           <Button label={`Remove item ${index + 1}`} disabled={disabled || array.length <= (schema.minItems ?? 0)} onPress={() => onChange(array.filter((_, at) => at !== index))} />
           {index > 0 && <Button label={`Move item ${index + 1} up`} disabled={disabled} onPress={() => {
             const next = [...array]; [next[index - 1], next[index]] = [next[index]!, next[index - 1]!]; onChange(next)
@@ -119,7 +120,7 @@ export function ConfigurationForm({schema, value, onChange, label, disabled = fa
         onPress={() => onChange([...array, initialConfiguration(schema.items!)])} />
     </View>
   }
-  return <View style={{gap: 4}}>{!!schema.description && ['boolean', 'null'].includes(schema.type) && <Text style={{color: color.secondary}}>{schema.description}</Text>}
+  return <View style={{gap: scaled(4)}}>{!!schema.description && ['boolean', 'null'].includes(schema.type) && <Text style={{color: color.secondary}}>{schema.description}</Text>}
     {schema.type === 'boolean' ? <SettingsToggle label={`${label}: ${effective === true ? 'On' : 'Off'}`} value={effective === true} disabled={disabled} change={onChange} />
       : schema.type === 'null' ? <Text style={{color: color.muted}}>No value</Text>
         : schema.type === 'string' ? <TextField accessibilityLabel={label} description={schema.description} value={typeof effective === 'string' ? effective : ''} onChangeText={onChange} editable={!disabled} />

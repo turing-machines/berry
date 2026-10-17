@@ -1,4 +1,4 @@
-import {metrics} from '../ui/tokens.ts'
+import {useStyle} from '../ui/style.tsx'
 import {createContext, useContext, useEffect, useLayoutEffect, useRef, useImperativeHandle, type ReactNode} from 'react'
 import {FlatList, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native'
 import type {MessageView, ReadingAnchor} from '../conversation.ts'
@@ -22,6 +22,7 @@ function Cell({children, item, style, onLayout, onFocusCapture}: {
 }
 
 export function ConversationList({ref, conversation, state, inset, header, footer, empty, renderItem, onAtBottom: setAtBottom}: ConversationListProps) {
+  const {scaled, measure} = useStyle()
   const list = useRef<FlatList<MessageView>>(null), rows = useRef(new Map<string, RowLayout>())
   const windowStart = useRef(state.history?.start)
   if (windowStart.current !== state.history?.start) {rows.current.clear(); windowStart.current = state.history?.start}
@@ -97,8 +98,8 @@ export function ConversationList({ref, conversation, state, inset, header, foote
       accessibilityLabel="Conversation history" testID="conversation-history" style={{flex: 1}}
       initialNumToRender={12} maxToRenderPerBatch={12} windowSize={5} removeClippedSubviews={false}
       keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
-      contentContainerStyle={{width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center', paddingHorizontal: 18,
-        paddingTop: 12, paddingBottom: inset}}
+      contentContainerStyle={{width: '100%', maxWidth: measure.contentWidth, alignSelf: 'center', paddingHorizontal: scaled(18),
+        paddingTop: scaled(12), paddingBottom: inset}}
       onScrollToIndexFailed={({index, averageItemLength}) => {
         if (restoring.current) list.current?.scrollToOffset({offset: averageItemLength * index, animated: false})
       }}

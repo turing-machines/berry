@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {Agent, Api, Preparation} from '../../../shared/api.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
 
@@ -10,7 +11,7 @@ import {Details} from '../ui/collection.tsx'
 export function AgentUpdate({api, agent, connected, updated, launch}: {
   api: Api; agent: Agent; connected: boolean; updated(): Promise<void>; launch?(): void
 }) {
-  const {color} = useTheme(), selection = agent.selection, label = agent.title ?? agent.name
+  const {color, scaled, font} = useStyle(), selection = agent.selection, label = agent.title ?? agent.name
   const [proposal, setProposal] = useState<{before: Preparation; after: Preparation; version: number}>()
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [selected, setSelected] = useState<string>()
   const lifetime = useRef<AbortController | undefined>(undefined)
@@ -47,20 +48,20 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
   const added = proposal?.after.installation.permissions.filter(id => !proposal.before.installation.permissions.includes(id)) ?? []
   const removed = proposal?.before.installation.permissions.filter(id => !proposal.after.installation.permissions.includes(id)) ?? []
   const changedAccess = added.length > 0 || removed.length > 0
-  return <View style={{gap: 8}}>
+  return <View style={{gap: scaled(8)}}>
     {proposal ? <>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Review updated setup</Text>
-      <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'Instructions stay the same. These permissions apply to all existing and future instances of this agent.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
+      <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>Review updated setup</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{changedAccess ? 'Instructions stay the same. These permissions apply to all existing and future instances of this agent.' : "Your agent's instructions and permissions stay the same. This checks its connections without running the agent."}</Text>
       {added.map(id => <Text key={id} style={{color: color.ink}}>Allow: {id}</Text>)}
       {removed.map(id => <Text key={id} style={{color: color.ink}}>Remove access: {id}</Text>)}
-      {!proposal.after.available && <Text style={{color: color.danger, lineHeight: 22}}>The new setup is not ready. Check component settings before trying again.</Text>}
-      <Text style={{color: color.secondary, lineHeight: 22}}>{changedAccess ? 'The agent uses this access from the next response in every instance. Earlier messages and accepted calls stay unchanged.' : 'New conversations use this setup. Existing conversations keep theirs until you update their connections from Agent options. Earlier history stays unchanged.'}</Text>
+      {!proposal.after.available && <Text style={{color: color.danger, lineHeight: scaled(22)}}>The new setup is not ready. Check component settings before trying again.</Text>}
+      <Text style={{color: color.secondary, lineHeight: scaled(22)}}>{changedAccess ? 'The agent uses this access from the next response in every instance. Earlier messages and accepted calls stay unchanged.' : 'New conversations use this setup. Existing conversations keep theirs until you update their connections from Agent options. Earlier history stays unchanged.'}</Text>
       <Details>
-        <Text selectable style={{color: color.secondary, fontSize: 12}}>Preparation: {proposal.after.root}</Text>
-        {changed.map(id => <Text key={id} selectable style={{color: color.secondary, fontSize: 12}}>Changed binding: {id}</Text>)}
-        {!!proposal.after.reason && <Text selectable style={{color: color.secondary, fontSize: 12}}>{proposal.after.reason}</Text>}
+        <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>Preparation: {proposal.after.root}</Text>
+        {changed.map(id => <Text key={id} selectable style={{color: color.secondary, fontSize: scaled(12)}}>Changed binding: {id}</Text>)}
+        {!!proposal.after.reason && <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>{proposal.after.reason}</Text>}
       </Details>
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         <Button label={busy ? 'Updating…' : 'Use updated setup'} accessibilityLabel={`Use updated resources for ${label}`} primary disabled={busy || !connected || !proposal.after.available || proposal.after.root === proposal.before.root}
           onPress={() => {void confirm()}} />
         <Button label="Cancel agent update" disabled={busy} onPress={() => setProposal(undefined)} />

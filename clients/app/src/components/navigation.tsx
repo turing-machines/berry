@@ -1,10 +1,12 @@
 import type {Storage} from '../../../shared/storage.ts'
 import {useEffect, useId, useRef, useState, type ReactNode, type Ref} from 'react'
-import {Pressable, ScrollView, Text, View, useWindowDimensions, type LayoutChangeEvent} from 'react-native'
-import {Icon, type IconName} from '../ui/icon.tsx'
+import {Pressable, ScrollView, View, useWindowDimensions, type LayoutChangeEvent} from 'react-native'
+import {Text} from '../ui/text.tsx'
+import {Icon} from '../ui/icon.tsx'
+import type {IconName} from '../ui/glyphs.ts'
 import {AgentIcon} from './agent-icon.tsx'
 import type {Icon as McpIcon} from '../../../../machine/icon.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import type {Attention} from '../presentation.ts'
 
 export type TaskbarPosition = 'left' | 'bottom' | 'top' | 'right'
@@ -43,19 +45,19 @@ export function TaskbarItem({ref, label, accessibilityLabel, icon, glyph, select
   attention?: Attention | undefined; popup?: 'menu' | 'dialog'; expanded?: boolean; hint?: string; title?: string; disabled?: boolean; short?: boolean; wide?: boolean
   onPress(): void; onLayout?(start: number, size: number): void
 }) {
-  const {color} = useTheme(), ink = selected ? color.ink : color.secondary, dot = useId()
+  const {color, scaled, radius, font, selection} = useStyle(), ink = selected ? color.ink : color.secondary, dot = useId()
   return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityHint={attention?.label ?? hint}
     accessibilityState={{selected, disabled, ...(expanded === undefined ? {} : {expanded})}} {...(title ? {title} : {})}
     aria-current={selected ? 'page' : undefined} aria-haspopup={popup} aria-describedby={attention ? dot : undefined} disabled={disabled} onPress={onPress}
     {...(onLayout ? {onLayout: ({nativeEvent: {layout}}: LayoutChangeEvent) => onLayout(wide ? layout.x : layout.y, wide ? layout.width : layout.height)} : {})}
-    style={({pressed}) => ({flexShrink: 0, ...(wide ? {minWidth: 56, maxWidth: 120} : {width: 56}), minHeight: short ? 44 : 56, paddingHorizontal: wide ? 8 : 2, paddingVertical: short ? 0 : 6,
-      flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 14, opacity: disabled ? 0.4 : 1,
-      backgroundColor: selected || pressed ? color.fill : 'transparent'})}>
+    style={({pressed}) => ({flexShrink: 0, ...(wide ? {minWidth: scaled(56), maxWidth: scaled(120)} : {width: scaled(56)}), minHeight: scaled(short ? 44 : 56), paddingHorizontal: scaled(wide ? 8 : 2), paddingVertical: scaled(short ? 0 : 6),
+      flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: scaled(4), borderRadius: radius(14), opacity: disabled ? 0.4 : 1,
+      backgroundColor: selected && selection === 'fill' || pressed ? color.fill : 'transparent'})}>
     <View>{glyph?.(ink) ?? <Icon name={icon ?? 'placeholder'} size={20} color={ink} />}
       {attention && <View nativeID={dot} testID="attention" role="img" aria-label={attention.label}
-        style={{position: 'absolute', top: -2, right: -4, width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, borderColor: color.panel,
+        style={{position: 'absolute', top: scaled(-2), right: scaled(-4), width: scaled(9), height: scaled(9), borderRadius: radius(5), borderWidth: 1.5, borderColor: color.panel,
           backgroundColor: attention.problem ? color.danger : color.accent}} />}</View>
-    {!short && <Text numberOfLines={1} style={{maxWidth: '100%', fontSize: 11, color: ink, fontWeight: selected ? '600' : '500'}}>{label}</Text>}
+    {!short && <Text numberOfLines={1} style={{maxWidth: '100%', fontSize: scaled(11), color: ink, fontWeight: selected ? selection === 'ink' ? font.weight.bold : font.weight.semibold : font.weight.medium}}>{label}</Text>}
   </Pressable>
 }
 
@@ -69,7 +71,7 @@ export function Navigation({position, place, items, home, navigate, settingsInAc
   navigate(place: 'home' | 'agents' | 'resources' | 'settings'): void
   trailing?: ReactNode
 }) {
-  const {color} = useTheme(), {height} = useWindowDimensions()
+  const {color, scaled} = useStyle(), {height} = useWindowDimensions()
   const vertical = position === 'left' || position === 'right', short = vertical && height < 480
   const scroll = useRef<ScrollView>(null), viewport = useRef(0), offset = useRef(0)
   const placed = useRef(new Map<string, {start: number; size: number}>())
@@ -84,7 +86,7 @@ export function Navigation({position, place, items, home, navigate, settingsInAc
   useEffect(revealSelected, [selected, vertical])
   const group = {flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 2 : 6} as const
   return <View testID="taskbar" style={{flex: 1, minWidth: 0, minHeight: 0, flexDirection: vertical ? 'column' : 'row',
-    alignItems: 'center', width: vertical ? 76 : undefined, gap: short ? 2 : 6, padding: short ? 2 : 8}}>
+    alignItems: 'center', width: vertical ? scaled(76) : undefined, gap: scaled(short ? 2 : 6), padding: scaled(short ? 2 : 8)}}>
     <View testID="taskbar-utilities" style={group}>
       <TaskbarItem label="Home" icon="home" short={short} selected={place === 'home'} attention={home} onPress={() => navigate('home')} />
       <TaskbarItem label="Agents" icon="agents" short={short} selected={place === 'agents'} onPress={() => navigate('agents')} />
@@ -93,8 +95,8 @@ export function Navigation({position, place, items, home, navigate, settingsInAc
     </View>
     <ScrollView ref={scroll} testID="taskbar-open-views" horizontal={!vertical}
       style={{flex: 1, minWidth: 0, minHeight: 0, width: vertical ? '100%' : undefined, borderColor: color.border,
-        ...(items.length ? vertical ? {borderTopWidth: 1, paddingTop: short ? 0 : 6} : {borderLeftWidth: 1, paddingLeft: 6} : {})}}
-      contentContainerStyle={{gap: 6, alignItems: 'center'}}
+        ...(items.length ? vertical ? {borderTopWidth: 1, paddingTop: scaled(short ? 0 : 6)} : {borderLeftWidth: 1, paddingLeft: scaled(6)} : {})}}
+      contentContainerStyle={{gap: scaled(6), alignItems: 'center'}}
       onLayout={({nativeEvent: {layout}}) => {viewport.current = vertical ? layout.height : layout.width; revealSelected()}}
       onContentSizeChange={revealSelected}
       onScroll={({nativeEvent: {contentOffset}}) => {offset.current = vertical ? contentOffset.y : contentOffset.x}}

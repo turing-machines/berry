@@ -1,8 +1,9 @@
 import {useEffect, useRef, useState} from 'react'
-import {ActivityIndicator, Image, Pressable, Text, TextInput, View, useWindowDimensions} from 'react-native'
+import {ActivityIndicator, Image, Pressable, View, useWindowDimensions} from 'react-native'
+import {Text, TextInput} from '../ui/text.tsx'
 import {Icon} from '../ui/icon.tsx'
 import type {Account, AccountController} from '../account.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import {openAccountAuthorization} from '../platform/external-link'
@@ -19,7 +20,7 @@ const berries = [
 
 export type AccountRecovery = {token: string | null; finish(): void}
 export function AccountEntry({account, recovery}: {account: AccountController; recovery?: AccountRecovery | undefined}) {
-  const {color} = useTheme(), {width, height} = useWindowDimensions(), compact = width < 600
+  const {color, scaled, font, radius} = useStyle(), {width, height} = useWindowDimensions(), compact = width < 600
   const [mode, setMode] = useState<Mode>(recovery ? recovery.token ? 'new-password' : 'reset' : account.value?.phase === 'expired' ? 'signin' : 'choose')
   const [email, setEmail] = useState(account.value?.email ?? ''), [password, setPassword] = useState(''), [name, setName] = useState('')
   const [visible, setVisible] = useState(false), [error, setError] = useState<{field: 'Name' | 'Email' | 'Password'; message: string}>()
@@ -74,38 +75,38 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
           autoComplete={secret ? ['signup', 'new-password'].includes(mode) ? 'new-password' : 'current-password' : label === 'Email' ? 'email' : 'name'}
           returnKeyType={label === 'Name' || label === 'Email' && mode !== 'reset' ? 'next' : 'go'}
           onSubmitEditing={() => {if (label === 'Name') emailField.current?.focus(); else if (label === 'Email' && mode !== 'reset') passwordField.current?.focus(); else if (form) void submit(mode)}}
-          style={{fontSize: 16}}
+          style={{fontSize: scaled(16)}}
           trailing={secret && <Button label={visible ? 'Hide password' : 'Show password'} icon={visible ? 'hide' : 'show'} compact
             disabled={account.disabled} onPress={() => setVisible(!visible)} />} />
   }
-  return <View testID="account-entry" style={{width: '100%', maxWidth: 880, alignSelf: 'center', paddingHorizontal: compact ? 16 : 24, paddingBottom: 24}}>
+  return <View testID="account-entry" style={{width: '100%', maxWidth: scaled(880), alignSelf: 'center', paddingHorizontal: scaled(compact ? 16 : 24), paddingBottom: scaled(24)}}>
     <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={{position: 'absolute', top: 0, left: 0, right: 0, height: expanded ? 200 : Math.min(height * .7, 520)}}>
       {berries.filter((_, index) => !expanded && !compact || index < 2).map(({size, rotate, ...position}, index) => <Image key={index}
         source={require('../../assets/strawberry.png')} accessible={false} resizeMode="contain"
         style={{position: 'absolute', ...position, width: compact ? size * .65 : size, height: compact ? size * .65 : size, transform: [{rotate}]}} />)}
     </View>
-    <View style={{alignItems: 'center', justifyContent: 'center', paddingVertical: 30}}>
-      <Text accessibilityRole="header" style={{color: color.ink, fontWeight: '800', letterSpacing: -2, textAlign: 'center',
-        fontSize: expanded ? 40 : compact ? 44 : 68, lineHeight: expanded ? 44 : compact ? 49 : 74}}>finally,{'\n'}someone{'\n'}who listens.</Text>
+    <View style={{alignItems: 'center', justifyContent: 'center', paddingVertical: scaled(30)}}>
+      <Text accessibilityRole="header" style={{color: color.ink, fontWeight: font.weight.bold, letterSpacing: scaled(-2), textAlign: 'center',
+        fontSize: scaled(expanded ? 40 : compact ? 44 : 68), lineHeight: scaled(expanded ? 44 : compact ? 49 : 74)}}>finally,{'\n'}someone{'\n'}who listens.</Text>
     </View>
-    <View style={{width: '100%', maxWidth: 380, alignSelf: 'center', gap: 14}}>
+    <View style={{width: '100%', maxWidth: scaled(380), alignSelf: 'center', gap: scaled(14)}}>
       {!expanded && <>
         {providers.includes('apple') && <Pressable accessibilityRole="button" accessibilityLabel="Continue with Apple" accessibilityState={{disabled: account.disabled}} disabled={account.disabled}
-          onPress={() => {void social('apple')}} style={{minHeight: 48, borderRadius: 24, backgroundColor: '#000', alignItems: 'center', opacity: account.disabled ? .55 : 1}}>
-          <Image source={require('../../assets/apple-continue.png')} accessible={false} resizeMode="contain" style={{width: '100%', height: 48}} />
+          onPress={() => {void social('apple')}} style={{minHeight: scaled(48), borderRadius: radius(24), backgroundColor: '#000', alignItems: 'center', opacity: account.disabled ? .55 : 1}}>
+          <Image source={require('../../assets/apple-continue.png')} accessible={false} resizeMode="contain" style={{width: '100%', height: scaled(48)}} />
         </Pressable>}
         {providers.includes('google') && <Pressable accessibilityRole="button" accessibilityLabel="Continue with Google" accessibilityState={{disabled: account.disabled}} disabled={account.disabled}
-          onPress={() => {void social('google')}} style={{minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff',
-            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: account.disabled ? .55 : 1}}>
-          <Image source={require('../../assets/google.png')} accessible={false} style={{width: 20, height: 20}} />
-          <Text style={{fontSize: 14, fontWeight: '500', color: '#1f1f1f'}}>Continue with Google</Text>
+          onPress={() => {void social('google')}} style={{minHeight: scaled(48), borderRadius: radius(24), borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff',
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: scaled(10), opacity: account.disabled ? .55 : 1}}>
+          <Image source={require('../../assets/google.png')} accessible={false} style={{width: scaled(20), height: scaled(20)}} />
+          <Text style={{fontSize: scaled(14), fontWeight: font.weight.medium, color: '#1f1f1f'}}>Continue with Google</Text>
         </Pressable>}
         <Pressable accessibilityRole="button" accessibilityLabel="Continue with Email" onPress={() => change('signin')}
-          style={({pressed}) => ({minHeight: 48, borderRadius: 24, backgroundColor: pressed ? color.border : color.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10})}>
-          <Icon name="mail" size={20} color={color.ink} /><Text style={{color: color.ink, fontSize: 14, fontWeight: '600'}}>Continue with Email</Text>
+          style={({pressed}) => ({minHeight: scaled(48), borderRadius: radius(24), backgroundColor: pressed ? color.border : color.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: scaled(10)})}>
+          <Icon name="mail" size={20} color={color.ink} /><Text style={{color: color.ink, fontSize: scaled(14), fontWeight: font.weight.semibold}}>Continue with Email</Text>
         </Pressable>
       </>}
-      {expanded && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 22, fontWeight: '600'}}>{title}</Text>}
+      {expanded && <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(22), fontWeight: font.weight.semibold}}>{title}</Text>}
       {account.value?.phase === 'expired' && <Text style={{color: color.secondary}}>{account.scope === 'browser' ? 'Your session has ended. Sign in again to reconnect.' : 'Your session has ended. Sign in again to reconnect this machine.'}</Text>}
       {!account.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>{account.scope === 'browser' ? 'Connecting to your account…' : 'Waiting for your machine. Sign-in will be available when it reconnects.'}</Text>}
       {mode === 'choose' && account.value?.feedback === 'success' && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{account.value.message}</Text>}
@@ -114,7 +115,7 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
         {mode === 'signup' && field('Name')}
         {mode !== 'new-password' && field('Email')}
         {mode !== 'reset' && field('Password')}
-        {mode === 'signup' && <Text style={{color: color.secondary, fontSize: 12}}>Use 12–128 characters for your password.</Text>}
+        {mode === 'signup' && <Text style={{color: color.secondary, fontSize: scaled(12)}}>Use 12–128 characters for your password.</Text>}
         <Button label={account.working ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : mode === 'new-password' ? 'Save new password' : 'Sign in'} primary
           disabled={account.disabled} onPress={() => {void submit(mode)}} />
         {mode === 'signin' && <View style={{flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap'}}>
@@ -124,12 +125,12 @@ export function AccountEntry({account, recovery}: {account: AccountController; r
         {mode === 'signin' && <Button label="Resend verification email" disabled={account.disabled} onPress={() => {void submit('verify')}} />}
       </>}
       {mode === 'verify' && <>
-        <Text style={{color: color.secondary, lineHeight: 22}}>Open the verification link sent to {email.trim()}, then come back to sign in.</Text>
+        <Text style={{color: color.secondary, lineHeight: scaled(22)}}>Open the verification link sent to {email.trim()}, then come back to sign in.</Text>
         <Button label="I have verified my email" primary disabled={account.disabled} onPress={() => change('signin')} />
         <Button label="Resend verification email" disabled={account.disabled} onPress={() => {void submit('verify')}} />
       </>}
-      {mode === 'reset-sent' && <Text style={{color: color.secondary, lineHeight: 22}}>If an account exists for {email.trim()}, a reset link will arrive by email. Choose a new password using that link, then return here to sign in.</Text>}
-      {!!message && <Text accessibilityRole="alert" style={{color: color.danger, lineHeight: 21}}>{message}</Text>}
+      {mode === 'reset-sent' && <Text style={{color: color.secondary, lineHeight: scaled(22)}}>If an account exists for {email.trim()}, a reset link will arrive by email. Choose a new password using that link, then return here to sign in.</Text>}
+      {!!message && <Text accessibilityRole="alert" style={{color: color.danger, lineHeight: scaled(21)}}>{message}</Text>}
       {account.working && <ActivityIndicator accessibilityLabel="Updating account" color={color.accent} />}
       {expanded && <Button label={mode === 'signin' ? 'Other sign-in options' : 'Back to sign in'} disabled={account.disabled}
         onPress={() => {recovery?.finish(); change(mode === 'signin' ? 'choose' : 'signin')}} />}

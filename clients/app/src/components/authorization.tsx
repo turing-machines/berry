@@ -1,13 +1,14 @@
 import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import {useState} from 'react'
-import {ScrollView, Text, View} from 'react-native'
+import {ScrollView, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {readSecrets} from '../../../../server/observations.ts'
 import {useResource} from '../resource.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {openExternalLink} from '../platform/external-link'
 import {Button} from '../ui/button.tsx'
 
@@ -26,7 +27,7 @@ function read(value: unknown): Connections {
 }
 
 export function AuthorizationPane({api, view, close}: {api: Api; view: InstalledComponentView; close(): void}) {
-  const {color} = useTheme(), observation = useResource(api, view.resource, view.available, read)
+  const {color, scaled, radius, font} = useStyle(), observation = useResource(api, view.resource, view.available, read)
   const custody = useResource(api, 'secrets', view.available, readSecrets)
   const stores = custody.value?.stores.filter(store => store.available && store.writable) ?? []
   const [selected, setSelected] = useState<string>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
@@ -60,20 +61,20 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
     } catch {setError('Credential import was not confirmed. Inspect the connection before importing again; an updated credential must not be replaced with an old export.')}
     finally {setBusy(false)}
   }
-  return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 18}}>
+  return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: scaled(24), gap: scaled(18)}}>
     <PanelHeader title={view.title} close={close} closeLabel="Close resource connections" />
     <Text style={{color: color.secondary}}>Connect your provider account. Credentials stay in the machine’s selected secret storage. Provider login does not change agent permissions.</Text>
-    {stores.length > 1 && <View style={{gap: 8}}>
+    {stores.length > 1 && <View style={{gap: scaled(8)}}>
       <Text style={{color: color.ink}}>Credential storage for new connections</Text>
       {stores.map(item => <Button key={item.id} label={item.name} primary={selected === item.id} disabled={busy} onPress={() => setSelected(item.id)} />)}
     </View>}
-    {observation.value?.connections.map(connection => <View key={connection.id} style={{padding: 16, borderRadius: 14, backgroundColor: color.surface, gap: 10}}>
-      <Text style={{color: color.ink, fontWeight: '600'}}>{connection.id}</Text>
+    {observation.value?.connections.map(connection => <View key={connection.id} style={{padding: scaled(16), borderRadius: radius(14), backgroundColor: color.surface, gap: scaled(10)}}>
+      <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>{connection.id}</Text>
       <Text selectable style={{color: color.secondary}}>{connection.resource ?? connection.issuer}</Text>
       <Text style={{color: connection.status === 'reconnect' ? color.danger : color.secondary}}>{connection.status === 'ready' ? 'Connected'
         : connection.status === 'pending' ? 'Authorization in progress' : connection.status === 'reconnect' ? 'Reconnect required' : 'Not connected'}</Text>
       {connection.message && <Text style={{color: color.secondary}}>{connection.message}</Text>}
-      {connection.import && <View style={{gap: 8}}>
+      {connection.import && <View style={{gap: scaled(8)}}>
         <Text style={{color: color.secondary}}>{connection.import.description}</Text>
         <TextField accessibilityLabel={connection.import.label} placeholder="Paste credential JSON"
           secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} maxLength={16384} value={credentials[connection.id] ?? ''}
@@ -83,7 +84,7 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
       </View>}
       {authorization?.connection === connection.id && connection.status !== 'ready' && <Button label="Continue in browser" icon="external" primary
         onPress={() => {void Promise.resolve(openExternalLink(authorization.url)).catch(() => setError('The authorization page could not be opened.'))}} />}
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         {!connection.import && <Button label={connection.status === 'disconnected' ? 'Connect account' : 'Reconnect account'} disabled={busy || !observation.connected}
           onPress={() => {void act(connection.id, 'connect')}} />}
         {connection.status !== 'disconnected' && <Button label="Disconnect" disabled={busy || !observation.connected} onPress={() => {void act(connection.id, 'disconnect')}} />}

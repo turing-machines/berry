@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {WebView} from 'react-native-webview'
 import {randomUUID} from 'expo-crypto'
 import type {SiteViewProps} from './contracts.ts'

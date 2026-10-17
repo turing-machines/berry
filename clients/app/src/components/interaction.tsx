@@ -1,12 +1,13 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import {interactionDefaults, readInteractionAnswer, type InteractionRequest, type InteractionAnswer, type FormValue} from '../../../../machine/ui/interaction.ts'
 import {openExternalLink} from '../platform/external-link'
 import {Choices} from '../platform/choices'
 import {Button} from '../ui/button.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
 import type {Api} from '../../../shared/api.ts'
@@ -19,7 +20,7 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
   api:Api;
   request: InteractionRequest; answer?: InteractionAnswer | undefined; disabled: boolean; submit(answer: InteractionAnswer): Promise<void>; draft(command:unknown):Promise<Json>
 }) {
-  const {color}=useTheme()
+  const {color, scaled, font}=useStyle()
   const [values,setValues]=useState<Record<string,FormValue>>(()=>interactionDefaults(request))
   const [busy,setBusy]=useState(false), [error,setError]=useState('')
   const [ready,setReady]=useState(request.kind==='link')
@@ -96,12 +97,12 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
       : error instanceof Error ? error.message : 'The answer could not be delivered')}
     finally {setBusy(false)}
   }
-  return <View testID="interaction-request" style={{gap:12}}>
-    <Text style={{color:color.ink,fontWeight:'600'}}>{request.title}</Text>
+  return <View testID="interaction-request" style={{gap:scaled(12)}}>
+    <Text style={{color:color.ink,fontWeight:font.weight.semibold}}>{request.title}</Text>
     <Text selectable style={{color:color.ink}}>{request.message}</Text>
     {request.details!==undefined && <RequestDetails text={request.details} />}
     {request.kind==='link' ? <>
-      <Text style={{color:color.ink,fontWeight:'600'}}>Continue to {new URL(request.url).hostname}</Text>
+      <Text style={{color:color.ink,fontWeight:font.weight.semibold}}>Continue to {new URL(request.url).hostname}</Text>
       <Text selectable style={{color:color.secondary}}>{request.url}</Text>
       <Text style={{color:color.secondary}}>Opens in your browser. Continuing does not confirm that sign-in or the external task has finished.</Text>
     </> : request.kind==='terminal' ? !answer && !disabled ? <TerminalInput api={api} channel={request.channel} use={request.use} enabled={!locked} completed={setReady} />
@@ -109,8 +110,8 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
       : request.fields.map(field=>{
       const value=answer?.action==='accept' ? answer.values?.[field.id] : values[field.id]
       const choices=field.type==='string' || field.type==='multiple' ? field.choices : undefined
-      return <View key={field.id} style={{gap:6}}>
-        <Text style={{color:color.ink,fontWeight:'600'}}>{field.label}{field.required ? ' *' : ' (optional)'}</Text>
+      return <View key={field.id} style={{gap:scaled(6)}}>
+        <Text style={{color:color.ink,fontWeight:font.weight.semibold}}>{field.label}{field.required ? ' *' : ' (optional)'}</Text>
         {!!field.description && (field.type==='boolean' || choices) && <Text style={{color:color.secondary}}>{field.description}</Text>}
         {field.type==='boolean' ? <Choices label={field.label} options={[{id:'true',label:'Yes'},{id:'false',label:'No'}]}
           selected={typeof value==='boolean'?[String(value)]:[]} disabled={fieldsLocked} change={id=>set(field.id,id==='true')} />
@@ -131,7 +132,7 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
     </>}
     {request.kind==='form' && !answer && ready && !saved.current.failed && <Text accessibilityLiveRegion="polite" style={{color:color.muted}}>{saving ? 'Saving draft…' : saved.current.version ? 'Draft saved' : 'Review your answers before sending.'}</Text>}
     {answer ? <Text style={{color:color.secondary}}>{answer.action==='accept' ? request.kind==='link' ? 'Navigation consent recorded' : 'Answer submitted' : answer.action==='decline' ? 'Declined' : 'Cancelled'}</Text>
-      : <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
+      : <View style={{flexDirection:'row',flexWrap:'wrap',gap:scaled(8)}}>
         <Button primary label={request.kind==='link' ? 'Continue in browser' : request.kind==='terminal' ? 'Continue after sign-in' : 'Send answers'} disabled={fieldsLocked} onPress={()=>{void send('accept')}} />
         <Button label="Decline" disabled={locked} onPress={()=>{void send('decline')}} />
         <Button label="Cancel" disabled={locked} onPress={()=>{void send('cancel')}} />

@@ -14,7 +14,7 @@ import {BrowserHost} from './browser.mjs'
 import {Presentations} from './presentations.mjs'
 import {destination, destinationURL, parseDestination} from './generated/destination.mjs'
 import {connection as readConnection} from './generated/connection.mjs'
-import {light, dark} from './generated/appearance.mjs'
+import {defaultStyle, styles} from './generated/styles.mjs'
 import {shortcutContent} from './shortcuts.mjs'
 import {installApplicationMenu} from './menu.mjs'
 import {NodeLogging} from './generated/node-logging.mjs'
@@ -98,7 +98,9 @@ else {
       return {width, height, x: Math.max(area.x, Math.min(Math.round(bounds.x), area.x + area.width - width)), y: Math.max(area.y, Math.min(Math.round(bounds.y), area.y + area.height - height))}
     }
     const createWindow = descriptor => {
-      const color = nativeTheme.shouldUseDarkColors ? dark : light
+      // The page reports its own style's colors once it draws (view:colors);
+      // until then the window opens in the default style's palette.
+      const color = styles[defaultStyle].palettes[nativeTheme.shouldUseDarkColors ? 'dark' : 'light']
       const window = new BrowserWindow({...geometry(descriptor.bounds), minWidth: 390, minHeight: 320, title: 'Berry', icon,
         show: false, backgroundColor: color.ground, autoHideMenuBar: true,
         titleBarStyle: 'hidden',

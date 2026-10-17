@@ -1,7 +1,6 @@
-import {metrics} from '../ui/tokens.ts'
 import {Children, cloneElement, isValidElement, useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement} from 'react'
 import {Virtuoso, type ListProps, type VirtuosoHandle} from 'react-virtuoso'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {useWindowInset} from '../ui/window-inset.tsx'
 import {readingAnchor, useReadingGesture} from './reading'
 import type {ConversationListProps} from './conversation-list.types.ts'
@@ -12,13 +11,18 @@ export function ConversationList(props: ConversationListProps) {
   return <HistoryWindow {...props} />
 }
 
-const column = {boxSizing: 'border-box' as const, width: '100%', maxWidth: metrics.contentWidth,
-  marginInline: 'auto', paddingInline: 18, display: 'flow-root'}
+// The conversation column, as wide as the style's content measure.
+function useColumn() {
+  const {measure, scaled} = useStyle()
+  return {boxSizing: 'border-box' as const, width: '100%', maxWidth: measure.contentWidth, marginInline: 'auto', paddingInline: scaled(18), display: 'flow-root'}
+}
 type Context = Pick<ConversationListProps, 'header' | 'footer' | 'inset'> & {empty: ConversationListProps['empty'] | null; under: number; onLayout(): void}
 function Header({context}: {context?: Context}) {
-  return <div style={{...column, paddingTop: 12 + (context?.under ?? 0)}}>{context?.header}</div>
+  const column = useColumn(), {scaled} = useStyle()
+  return <div style={{...column, paddingTop: scaled(12) + (context?.under ?? 0)}}>{context?.header}</div>
 }
 function Footer({context}: {context?: Context}) {
+  const column = useColumn()
   return <div style={{...column, paddingBottom: context?.inset}}>{context?.empty}{context?.footer}</div>
 }
 type RowProps = ComponentProps<'div'> & {'data-index'?: number | undefined; 'data-retained'?: boolean | undefined}
@@ -54,7 +58,7 @@ function RetainedList({children, style, context, ...props}: ListProps & {context
 const components = {Header, Footer, List: RetainedList}
 
 function HistoryWindow({ref, conversation, state, inset, header, footer, empty, renderItem, onAtBottom}: ConversationListProps) {
-  const {color} = useTheme(), under = useWindowInset()
+  const {color} = useStyle(), under = useWindowInset(), column = useColumn()
   const virtuoso = useRef<VirtuosoHandle>(null)
   const [node, setNode] = useState<HTMLElement | null>(null)
   // The virtualizer hides its list until it sees itself scroll to an initial

@@ -30,11 +30,16 @@ function Reference({props}){
     return ()=>{active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',read)}
   },[key])
   return <div><ReferenceChip title={title} detail={detail} status={state?states[state]:undefined} testID="catalog-reference"
-    color={{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)'}}
+    look={look}
     hint="Open work workspace"
     onOpen={()=>{void berryUI.openReference(reference).then(()=>setError('')).catch(error=>setError(error.message))}} />
     {error && <p role="alert">{error}</p>}</div>
 }
+
+// The host's style reaches this document as CSS variables (berry.ui.context/1).
+const look={scaled:value=>value,radius:value=>`calc(${value}px * var(--berry-radius, 1))`,
+  font:{weight:Object.fromEntries([['normal',400],['medium',500],['semibold',600],['bold',700]].map(([weight,base])=>[weight,`var(--berry-font-weight-${weight}, ${base})`]))},
+  color:{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)'}}
 
 // This code is installed by the host. The model supplies only a validated spec.
 const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference}})

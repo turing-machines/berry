@@ -33,6 +33,9 @@
       "scenario": "evals/scenarios/client-navigation.ts"
     },
     {
+      "scenario": "evals/scenarios/client-styles.ts"
+    },
+    {
       "scenario": "evals/scenarios/client-connection.ts"
     },
     {

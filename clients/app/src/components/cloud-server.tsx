@@ -1,23 +1,24 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState, type ReactNode} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {SettingsField, SettingsSection, SettingsActions} from '../ui/settings.tsx'
 import type {Account, AccountController} from '../account.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {Dialog} from '../platform/dialog'
 
 /** The same secondary settings surface on web, desktop and native clients. */
 export function AccountSettings({account, apply, connect, advanced, children}: {account: AccountController; apply?: (() => Promise<void>) | undefined; connect?: (() => void) | undefined; advanced?: ReactNode; children: ReactNode}) {
   const [open, setOpen] = useState(false)
-  const {color} = useTheme()
+  const {color, scaled} = useStyle()
   return <View style={{flex: 1}}>
     {children}
-    <View pointerEvents="box-none" style={{position: 'absolute', top: 32, width: '100%', maxWidth: 808, alignSelf: 'center', alignItems: 'flex-end', paddingHorizontal: 18}}>
+    <View pointerEvents="box-none" style={{position: 'absolute', top: scaled(32), width: '100%', maxWidth: scaled(808), alignSelf: 'center', alignItems: 'flex-end', paddingHorizontal: scaled(18)}}>
       <Button label="Developer settings" icon="settings" compact onPress={() => setOpen(true)} />
     </View>
     {open && <Dialog title="Developer settings" close={() => setOpen(false)}>
-      <Text style={{color: color.secondary, lineHeight: 21}}>Connection settings for development and testing.</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Connection settings for development and testing.</Text>
       <CloudServer account={account} apply={apply ? async () => {await apply(); setOpen(false)} : undefined} />
       {advanced}
       {connect && <Button label="Connect to a machine" onPress={() => {setOpen(false); connect()}} />}
@@ -27,7 +28,7 @@ export function AccountSettings({account, apply, connect, advanced, children}: {
 
 /** A form over the machine's account selection; it never stores credentials. */
 export function CloudServer({account, apply}: {account: AccountController; apply?: (() => Promise<void>) | undefined}) {
-  const {color} = useTheme(), server = account.value?.server
+  const {color, scaled} = useStyle(), server = account.value?.server
   const [origin, setOrigin] = useState(server?.origin ?? ''), [error, setError] = useState(''), [reopening, setReopening] = useState(false)
   useEffect(() => {if (server) setOrigin(server.origin)}, [server?.origin])
   if (!server) return <Text style={{color: color.secondary}}>Waiting for connection settings…</Text>
@@ -45,13 +46,13 @@ export function CloudServer({account, apply}: {account: AccountController; apply
   }
   return <View testID="cloud-server"><SettingsSection title="Cloud server" description={selected?.label ?? server.origin}>
     {server.reopenRequired ? <>
-      <Text style={{color: color.secondary, lineHeight: 21}}>Selected server: {server.origin}</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Selected server: {server.origin}</Text>
       {apply ? <Button label={reopening ? 'Reopening…' : 'Reopen to connect'} primary disabled={disabled} onPress={() => {void reopen()}} />
-        : <Text style={{color: color.secondary, lineHeight: 21}}>Reopen this machine on its host to apply the saved server. Then reconnect here.</Text>}
+        : <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Reopen this machine on its host to apply the saved server. Then reconnect here.</Text>}
     </> : <>
-      <Text selectable style={{color: color.secondary, fontSize: 13}}>{server.origin}</Text>
-      <Text style={{color: color.secondary, lineHeight: 21}}>{account.scope === 'browser' ? 'Choose the account service for this browser. Each server keeps its own sign-in and allowance.' : 'Choose the account service for this machine. Each server keeps its own sign-in and allowance. Your conversations and installed agents stay here.'}</Text>
-      {!signedOut && <Text style={{color: color.secondary, lineHeight: 21}}>Sign out before changing servers.</Text>}
+      <Text selectable style={{color: color.secondary, fontSize: scaled(13)}}>{server.origin}</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(21)}}>{account.scope === 'browser' ? 'Choose the account service for this browser. Each server keeps its own sign-in and allowance.' : 'Choose the account service for this machine. Each server keeps its own sign-in and allowance. Your conversations and installed agents stay here.'}</Text>
+      {!signedOut && <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Sign out before changing servers.</Text>}
       <SettingsActions>{server.choices.map(choice => <Button key={choice.origin} label={choice.label} disabled={disabled || !signedOut}
         selected={origin === choice.origin} onPress={() => setOrigin(choice.origin)} />)}</SettingsActions>
       <SettingsField label="Server address" accessibilityLabel="Cloud server address" value={origin} onChangeText={setOrigin} editable={!disabled && signedOut}

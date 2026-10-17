@@ -2,13 +2,14 @@ import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
 import type {MenuAction} from '../ui/contracts.ts'
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
-import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
+import {ActivityIndicator, ScrollView, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Destination} from '../../../shared/destination.ts'
 import {readSurface, type SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
 import {Button} from '../ui/button.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Client, selectedAgent, type Snapshot} from '../client.ts'
 import type {Conversation} from '../conversation.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -36,7 +37,7 @@ import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
 export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer | undefined; identity():string}) {
-  const {color}=useTheme()
+  const {color, scaled}=useStyle()
   const [source,setSource]=useState<SurfaceReference>()
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
@@ -52,11 +53,11 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
       }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error?error.message:'Could not open interface')})
     return()=>controller.abort()
   },[api,offer?.root,offer?.name,offer?.instanceId,offer?.format,offer?.target,unavailable,attempt])
-  if(unavailable)return <View style={{padding:20,gap:12}}>
+  if(unavailable)return <View style={{padding:scaled(20),gap:scaled(12)}}>
     {!!offer?.fallback && <Text selectable style={{color:color.secondary}}>{offer.fallback}</Text>}
     <Text accessibilityRole="alert" style={{color:color.secondary}}>This interface is unavailable with the current setup.</Text>
     <Details><Text selectable style={{color:color.secondary}}>{unavailable}</Text></Details></View>
-  if(error)return <View style={{padding:20,gap:12}}><Notice>{error}</Notice>
+  if(error)return <View style={{padding:scaled(20),gap:scaled(12)}}><Notice>{error}</Notice>
     <Button label="Retry interface launch" onPress={()=>setAttempt(value=>value+1)} /></View>
   return source?<Surface key={`${source.surface}/${source.revision}`} api={api} source={source} identity={identity} autoOpen={open} viewport />
     :<ActivityIndicator accessibilityLabel="Opening interface" color={color.accent} />
@@ -82,13 +83,13 @@ async function openInstanceWindow(environment: Environment, target: Destination)
 export function OpenInstanceWindow({environment, target, label = 'Open in new window', compact = false, onPresented}: {
   environment: Environment; target: Destination; label?: string; compact?: boolean; onPresented?(): void
 }) {
-  const {color} = useTheme()
+  const {color, scaled} = useStyle()
   const [error, setError] = useState('')
   if (!environment.presentation.placements.includes('independent')) return null
   return <View><Button label={label} icon="external" compact={compact} onPress={() => {
     setError('')
     void openInstanceWindow(environment, target).then(error => {if (error) setError(error); else onPresented?.()})
-  }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
+  }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: scaled(320)}}>{error}</Text>}</View>
 }
 
 export function AgentWorkspace({api, state, feed, active=true, focused=true, environment, views, services, componentViews, close, newConversation, manage, manageAgent, openAgent, focus}: {
@@ -100,7 +101,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   focused?: boolean
   manageAgent?: ((id: string) => void) | undefined
 }) {
-  const {color}=useTheme(), under = useWindowInset()
+  const {color, scaled}=useStyle(), under = useWindowInset()
   const {instanceId} = state
   const agent = selectedAgent(state)
   const conversation = agent?.conversation ?? false
@@ -243,12 +244,12 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const presentSurface = useCallback(() => true, [])
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} api={api} revision={revision} />
-    : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected service interface is no longer available.</Text> : error && !offers ? <View style={{padding:24,gap:12}}>
+    : <Text accessibilityRole="alert" style={{padding:scaled(20),color:color.secondary}}>The selected service interface is no longer available.</Text> : error && !offers ? <View style={{padding:scaled(24),gap:scaled(12)}}>
     <Notice>{error}</Notice>
     <Button label="Retry instance interfaces" onPress={()=>setAttempt(value=>value+1)} />
   </View> : !offers ? <ActivityIndicator accessibilityLabel="Loading instance interfaces" color={color.accent} />
     : choice?.kind === 'offer' ? <OfferView key={JSON.stringify(choice.reference)} api={api} offer={selected} identity={environment.identity} />
-      : <ScrollView style={{flex:1}} contentContainerStyle={{padding:16,gap:8}}>
+      : <ScrollView style={{flex:1}} contentContainerStyle={{padding:scaled(16),gap:scaled(8)}}>
         {offers.map(offer => {const reason=offerUnavailable(offer,formats,api.sameHost);return <View key={JSON.stringify(offerReference(offer))}>
           <Button label={offer.title} disabled={!!reason} onPress={()=>setChoice({kind:'offer',reference:offerReference(offer)})} />
           {!!reason && <Text style={{color:color.secondary}}>{reason}</Text>}</View>})}
@@ -317,9 +318,9 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
     <LinkDestinations.Provider value={openSite}>
     <FocusRegion focus={() => {focus?.(); setPanelFocused(false)}}>
     {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
-    {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
-    {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}
-    {state.work && !state.work.acceptsInput && <Text style={{color:color.secondary,padding:12}}>This work is observed here. Send changes to its coordinating agent.</Text>}
+    {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{presentationError}</Text>}
+    {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{viewState.error}</Text>}
+    {state.work && !state.work.acceptsInput && <Text style={{color:color.secondary,padding:scaled(12)}}>This work is observed here. Send changes to its coordinating agent.</Text>}
     {/* Hosted interface documents survive navigation. The feed's measurements
         belong to the active Conversation; a later visit can supply a new one
         with the same instance and history range. Never reuse its old list. */}
@@ -358,11 +359,11 @@ function AgentPane({api, environment, destination, services, componentViews, clo
     [api, environment, destination.machineId, destination.generation, viewId])
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
-  const {color} = useTheme()
+  const {color, scaled} = useStyle()
   const agent = selectedAgent(state)
   return <View style={{flex: 1, minHeight: 0}}><PanelHeader title={agent ? displayName(agent) : ''} close={close} />
   {!state.instanceId ? <WorkArea title="" header={false}>
-    {state.error ? <View style={{padding: 16, gap: 12}}><Notice>{state.error}</Notice>
+    {state.error ? <View style={{padding: scaled(16), gap: scaled(12)}}><Notice>{state.error}</Notice>
       <Button label="Reconnect agent workspace" onPress={() => {void client.connect()}} /></View>
       : <ActivityIndicator accessibilityLabel="Opening agent workspace" color={color.accent} />}
   </WorkArea> : <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}

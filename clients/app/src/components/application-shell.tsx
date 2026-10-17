@@ -1,9 +1,11 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState, type ReactNode} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {AccountController} from '../account.ts'
 import type {Environment} from '../platform/contracts.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
+import {styleIds, styles} from '../ui/styles.ts'
 import {AccountMenu} from './account-menu.tsx'
 import {SettingRow, SettingsSection, SettingsChoices} from '../ui/settings.tsx'
 import {Navigation, type OpenView, type TaskbarPosition, type useTaskbarPosition} from './navigation.tsx'
@@ -16,7 +18,7 @@ export function ApplicationShell({account, position, place, items, home, dedicat
   navigate(place: 'home' | 'agents' | 'resources' | 'settings'): void; openAccount(): void; settings(): void
   notifications?: ReactNode; children: ReactNode
 }) {
-  const {color} = useTheme()
+  const {color} = useStyle()
   return <View style={{flex: 1, minHeight: 0, minWidth: 0, backgroundColor: color.ground,
     flexDirection: dedicated ? 'column' : position === 'left' ? 'row-reverse' : position === 'right' ? 'row' : position === 'top' ? 'column-reverse' : 'column'}}>
     <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>{children}</View>
@@ -35,7 +37,7 @@ export function ApplicationShell({account, position, place, items, home, dedicat
 /** Starting at sign-in keeps background and scheduled agents working without
  * opening a window. The operating system's login item is the setting. */
 export function StartupSettings({startAtLogin}: {startAtLogin: NonNullable<Environment['startAtLogin']>}) {
-  const {color} = useTheme()
+  const {color} = useStyle()
   const [enabled, setEnabled] = useState<boolean>(), [error, setError] = useState<string>()
   const failed = (cause: unknown) => setError(cause instanceof Error ? cause.message : 'The startup setting could not be changed')
   useEffect(() => {void startAtLogin().then(setEnabled, failed)}, [startAtLogin])
@@ -51,9 +53,12 @@ export function StartupSettings({startAtLogin}: {startAtLogin: NonNullable<Envir
 }
 
 export function AppearanceSettings({taskbar}: {taskbar: ReturnType<typeof useTaskbarPosition>}) {
-  const {color, mode, setMode, error} = useTheme()
+  const {id, color, mode, setMode, setStyle, error} = useStyle()
   return <SettingsSection title="Appearance" description="Personalize this client. Your agents and conversations keep their settings.">
-    <SettingRow label="Color theme" description="Follow your device, or choose a look for Berry.">
+    <SettingRow label="Style" description={styles[id].description}>
+      <SettingsChoices value={id} change={setStyle} options={styleIds.map(value => ({value, label: styles[value].name}))} />
+    </SettingRow>
+    <SettingRow label="Color theme" description="Follow your device, or choose light or dark. Every style has both.">
       <SettingsChoices value={mode} change={setMode} options={([
         {value: 'system', label: 'System', icon: 'theme-system'}, {value: 'light', label: 'Light', icon: 'theme-light'},
         {value: 'dark', label: 'Dark', icon: 'theme-dark'},

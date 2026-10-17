@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {Api} from '../../../shared/api.ts'
 import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
@@ -11,13 +12,13 @@ import {Button} from '../ui/button.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import {Notice} from '../ui/notice.tsx'
 import {CollectionEmpty, Details, StatusLabel} from '../ui/collection.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Activity} from './activity.tsx'
 
 export function Schedules({api, state, environment, items, connected}: {
   api: Api; state: Snapshot; environment: Environment; items: readonly ScheduleView[]; connected: boolean
 }) {
-  const {color} = useTheme()
+  const {color, scaled, radius, font} = useStyle()
   const [editing, setEditing] = useState<ScheduleView | 'new'>(), [activity, setActivity] = useState<string>()
   const [busy, setBusy] = useState<string>(), [error, setError] = useState('')
   const lifetime = useRef(new AbortController())
@@ -48,14 +49,14 @@ export function Schedules({api, state, environment, items, connected}: {
   return <>
     <View style={{alignItems: 'flex-start'}}><Button label="Schedule an agent" icon="add" primary disabled={!connected} onPress={() => setEditing('new')} /></View>
     <Text style={{color: color.secondary}}>Background work runs while this machine is available. Closing a view does not pause it.</Text>
-    {items.map(item => <View key={item.id} style={{padding: 20, gap: 12, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
-      <Text style={{color: color.ink, fontWeight: '600'}}>{item.configuration.name}</Text>
+    {items.map(item => <View key={item.id} style={{padding: scaled(20), gap: scaled(12), borderRadius: radius(16), borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+      <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>{item.configuration.name}</Text>
       <StatusLabel label={{active: 'Scheduled', paused: 'Paused', completed: 'No more runs planned', failed: 'Needs attention'}[item.status]} attention={!!item.reason} />
       {item.status === 'active' && <Text style={{color: color.secondary}}>Next: {new Date(item.next).toLocaleString()}</Text>}
       <Text style={{color: color.secondary}}>{item.runs} accepted · {item.skipped} skipped{item.configuration.maxRuns === undefined ? '' : ` · limit ${item.configuration.maxRuns}`}</Text>
-      <Text style={{color: color.secondary, fontSize: 12}}>{item.configuration.instance ? 'Continues the same instance; busy turns are skipped.' : 'Each occurrence starts fresh work.'} Accepted work may still be running or may have failed; open its activity to see the result.</Text>
+      <Text style={{color: color.secondary, fontSize: scaled(12)}}>{item.configuration.instance ? 'Continues the same instance; busy turns are skipped.' : 'Each occurrence starts fresh work.'} Accepted work may still be running or may have failed; open its activity to see the result.</Text>
       {!!item.reason && <Notice>{item.reason}</Notice>}
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         <Button label={item.status === 'paused' ? 'Resume' : 'Pause'} accessibilityLabel={`${item.status === 'paused' ? 'Resume' : 'Pause'} ${item.configuration.name}`}
           icon={item.status === 'paused' ? 'play' : 'pause'} disabled={!connected || !!busy}
           onPress={() => {void command(item, item.status === 'paused' ? 'resume' : 'pause')}} />
@@ -70,14 +71,14 @@ export function Schedules({api, state, environment, items, connected}: {
     {!items.length && <CollectionEmpty icon="schedule" title="Nothing scheduled" description="Choose an installed agent and when it should run." />}
     {!!error && <Notice>{error}</Notice>}
     {editing && <ScheduleEditor api={api} state={state} environment={environment} item={editing === 'new' ? undefined : editing} connected={connected} close={() => setEditing(undefined)} />}
-    {activity && <Dialog title="Schedule activity" wide close={() => setActivity(undefined)}><View style={{height: 440}}><Activity api={api} executionId={activity} /></View></Dialog>}
+    {activity && <Dialog title="Schedule activity" wide close={() => setActivity(undefined)}><View style={{height: scaled(440)}}><Activity api={api} executionId={activity} /></View></Dialog>}
   </>
 }
 
 function ScheduleEditor({api, state, environment, item, connected, close}: {
   api: Api; state: Snapshot; environment: Environment; item: ScheduleView | undefined; connected: boolean; close(): void
 }) {
-  const {color} = useTheme(), initial = item?.configuration
+  const {color, scaled} = useStyle(), initial = item?.configuration
   const agents = (state.agents ?? []).filter(agent => agent.available && agent.selection?.preparation)
   const [agentId, setAgentId] = useState(initial?.agent ?? agents[0]?.id ?? '')
   const selected = agents.find(agent => agent.id === agentId)
@@ -139,27 +140,27 @@ function ScheduleEditor({api, state, environment, item, connected, close}: {
   const field = (label: string, value: string, change: (value: string) => void, description?: string) =>
     <TextField label={label} accessibilityLabel={label} value={value} onChangeText={change} editable={!locked} description={description} />
   return <Dialog title={item ? 'Edit schedule' : 'Schedule an agent'} wide close={close}>
-    {!item && <><Text style={{color: color.secondary}}>Agent</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
+    {!item && <><Text style={{color: color.secondary}}>Agent</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>
       {agents.map(agent => <Button key={agent.id} label={agent.title ?? agent.name} selected={agent.id === agentId} disabled={locked}
         onPress={() => {setAgentId(agent.id); setInstance('')}} />)}</View>
       {!agents.length && <Notice>No installed agent is ready. Configure an agent before scheduling it.</Notice>}
-      <Text style={{color: color.secondary}}>Context</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
+      <Text style={{color: color.secondary}}>Context</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6)}}>
         <Button label="Fresh run" selected={!instance} disabled={locked} onPress={() => setInstance('')} />
         {instances.map(value => <Button key={value.id} label={`Continue: ${value.preview || value.title || value.name}`} selected={instance === value.id} disabled={locked} onPress={() => setInstance(value.id)} />)}
       </View></>}
     {instance && <Text style={{color: color.secondary}}>This shares an existing instance. Busy turns are skipped. A live execution keeps its accepted limits; the limits below apply when continuing after it ends.</Text>}
     {field('Schedule name', name, setName)}
-    <View style={{flexDirection: 'row', gap: 6}}><Button label="Text input" selected={!json} disabled={locked} onPress={() => setJson(false)} />
+    <View style={{flexDirection: 'row', gap: scaled(6)}}><Button label="Text input" selected={!json} disabled={locked} onPress={() => setJson(false)} />
       <Button label="JSON input" selected={json} disabled={locked} onPress={() => setJson(true)} /></View>
     <TextField label="Input for each run" accessibilityLabel="Input for each run" value={input} onChangeText={setInput} editable={!locked} multiline description="Use the input this agent expects. Fresh runs may accept no input; an existing instance receives a message." />
     {field('Start in minutes', delay, setDelay, 'Measured from saving this change. Existing work keeps its original deadline.')}
-    <View style={{flexDirection: 'row', gap: 6}}><Button label="Once" selected={!repeat} disabled={locked} onPress={() => setRepeat(false)} />
+    <View style={{flexDirection: 'row', gap: scaled(6)}}><Button label="Once" selected={!repeat} disabled={locked} onPress={() => setRepeat(false)} />
       <Button label="Repeat" selected={repeat} disabled={locked} onPress={() => setRepeat(true)} /></View>
     {repeat && field('Repeat every minutes', interval, setInterval, 'A fixed interval, not a local calendar rule. Overlapping work is skipped.')}
     {field('Total run limit', maximum, setMaximum, `Optional. Counts include previously accepted work${item ? ` (${item.runs} so far)` : ''}; editing never resets them.`)}
     {field('End time', end, setEnd, 'Optional ISO time with timezone. Leave empty to keep recurring intent enabled until paused.')}
     <Text style={{color: color.secondary}}>When the machine misses several times</Text>
-    <View style={{flexDirection: 'row', gap: 6}}><Button label="Run latest" selected={missed === 'latest'} disabled={locked} onPress={() => setMissed('latest')} />
+    <View style={{flexDirection: 'row', gap: scaled(6)}}><Button label="Run latest" selected={missed === 'latest'} disabled={locked} onPress={() => setMissed('latest')} />
       <Button label="Skip missed" selected={missed === 'skip'} disabled={locked} onPress={() => setMissed('skip')} /></View>
     <Details label="Execution limits">
       {field('Calls per execution', calls, setCalls)}{field('Steps per execution', steps, setSteps)}

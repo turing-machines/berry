@@ -1,10 +1,10 @@
 import type {SplitterProps} from '../ui/contracts.ts'
 import { useEffect, useRef, useState } from 'react'
-import { useTheme } from '../ui/theme.tsx'
+import { useStyle } from '../ui/style.tsx'
 
 // The pane's size follows the pointer exactly: moving toward the pane shrinks it.
 export function Splitter({ value, min, max, onChange, onDrag, label, controls, pane }: SplitterProps) {
-  const { color } = useTheme()
+  const { color, scaled, radius } = useStyle()
   const [active, setActive] = useState(false), [near, setNear] = useState(false)
   const start = useRef<{ x: number; value: number; pointer: number } | undefined>(undefined)
   const toward = pane === 'after' ? -1 : 1
@@ -33,7 +33,7 @@ export function Splitter({ value, min, max, onChange, onDrag, label, controls, p
   }, [min, max, toward, onChange, onDrag])
   return <div role="separator" aria-label={label} aria-orientation="vertical" aria-controls={controls}
     aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.round(value)} aria-valuetext={`${Math.round(value)} pixels`} tabIndex={0}
-    style={{ width: 8, flexShrink: 0, cursor: 'col-resize', touchAction: 'none', userSelect: 'none',
+    style={{ width: scaled(8), flexShrink: 0, cursor: 'col-resize', touchAction: 'none', userSelect: 'none',
       display: 'flex', alignItems: 'center', justifyContent: 'center', background: active ? color.accentSoft : color.ground,
       outlineColor: color.accent }}
     // The grip shows where the panel can be resized only when the pointer or
@@ -52,6 +52,6 @@ export function Splitter({ value, min, max, onChange, onDrag, label, controls, p
       event.preventDefault()
       change(event.key === 'Home' ? min : event.key === 'End' ? max : value + toward * (event.key === 'ArrowRight' ? 24 : -24))
     }}>
-    <div style={{ width: 2, height: 36, borderRadius: 2, background: active ? color.accent : near ? color.border : 'transparent', pointerEvents: 'none' }} />
+    <div style={{ width: scaled(2), height: scaled(36), borderRadius: radius(2), background: active ? color.accent : near ? color.border : 'transparent', pointerEvents: 'none' }} />
   </div>
 }

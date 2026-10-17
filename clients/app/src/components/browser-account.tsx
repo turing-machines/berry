@@ -9,9 +9,10 @@ import {useBillingRefresh, type AccountController} from '../account.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {AccountGate} from './account-gate.tsx'
 import {Button} from '../ui/button.tsx'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {openAccountAuthorization} from '../platform/external-link'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 
 /** The client's human session outlives connection selection. Hosted machines
  * retain independent custody; signing out this client must not sign them out. */
@@ -26,7 +27,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
   const entering = useRef<string | undefined>(undefined), entryGeneration = useRef(0)
   const selected = environment.browserAccount!
   const [signInError, setSignInError] = useState(selected.authorizationError ? 'Sign-in was cancelled or could not be confirmed. Try again.' : '')
-  const {color} = useTheme()
+  const {color, scaled} = useStyle()
   const [recovery, setRecovery] = useState(selected.recovery?.finished ? undefined : selected.recovery)
   const finishRecovery = () => {if (recovery) {recovery.token = null; recovery.finished = true} setRecovery(undefined)}
   useEffect(() => {
@@ -110,10 +111,10 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
       setAdmitted(next); await controls.current.open(next)
     })().catch(() => {if (current()) setEntryError('Berry could not finish opening. Your account and saved work are retained. Try again in a moment.')})
   }, [account.authenticated, account.disabled, account.value?.origin, account.value?.accountId, recovery, connection, destination, admitted, attempt, act])
-  if (selected.authorizationURL && entryError) return <Text accessibilityRole="alert" style={{color: color.ink, padding: 32}}>{entryError}</Text>
+  if (selected.authorizationURL && entryError) return <Text accessibilityRole="alert" style={{color: color.ink, padding: scaled(32)}}>{entryError}</Text>
   if (!account.authenticated || recovery) return <AccountGate account={account} disconnect={connect} recovery={recovery ? {...recovery, finish: finishRecovery} : undefined} />
-  if (selected.authorizationURL) return <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, padding: 32}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24}}>Continue in Berry</Text>
+  if (selected.authorizationURL) return <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', gap: scaled(20), padding: scaled(32)}}>
+    <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(24)}}>Continue in Berry</Text>
     <Text style={{color: color.secondary}}>Connect the Berry app you just opened as {account.value?.email}.</Text>
     <Button label="Continue in Berry" primary disabled={account.disabled} onPress={() => {void (async () => {
       const result = await act({action: 'authorize-native'})

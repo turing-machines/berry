@@ -1,10 +1,11 @@
 import {connectMcpApp} from './mcp-app.ts'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import {ActivityIndicator, Text, View} from 'react-native'
+import {ActivityIndicator, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {SiteViewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 import {Button} from '../ui/button.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {formats} from './site-support.ts'
 import {formatUnavailable} from '../presentation.ts'
 
@@ -13,7 +14,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState(false)
-  const {color} = useTheme()
+  const {color, scaled, font} = useStyle()
   const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
   // The frame's name lets the desktop ask its page what it shows at a point.
   const frame = useRef<HTMLIFrameElement>(null), frameName = 'berry-site' + useId()
@@ -86,11 +87,11 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   }, [url, attempt, hasBridge, format, resize, unsupported])
   if (unsupported) return <Text accessibilityRole="alert" style={{color: color.secondary}}>{unsupported}</Text>
   // This iframe receives a scoped site URL, never the privileged API token.
-  return <>{!!error && <Text accessibilityRole="alert" style={{color: color.danger, padding: 16}}>{error}</Text>}{!!loadError &&
-    <View accessibilityRole="alert" style={{padding: 24, gap: 12, maxWidth: 640}}>
-      <Text style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>This interface could not open</Text>
-      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The interface may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
-      <Text selectable style={{color: color.secondary, fontSize: 12}}>{loadError}</Text>
+  return <>{!!error && <Text accessibilityRole="alert" style={{color: color.danger, padding: scaled(16)}}>{error}</Text>}{!!loadError &&
+    <View accessibilityRole="alert" style={{padding: scaled(24), gap: scaled(12), maxWidth: scaled(640)}}>
+      <Text style={{color: color.ink, fontSize: scaled(20), fontWeight: font.weight.semibold}}>This interface could not open</Text>
+      <Text style={{color: color.secondary, fontSize: scaled(14), lineHeight: scaled(21)}}>The interface may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
+      <Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>{loadError}</Text>
       <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh" onPress={() => setAttempt(value => value + 1)} /></View>
     </View>}<View style={{flex: 1, minHeight: 0, display: loadError ? 'none' : 'flex'}}>
     {/* A frame stays transparent until its page paints: the person sees the

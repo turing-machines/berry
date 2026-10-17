@@ -1,7 +1,8 @@
-import { Text, View } from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type { Json } from '../../../../machine/memory/value.ts'
 import { Gallery, type MediaPart } from './attachments.tsx'
-import { useTheme } from '../ui/theme.tsx'
+import { useStyle } from '../ui/style.tsx'
 import {Fragment, type ReactNode} from 'react'
 import {FeedContent} from './feed-entry.tsx'
 import {type SurfaceReference} from '../../../../machine/ui/content.ts'
@@ -35,16 +36,16 @@ export function Message({ value, mine, provisional = false, inert = false, onOpe
 }
 
 function MessageBody({value,mine,provisional,inert=false,onOpen}: {value:Json;mine:boolean;provisional:boolean;inert?:boolean;onOpen(parts:readonly MediaPart[],index:number):void}) {
-  const {color}=useTheme()
+  const {color, radius, scaled}=useStyle()
   const retained = inert ? readContent(value) : undefined
   const {text,parts}=inert ? {text: retained ? retained.parts.filter(part => 'text' in part).map(part => part.text).join('\n')
     : typeof value === 'string' ? value : JSON.stringify(value), parts: retained?.parts ?? []} : messageContent(value,mine)
   const media = parts.filter(isMediaPart)
   // A person's message that opens with a quote replies to it, as in messengers.
   const reply: Readonly<{quote?: string; text: string}> = mine ? readReply(text) : {text}
-  const bubble = !!reply.text && <View testID="message-bubble" style={{ maxWidth: mine ? '80%' : '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
-      paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn, zIndex: 1 }}>
-      {mine ? <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{reply.text}</Text> : <Prose text={text} />}
+  const bubble = !!reply.text && <View testID="message-bubble" style={{ maxWidth: mine ? '80%' : '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: radius(18), ...(mine ? { borderBottomRightRadius: radius(5) } : { borderBottomLeftRadius: radius(5) }),
+      paddingHorizontal: scaled(14), paddingVertical: scaled(9), backgroundColor: mine ? color.bubbleOut : color.bubbleIn, zIndex: 1 }}>
+      {mine ? <Text selectable style={{ fontSize: scaled(15), lineHeight: scaled(23), color: color.bubbleOutInk }}>{reply.text}</Text> : <Prose text={text} />}
     </View>
   return <FeedContent>
     {/* The bubble a reply answers sits right above it, overlapped by the reply. */}

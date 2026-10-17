@@ -2,13 +2,14 @@ import {Gallery,type MediaPart} from './attachments.tsx'
 import {isMediaPart} from '../../../../machine/ports/content.ts'
 import {Notice} from '../ui/notice.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type { PresentedSurface, SurfaceReference } from '../../../../machine/ui/content.ts'
 import type { Api } from '../../../shared/api.ts'
 import { SiteView } from '../platform/site'
 import {Preview} from '../platform/preview'
 import {onDocumentClose} from '../platform/document-lifetime'
-import { useTheme } from '../ui/theme.tsx'
+import { useStyle } from '../ui/style.tsx'
 import { Button } from '../ui/button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
 import { uiStorage } from '../platform/ui-storage'
@@ -32,7 +33,7 @@ export type {InterfaceOffer} from '../../../../server/presentation.ts'
 export function Surface({api, source: presented, identity, onInstance, onOpen, onPresent, owner, autoOpen, onReady, conversation=false, viewport=false, historical=false}: {api: Api; source: PresentedSurface; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onOpen?: (parts:readonly MediaPart[],index:number) => void
   onPresent?: ((title: string) => void) | undefined; owner?: Readonly<{title: string; icons?: readonly Icon[] | undefined; open(): void}> | undefined
   autoOpen?: () => boolean; onReady?:(()=>void)|undefined; conversation?:boolean; viewport?:boolean; historical?:boolean}) {
-  const {color} = useTheme()
+  const style = useStyle(), {color, scaled, radius, font} = style
   // The machine knows a surface by its reference alone; a presented format only places it.
   const source = useMemo<SurfaceReference>(() => ({surface: presented.surface, revision: presented.revision}), [presented.surface, presented.revision])
   const [opened, setOpened] = useState(false)
@@ -183,11 +184,11 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
   // viewport and close action. All share one mount and outbox.
   const closed=!unavailable && !viewport && !input && !!value?.current && !inactive && !opened
   const beside=!!onPresent && !inline
-  return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : {}), ...(viewport || conversation ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
-    {!conversation && !viewport && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Saved view'}</Text>}
+  return <View testID="conversation-surface" style={{width: '100%', minWidth: 0, gap: scaled(10), ...(viewport ? {flex:1,minHeight:0} : {}), ...(viewport || conversation ? {} : {padding: scaled(12),borderWidth: 1,borderColor: color.border,borderRadius: radius(12)})}}>
+    {!conversation && !viewport && !input && !value?.url && <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>{value?.title ?? 'Saved view'}</Text>}
     {!conversation && !viewport && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {owner && <AgentChip title={owner.title} icons={owner.icons} onPress={owner.open} />}
-    {conversation && closed && value && <View style={{maxWidth: 420}}><ReferenceChip color={color} title={value.title} detail={value.fallback} testID="surface-chip"
+    {conversation && closed && value && <View style={{maxWidth: scaled(420)}}><ReferenceChip look={style} title={value.title} detail={value.fallback} testID="surface-chip"
       hint={beside ? 'Opens in the side panel' : 'Shows it here'} icon={<CollectionIcon icon="interface" />}
       onOpen={() => {if (beside) onPresent?.(value.title); else setOpened(true)}} /></View>}
     {value?.inputRequest && <InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
@@ -217,7 +218,7 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
     </>}
     {/* An accepted answer is acknowledged when its outcome arrives; only an
         unconfirmed or refused one needs the person. */}
-    {pending.filter(item => !input || !item.receipt || 'refused' in item.receipt).map(item => <View key={item.requestId} style={{gap: 4}}>
+    {pending.filter(item => !input || !item.receipt || 'refused' in item.receipt).map(item => <View key={item.requestId} style={{gap: scaled(4)}}>
       <Text selectable style={{color: color.secondary}}>{input ? 'Answer' : item.action}: {item.receipt ? 'refused' in item.receipt ? item.receipt.refused : 'Accepted; inspect result' : 'Delivery unconfirmed'}{!input && ` · ${item.requestId}`}</Text>
       <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
         <Button label={input ? 'Retry answer delivery' : `Recover action: ${item.action}`} onPress={() => {void recover(item)}} />
@@ -228,7 +229,7 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
     {!unavailable && value?.url && !outbox && !error && <Text style={{color: color.secondary}}>Preparing interface…</Text>}
     {/* A document may call its bridge immediately on load. Its scoped durable
         outbox must be ready before executing any of that document's scripts. */}
-    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:conversation && !inline?{height,borderRadius:18,borderBottomLeftRadius:5,overflow:'hidden'}:{height}}>
+    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:conversation && !inline?{height,borderRadius:radius(18),borderBottomLeftRadius:radius(5),overflow:'hidden'}:{height}}>
       <SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} onReady={onReady} inert={inactive} inline={inline} /></View>}
     {!conversation && closed && value && <Button label={`Open ${value.title}`} icon="external" onPress={() => setOpened(true)} />}
     {!conversation && !viewport && !input && !unavailable && opened && value?.current && !inactive && <Button label={`Close ${value.title}`} icon="close" onPress={() => setOpened(false)} />}

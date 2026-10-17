@@ -1,13 +1,13 @@
 import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
-import {Platform, Text, TextInput, View, type TextStyle} from 'react-native'
+import {Platform, View, type TextStyle} from 'react-native'
+import {Text, TextInput} from '../ui/text.tsx'
 import type {AreaCommentProps, SelectionCommentProps} from './contracts.ts'
 import {canSend, unsupportedAttachments, type Conversation, type Draft} from '../conversation.ts'
 import {commentMessage, type Selected} from '../selection-comment.ts'
 import {inlineAttachment, inlined} from '../attachment.ts'
 import {Button} from '../ui/button.tsx'
 import {ToolbarControls} from '../ui/control-density.tsx'
-import {metrics} from '../ui/tokens.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {pageArea, type Annotation} from '../annotation.ts'
 import {selectionAnnotation, shownFile} from './selection-source.ts'
 
@@ -93,7 +93,7 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
 // alike, so typing starts the comment; the marked text stays highlighted, and
 // copying with nothing marked in the field still copies it.
 function CommentDialog({offer, conversation, close}: {offer: Offer; conversation: Conversation; close(): void}) {
-  const {color} = useTheme(), surface = useRef<HTMLDivElement>(null), input = useRef<TextInput>(null)
+  const {color, scaled, radius, shadow} = useStyle(), surface = useRef<HTMLDivElement>(null), input = useRef<TextInput>(null)
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const [comment, setComment] = useState(''), [sending, setSending] = useState(false), [error, setError] = useState('')
   const [side, setSide] = useState<Side>('top')
@@ -165,28 +165,28 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
       element.removeEventListener('copy', copy)
     }
   }, [close, offer])
-  const round = (one: Side, other: Side) => side === one || side === other ? 0 : metrics.radius.control
+  const round = (one: Side, other: Side) => side === one || side === other ? 0 : radius(12)
   return <div ref={surface} popover="manual" role="dialog" aria-label="Comment on selection" data-testid="selection-comment" data-side={side}
-    style={{position: 'fixed', inset: 'auto', margin: 0, padding: 2, boxSizing: 'border-box', overflow: 'visible',
-      border: `${edge}px solid ${color.accent}`, background: color.surface, color: color.ink, boxShadow: `0 6px 18px ${color.shadow}`,
+    style={{position: 'fixed', inset: 'auto', margin: 0, padding: scaled(2), boxSizing: 'border-box', overflow: 'visible',
+      border: `${edge}px solid ${color.accent}`, background: color.surface, color: color.ink, boxShadow: shadow(6, 18),
       borderTopLeftRadius: round('top', 'left'), borderTopRightRadius: round('top', 'right'),
       borderBottomLeftRadius: round('bottom', 'left'), borderBottomRightRadius: round('bottom', 'right')}}>
     {/* Selected text has no frame of its own; the dialog draws it. */}
     {!offer.framed && <div data-testid="selection-frame" style={{...frameStyle(color.accent), position: 'fixed', left: frame.x, top: frame.y, width: frame.width, height: frame.height}} />}
-    <View style={{flexDirection: 'row', alignItems: 'flex-end', gap: 2}}>
-      <TextInput ref={input} accessibilityLabel="Comment" multiline value={comment} onChangeText={setComment} placeholder="Comment" placeholderTextColor={color.faint}
+    <View style={{flexDirection: 'row', alignItems: 'flex-end', gap: scaled(2)}}>
+      <TextInput ref={input} accessibilityLabel="Comment" multiline value={comment} onChangeText={setComment} placeholder="Comment" placeholderTextColor={color.muted}
         onKeyPress={event => {
           const key = event.nativeEvent as {key?: string; shiftKey?: boolean; isComposing?: boolean}
           if (key.key === 'Enter' && !key.shiftKey && !key.isComposing) {event.preventDefault(); void send()}
         }}
-        style={[{flex: 1, minWidth: 0, minHeight: 28, maxHeight: 96, fontSize: 13, lineHeight: 18, color: color.ink, paddingHorizontal: 6, paddingVertical: 5,
+        style={[{flex: 1, minWidth: 0, minHeight: scaled(28), maxHeight: scaled(96), fontSize: scaled(13), lineHeight: scaled(18), color: color.ink, paddingHorizontal: scaled(6), paddingVertical: scaled(5),
           backgroundColor: 'transparent'}, Platform.OS === 'web' ? {fieldSizing: 'content'} as TextStyle : {}]} />
       <ToolbarControls>
         <Button label="Cancel" icon="close" compact onPress={close} />
         <Button label="Send" icon="send" compact primary disabled={!ready} onPress={() => {void send()}} />
       </ToolbarControls>
     </View>
-    {(refused || !!error) && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 11, paddingHorizontal: 6, paddingBottom: 3}}>
+    {(refused || !!error) && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: scaled(11), paddingHorizontal: scaled(6), paddingBottom: scaled(3)}}>
       {error || 'This agent does not accept images.'}</Text>}
   </div>
 }
@@ -218,7 +218,7 @@ export function AreaComment({children}: AreaCommentProps) {
 }
 
 function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(area: Area): Promise<Uint8Array>; done(): void}) {
-  const {color} = useTheme(), layer = useRef<HTMLDivElement>(null), start = useRef<{x: number; y: number}>(undefined)
+  const {color, scaled, radius, shadow} = useStyle(), layer = useRef<HTMLDivElement>(null), start = useRef<{x: number; y: number}>(undefined)
   const [area, setArea] = useState<Area>(), [held, setHeld] = useState(false), [error, setError] = useState('')
   useEffect(() => {
     if (held) return
@@ -262,9 +262,9 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
     {frame && box ? <div data-testid="selection-frame" style={{...frameStyle(color.accent), position: 'absolute', left: frame.x - box.left, top: frame.y - box.top, width: frame.width, height: frame.height,
       boxShadow: '0 0 0 1px rgb(255 255 255 / 80%), 0 0 0 100vmax rgb(0 0 0 / 28%)'}} />
       : <div style={{position: 'absolute', inset: 0, background: 'rgb(0 0 0 / 12%)', pointerEvents: 'none'}} />}
-    {(!frame || !!error) && <div style={{position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 12, pointerEvents: 'none'}}>
-        <span role={error ? 'alert' : undefined} style={{padding: '6px 12px', borderRadius: 999, background: color.surface, color: error ? color.danger : color.secondary, fontSize: 12, fontFamily: font,
-          boxShadow: `0 4px 14px ${color.shadow}`}}>{error || 'Drag to select an area. Esc cancels.'}</span>
+    {(!frame || !!error) && <div style={{position: 'absolute', inset: 0, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: scaled(12), pointerEvents: 'none'}}>
+        <span role={error ? 'alert' : undefined} style={{padding: '6px 12px', borderRadius: radius(999), background: color.surface, color: error ? color.danger : color.secondary, fontSize: scaled(12), fontFamily: font,
+          boxShadow: shadow(4, 14)}}>{error || 'Drag to select an area. Esc cancels.'}</span>
       </div>}
   </div>
 }

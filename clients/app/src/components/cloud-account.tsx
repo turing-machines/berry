@@ -1,11 +1,12 @@
 import {Notice} from '../ui/notice.tsx'
 import type {PaymentDetails} from '../platform/contracts.ts'
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {SettingsPage, SettingsSection, SettingRow, SettingsField, SettingsActions} from '../ui/settings.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import type {AccountController, Offer} from '../account.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Payment, supportsPayment} from '../platform/payment'
 import {Button} from '../ui/button.tsx'
 import {Details} from '../ui/collection.tsx'
@@ -35,7 +36,7 @@ function credits(nano: string) {
 /** One account screen for all clients. The authenticated transport owns sessions. */
 export function CloudAccount({account, environment, apply, openHosted, connect}: {account: AccountController; environment: Pick<Environment, 'identity'>;
   apply?(): Promise<void>; secrets?(): void; openHosted?(id: string): Promise<void>; connect?(): void}) {
-  const {color} = useTheme(), {value, act, disabled} = account
+  const {color, scaled, radius, font} = useStyle(), {value, act, disabled} = account
   const connected = value?.phase === 'connected'
   const [name, setName] = useState(value?.profile?.name ?? ''), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
   const [portal, setPortal] = useState<string>()
@@ -53,7 +54,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   return <AccountSettings account={account} apply={apply} connect={connect}
     advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><SettingsPage title="Berry Account" icon="person" description="Manage your profile, plan and usage.">
     {!value ? <Text style={{color: color.secondary}}>Loading account…</Text> : <>
-      {(!connected || value.feedback === 'error') && <View style={{padding: 16, borderRadius: 14, gap: 12, backgroundColor: color.fill}}>
+      {(!connected || value.feedback === 'error') && <View style={{padding: scaled(16), borderRadius: radius(14), gap: scaled(12), backgroundColor: color.fill}}>
         <Text accessibilityLiveRegion="polite" style={{color: value.feedback === 'error' ? color.danger : color.ink}}>{value.message}</Text>
         {['saved', 'pending', 'disconnecting'].includes(value.phase) && <Button label={value.phase === 'disconnecting' ? 'Finish signing out' : 'Resume account connection'}
           primary disabled={disabled} onPress={() => {void act({action: 'resume'})}} />}
@@ -62,7 +63,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
       {!account.connected && <Notice>Connection lost. These are the last received account details.</Notice>}
       {connected && <>
         <SettingsSection title="Profile" description="Your identity across Berry and your connected machines.">
-        <SettingRow label="Email"><Text selectable style={{color: color.ink, fontSize: 14, lineHeight: 22}}>{value.profile?.email ?? value.email}</Text></SettingRow>
+        <SettingRow label="Email"><Text selectable style={{color: color.ink, fontSize: scaled(14), lineHeight: scaled(22)}}>{value.profile?.email ?? value.email}</Text></SettingRow>
         <SettingsField label="Profile name" accessibilityLabel="Profile name" value={name} onChangeText={setName}
           autoCapitalize="none" autoCorrect={false} autoComplete="name" editable={!disabled} maxLength={128} />
         <SettingsActions><Button label="Save profile" primary disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} /></SettingsActions>
@@ -72,8 +73,8 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
           actions={<Button label="Refresh account" icon="refresh" compact disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />}>
         {!value.credits && <Text style={{color: color.secondary}}>No credits yet. Refresh or check your plan below.</Text>}
         {!!value.credits && <SettingRow label="Available credits">
-          <Text style={{color: color.ink, fontSize: 25, letterSpacing: -0.6, fontWeight: '600'}}>{credits(value.credits.available)}</Text>
-          <Text style={{color: color.secondary, fontSize: 13}}>{credits(value.credits.charged)} used · {credits(value.credits.reserved)} held for work in progress</Text>
+          <Text style={{color: color.ink, fontSize: scaled(25), letterSpacing: scaled(-0.6), fontWeight: font.weight.semibold}}>{credits(value.credits.available)}</Text>
+          <Text style={{color: color.secondary, fontSize: scaled(13)}}>{credits(value.credits.charged)} used · {credits(value.credits.reserved)} held for work in progress</Text>
         </SettingRow>}
 
         </SettingsSection>
@@ -86,7 +87,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         {!!value.pendingSubscription && <Button label="Resume saved subscription change" disabled={disabled} onPress={() => {void act({action: 'subscription', ...value.pendingSubscription!})}} />}
         {value.billing?.subscriptions?.filter(sub => !['canceled', 'incomplete_expired'].includes(sub.status)).map(sub => {
           const next = value.catalog?.offers.find(offer => offer.revision === sub.offerRevision)
-          return <View key={sub.id} style={{gap: 8}}>
+          return <View key={sub.id} style={{gap: scaled(8)}}>
             <Text style={{color: color.ink}}>{sub.status === 'past_due' || sub.status === 'unpaid' ? 'Payment needs attention. Update your payment method to renew your plan credits.'
               : sub.cancelAtPeriodEnd ? `Subscription ends ${sub.periodEnd ? new Date(sub.periodEnd).toLocaleDateString() : 'at the end of this period'}. Your plan credits stay usable until then.`
               : `${next?.offer.name ?? 'Subscription'} renews ${sub.periodEnd ? new Date(sub.periodEnd).toLocaleDateString() : 'at the next billing date'}.`}</Text>
@@ -108,9 +109,9 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
           const offer = item.offer, selected = value.periods?.some(period => period.offerRevision === item.revision && Date.parse(period.startsAt) <= Date.now() && Date.parse(period.endsAt) > Date.now())
           const occupied = value.billing?.purchases.some(purchase => purchase.blocking && (offer.kind === 'plan' ? purchase.kind === 'plan' : purchase.product === item.product))
           const mapping = value.catalog?.checkout.find(price => price.offerRevision === item.revision)
-          return <View key={item.revision} style={{gap: 8, padding: 16, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
+          return <View key={item.revision} style={{gap: scaled(8), padding: scaled(16), borderWidth: 1, borderColor: color.border, borderRadius: radius(12)}}>
             <Text style={{color: color.secondary}}>{offer.kind === 'addon' ? 'ADD-ON' : offer.kind === 'credits' ? 'CREDITS' : 'PLAN'}</Text>
-            <Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{offer.name}</Text>
+            <Text style={{color: color.ink, fontSize: scaled(18), fontWeight: font.weight.semibold}}>{offer.name}</Text>
             <Text style={{color: color.ink}}>{price(offer)}</Text>
             {offer.credits !== '0' && <Text style={{color: color.secondary}}>{credits(offer.credits)} credits{offer.kind === 'credits'
               ? `, usable for ${offer.price?.intervalMonths ?? 12} months` : ' each period'}</Text>}
@@ -126,8 +127,8 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         })}
         {value.catalog?.next && <Button label="More plans and credits" disabled={disabled} onPress={() => {void act({action: 'catalog', after: value.catalog!.next})}} />}
         {!supportsPayment && <Text style={{color: color.secondary}}>Purchases are not available in this mobile build. Your existing credits remain available.</Text>}
-        {supportsPayment && value.billing && !value.billing.embedded && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, paddingVertical: 16}}>In-app payment is not yet enabled by the account service.</Text>}
-        {value.billing?.purchases.map(purchase => <View key={purchase.id} style={{gap: 8}}>
+        {supportsPayment && value.billing && !value.billing.embedded && <Text style={{color: color.secondary, fontSize: scaled(13), lineHeight: scaled(20), paddingVertical: scaled(16)}}>In-app payment is not yet enabled by the account service.</Text>}
+        {value.billing?.purchases.map(purchase => <View key={purchase.id} style={{gap: scaled(8)}}>
           <Text style={{color: color.ink}}>Purchase: {purchase.phase}{purchase.fulfillment ? ` · Credits: ${purchase.fulfillment.state}` : ''}</Text>
           {purchase.phase === 'open' && !purchase.cancelRequested && supportsPayment && value.billing?.embedded && <Button label="Continue payment" disabled={disabled} onPress={() => {
             void act({action: 'payment', id: purchase.id}).then(value => {if (alive.current && value) setPayment(value as PaymentDetails)})

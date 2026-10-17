@@ -1,7 +1,7 @@
 import {useEffect, useRef} from 'react'
 import type {View} from 'react-native'
 import type {DialogProps} from '../ui/contracts.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 
 // A docked presentation has no modal focus scope. Do not steal Escape from a
 // dialog opened above it; the active modal retains its native cancel behavior.
@@ -23,7 +23,7 @@ export function useDismiss(close: () => void, enabled: boolean) {
 
 // One top-layer owner for focus, Escape, backdrop dismissal and native chrome.
 export function Modal({title, close, children, wide, maxWidth, fullscreen}: DialogProps & {fullscreen?: boolean}) {
-  const {color} = useTheme(), ref = useRef<HTMLDialogElement>(null)
+  const {color, scaled, radius} = useStyle(), ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current!, previous = document.activeElement
     dialog.showModal()
@@ -36,12 +36,12 @@ export function Modal({title, close, children, wide, maxWidth, fullscreen}: Dial
   }, [])
   const native = !!window.berry?.chrome
   return <dialog ref={ref} aria-label={title} onCancel={event => {event.preventDefault(); close()}}
-    style={{padding: 0, border: `1px solid ${color.border}`, borderRadius: fullscreen ? 12 : 20,
+    style={{padding: 0, border: `1px solid ${color.border}`, borderRadius: radius(fullscreen ? 12 : 20),
       width: fullscreen ? 'calc(100vw - 32px)' : `min(${maxWidth ?? (wide ? 1100 : 520)}px, calc(100vw - 32px))`,
       height: fullscreen ? `calc(100dvh - ${native ? 80 : 32}px)` : undefined,
       maxWidth: 'none', maxHeight: fullscreen ? 'none' : `min(720px, calc(100dvh - ${native ? 80 : 48}px))`,
       color: color.ink, background: color.surface, overflow: 'hidden',
-      ...(native ? {top: 48, bottom: 0} : {})}}
+      ...(native ? {top: scaled(48), bottom: 0} : {})}}
     onClick={event => {if (event.target === event.currentTarget) {
       const rect = event.currentTarget.getBoundingClientRect()
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close()

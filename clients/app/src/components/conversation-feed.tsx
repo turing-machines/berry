@@ -1,11 +1,11 @@
-import {metrics} from '../ui/tokens.ts'
 import {useRef, useState, useSyncExternalStore} from 'react'
-import {ActivityIndicator, KeyboardAvoidingView, Platform, Text, View} from 'react-native'
+import {ActivityIndicator, KeyboardAvoidingView, Platform, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {conversationWorking, type Conversation, type MessageView} from '../conversation.ts'
 import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {ConversationList} from '../platform/conversation-list'
 import type {ConversationListHandle} from '../platform/conversation-list.types.ts'
 import {messageContent} from '../message-content.ts'
@@ -42,7 +42,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined
 }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
-  const {color} = useTheme(), agent = state.agent
+  const {color, radius, scaled, font, measure, shadow} = useStyle(), agent = state.agent
   const identity = JSON.stringify([state.machineId, state.generation, state.instanceId ?? state.agentId])
   // Initial list geometry belongs to the hydrated reading window. Reconnection
   // of this same conversation keeps its mounted rows and their UI documents.
@@ -103,8 +103,8 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     for (const item of messageContent(message.content, false).presentation?.presentation ?? [])
       if ('surface' in item) revisions.set(item.surface, Math.max(revisions.get(item.surface) ?? 0, item.revision))
   }
-  const failure = !!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8}}>
-    <Text selectable style={{color: color.noticeInk, fontSize: 13}}>{state.error}</Text>
+  const failure = !!state.error && <View accessibilityRole="alert" style={{backgroundColor: color.notice, borderRadius: radius(16), padding: scaled(14), gap: scaled(8)}}>
+    <Text selectable style={{color: color.noticeInk, fontSize: scaled(13)}}>{state.error}</Text>
     {state.status === 'offline' && <Button label="Reconnect" onPress={() => {void conversation.connect()}} />}
     {!!state.pending && !state.sending && <Button label="Retry delivery" onPress={() => {void conversation.send()}} />}
   </View>
@@ -121,16 +121,16 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
       empty={<ConversationWelcome state={state} conversation={conversation} />}
       renderItem={message => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position), imported: message.inert ? 'true' : undefined,
-        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: 8, minWidth: 0}}>
-        {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
-        {!!names.get(message.id) && <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600', marginBottom: 4}}>{names.get(message.id)}</Text>}
+        transcript: message.transcript?.reference, ordinal: message.transcript ? String(message.transcript.ordinal) : undefined}}} style={{marginBottom: scaled(8), minWidth: 0}}>
+        {!!message.at && (!previous.get(message.id) || day(previous.get(message.id)!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: scaled(12), marginVertical: scaled(16)}}>{day(message.at)}</Text>}
+        {!!names.get(message.id) && <Text style={{color: color.secondary, fontSize: scaled(12), fontWeight: font.weight.semibold, marginBottom: scaled(4)}}>{names.get(message.id)}</Text>}
         <FeedEntry mine={message.role === 'user' && !message.sender} at={message.role === 'activity' || message.provisional || !message.at ? undefined : message.at} status={message.id===pending?.id ? state.sending ? 'Sending…' : 'Delivery unconfirmed' : undefined} text={!message.provisional && (message.role === 'user' || message.role === 'assistant') ? message.inert && typeof message.content === 'string' ? message.content : messageContent(message.content, message.role === 'user').text : undefined}>
         {message.role === 'activity' ? <ActivityMessage entries={message.content} state={states.get(message.id) ?? 'done'} {...spans.get(message.id)}
             question={source => <Surface key={`${state.machineId}/${state.generation}/${source.surface}/${source.revision}`} api={api} source={source}
               identity={environment.identity} conversation onInstance={onInstance} onOpen={onOpen} />} />
-          : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: 12}}>{message.notice}</Text>
+          : message.role === 'history' ? <Text style={{color: color.secondary, fontSize: scaled(12)}}>{message.notice}</Text>
           : message.role === 'navigation' ? <WorkNavigation api={api} conversation={conversation} messageId={message.id} navigation={message.content} onInstance={onInstance} />
-          : message.role === 'scheduled' ? <View style={{gap: 4}}><Text style={{color: color.secondary, fontSize: 12}}>Scheduled input</Text>
+          : message.role === 'scheduled' ? <View style={{gap: scaled(4)}}><Text style={{color: color.secondary, fontSize: scaled(12)}}>Scheduled input</Text>
             <Message value={message.content} mine onOpen={onOpen} api={api} /></View>
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
           : message.role === 'user' && message.sender ? <Message value={message.content} mine={false} onOpen={onOpen} />
@@ -141,17 +141,17 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
               autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         </FeedEntry>
       </View>}
-      footer={<View style={{gap: 10}}>
-        {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: 12}}>Connection interrupted. Reconnecting automatically…</Text>}
+      footer={<View style={{gap: scaled(10)}}>
+        {state.status === 'offline' && !state.error && <Text style={{color: color.muted, fontSize: scaled(12)}}>Connection interrupted. Reconnecting automatically…</Text>}
         {working && !state.preview && state.messages.at(-1)?.role !== 'activity' && <ActivityMessage entries={[]} state="working" since={since} />}
         {failure}
-      </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
+      </View>} /> : <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: scaled(18)}}>{failure || <ActivityIndicator color={color.muted} />}</View>}
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}
-      style={{marginBottom: agent?.conversation ? composerHeight : 0, width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center'}}>
+      style={{marginBottom: agent?.conversation ? composerHeight : 0, width: '100%', maxWidth: measure.contentWidth, alignSelf: 'center'}}>
       <AudioPanel state={audioState} mute={audio.mute} close={audio.close} />
     </View>}
-    {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22,
-      borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadow}`}}>
+    {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + scaled(7), alignSelf: 'center', backgroundColor: color.surface, borderRadius: radius(22),
+      borderWidth: 1, borderColor: color.border, boxShadow: shadow(3, 10)}}>
       <Button label="Latest messages" icon="down" compact disabled={!!state.loadingHistory} onPress={() => {void list.current?.latest()}} />
     </View>}
     {!readOnly && agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} attachments={attachments} onHeight={setComposerHeight}

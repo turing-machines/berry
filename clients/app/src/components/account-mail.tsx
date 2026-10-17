@@ -1,11 +1,12 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {SettingsField as TextField, SettingsSection, SettingRow, SettingsActions} from '../ui/settings.tsx'
 import {setStringAsync} from '../platform/clipboard.ts'
 import type {Mailbox, MailboxAccess} from '@berry/cloud-client/mailboxes'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {Checkbox} from '../platform/checkbox'
 
@@ -35,7 +36,7 @@ function Permission({mailbox, machine, permission, label, account, disabled}: {m
 }
 
 function MailboxCard({box, account}: {box: Mailbox; account: AccountController}) {
-  const {color} = useTheme(), mail = account.value!.mail!, data = mail.data!
+  const {color, scaled, radius, font} = useStyle(), mail = account.value!.mail!, data = mail.data!
   const [draft, setDraft] = useState<{name: string; revision: string} | null>(null)
   const name = draft?.name ?? box.handle
   const [copy, setCopy] = useState('')
@@ -46,15 +47,15 @@ function MailboxCard({box, account}: {box: Mailbox; account: AccountController})
   useEffect(() => {setCopy('')}, [box.address])
   const changed = normalized !== box.handle, stale = !!draft && draft.revision !== box.revision
   const disabled = account.disabled || !mail.fresh || !!mail.pending
-  return <View style={{gap: 12, padding: 16, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
+  return <View style={{gap: scaled(12), padding: scaled(16), borderWidth: 1, borderColor: color.border, borderRadius: radius(12)}}>
     <Text style={{color: color.secondary}}>{box.isDefault ? 'Default mailbox' : 'Mailbox'}</Text>
-    <Text selectable accessibilityLabel={`Email address: ${box.address}`} style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{box.address}</Text>
+    <Text selectable accessibilityLabel={`Email address: ${box.address}`} style={{color: color.ink, fontSize: scaled(18), fontWeight: font.weight.semibold}}>{box.address}</Text>
     <Button label="Copy address" accessibilityLabel={`Copy ${box.address}`} onPress={() => {
       void setStringAsync(box.address).then(ok => setCopy(ok ? 'Address copied.' : 'Copy was unavailable. Select the address to copy it.'))
         .catch(() => setCopy('Copy was unavailable. Select the address to copy it.'))
     }} />
     {!!copy && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{copy}</Text>}
-    {!!box.aliases.length && <View style={{gap: 4}}><Text style={{color: color.secondary}}>Previous addresses for this mailbox</Text>
+    {!!box.aliases.length && <View style={{gap: scaled(4)}}><Text style={{color: color.secondary}}>Previous addresses for this mailbox</Text>
       {box.aliases.map(alias => <Text selectable key={alias} style={{color: color.ink}}>{alias}</Text>)}
     </View>}
     <TextField label="Address name" accessibilityLabel={`Address name: ${box.address}`} value={name} onChangeText={name => setDraft({name, revision: draft?.revision ?? box.revision})} autoCapitalize="none" autoCorrect={false}
@@ -64,7 +65,7 @@ function MailboxCard({box, account}: {box: Mailbox; account: AccountController})
       <Button label="Review current address" disabled={disabled} onPress={() => setDraft(null)} /></>}
     <Button label="Save address" accessibilityLabel={`Save address: ${box.address}`} disabled={disabled || stale || !valid || !changed}
       onPress={() => {void account.act({action: 'mail-rename', id: box.id, expectedRevision: draft?.revision ?? box.revision, handle: normalized})}} />
-    <Text accessibilityRole="header" style={{color: color.ink, fontWeight: '600'}}>Machine access</Text>
+    <Text accessibilityRole="header" style={{color: color.ink, fontWeight: font.weight.semibold}}>Machine access</Text>
     <Text style={{color: color.secondary}}>Choose which machines may read or send. Agents also need permission within their machine.</Text>
     {!data.machines.length && <Text style={{color: color.secondary}}>No machines are connected to this account.</Text>}
     {data.machines.map(machine => <Permission key={machine.id} mailbox={box.id} machine={machine.id} account={account} disabled={disabled}
@@ -72,14 +73,14 @@ function MailboxCard({box, account}: {box: Mailbox; account: AccountController})
       label={machine.id === data.thisMachineId ? 'This machine' : `${machine.kind === 'hosted' ? 'Cloud' : 'Local'} machine · ${machine.id.slice(-8)}`} />)}
     <Button label="Check delivery activity" disabled={account.disabled || !mail.fresh}
       onPress={() => {void account.act({action: 'mail-activity', id: box.id})}} />
-    {data.activity?.mailboxId === box.id && <View style={{gap: 8}}>
+    {data.activity?.mailboxId === box.id && <View style={{gap: scaled(8)}}>
       <Text style={{color: color.secondary}}>Recent received letters and outgoing submissions. Provider acceptance is not delivery. Feedback does not prove that a person read a letter.</Text>
       {!data.activity.incoming.length && !data.activity.outgoing.length && <Text style={{color: color.secondary}}>No recent activity observed.</Text>}
       {data.activity.incoming.map(item => <Text key={item.eventId} style={{color: item.phase === 'refused' ? color.danger : color.ink}}>
         Incoming · {item.phase === 'ready' ? 'Available to authorized machines' : item.phase === 'refused' ? 'Content retrieval failed' : 'Waiting for content'} · {item.receivedAt}
         {item.failure ? ` · ${item.failure}` : ''}
       </Text>)}
-      {data.activity.outgoing.map(item => <View key={item.operationId} style={{gap: 4}}>
+      {data.activity.outgoing.map(item => <View key={item.operationId} style={{gap: scaled(4)}}>
         <Text style={{color: color.ink}}>Outgoing · {item.submission === 'accepted' ? 'Accepted by provider' : item.submission === 'unknown' ? 'Submission outcome unknown' : 'Not dispatched'} · {item.createdAt}</Text>
         {!item.feedback.length && <Text style={{color: color.secondary}}>Delivery unconfirmed. Do not resend to resolve an unknown outcome.</Text>}
         {item.feedback.map(event => <Text key={event.eventId} style={{color: ['email.bounced','email.failed','email.complained','email.suppressed'].includes(event.eventType) ? color.danger : color.secondary}}>
@@ -93,20 +94,20 @@ function MailboxCard({box, account}: {box: Mailbox; account: AccountController})
 
 /** Account observations and local drafts; the machine owns admission and retained requests. */
 export function AccountMail({account, identity}: {account: AccountController; identity(): string}) {
-  const {color} = useTheme(), [open, setOpen] = useState(false), mail = account.value?.mail
+  const {color, scaled, radius} = useStyle(), [open, setOpen] = useState(false), mail = account.value?.mail
   const pending = mail?.pending, data = mail?.data
   const disabled = account.disabled || !mail?.fresh || !!pending
   return <SettingsSection title="Email" description="Addresses belong to your account and can be shared with your machines.">
     <SettingsActions><Button label={open ? 'Hide email settings' : 'Manage email'} disabled={account.disabled} onPress={() => {
       setOpen(!open); if (!open) void account.act({action: 'mail-refresh'})
     }} /></SettingsActions>
-    <View style={{gap: 12, display: open ? 'flex' : 'none'}}>
+    <View style={{gap: scaled(12), display: open ? 'flex' : 'none'}}>
       <Text style={{color: color.secondary}}>{data?.directory.delivery === 'connected'
         ? 'Receiving is connected. Sending also requires a plan that includes mail. A new machine starts with read and send access to the default address. A saved change to this machine’s access applies when the machine is next idle. Agents use their own machine permissions.'
         : 'Delivery not connected. Reserved addresses cannot send or receive messages yet.'}</Text>
       {!!mail?.message && <Text accessibilityLiveRegion="polite" accessibilityRole={account.value?.feedback === 'error' ? 'alert' : 'text'}
         style={{color: account.value?.feedback === 'error' ? color.danger : color.ink}}>{mail.message}</Text>}
-      {!!pending && <View style={{gap: 10, padding: 12, backgroundColor: color.fill, borderRadius: 10}}>
+      {!!pending && <View style={{gap: scaled(10), padding: scaled(12), backgroundColor: color.fill, borderRadius: radius(10)}}>
         <Text accessibilityRole="alert" style={{color: color.ink}}>A saved email change has not been confirmed.</Text>
         <Text style={{color: color.secondary}}>{pending.input.action === 'mail-rename' ? `Requested address name: ${String(pending.input.handle)}`
           : pending.input.action === 'mail-access' ? `Requested machine access: ${String(pending.input.mode)}`

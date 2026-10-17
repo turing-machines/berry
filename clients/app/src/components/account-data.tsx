@@ -1,9 +1,9 @@
 import {Notice} from '../ui/notice.tsx'
 import {useEffect, useRef, useState} from 'react'
-import {Text} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import {TextField} from '../ui/text-field.tsx'
 import type {AccountController} from '../account.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {readAccountClosure, type AccountClosure} from '../../../../server/account.ts'
 import {SettingsSection, SettingRow, SettingsActions} from '../ui/settings.tsx'
 import {Button} from '../ui/button.tsx'
@@ -11,7 +11,7 @@ import {Dialog} from '../platform/dialog'
 import {saveAccountExport} from '../platform/account-export'
 
 export function AccountData({account, identity}: {account: AccountController; identity(): string}) {
-  const {color} = useTheme(), [error, setError] = useState(''), [working, setWorking] = useState(false)
+  const {color} = useStyle(), [error, setError] = useState(''), [working, setWorking] = useState(false)
   const [password, setPassword] = useState(''), [request, setRequest] = useState<string>()
   const [accepted, setAccepted] = useState<AccountClosure | null | undefined>()
   const current = useRef(''), busy = useRef(false)

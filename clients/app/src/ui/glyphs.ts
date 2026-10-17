@@ -88,3 +88,4 @@ export const glyphs = {
   video: 'video',
   web: 'earth',
 } as const satisfies Readonly<Record<string, string>>
+export type IconName = keyof typeof glyphs

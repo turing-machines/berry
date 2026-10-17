@@ -1,8 +1,9 @@
 import {PanelHeader} from '../ui/panel-header.tsx'
 import {Notice} from '../ui/notice.tsx'
-import type {IconName} from '../ui/icon.tsx'
+import type {IconName} from '../ui/glyphs.ts'
 import {useState} from 'react'
-import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native'
+import {ActivityIndicator, Pressable, ScrollView, View} from 'react-native'
+import {Text, TextInput} from '../ui/text.tsx'
 import {SettingsField as TextField, SettingsSection as Section} from '../ui/settings.tsx'
 import {Icon} from '../ui/icon.tsx'
 import type {Api} from '../../../shared/api.ts'
@@ -13,7 +14,7 @@ import type {Json} from '../../../../machine/memory/value.ts'
 import {useResource} from '../resource.ts'
 import {readComponents, readSecrets, readMachineLimits, type MachineLimitsView} from '../../../../server/observations.ts'
 import {immutable} from '../../../../server/protocol.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
 import {BrowserPane} from './browser.tsx'
 import {RetrievalPane} from './retrieval.tsx'
@@ -25,7 +26,7 @@ import {credentialName} from '../../../../machine/secret-names.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
 
 export function ComponentSettings({api, apply, onNavigate, initialComponent}: {api: Api; apply?(): Promise<void>; onNavigate(): void; initialComponent?: string | undefined}) {
-  const {color} = useTheme(), snapshot = useResource(api, 'components', true, readComponents)
+  const {color, scaled, radius, font} = useStyle(), snapshot = useResource(api, 'components', true, readComponents)
   const configuration = useResource(api, 'configuration', true, readMachineLimits)
   const [limitsReceipt, setLimitsReceipt] = useState<{api: Api; value: MachineLimitsView}>()
   const receipt = limitsReceipt?.api === api ? limitsReceipt.value : undefined
@@ -53,24 +54,24 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
   const record = records.find(item => item.id === selected)
   const navigate = (page: 'installed' | 'add' | 'limits', id?: string) => {setSelected(id); setPage(page); onNavigate()}
   const back = () => navigate('installed')
-  return <View style={{gap: 20}}>
-    {pending && <View testID="component-changes-pending" style={{padding: 16, borderRadius: 14, backgroundColor: color.accentSoft, gap: 8}}>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Changes ready to apply</Text>
-      <Text style={{color: color.secondary, lineHeight: 20}}>{apply
+  return <View style={{gap: scaled(20)}}>
+    {pending && <View testID="component-changes-pending" style={{padding: scaled(16), borderRadius: radius(14), backgroundColor: color.accentSoft, gap: scaled(8)}}>
+      <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>Changes ready to apply</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(20)}}>{apply
         ? 'Apply saved changes to restart this machine. Active connections will be interrupted; your history and saved work are kept.'
         : 'Saved changes will take effect when this machine is reopened. Your history and saved work are kept.'}</Text>
       {apply && <View style={{alignItems: 'flex-start'}}><Button label="Apply component changes" icon="refresh" primary disabled={busy || !snapshot.connected} onPress={() => {
         setBusy(true); setError(''); void apply().catch(error => setError(error instanceof Error ? error.message : 'Reopening could not be confirmed')).finally(() => setBusy(false))
       }} /></View>}
     </View>}
-    {!pending && activationFailed && <View testID="component-activation-retry" style={{padding: 16, borderRadius: 14, backgroundColor: color.notice, gap: 8}}>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Some connections could not start</Text>
-      <Text style={{color: color.secondary, lineHeight: 20}}>Check the affected components below. Once their account or service is available, reopen this machine to try starting them again. Active connections will be interrupted; your history and saved work are kept.</Text>
+    {!pending && activationFailed && <View testID="component-activation-retry" style={{padding: scaled(16), borderRadius: radius(14), backgroundColor: color.notice, gap: scaled(8)}}>
+      <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>Some connections could not start</Text>
+      <Text style={{color: color.secondary, lineHeight: scaled(20)}}>Check the affected components below. Once their account or service is available, reopen this machine to try starting them again. Active connections will be interrupted; your history and saved work are kept.</Text>
       {apply && <View style={{alignItems: 'flex-start'}}><Button label="Retry component activation" icon="refresh" disabled={busy || !snapshot.connected} onPress={() => {
         setBusy(true); setError(''); void apply().catch(error => setError(error instanceof Error ? error.message : 'Reopening could not be confirmed')).finally(() => setBusy(false))
       }} /></View>}
     </View>}
-    {!snapshot.connected && <View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}>
+    {!snapshot.connected && <View style={{flexDirection: 'row', alignItems: 'center', gap: scaled(10)}}>
       <ActivityIndicator size="small" color={color.muted} /><Text style={{color: color.secondary}}>{data ? 'Reconnecting… Showing the last saved status.' : 'Loading components…'}</Text>
     </View>}
     {!!error && <Notice>{error}</Notice>}
@@ -81,36 +82,36 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         {page === 'add' && data && <ComponentCatalog api={api} snapshot={{...data, selections: records}} connected={snapshot.connected} onNavigate={onNavigate} acknowledge={acknowledge} installed={id => navigate('installed', id)} />}
         {page === 'limits' && <MachineLimits api={api} limits={limits ?? null} connected={configuration.connected} error={configuration.error} acknowledge={value => setLimitsReceipt({api, value})} />}
       </> : <>
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14}}>
-          <View style={{gap: 6, flex: 1, minWidth: 200}}>
-            <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Components</Text>
-            <Text style={{color: color.secondary, lineHeight: 21}}>The tools and connections that power your agents.</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: scaled(14)}}>
+          <View style={{gap: scaled(6), flex: 1, minWidth: scaled(200)}}>
+            <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(24), fontWeight: font.weight.semibold}}>Components</Text>
+            <Text style={{color: color.secondary, lineHeight: scaled(21)}}>The tools and connections that power your agents.</Text>
           </View>
           <Button label="Add component" icon="add" primary disabled={!data} onPress={() => navigate('add')} />
         </View>
         {!!installed.length && <>
-          <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: 12, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border}}>
+          <View style={{flexDirection: 'row', alignItems: 'center', gap: scaled(10), paddingHorizontal: scaled(14), borderRadius: radius(12), backgroundColor: color.surface, borderWidth: 1, borderColor: color.border}}>
             <Icon name="search" size={19} color={color.muted} />
             <TextInput accessibilityLabel="Search installed components" placeholder="Search components" placeholderTextColor={color.muted} value={search} onChangeText={setSearch}
-              style={{flex: 1, minWidth: 0, color: color.ink, paddingVertical: 12, fontSize: 14}} />
+              style={{flex: 1, minWidth: 0, color: color.ink, paddingVertical: scaled(12), fontSize: scaled(14)}} />
             {!!search && <Button label="Clear component search" compact icon="close" onPress={() => setSearch('')} />}
           </View>
-          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 4}}>{(['All', 'Needs attention', 'Disabled'] as const).map(value =>
+          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(4)}}>{(['All', 'Needs attention', 'Disabled'] as const).map(value =>
             <Button key={value} label={value} selected={filter === value} onPress={() => setFilter(value)} />)}</View>
-          <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600'}}>{filtered.length} of {installed.length} installed</Text>
+          <Text style={{color: color.secondary, fontSize: scaled(12), fontWeight: font.weight.semibold}}>{filtered.length} of {installed.length} installed</Text>
         </>}
-        <View testID="installed-components" style={{gap: 10}}>
+        <View testID="installed-components" style={{gap: scaled(10)}}>
           {filtered.map(record => <ComponentRow key={record.id} pkg={record.selection!.package} subtitle={record.id} status={componentStatus(record, observation(record))}
             label={`Configure ${record.id}`} onPress={() => navigate('installed', record.id)} />)}
-          {data && !filtered.length && <View style={{alignItems: 'center', padding: 32, gap: 12, borderRadius: 16, backgroundColor: color.surface}}>
+          {data && !filtered.length && <View style={{alignItems: 'center', padding: scaled(32), gap: scaled(12), borderRadius: radius(16), backgroundColor: color.surface}}>
             <Icon name={installed.length ? 'search' : 'component'} size={32} color={color.muted} />
-            <Text style={{color: color.ink, fontWeight: '600'}}>{installed.length ? 'No matching components' : 'Make room for new capabilities'}</Text>
-            <Text style={{color: color.secondary, textAlign: 'center', lineHeight: 21}}>{installed.length ? 'Try another name or show all components.' : 'Add a component to connect tools and services to Berry.'}</Text>
+            <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>{installed.length ? 'No matching components' : 'Make room for new capabilities'}</Text>
+            <Text style={{color: color.secondary, textAlign: 'center', lineHeight: scaled(21)}}>{installed.length ? 'Try another name or show all components.' : 'Add a component to connect tools and services to Berry.'}</Text>
             {!!installed.length && <Button label="Show all components" onPress={() => {setSearch(''); setFilter('All')}} />}
           </View>}
         </View>
-        <View style={{gap: 10, paddingTop: 12, borderTopColor: color.border, borderTopWidth: 1}}>
-          <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600'}}>MANAGE</Text>
+        <View style={{gap: scaled(10), paddingTop: scaled(12), borderTopColor: color.border, borderTopWidth: 1}}>
+          <Text style={{color: color.secondary, fontSize: scaled(12), fontWeight: font.weight.semibold}}>MANAGE</Text>
           <NavigationRow title="Execution limits" description="Review the work and time allowed for each task." icon="options" onPress={() => navigate('limits')} />
         </View>
       </>}
@@ -118,7 +119,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
 }
 
 function MachineLimits({api, limits, connected, error: observationError, acknowledge}: {api: Api; limits: MachineLimitsView | null; connected: boolean; error: string; acknowledge(value: MachineLimitsView): void}) {
-  const {color} = useTheme(), [review, setDraft] = useState<{api: Api; version: number; value: Json}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const {color, scaled} = useStyle(), [review, setDraft] = useState<{api: Api; version: number; value: Json}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const draft = review?.api === api ? review : undefined
   if (!limits) return <Text style={{color: color.secondary}}>{observationError || (connected ? 'This host does not expose editable execution limits.' : 'Loading execution limits…')}</Text>
   return <Section title="Execution limits" description="These limits bound each new task. Increasing them permits more work and can increase resource use and model costs. Saved changes take effect after reopening this machine; existing tasks keep their original limits.">
@@ -131,7 +132,7 @@ function MachineLimits({api, limits, connected, error: observationError, acknowl
         timeout: {type: 'integer', minimum: 1, description: 'Task duration in milliseconds.'},
       }}} />
     {draft && draft.version !== limits.version && <Notice>The saved configuration changed. Discard this draft and review the current values.</Notice>}
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
       <Button label="Save execution limits" primary disabled={busy || !connected || !draft || draft.version !== limits.version} onPress={() => {
         if (!draft) return
         setBusy(true); setError('')
@@ -159,58 +160,58 @@ function componentStatus(record: ComponentRecord, observation?: Observation): St
 }
 
 function StatusBadge({status}: {status: Status}) {
-  const {color} = useTheme(), ink = status.tone === 'danger' ? color.noticeInk : status.tone === 'accent' ? color.accent : color.secondary
-  return <View style={{flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 5, borderRadius: 20,
+  const {color, scaled, radius, font} = useStyle(), ink = status.tone === 'danger' ? color.noticeInk : status.tone === 'accent' ? color.accent : color.secondary
+  return <View style={{flexDirection: 'row', alignItems: 'center', gap: scaled(5), alignSelf: 'flex-start', paddingHorizontal: scaled(9), paddingVertical: scaled(5), borderRadius: radius(20),
     backgroundColor: status.tone === 'danger' ? color.notice : status.tone === 'accent' ? color.accentSoft : color.fill}}>
-    <Icon name={status.icon} size={14} color={ink} /><Text style={{color: ink, fontSize: 12, fontWeight: '500'}}>{status.label}</Text>
+    <Icon name={status.icon} size={14} color={ink} /><Text style={{color: ink, fontSize: scaled(12), fontWeight: font.weight.medium}}>{status.label}</Text>
   </View>
 }
 
 function ComponentIcon({family}: {family?: string | undefined}) {
-  const {color} = useTheme()
+  const {color, scaled, radius} = useStyle()
   const icons: Record<string, IconName> = {computer: 'computer', browser: 'globe', mail: 'mail', search: 'search', web: 'web',
     'model-provider': 'model', 'model-service': 'model-service', sandbox: 'sandbox', container: 'container', integration: 'integration', audio: 'microphone'}
-  return <View style={{width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: color.accentSoft}}>
+  return <View style={{width: scaled(44), height: scaled(44), borderRadius: radius(13), alignItems: 'center', justifyContent: 'center', backgroundColor: color.accentSoft}}>
     <Icon name={icons[family ?? ''] ?? 'component'} color={color.accent} size={23} />
   </View>
 }
 
 function ComponentRow({pkg, subtitle, label, status, onPress}: {pkg: ComponentPackage; subtitle: string; label: string; status?: Status; onPress(): void}) {
-  const {color} = useTheme()
+  const {color, scaled, radius, font} = useStyle()
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-    style={({pressed, hovered}: {pressed: boolean; hovered?: boolean}) => ({padding: 18, gap: 14, flexDirection: 'row', alignItems: 'flex-start', borderWidth: 1,
-      borderColor: hovered ? color.accent : color.border, borderRadius: 16, backgroundColor: pressed || hovered ? color.panel : color.surface})}>
+    style={({pressed, hovered}: {pressed: boolean; hovered?: boolean}) => ({padding: scaled(18), gap: scaled(14), flexDirection: 'row', alignItems: 'flex-start', borderWidth: 1,
+      borderColor: hovered ? color.accent : color.border, borderRadius: radius(16), backgroundColor: pressed || hovered ? color.panel : color.surface})}>
     <ComponentIcon family={pkg.presentation?.family} />
-    <View style={{flex: 1, minWidth: 0, gap: 7}}>
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, justifyContent: 'space-between'}}>
-        <Text style={{color: color.ink, fontSize: 15, fontWeight: '600', flexShrink: 1}}>{pkg.presentation?.name ?? pkg.id}</Text>
+    <View style={{flex: 1, minWidth: 0, gap: scaled(7)}}>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: scaled(8), justifyContent: 'space-between'}}>
+        <Text style={{color: color.ink, fontSize: scaled(15), fontWeight: font.weight.semibold, flexShrink: 1}}>{pkg.presentation?.name ?? pkg.id}</Text>
         {status && <StatusBadge status={status} />}
       </View>
-      {!!pkg.presentation?.description && <Text numberOfLines={2} style={{color: color.secondary, fontSize: 13, lineHeight: 20}}>{pkg.presentation.description}</Text>}
-      <Text numberOfLines={1} style={{color: color.muted, fontSize: 12}}>{pkg.presentation?.publisher ?? pkg.id} · {subtitle}</Text>
+      {!!pkg.presentation?.description && <Text numberOfLines={2} style={{color: color.secondary, fontSize: scaled(13), lineHeight: scaled(20)}}>{pkg.presentation.description}</Text>}
+      <Text numberOfLines={1} style={{color: color.muted, fontSize: scaled(12)}}>{pkg.presentation?.publisher ?? pkg.id} · {subtitle}</Text>
     </View>
-    <View style={{marginTop: 13}}><Icon name="chevron-right" color={color.muted} size={17} /></View>
+    <View style={{marginTop: scaled(13)}}><Icon name="chevron-right" color={color.muted} size={17} /></View>
   </Pressable>
 }
 
 function NavigationRow({title, description, icon, onPress}: {title: string; description: string; icon: IconName; onPress(): void}) {
-  const {color} = useTheme()
+  const {color, scaled, radius, font} = useStyle()
   return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
-    style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 12, backgroundColor: pressed ? color.fill : color.surface})}>
+    style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', gap: scaled(12), padding: scaled(14), borderRadius: radius(12), backgroundColor: pressed ? color.fill : color.surface})}>
     <Icon name={icon} color={color.secondary} size={21} />
-    <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontWeight: '500'}}>{title}</Text><Text style={{color: color.secondary, fontSize: 12}}>{description}</Text></View>
+    <View style={{flex: 1, gap: scaled(4)}}><Text style={{color: color.ink, fontWeight: font.weight.medium}}>{title}</Text><Text style={{color: color.secondary, fontSize: scaled(12)}}>{description}</Text></View>
     <Icon name="chevron-right" color={color.muted} size={16} />
   </Pressable>
 }
 
 function ComponentCatalog({api, snapshot, connected, installed, onNavigate, acknowledge}: {api: Api; snapshot: ComponentSnapshot; connected: boolean; installed(id: string): void; onNavigate(): void; acknowledge(record: ComponentRecord): void}) {
-  const {color} = useTheme(), [selected, setSelected] = useState<ComponentPackage>()
+  const {color, scaled, font} = useStyle(), [selected, setSelected] = useState<ComponentPackage>()
   const [source, setSource] = useState(''), [integrity, setIntegrity] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const available = snapshot.packages.filter(pkg => pkg.release || !snapshot.selections.some(record => record.id === pkg.id && record.selection))
   const open = (pkg?: ComponentPackage) => {setSelected(pkg); onNavigate()}
-  return <View style={{gap: 18}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Add a component</Text>
-    <Text style={{color: color.secondary, lineHeight: 21}}>Choose an available component, or import a package from its publisher.</Text>
+  return <View style={{gap: scaled(18)}}>
+    <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(24), fontWeight: font.weight.semibold}}>Add a component</Text>
+    <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Choose an available component, or import a package from its publisher.</Text>
     {selected ? <>
       <Button label="Back to available components" icon="back" onPress={() => open()} />
       <PackageInstaller key={`${selected.id}/${selected.revision}`} api={api} pkg={selected} records={snapshot.selections} connected={connected} installed={installed} acknowledge={acknowledge} />
@@ -235,9 +236,9 @@ function ComponentCatalog({api, snapshot, connected, installed, onNavigate, ackn
 }
 
 function PackageInstaller({api, pkg, records, connected, installed, acknowledge}: {api: Api; pkg: ComponentPackage; records: readonly ComponentRecord[]; connected: boolean; installed(id: string): void; acknowledge(record: ComponentRecord): void}) {
-  const {color} = useTheme(), [id, setId] = useState(pkg.release ? pkg.id.split('/').at(-1)! : pkg.id)
+  const {color, scaled} = useStyle(), [id, setId] = useState(pkg.release ? pkg.id.split('/').at(-1)! : pkg.id)
   const existing = records.find(record => record.id === id)
-  return <View style={{gap: 10}}>
+  return <View style={{gap: scaled(10)}}>
     {!!pkg.release && <TextField label="Instance name" accessibilityLabel={`${pkg.id} instance name`} value={id} onChangeText={setId}
       description="A unique name for this installation. Each instance has its own settings." />}
     {existing?.selection ? <Text style={{color: color.secondary}}>This name is already installed. Choose another name or open it from your installed components.</Text>
@@ -248,7 +249,7 @@ function PackageInstaller({api, pkg, records, connected, installed, acknowledge}
 
 function ComponentSetting({api, record, packages, candidate, connected, observation, close, installed, acknowledge}: {api: Api; record: ComponentRecord; packages: readonly ComponentPackage[]; candidate?: ComponentPackage; connected: boolean;
   observation?: Observation | undefined; close?(): void; installed?(): void; acknowledge(record: ComponentRecord): void}) {
-  const {color} = useTheme()
+  const {color, scaled, font, radius} = useStyle()
   const [draft, setDraft] = useState<string>(), [editing, setEditing] = useState<ComponentRecord>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [saved, setSaved] = useState(false), [confirmRemove, setConfirmRemove] = useState(false), [confirmLeave, setConfirmLeave] = useState(false)
   const [review, setReview] = useState<{request: ComponentRequest | null; result: ComponentReview}>()
@@ -287,42 +288,42 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
   const initial = current.selection?.configuration
   const configuration = draft === undefined ? initial : JSON.parse(draft) as Json
   const save = () => {void select(request(draft !== undefined && (selectedPackage?.configuration || selectedPackage?.release) ? configuration : undefined))}
-  if (review) return <View testID={`component-${record.id}`} style={{gap: 18}}>
-    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 23, fontWeight: '600'}}>Review component change</Text>
-    <Text style={{color: color.secondary, lineHeight: 21}}>Changing {selectedPackage?.presentation?.name ?? record.id} may affect the work below after the machine reopens. Existing results and history are retained. Compatibility with the new running implementation still needs to be checked.</Text>
+  if (review) return <View testID={`component-${record.id}`} style={{gap: scaled(18)}}>
+    <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(23), fontWeight: font.weight.semibold}}>Review component change</Text>
+    <Text style={{color: color.secondary, lineHeight: scaled(21)}}>Changing {selectedPackage?.presentation?.name ?? record.id} may affect the work below after the machine reopens. Existing results and history are retained. Compatibility with the new running implementation still needs to be checked.</Text>
     {review.result.applications.map(item => <Text key={item.id} style={{color: color.ink}}>{item.id}: {item.uncertain ? 'may depend on this component' : item.capabilities.join(', ')}</Text>)}
     {!!review.result.retainedPreparations && <Text style={{color: color.secondary}}>{review.result.retainedPreparations} retained preparation(s) may depend on these resources, including earlier installed versions.</Text>}
     {review.result.affected.filter(item => item.id !== record.id || !item.available).map(item =>
       <Text key={item.id} style={{color: item.available ? color.secondary : color.danger}}>{item.id}: {item.reason ?? 'dependent component will reopen with the new configuration'}</Text>)}
-    <Text style={{color: color.secondary, lineHeight: 21}}>This check did not run the component or contact a provider. Saving changes the next startup configuration; it does not cancel current work or repeat previous actions.</Text>
-    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+    <Text style={{color: color.secondary, lineHeight: scaled(21)}}>This check did not run the component or contact a provider. Saving changes the next startup configuration; it does not cancel current work or repeat previous actions.</Text>
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
       <Button label="Confirm component change" primary disabled={busy || !connected} onPress={() => {void select(review.request, review.result)}} />
       <Button label="Back to component settings" disabled={busy} onPress={() => {setReview(undefined); setError('')}} />
     </View>
     {!!error && <Notice>{error}</Notice>}
   </View>
-  return <View testID={`component-${record.id}`} style={{gap: 18}}>
+  return <View testID={`component-${record.id}`} style={{gap: scaled(18)}}>
     {close && <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="back" disabled={busy} onPress={() => editing ? setConfirmLeave(true) : close()} /></View>}
     {confirmLeave && <Section title="Discard unsaved changes?" description="Your saved settings will stay as they are.">
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}><Button label="Keep editing" primary onPress={() => setConfirmLeave(false)} /><Button label="Discard changes" onPress={() => close?.()} /></View>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}><Button label="Keep editing" primary onPress={() => setConfirmLeave(false)} /><Button label="Discard changes" onPress={() => close?.()} /></View>
     </Section>}
-    <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: 14}}>
+    <View style={{flexDirection: 'row', alignItems: 'flex-start', gap: scaled(14)}}>
       <ComponentIcon family={selectedPackage?.presentation?.family} />
-      <View style={{flex: 1, gap: 8}}>
-        <Text accessibilityRole="header" style={{color: color.ink, fontSize: 23, fontWeight: '600'}}>{selectedPackage?.presentation?.name ?? record.id}</Text>
-        {!!selectedPackage?.presentation && <Text style={{color: color.secondary, lineHeight: 21}}>{selectedPackage.presentation.description}</Text>}
+      <View style={{flex: 1, gap: scaled(8)}}>
+        <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(23), fontWeight: font.weight.semibold}}>{selectedPackage?.presentation?.name ?? record.id}</Text>
+        {!!selectedPackage?.presentation && <Text style={{color: color.secondary, lineHeight: scaled(21)}}>{selectedPackage.presentation.description}</Text>}
         <StatusBadge status={record.selection || record.version ? componentStatus(record, observation) : {label: 'Available to install', tone: 'neutral', icon: 'add-circle'}} />
       </View>
     </View>
-    {!!observation?.reason && record.selection?.enabled && <View style={{padding: 16, gap: 6, borderRadius: 12, backgroundColor: color.notice}}>
-      <Text style={{color: color.noticeInk, fontWeight: '600'}}>This component needs attention</Text>
-      <Text selectable style={{color: color.noticeInk, lineHeight: 21}}>{observation.reason}</Text>
+    {!!observation?.reason && record.selection?.enabled && <View style={{padding: scaled(16), gap: scaled(6), borderRadius: radius(12), backgroundColor: color.notice}}>
+      <Text style={{color: color.noticeInk, fontWeight: font.weight.semibold}}>This component needs attention</Text>
+      <Text selectable style={{color: color.noticeInk, lineHeight: scaled(21)}}>{observation.reason}</Text>
     </View>}
     {editing && editing.version !== record.version && <Text style={{color: color.danger}}>The saved selection changed while you were editing. Your draft is preserved; cancel and reload before saving.</Text>}
     {pkg && <>
       {(devices.length > 0 || observation?.refreshableResources) && <Section title="Supplied resources" description="Observations from this installed component. Availability can change; refreshing grants no access and starts no recording.">
-        {devices.map(({id, device, interfaces}) => <View key={id} style={{gap: 4}}>
-          <Text style={{color: color.ink, fontWeight: '600'}}>{device.observation.name}</Text>
+        {devices.map(({id, device, interfaces}) => <View key={id} style={{gap: scaled(4)}}>
+          <Text style={{color: color.ink, fontWeight: font.weight.semibold}}>{device.observation.name}</Text>
           <Text style={{color: color.secondary}}>{device.environment.kind}: {device.environment.description}</Text>
           <Text style={{color: device.withdrawn || device.observation.presence !== 'present' ? color.noticeInk : color.secondary}}>
             Observed {device.observation.presence} · Permission: {device.observation.permission}{device.withdrawn ? ' · Access withdrawn' : ''}
@@ -351,31 +352,31 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
           label={`${record.id} configuration`} disabled={busy || !connected} onChange={value => update(JSON.stringify(value))} />
           : <Text style={{color: color.secondary}}>This component uses its default settings. No configuration is needed.</Text>}
       </Section>
-      {selectedPackage?.execution && <View style={{gap: 6}}>
+      {selectedPackage?.execution && <View style={{gap: scaled(6)}}>
         <Text style={{color: color.secondary}}>This release runs host code with the machine account's permissions. Its publisher label is not authentication. Enable only code you trust; updates require a new explicit choice.</Text>
         <Button label={`${exactTrust ? 'Trusted' : 'Not trusted'}: this exact host-code release`} disabled={busy || !connected}
           onPress={() => {setEditing(current); setTrusted(!exactTrust)}} />
       </View>}
       <Section title="Advanced" description="Connection dependencies and exact package versions." collapsible>
-      <Text selectable style={{color: color.secondary, lineHeight: 22}}>Instance: {record.id}{'\n'}Package: {pkg.id}{'\n'}Revision: {selectedPackage!.revision}</Text>
+      <Text selectable style={{color: color.secondary, lineHeight: scaled(22)}}>Instance: {record.id}{'\n'}Package: {pkg.id}{'\n'}Revision: {selectedPackage!.revision}</Text>
       {!!selectedPackage?.presentation && <Text style={{color: color.secondary}}>{selectedPackage.presentation.publisher} · {selectedPackage.presentation.version} · {selectedPackage.presentation.family}</Text>}
-      {observation && <Text selectable style={{color: color.secondary, lineHeight: 21}}>Binding: {observation.status}{'\n'}Saved version: {record.version} · Applied version: {observation.appliedVersion}{'\n'}An enabled binding does not verify the external service or model.</Text>}
-      {!!observation?.resources?.length && <View style={{gap: 6}}>
+      {observation && <Text selectable style={{color: color.secondary, lineHeight: scaled(21)}}>Binding: {observation.status}{'\n'}Saved version: {record.version} · Applied version: {observation.appliedVersion}{'\n'}An enabled binding does not verify the external service or model.</Text>}
+      {!!observation?.resources?.length && <View style={{gap: scaled(6)}}>
         <Text style={{color: color.secondary}}>Supplied resources</Text>
-        {observation.resources.map(resource => <Text key={resource.id} selectable style={{color: color.secondary, lineHeight: 21}}>
+        {observation.resources.map(resource => <Text key={resource.id} selectable style={{color: color.secondary, lineHeight: scaled(21)}}>
           {resource.id}{'\n'}{resource.interfaces.map(contract => `${contract.name}@${contract.version}`).join(', ')}{'\n'}Scope: {resource.identity}
         </Text>)}
       </View>}
       {observation?.resourceError && <Text style={{color: color.danger}}>Resource observation unavailable: {observation.resourceError}</Text>}
       {packages.filter(item => item.id === pkg.id && item.revision !== selectedPackage!.revision).map(item =>
         <Button key={item.revision} label={`Choose revision ${item.revision}`} disabled={busy || !connected} onPress={() => {setSaved(false); setEditing(current); setRevision(item.revision); setTrusted(undefined)}} />)}
-      <Text selectable style={{color: color.secondary, lineHeight: 21}}>Capabilities: {selectedPackage && componentCapabilities(selectedPackage, record.id).join(', ') || 'No callable tools declared'}</Text>
+      <Text selectable style={{color: color.secondary, lineHeight: scaled(21)}}>Capabilities: {selectedPackage && componentCapabilities(selectedPackage, record.id).join(', ') || 'No callable tools declared'}</Text>
       {Object.entries(dependencySelection).map(([role, id]) => <TextField key={role}
         label={`${selectedPackage?.dependencies.includes(role) ? 'Required' : 'Optional'}: ${role}`}
         accessibilityLabel={`${record.id} dependency ${role}`} value={id} editable={!busy && connected}
         onChangeText={value => {setSaved(false); setEditing(current); setDependencies({...dependencySelection, [role]: value})}} />)}
       </Section>
-      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         {record.selection?.configuration !== undefined && selectedPackage?.defaults !== undefined && <Button label={`Use ${record.id} package defaults`} disabled={busy || !connected}
           onPress={() => {const {configuration: _configuration, ...selection} = request(); void select(selection)}} />}
         <Button label={record.selection ? revision && revision !== record.selection.package.revision ? 'Update component' : 'Save settings' : 'Install component'}
@@ -385,16 +386,16 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
       </View>
       {saved && !editing && <Text accessibilityLiveRegion="polite" style={{color: color.accent}}>Saved. Apply changes or reopen the machine to use these settings.</Text>}
       {record.selection && <Section title="Manage component" description="Disabling or removing a component keeps its saved data and history.">
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}>
         <Button label={record.selection.enabled ? 'Disable' : 'Enable'} accessibilityLabel={`${record.selection.enabled ? 'Disable' : 'Enable'} ${record.id}`} icon={record.selection.enabled ? 'pause' : 'play'} disabled={busy || !connected || !!editing}
           onPress={() => {void select({package: record.selection!.package.id, revision: record.selection!.package.revision, dependencies: record.selection!.dependencies,
             ...(record.selection!.trusted === undefined ? {} : {trusted: record.selection!.trusted}),
             ...(record.selection!.configuration === undefined ? {} : {configuration: record.selection!.configuration}), enabled: !record.selection!.enabled})}} />
         <Button label="Remove component" accessibilityLabel={`Remove component ${record.id}`} icon="delete" disabled={busy || !connected || !!editing} onPress={() => setConfirmRemove(true)} />
         </View>
-        {confirmRemove && <View style={{gap: 10, padding: 14, borderRadius: 12, backgroundColor: color.notice}}>
-          <Text style={{color: color.noticeInk, lineHeight: 21}}>Remove {pkg.presentation?.name ?? record.id}? Agents that need this component may be unavailable after you apply changes.</Text>
-          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}><Button label="Confirm removal" disabled={busy || !connected} onPress={() => {void select(null)}} /><Button label="Keep component" disabled={busy} onPress={() => setConfirmRemove(false)} /></View>
+        {confirmRemove && <View style={{gap: scaled(10), padding: scaled(14), borderRadius: radius(12), backgroundColor: color.notice}}>
+          <Text style={{color: color.noticeInk, lineHeight: scaled(21)}}>Remove {pkg.presentation?.name ?? record.id}? Agents that need this component may be unavailable after you apply changes.</Text>
+          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(8)}}><Button label="Confirm removal" disabled={busy || !connected} onPress={() => {void select(null)}} /><Button label="Keep component" disabled={busy} onPress={() => setConfirmRemove(false)} /></View>
         </View>}
       </Section>}
     </>}
@@ -403,13 +404,13 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
 }
 
 export function ComponentViewPane({api, view, environment, close, resizing = false}: {api: Api; view: InstalledComponentView; environment: Environment; close(): void; resizing?: boolean}) {
-  const {color} = useTheme(), observation = useResource(api, view.resource, view.available && view.profile === 'json', immutable)
+  const {color, scaled} = useStyle(), observation = useResource(api, view.resource, view.available && view.profile === 'json', immutable)
   if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} resizing={resizing} close={close} />
   if (view.available && view.profile === 'retrieval-v2') return <RetrievalPane api={api} view={view} environment={environment} close={close} />
   if (view.available && view.profile === 'oauth-connections-v1') return <AuthorizationPane api={api} view={view} close={close} />
   if (view.available && view.profile === 'workspace-v1') return <WorkspacePane api={api} view={view} storage={environment.storage}
     actions={<Button label="Close component view" icon="close" compact onPress={close} />} />
-  return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
+  return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: scaled(24), gap: scaled(12)}}>
     <PanelHeader title={view.title} close={close} closeLabel="Close component view" />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'
       ? observation.value === undefined ? 'Waiting for an observation…' : JSON.stringify(observation.value, null, 2)

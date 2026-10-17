@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import {ScrollView, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type { Api } from '../../../shared/api.ts'
 import type {ServiceView} from '../../../../server/presentation.ts'
 import {serviceUnavailable} from '../presentation.ts'
 import { SiteView } from '../platform/site'
-import { useTheme } from '../ui/theme.tsx'
+import { useStyle } from '../ui/style.tsx'
 import { Button } from '../ui/button.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import {WorkArea} from './work-area.tsx'
@@ -13,7 +14,7 @@ import {displayName} from '../ui/collection.tsx'
 export type {ServiceView} from '../../../../server/presentation.ts'
 
 export function ServicePane({service, api, connected, close}: {service: ServiceView | undefined; api: Api; connected: boolean; close(): void}) {
-  const {color} = useTheme(), [error, setError] = useState(''), [stopping, setStopping] = useState(false)
+  const {color, scaled} = useStyle(), [error, setError] = useState(''), [stopping, setStopping] = useState(false)
   if (!service) return <WorkArea title="Service" status="Loading…" close={close}><View /></WorkArea>
   const observation = service.observation
   const stop = async () => {
@@ -24,7 +25,7 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
   }
   return <WorkArea title={displayName(service)} status={connected ? service.status : 'Connecting…'} close={close}
     actions={<Button label="Stop service" icon="stop" compact disabled={!connected || stopping || service.desired === 'stopped'} onPress={() => { void stop() }} />}>
-    {!!(error || service.reason || observation?.reason) && <Text style={{color: color.danger, padding: 16}}>{error || service.reason || observation?.reason}</Text>}
+    {!!(error || service.reason || observation?.reason) && <Text style={{color: color.danger, padding: scaled(16)}}>{error || service.reason || observation?.reason}</Text>}
     <ServiceContent service={service} api={api} />
   </WorkArea>
 }
@@ -36,7 +37,7 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
 // files ends. A site served from the workspace keeps its URL while the builder
 // rewrites it, so the URL alone left the person looking at the old page.
 export function ServiceContent({service, api, revision = 0}: {service: ServiceView; api: Api; revision?: number}) {
-  const {color} = useTheme(), {scroll} = useAutoScroll(service.id)
+  const {color, scaled, font} = useStyle(), {scroll} = useAutoScroll(service.id)
   const observation = service.observation
   const remote = !!api.connection.hosted && service.endpoint === 'http' && service.incarnation !== undefined && !serviceUnavailable(service, true)
   const identity = service.id + '/' + service.incarnation
@@ -64,8 +65,8 @@ export function ServiceContent({service, api, revision = 0}: {service: ServiceVi
   const reason = remote ? current?.error ?? (url ? undefined : 'Opening private application…') : serviceUnavailable(service, api.sameHost)
   return url && !reason
     ? <SiteView key={`${url} ${service.incarnation} ${revision}`} name={service.name} url={url} />
-    : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}>
+    : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: scaled(24), gap: scaled(12)}}>
       {!!observation?.presentation && !!reason && <Text accessibilityRole="alert" style={{color: color.muted}}>{reason}</Text>}
-      <Text selectable style={{color: color.secondary, ...(observation?.screen ? {fontFamily: 'monospace'} : {})}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr, observation?.screen?.lines.join('\n')].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>
+      <Text selectable style={{color: color.secondary, ...(observation?.screen ? {fontFamily: font.mono} : {})}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr, observation?.screen?.lines.join('\n')].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>
     </ScrollView>
 }

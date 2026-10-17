@@ -1,15 +1,16 @@
 import {useMemo} from 'react'
-import {useTheme} from './ui/theme.tsx'
+import {useStyle} from './ui/style.tsx'
 
 // Client presentation context only. It carries neither grants nor authored state.
+// Documents receive it as berry.ui.context/1, whose light/dark field is `scheme`.
 export function useUIAppearance(inline=false) {
-  const {color,scheme}=useTheme()
-  return useMemo(()=>({scheme,inline,colors:{
+  const {id,theme,color,font,factors}=useStyle()
+  return useMemo(()=>({style:id,scheme:theme,inline,radius:factors.radius,font:{sans:font.sans??'',weight:font.weight},colors:{
     background:color.surface,foreground:color.ink,card:inline?color.bubbleIn:color.surface,
     primary:color.accent,'primary-foreground':color.onAccent,muted:color.fill,
     'muted-foreground':color.secondary,border:color.border,destructive:color.danger,
     'scrollbar-thumb':color.muted,'scrollbar-track':color.ground,
-  }}),[color,scheme,inline])
+  }}),[id,theme,color,font,factors,inline])
 }
 export type UIAppearance=ReturnType<typeof useUIAppearance>
 

@@ -2,21 +2,21 @@ import type {ActionMenuProps, MenuAction} from '../ui/contracts.ts'
 import {useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject} from 'react'
 import type {View} from 'react-native'
 import {Icon} from '../ui/icon.tsx'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 
 /** The app's one dropdown menu: a compact list anchored to the control that
  * opens it. Its caller owns every action and its outcome. */
 export function ActionMenu({label, title, groups, header, trigger}: ActionMenuProps) {
-  const {color} = useTheme(), id = useId(), anchor = useRef<HTMLElement>(null)
+  const {color, radius, scaled, selection} = useStyle(), id = useId(), anchor = useRef<HTMLElement>(null)
   const [open, setOpen] = useState<'first' | 'last'>()
   const control = typeof trigger === 'function'
     ? trigger({anchor: anchor as unknown as Ref<View>, expanded: !!open, open: () => setOpen('first')})
     : <button ref={anchor as RefObject<HTMLButtonElement>} type="button" aria-label={label} aria-haspopup="menu" aria-expanded={!!open} aria-controls={open ? id : undefined}
       className="berry-menu-trigger" onClick={() => setOpen('first')} onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {event.preventDefault(); setOpen(event.key === 'ArrowUp' ? 'last' : 'first')}
-      }} style={{border: 0, borderRadius: 8, minWidth: 32, height: 32, padding: '0 6px 0 8px', color: color.ink,
-        background: open ? color.fill : 'transparent', display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', font: 'inherit', maxWidth: '100%'}}>
-      {trigger}<Icon name="chevron-down" size={13} color={color.muted} />
+      }} style={{border: 0, borderRadius: radius(8), minWidth: scaled(32), height: scaled(32), padding: '0 6px 0 8px', color: color.ink,
+        background: open && selection === 'fill' ? color.fill : 'transparent', display: 'flex', alignItems: 'center', gap: scaled(4), cursor: 'pointer', font: 'inherit', maxWidth: '100%'}}>
+      {trigger}<Icon name="chevron-down" size={13} color={open && selection === 'ink' ? color.ink : color.muted} />
     </button>
   return <>
     {control}
@@ -27,7 +27,7 @@ export function ActionMenu({label, title, groups, header, trigger}: ActionMenuPr
 function MenuSurface({id, title, groups, header, anchor, focus, close}: {
   id: string; title: string; groups: readonly (readonly MenuAction[])[]; header: ReactNode; anchor: HTMLElement; focus: 'first' | 'last'; close(): void
 }) {
-  const {color} = useTheme(), ref = useRef<HTMLDialogElement>(null), description = useId()
+  const {color, scaled, radius, font, shadow} = useStyle(), ref = useRef<HTMLDialogElement>(null), description = useId()
   const sections = groups.filter(group => group.length)
   useEffect(() => {
     const menu = ref.current!
@@ -77,19 +77,19 @@ function MenuSurface({id, title, groups, header, anchor, focus, close}: {
       if (event.target !== event.currentTarget) return
       const rect = event.currentTarget.getBoundingClientRect()
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close()
-    }} style={{position: 'fixed', margin: 0, padding: 4, boxSizing: 'border-box', width: 'max-content', minWidth: 168,
+    }} style={{position: 'fixed', margin: 0, padding: scaled(4), boxSizing: 'border-box', width: 'max-content', minWidth: scaled(168),
       maxWidth: 'min(280px, calc(100vw - 16px))', overflowY: 'auto',
-      border: `1px solid ${color.border}`, borderRadius: 10, background: color.surface, color: color.ink,
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', fontSize: 13,
-      boxShadow: `0 6px 20px ${color.shadow}`}}>
-    {!!header && <div id={description} style={{display: 'flex', flexDirection: 'column', gap: 2, padding: '6px 8px', maxWidth: 248}}>{header}</div>}
+      border: `1px solid ${color.border}`, borderRadius: radius(10), background: color.surface, color: color.ink,
+      fontFamily: font.sans, fontSize: scaled(13),
+      boxShadow: shadow(6, 20)}}>
+    {!!header && <div id={description} style={{display: 'flex', flexDirection: 'column', gap: scaled(2), padding: '6px 8px', maxWidth: scaled(248)}}>{header}</div>}
     {sections.map((group, index) => <div role="group" key={index}>
-      {(index > 0 || !!header) && <div role="separator" style={{height: 1, background: color.border, margin: '4px 6px'}} />}
+      {(index > 0 || !!header) && <div role="separator" style={{height: scaled(1), background: color.border, margin: '4px 6px'}} />}
       {group.map(action => <button type="button" role={action.selected === undefined ? 'menuitem' : 'menuitemcheckbox'}
         aria-checked={action.selected} tabIndex={-1} key={action.label} aria-label={action.label} aria-disabled={action.disabled || undefined}
         onClick={() => {if (!action.disabled) {close(); action.onPress()}}}
-        className="berry-menu-item" style={{display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '0 8px',
-          border: 0, borderRadius: 6, background: 'transparent', color: color.ink, font: 'inherit', textAlign: 'left',
+        className="berry-menu-item" style={{display: 'flex', alignItems: 'center', gap: scaled(8), width: '100%', padding: '0 8px',
+          border: 0, borderRadius: radius(6), background: 'transparent', color: color.ink, font: 'inherit', textAlign: 'left',
           opacity: action.disabled ? 0.45 : 1, cursor: action.disabled ? 'default' : 'pointer'}}>
         <Icon name={action.icon} size={15} color={color.secondary} />
         <span style={{flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{action.label}</span>

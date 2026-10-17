@@ -1,8 +1,9 @@
 import {SettingsPage} from '../ui/settings.tsx'
 import {Notice} from '../ui/notice.tsx'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AppState, BackHandler, ScrollView, Text, View } from 'react-native'
-import { useTheme } from '../ui/theme.tsx'
+import {AppState, BackHandler, ScrollView, View} from 'react-native'
+import {Text} from '../ui/text.tsx'
+import { useStyle } from '../ui/style.tsx'
 import {selectedHome, type Client, type Snapshot} from '../client.ts'
 import type { Environment, Startup } from '../platform/contracts.ts'
 import { Button } from '../ui/button.tsx'
@@ -45,7 +46,7 @@ const pendingState = () => pendingSnapshot
 export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted, waiting, startup }: { waiting?(place: string, connectionError?: string): ReactNode; account: AccountController; presented: number; client?: Client | undefined; api?: Api | undefined; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void>; startup?: Startup }) {
   const state = useSyncExternalStore(client?.subscribe ?? noSubscription, client?.snapshot ?? pendingState)
   const dedicated = environment.presentation.dedicated
-  const { color } = useTheme()
+  const { color, scaled, radius, font } = useStyle()
   const taskbar = useTaskbarPosition(environment.storage)
   const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'account' | 'service' | 'resources' | 'surface' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
   const homeId = state.home?.instanceId
@@ -206,17 +207,17 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       close={() => closeService(serviceId)} />}
     : place === 'component' && selectedComponent ? {id: `component:${selectedComponent.owner}/${selectedComponent.id}`, render: () => componentView
       ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} environment={environment} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
-      : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>}
+      : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:scaled(20),color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>}
     : place === 'surface' && (surface || selectedOffer) ? {id: 'surface:' + (surface?.surface ?? JSON.stringify(selectedOffer)), render: () => <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
       close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>
       {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />
-        : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
+        : <Text accessibilityRole="alert" style={{padding:scaled(20),color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: scaled(24), gap: scaled(12)}}>
         <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
           owner={attachedInstance && {title: displayName(attachedInstance), icons: attachedInstance.icons, open: () => {void showInstance(client.selectInstance(attachedInstance.id))}}} />
       </ScrollView>}
     </WorkArea>} : undefined
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
-    {!!viewState.error && <View accessibilityRole="alert" style={{padding: 12, gap: 4, backgroundColor: color.notice}}>
+    {!!viewState.error && <View accessibilityRole="alert" style={{padding: scaled(12), gap: scaled(4), backgroundColor: color.notice}}>
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
       <Details><Text selectable style={{color: color.noticeInk}}>{viewState.error}</Text></Details>
     </View>}
@@ -229,17 +230,17 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
  : null}
     {place === 'settings' ? <SettingsPage ref={settingsScroll} title="Settings" description="Make Berry work the way you do.">
-      <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
+      <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: scaled(6), paddingBottom: scaled(14), borderBottomColor: color.border, borderBottomWidth: 1}}>
         <Button label="General" icon="options" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
         {state.resources?.includes('components') && <Button label="Components" icon="component" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
         {state.resources?.includes('secrets') && <Button label="Secrets" icon="key" selected={settingsTab === 'secrets'} onPress={() => {setSettingsTab('secrets'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
         {hasAccount && <Button label="Account" icon="account" onPress={() => setPlace('account')} />}
       </View>
       {api && settingsTab === 'components' && state.resources?.includes('components') ? <>
-        {!!state.pending?.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
-          <Text style={{color: color.noticeInk, fontWeight: '600'}}>Finish setup to use your agents</Text>
-          <Text style={{color: color.noticeInk, lineHeight: 21}}>Some agents need a configured connection. Open the relevant component below, then apply your changes.</Text>
-          <Details>{state.pending.map(item => <Text key={item.id} selectable style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}</Details>
+        {!!state.pending?.length && <View style={{gap: scaled(8), padding: scaled(16), borderRadius: radius(14), backgroundColor: color.notice}}>
+          <Text style={{color: color.noticeInk, fontWeight: font.weight.semibold}}>Finish setup to use your agents</Text>
+          <Text style={{color: color.noticeInk, lineHeight: scaled(21)}}>Some agents need a configured connection. Open the relevant component below, then apply your changes.</Text>
+          <Details>{state.pending.map(item => <Text key={item.id} selectable style={{color: color.noticeInk, fontSize: scaled(12)}}>{item.id}: {item.reason}</Text>)}</Details>
         </View>}
         <ComponentSettings api={api} initialComponent={configuredComponent} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
       </> : api && settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />
@@ -248,13 +249,13 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       <AppearanceSettings taskbar={taskbar} />
       {environment.startAtLogin && <StartupSettings startAtLogin={environment.startAtLogin} />}
       <Details label="Advanced settings">
-      <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
+      <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: scaled(13)}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="sign-out" disabled={!!state.resetting} onPress={disconnect} /></View>
-      {client && state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
-        <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>
-        <Text style={{ color: color.secondary, lineHeight: 21 }}>Erase this machine's conversations, work history, attachments and workspace files, then reopen it from its saved configuration. Installed agents, configured connections, API keys, account, sign-in, Cloud server and appearance settings are kept. Removed agents stay removed. Other machines on your account are not affected.</Text>
+      {client && state.resettable && <View style={{ gap: scaled(10), maxWidth: scaled(560), borderTopWidth: 1, borderColor: color.border, paddingTop: scaled(24) }}>
+        <Text style={{ color: color.danger, fontSize: scaled(16), fontWeight: font.weight.semibold }}>Reset machine</Text>
+        <Text style={{ color: color.secondary, lineHeight: scaled(21) }}>Erase this machine's conversations, work history, attachments and workspace files, then reopen it from its saved configuration. Installed agents, configured connections, API keys, account, sign-in, Cloud server and appearance settings are kept. Removed agents stay removed. Other machines on your account are not affected.</Text>
         {confirmReset && <Text style={{ color: color.danger }}>This cannot be undone. Files outside the machine workspace are not affected.</Text>}
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: 'row', gap: scaled(8) }}>
           {confirmReset ? <>
             <Button label="Erase and restart" onPress={() => { void client.reset().then(() => { setConfirmReset(false); if (client.snapshot().status === 'connected') setPlace('home') }) }} />
             <Button label="Cancel reset" disabled={!!state.resetting} onPress={() => setConfirmReset(false)} />

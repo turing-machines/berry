@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react'
-import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, type TextStyle } from 'react-native'
+import {ActivityIndicator, Platform, Pressable, ScrollView, View, type TextStyle} from 'react-native'
+import {Text, TextInput} from '../ui/text.tsx'
 import { canSend, conversationWorking, unsupportedAttachments, type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment, PickedFile } from '../platform/contracts.ts'
-import { useTheme } from '../ui/theme.tsx'
+import { useStyle } from '../ui/style.tsx'
 import { Button } from '../ui/button.tsx'
 import { ComposerStrip } from './attachments.tsx'
 import {QuoteBubble} from './reply.tsx'
@@ -52,7 +53,7 @@ export function Composer({ conversation, state, environment, attachments, onHeig
   conversation: Conversation; state: Snapshot; environment: Environment; attachments: Attachments; onHeight(height: number): void
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
 }) {
-  const { color } = useTheme()
+  const { color, scaled, radius, shadow } = useStyle()
   const {adding: picking, error, transfer} = attachments
   const input = useRef<TextInput>(null)
   const busy = conversationWorking(state)
@@ -68,15 +69,15 @@ export function Composer({ conversation, state, environment, attachments, onHeig
   // list's scrollbar, which stays reachable down to the end of the feed.
   const scrollbar = Platform.OS === 'web' ? 8 : 0
   return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: scrollbar, alignItems: 'center',
-    paddingLeft: 16 + scrollbar, paddingRight: 16, paddingBottom: 14, backgroundColor: color.ground, pointerEvents: 'box-none' }}>
+    paddingLeft: scaled(16) + scrollbar, paddingRight: scaled(16), paddingBottom: scaled(14), backgroundColor: color.ground, pointerEvents: 'box-none' }}>
     {/* A drafted reply shows the bubble it answers, which the composer overlaps. */}
-    {state.draft.reply && <View testID="draft-reply" style={{ width: '100%', maxWidth: 760, paddingHorizontal: 14 }}>
+    {state.draft.reply && <View testID="draft-reply" style={{ width: '100%', maxWidth: scaled(760), paddingHorizontal: scaled(14) }}>
       <QuoteBubble reply={state.draft.reply} align="flex-start" remove={() => {const {reply: _reply, ...draft} = conversation.snapshot().draft; void conversation.edit(draft)}} />
     </View>}
-    <View {...{dataSet: {composer: ''}}} style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
-      paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}`, zIndex: 1 }}>
-      {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
-        <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>
+    <View {...{dataSet: {composer: ''}}} style={{ width: '100%', maxWidth: scaled(760), backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: radius(18),
+      paddingHorizontal: scaled(10), paddingVertical: scaled(7), gap: scaled(6), boxShadow: shadow(5, 16), zIndex: 1 }}>
+      {!!state.settings?.notice && <View style={{padding: scaled(8), gap: scaled(8)}}>
+        <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: scaled(13), lineHeight: scaled(19)}}>{state.settings.notice}</Text>
         {state.settings.recovery === 'reconnect-session' && <Button label="Reconnect selected session" icon="refresh" disabled={state.sending || !!state.pending} onPress={() => {void conversation.reconnectSession()}} />}
         {state.settings.recovery === 'restart-session' && <Button label="Continue here" icon="refresh"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending || !!state.pending}
@@ -88,39 +89,39 @@ export function Composer({ conversation, state, environment, attachments, onHeig
       </View>}
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
       {!!commands.length && <ScrollView accessibilityLabel="Suggested commands" keyboardShouldPersistTaps="handled"
-        style={{maxHeight: 220}} contentContainerStyle={{gap: 2, padding: 4}}>
+        style={{maxHeight: scaled(220)}} contentContainerStyle={{gap: scaled(2), padding: scaled(4)}}>
         {commands.map(command => <Pressable key={command.name} accessibilityRole="button" accessibilityLabel={'Use /' + command.name}
-          style={({pressed}) => ({padding: 8, borderRadius: 8, backgroundColor: pressed ? color.border : 'transparent'})}
+          style={({pressed}) => ({padding: scaled(8), borderRadius: radius(8), backgroundColor: pressed ? color.border : 'transparent'})}
           onPress={() => {void conversation.edit({...conversation.snapshot().draft, text: '/' + command.name + ' '}); input.current?.focus()}}>
-          <Text style={{color: color.ink, fontSize: 13}}>/{command.name}{command.hint ? ' · ' + command.hint : ''}</Text>
-          {!!command.description && <Text numberOfLines={2} style={{color: color.muted, fontSize: 12}}>{command.description}</Text>}
+          <Text style={{color: color.ink, fontSize: scaled(13)}}>/{command.name}{command.hint ? ' · ' + command.hint : ''}</Text>
+          {!!command.description && <Text numberOfLines={2} style={{color: color.muted, fontSize: scaled(12)}}>{command.description}</Text>}
         </Pressable>)}
       </ScrollView>}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
-        {picking ? <ActivityIndicator color={color.secondary} style={{ width: 44, height: 44 }} /> : <Button label="Attach files" icon="add" compact onPress={() => { void attach() }} disabled={!editable} />}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: scaled(6) }}>
+        {picking ? <ActivityIndicator color={color.secondary} style={{ width: scaled(44), height: scaled(44) }} /> : <Button label="Attach files" icon="add" compact onPress={() => { void attach() }} disabled={!editable} />}
         <TextInput ref={input} accessibilityLabel="Message" editable={editable} multiline value={state.draft.text}
           onChangeText={text => { void conversation.edit({ ...state.draft, text }) }}
           onKeyPress={event => {
             const key = event.nativeEvent as { key?: string; shiftKey?: boolean; isComposing?: boolean }
             if (Platform.OS === 'web' && key.key === 'Enter' && !key.shiftKey && !key.isComposing) { event.preventDefault(); if (sendable) void conversation.send() }
-          }} placeholder="Message" placeholderTextColor={color.faint}
-          style={[{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: 'transparent' },
+          }} placeholder="Message" placeholderTextColor={color.muted}
+          style={[{ flex: 1, minWidth: 0, minHeight: scaled(44), maxHeight: scaled(148), fontSize: scaled(15), lineHeight: scaled(21), color: color.ink, paddingHorizontal: scaled(8), paddingVertical: scaled(11), backgroundColor: 'transparent' },
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
         {busy && <Button label="Stop response" icon="stop" compact primary onPress={() => { void conversation.stop() }} />}
         {/* Send appears with something to send, as in Messages. */}
         {(!!state.draft.text.trim() || !!state.draft.attachments.length || !!state.draft.reply) && <Button label="Send" icon="send" compact primary disabled={!sendable} onPress={() => { void conversation.send() }} />}
       </View>
-      {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}
-      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}
-      {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 13, paddingHorizontal: 8}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
-      {agent?.preparing && <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: 13, paddingHorizontal: 8}}>Starting this agent. You can keep reading and write your message.</Text>}
-      {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
-        <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available
+      {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>{transfer}</Text>}
+      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: scaled(13), paddingHorizontal: scaled(8) }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}
+      {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
+      {agent?.preparing && <Text accessibilityLiveRegion="polite" style={{color: color.secondary, fontSize: scaled(13), paddingHorizontal: scaled(8)}}>Starting this agent. You can keep reading and write your message.</Text>}
+      {!!agent?.reason && <View style={{paddingHorizontal: scaled(8), gap: scaled(2)}}>
+        <Text style={{color: color.secondary, fontSize: scaled(13)}}>{!agent.available
           ? 'This agent is unavailable right now. Your conversation is saved and continues when the agent is available again.'
           : 'acceptsInput' in agent && !agent.acceptsInput ? 'This work has ended. Its history is saved.' : 'Some tools need attention. You can review them in agent settings.'}</Text>
-        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{agent.reason}</Text></Details>
+        <Details><Text selectable style={{color: color.secondary, fontSize: scaled(12)}}>{agent.reason}</Text></Details>
       </View>}
-      {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, fontSize: 13 }}>{error}</Text>}
+      {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, fontSize: scaled(13) }}>{error}</Text>}
     </View>
   </View>
 }

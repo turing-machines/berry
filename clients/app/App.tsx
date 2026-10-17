@@ -1,6 +1,7 @@
 import {Notice} from './src/ui/notice.tsx'
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Switch, Text, View } from 'react-native'
+import {Switch, View} from 'react-native'
+import {Text} from './src/ui/text.tsx'
 import {TextField} from './src/ui/text-field.tsx'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
@@ -8,7 +9,7 @@ import {hostedConnection} from '../shared/connection.ts'
 import { Client } from './src/client.ts'
 import { environment } from './src/platform/environment'
 import type {Startup as StartupState} from './src/platform/contracts.ts'
-import { ThemeProvider, useTheme } from './src/ui/theme.tsx'
+import { StyleProvider, useStyle } from './src/ui/style.tsx'
 import {WindowFrame} from './src/components/window-frame.tsx'
 import { Workspace } from './src/components/workspace.tsx'
 import {AttachmentsProvider} from './src/components/attachments.tsx'
@@ -122,7 +123,7 @@ function Application({api, settings, browserAccount, opening, disconnect, reconn
 }
 
 function ClientView() {
-  const { color } = useTheme()
+  const { color, scaled, font } = useStyle()
   const [endpoint, setEndpoint] = useState<{api: Api; settings: Connection; id: number; destination?: Destination}>()
   const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
   const [ready, setReady] = useState(false)
@@ -178,16 +179,16 @@ function ClientView() {
           render={(browserAccount, entry) => <Application api={entry.admitted ? endpoint?.api : undefined} settings={entry.admitted ? endpoint?.settings : undefined}
             browserAccount={browserAccount} entry={entry} opening={endpoint?.destination} disconnect={disconnect} reconnect={connect} />} /> : endpoint
       ? <Application api={endpoint.api} settings={endpoint.settings} opening={endpoint.destination} disconnect={disconnect} reconnect={connect} />
-      : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
-        <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
+      : <View style={{ width: '100%', maxWidth: scaled(420), alignSelf: 'center', padding: scaled(28), gap: scaled(18), marginVertical: 'auto' }}>
+        <Text style={{ fontSize: scaled(32), fontWeight: font.weight.semibold, color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: scaled(15) }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><TextField label="Machine address" accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
           onChangeText={url => setConnection({ ...connection, url, sameHost: false })} />
         <TextField label="Access token" accessibilityLabel="Access token" secureTextEntry autoCapitalize="none" autoCorrect={false} value={connection.token}
           onChangeText={token => setConnection({ ...connection, token, sameHost: false })} />
-        <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: scaled(12)}}>
           <Switch accessibilityLabel="Machine runs on this device" value={connection.sameHost === true} onValueChange={sameHost => setConnection({...connection, sameHost})} />
           <Text style={{color: color.ink, flex: 1}}>Machine runs on this device</Text>
-        </View><Text style={{color: color.secondary, fontSize: 12}}>Enable only for a machine on this device. A tunnel to another device does not make its local interfaces available here.</Text></>
+        </View><Text style={{color: color.secondary, fontSize: scaled(12)}}>Enable only for a machine on this device. A tunnel to another device does not make its local interfaces available here.</Text></>
           : <Text style={{color: color.secondary}}>Start the machine, then configure model providers and other components in Settings.</Text>}
 
         {!!error && <Notice>{error}</Notice>}
@@ -202,10 +203,14 @@ class ClientBoundary extends Component<{children: ReactNode}, {failed: boolean}>
   static getDerivedStateFromError() {return {failed: true}}
   override componentDidCatch(error: Error) {environment.diagnostics?.failure(error, 'render')}
   override render() {
-    return this.state.failed ? <View style={{padding: 24, gap: 16}}><Notice>The interface could not be displayed. Your machine work is retained.</Notice>
-      <Button label="Reload interface" onPress={() => this.setState({failed: false})} /></View> : this.props.children
+    return this.state.failed ? <ClientFailure retry={() => this.setState({failed: false})} /> : this.props.children
   }
 }
+function ClientFailure({retry}: {retry(): void}) {
+  const {scaled} = useStyle()
+  return <View style={{padding: scaled(24), gap: scaled(16)}}><Notice>The interface could not be displayed. Your machine work is retained.</Notice>
+    <Button label="Reload interface" onPress={retry} /></View>
+}
 export default function App() {
-  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><ClientBoundary><WindowFrame title={environment.presentation.title}><ClientView /></WindowFrame></ClientBoundary></ThemeProvider></SafeAreaProvider>
+  return <SafeAreaProvider><StyleProvider storage={environment.storage}><ClientBoundary><WindowFrame title={environment.presentation.title}><ClientView /></WindowFrame></ClientBoundary></StyleProvider></SafeAreaProvider>
 }

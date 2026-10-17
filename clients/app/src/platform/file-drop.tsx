@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from 'react'
-import {Text, View} from 'react-native'
+import {View} from 'react-native'
+import {Text} from '../ui/text.tsx'
 import type {DroppedImage, FileDropProps, PickedFile, WorkspacePath} from './contracts.ts'
-import {useTheme} from '../ui/theme.tsx'
+import {useStyle} from '../ui/style.tsx'
 import {pageText, picture, textQuote, type Annotation} from '../annotation.ts'
 import {selectionAnnotation, shownFile} from './selection-source.ts'
 
@@ -63,7 +64,7 @@ export async function imageFile({address, name: given, annotation}: DroppedImage
  * a drop zone while they are dragged over. Text moved within a field stays the
  * field's own. */
 export function FileDrop({onDrop, served, children}: FileDropProps) {
-  const {color} = useTheme(), root = useRef<View>(null), [over, setOver] = useState(false)
+  const {color, scaled, radius, font, shadow} = useStyle(), root = useRef<View>(null), [over, setOver] = useState(false)
   const [carried, setCarried] = useState<Readonly<{x: number; y: number; label: string}>>()
   const latest = useRef(onDrop), serving = useRef(served)
   latest.current = onDrop; serving.current = served
@@ -147,13 +148,13 @@ export function FileDrop({onDrop, served, children}: FileDropProps) {
   }, [enabled])
   return <View ref={root} {...{dataSet: {fileDrop: ''}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     {children}
-    {over && <View pointerEvents="none" testID="file-drop" style={{position: 'absolute', top: 8, right: 8, bottom: 8, left: 8, zIndex: 20, borderRadius: 16,
+    {over && <View pointerEvents="none" testID="file-drop" style={{position: 'absolute', top: scaled(8), right: scaled(8), bottom: scaled(8), left: scaled(8), zIndex: 20, borderRadius: radius(16),
       borderWidth: 2, borderStyle: 'dashed', borderColor: color.accent, backgroundColor: color.surface + 'd9', alignItems: 'center', justifyContent: 'center'}}>
-      <Text style={{color: color.accent, fontSize: 14, fontWeight: '600'}}>Drop to add to your message</Text>
+      <Text style={{color: color.accent, fontSize: scaled(14), fontWeight: font.weight.semibold}}>Drop to add to your message</Text>
     </View>}
-    {carried && <View pointerEvents="none" testID="dragged" style={{position: 'fixed' as 'absolute', left: carried.x + 14, top: carried.y + 14, zIndex: 30, maxWidth: 260,
-      paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 4px 14px ${color.shadow}`}}>
-      <Text numberOfLines={1} style={{color: color.ink, fontSize: 12}}>{carried.label}</Text>
+    {carried && <View pointerEvents="none" testID="dragged" style={{position: 'fixed' as 'absolute', left: carried.x + scaled(14), top: carried.y + scaled(14), zIndex: 30, maxWidth: scaled(260),
+      paddingHorizontal: scaled(10), paddingVertical: scaled(5), borderRadius: radius(8), backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: shadow(4, 14)}}>
+      <Text numberOfLines={1} style={{color: color.ink, fontSize: scaled(12)}}>{carried.label}</Text>
     </View>}
   </View>
 }
