@@ -1,6 +1,6 @@
 import type { Connection } from '../../../shared/api.ts'
 import type {Environment, Startup} from './contracts.ts'
-import {destination, destinationURL, parseDestination, type Destination, type PresentationResult} from '../../../shared/destination.ts'
+import {destination, destinationURL, parseDestination, type Destination, type PresentationResult} from '../../../../machine/ports/destination.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
 import {ClientLogging} from '../../../shared/logging.ts'
 

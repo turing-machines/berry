@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events'
 import {mkdtempSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {destination} from '../clients/shared/destination.ts'
+import {destination} from '../machine/ports/destination.ts'
 
 test('closing during native load cannot read destroyed handles or resurrect a view', async t => {
   const {Presentations} = await import(new URL('../clients/desktop/presentations.mjs', import.meta.url).href)

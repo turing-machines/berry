@@ -1,5 +1,5 @@
 import {resourceLink, textQuote, type Provenance, type ResourceLink, type SpecificResource, type TextQuoteSelector} from '../../../machine/ports/annotation.ts'
-import {destinationURL} from '../../shared/destination.ts'
+import {destinationURL} from '../../../machine/ports/destination.ts'
 
 // Where something a person marks, drags or captures in this client came from:
 // the Web Annotation specific resources a part carries in its metadata

@@ -7,7 +7,7 @@ import {promisify} from 'node:util'
 import {createServer} from 'node:net'
 import {setTimeout as delay} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
-import {destinationURL} from '../clients/shared/destination.ts'
+import {destinationURL} from '../machine/ports/destination.ts'
 import {guardWorkload} from './workload.ts'
 
 // Interactive demonstration uses an isolated profile and a controlled host.

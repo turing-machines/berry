@@ -5,7 +5,7 @@ import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore}
 import {ActivityIndicator, ScrollView, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
 import type {Api} from '../../../shared/api.ts'
-import type {Destination} from '../../../shared/destination.ts'
+import type {Destination} from '../../../../machine/ports/destination.ts'
 import {readSurface, type SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
 import {Button} from '../ui/button.tsx'

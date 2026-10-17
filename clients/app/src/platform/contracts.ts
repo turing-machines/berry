@@ -1,6 +1,6 @@
 import type {Storage} from '../../../shared/storage.ts'
 import type {Api, Connection} from '../../../shared/api.ts'
-import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
+import type {Destination, Placement, PresentationResult} from '../../../../machine/ports/destination.ts'
 import type {ClientLogging} from '../../../shared/logging.ts'
 
 import type {MediaPart, RetainedPart, TextPart} from '../../../../machine/ports/content.ts'

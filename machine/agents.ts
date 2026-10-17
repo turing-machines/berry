@@ -8,6 +8,7 @@ import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
 import {exportGrant, openingDeclaration, retainedExports, type Entry} from './installations.ts'
 import {textEvidence} from './context/evidence.ts'
+import {readContent} from './ports/content.ts'
 import type {ExecutionQuery} from './control/executions.ts'
 import {validateInput} from './control/tool-definition.ts'
 import {validateMessage, type Message} from './ports/port.ts'
@@ -103,8 +104,13 @@ export function executionAccess(machine: Machine, view: ExecutionView, scope: Wo
     .some(item => item.agent !== undefined) ? 'metadata' : undefined
 }
 
+// Message content reads as the text of its parts, as a person or a model reads
+// it, never as its envelope; any other value reads as its JSON.
 export function executionEvidence(value: Json, limit = 1024) {
-  const text = encode(textEvidence(value))
+  const evidence = textEvidence(value)
+  let content = false
+  try {content = !!readContent(value)} catch { /* Application data may have a field named parts. */ }
+  const text = content ? (evidence as {parts: readonly {text: string}[]}).parts.map(part => part.text).join('\n') : encode(evidence)
   const preview = new TextDecoder().decode(new TextEncoder().encode(text.slice(0, limit)).subarray(0, limit), {stream: true})
   return {value: reference(address(value)), preview, truncated: preview.length < text.length}
 }

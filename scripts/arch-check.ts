@@ -74,14 +74,14 @@ function allowed(from: string, to: string): boolean {
   if (to.startsWith('utils/')) return pureUtilities.has(to)
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/descriptor.ts' || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || ['composition/execution-data.ts', 'composition/machine-description.ts', 'composition/user-profile.ts'].includes(from))
-  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
+  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts', 'machine/ports/destination.ts'].includes(to)
     || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
   if (from.startsWith('clients/app/')) {
     // Read-only Port output profiles; neither exposes runtime owners or ACP.
     if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts', 'machine/ports/activity.ts', 'machine/ports/transcript.ts', 'machine/ui/navigation.ts', 'machine/memory/reference.ts'].includes(to)) return true
     if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts', 'server/harnesses.ts'].includes(to)) return true
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ports/annotation.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts', 'machine/icon.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ports/annotation.ts', 'machine/ports/destination.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts', 'machine/icon.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     // The host's style crosses into MCP Apps as the specification's own variables.
     if (from === 'clients/app/src/platform/mcp-styles.ts') return to === '@modelcontextprotocol/ext-apps/app-bridge'

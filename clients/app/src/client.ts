@@ -1,6 +1,6 @@
 import type {Storage} from '../../shared/storage.ts'
 import {Api, ApiError, TransportError, type Agent, type MachineInfo, type Session, type ThreadView, type Execution, type ExecutionStatus, type Home, type PendingInstallation} from '../../shared/api.ts'
-import {destination, type Destination} from '../../shared/destination.ts'
+import {destination, type Destination} from '../../../machine/ports/destination.ts'
 import {openDestination} from '../../shared/opening.ts'
 import {ObservableState} from '../../shared/state.ts'
 import {Conversation} from './conversation.ts'

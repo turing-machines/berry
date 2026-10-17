@@ -44,15 +44,15 @@ tools:
 const preview = text => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 const parts = content => typeof content === 'string' ? [{text: content}] : content.parts
 
-// Work routed to a thread starts from the exchange the request came from, so
-// that it need not ask what was already said; the person's messages follow,
-// forwarded as they sent them. A thread continues from its own record, but a
-// follow-up still carries the last two exchanges: "the café one" or "yes, do
-// it" means what this conversation just said, which the thread did not see.
+// The person's messages reach a thread as they wrote them, followed by the
+// exchange they came from, so that the thread need not ask what was already
+// said. A thread continues from its own record, but a follow-up still carries
+// the last two exchanges: "the café one" or "yes, do it" means what this
+// conversation just said, which the thread did not see.
 function context(recent) {
   const lines = recent.flatMap(turn => [...turn.messages.map(text => 'Person: ' + text.slice(0, 600)),
     ...(turn.response.trim() ? ['Agent: ' + turn.response.slice(0, 600)] : [])])
-  return lines.length ? {content: 'Earlier in the conversation the next request comes from:\n' + lines.join('\n')} : {}
+  return lines.length ? {context: 'Earlier in the conversation this request comes from:\n' + lines.join('\n')} : {}
 }
 // An agent that is not a conversation takes the request as its input: the
 // exchange it came from, then every original part.
@@ -153,11 +153,11 @@ export default async function (input, tools) {
     if (!/^option_[1-8]$/.test(choice) || !batch[index]) throw new Error('The classifier selected an unavailable agent; nothing was started.')
     agent = batch[index]
   }
-  const {content: earlier} = context(input.recent)
+  const {context: earlier} = context(input.recent)
   // Work no other agent fits is this conversation's own: a thread of this
   // session, a sub-agent with this agent and a fresh context.
   if (!agent || agent.own) {
-    const {thread} = await tools['machine.thread.spawn']({forward, ...(earlier ? {message: earlier} : {})})
+    const {thread} = await tools['machine.thread.spawn']({forward, ...context(input.recent)})
     return {route: 'thread', thread, title: session.agent?.title ?? session.description, request: preview(request)}
   }
   // Another agent's work runs in that agent's own session; its answers return here.

@@ -55,13 +55,14 @@ export type ActivityEntry = Readonly<{id: string} & ({text: string} | {report: A
 // An activity message (AG-UI's role "activity") is the one account of that work:
 // every step in the order it happened, never the assistant's answer.
 // A message another thread sent here names its sender thread: it is not the person's.
-// What the person submitted through an interface names its surface.
+// What the person submitted through an interface names its surface; what a
+// conversation forwarded of the person's is theirs, and names that conversation.
 // Work this conversation handed to a thread of its session, or to a session of
 // another agent, stands where it was handed over; what that thread answers
 // comes back as its answer, never as the person's message.
 export type ThreadCard = Readonly<{thread: string; title: string; request: string}>
 export type ThreadAnswer = Readonly<{thread: string; content: Json; status?: NonNullable<ExecutionStatus['outcome']>['status']}>
-export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource; sender?: string; surface?: string}>
+export type MessageView = Readonly<{id: string; at: number; position: number; provisional?: boolean; inert?: boolean; transcript?: TranscriptPosition}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource; sender?: string; surface?: string; forwarded?: string}>
   | Readonly<{role: 'activity'; content: readonly ActivityEntry[]}>
   | Readonly<{role: 'thread'; content: ThreadCard}>
   | Readonly<{role: 'answer'; content: ThreadAnswer}>
@@ -766,12 +767,13 @@ export class Conversation extends ObservableState<Snapshot> {
         const answer = threadAnswer(record)
         if (!readConversationConfigure(record.content) && !readConversationRestart(record.content) && !questionResponse(record.content)) {
           // Another thread's message, or outside content an endpoint admitted, is not the person's.
-          const sender = record.source && 'thread' in record.source && record.source.thread !== this.state.threadId ? record.source.thread
+          const forwarded = record.source && 'forwarded' in record.source ? record.source.thread : undefined
+          const sender = forwarded ? undefined : record.source && 'thread' in record.source && record.source.thread !== this.state.threadId ? record.source.thread
             : record.source && 'endpoint' in record.source ? record.source.endpoint : undefined
           const surface = !sender && record.source && 'surface' in record.source ? record.source.surface : undefined
           const message: MessageView = answer ? {id: record.id, at: record.at, position, role: 'answer', content: answer}
             : {id:record.id,at:record.at,position,role:record.source && 'schedule' in record.source ? 'scheduled' : 'user',content:record.content,
-              ...(sender ? {sender} : {}), ...(surface ? {surface} : {})}
+              ...(sender ? {sender} : {}), ...(surface ? {surface} : {}), ...(forwarded ? {forwarded} : {})}
           const index=messages.findIndex(message=>message.id===record.id)
           if(index<0)messages.push(message);else messages[index]=message
           // A delivered message starts the conversation's next turn: the previous

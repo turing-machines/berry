@@ -1,5 +1,5 @@
 import type {Api} from './api.ts'
-import {destination, type Destination} from './destination.ts'
+import {destination, type Destination} from '../../machine/ports/destination.ts'
 
 /** Links may observe or use the machine's idempotent default-open operation.
  * Resolves the thread, or the technical execution, that the destination shows:

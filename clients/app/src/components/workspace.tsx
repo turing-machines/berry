@@ -33,7 +33,7 @@ import {Details, displayName} from '../ui/collection.tsx'
 import {threadStatus, componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
-import type {Destination} from '../../../shared/destination.ts'
+import type {Destination} from '../../../../machine/ports/destination.ts'
 import type {Session} from '../../../../server/protocol.ts'
 
 /** One workspace for every client and every machine location. Entry resolves a

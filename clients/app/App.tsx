@@ -18,7 +18,7 @@ import { ConnectionProgress } from './src/components/startup.tsx'
 import {AccountGate} from './src/components/account-gate.tsx'
 import {BrowserAccountView} from './src/components/browser-account.tsx'
 import {useAccount, type AccountController} from './src/account.ts'
-import type {Destination} from '../shared/destination.ts'
+import type {Destination} from '../../machine/ports/destination.ts'
 
 /** Application lifetime is independent of machine readiness. The account and
  * client owners retain authority; the workspace mounts once and hydrates as each

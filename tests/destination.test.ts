@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {destination, destinationURL, parseDestination} from '../clients/shared/destination.ts'
+import {destination, destinationURL, parseDestination} from '../machine/ports/destination.ts'
 
 test('native and web links retain exact identity and never admit commands or ambiguous fields', () => {
   for (const kind of ['thread', 'agent', 'execution'] as const) {
