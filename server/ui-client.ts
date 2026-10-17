@@ -1,6 +1,11 @@
+import {scrollbars} from '../utils/html.ts'
+
 // Read-only host presentation context, also used by opaque previews without an
 // action bridge. These tokens cannot grant authority or change authored state.
 export const uiContext = `(() => {
+  const bars = document.createElement('style');
+  bars.textContent = ${JSON.stringify(scrollbars)};
+  (document.head ?? document.documentElement).prepend(bars);
   addEventListener('message', event => {
     if (event.source !== parent || event.data?.protocol !== 'berry.ui.context/1') return;
     const value = event.data.appearance, root = document.documentElement;
@@ -8,12 +13,15 @@ export const uiContext = `(() => {
     root.style.colorScheme = value.scheme;
     root.classList.toggle('dark', value.scheme === 'dark');
     root.dataset.inline = String(value.inline);
-    for (const key of ['background','foreground','card','primary','primary-foreground','muted','muted-foreground','border','destructive','scrollbar-thumb','scrollbar-track']) {
+    for (const key of ['background','foreground','card','primary','primary-foreground','muted','muted-foreground','border','destructive','scrollbar-thumb','scrollbar-track','scrollbar-hover']) {
       const color = value.colors?.[key];
       if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) root.style.setProperty('--berry-' + key, color);
     }
     // The host style's corners, typeface and weights; values are checked, never trusted as CSS.
-    if (typeof value.radius === 'number' && value.radius >= 0 && value.radius <= 4) root.style.setProperty('--berry-radius', String(value.radius));
+    if (typeof value.radius === 'number' && value.radius >= 0 && value.radius <= 4) {
+      root.style.setProperty('--berry-radius', String(value.radius));
+      root.style.setProperty('--berry-scrollbar-radius', Math.round(8 * value.radius) + 'px');
+    }
     const sans = value.font?.sans;
     if (typeof sans === 'string' && sans.length <= 300 && /^[A-Za-z0-9 _",.-]+$/.test(sans)) root.style.setProperty('--berry-font-sans', sans);
     for (const weight of ['normal', 'medium', 'semibold', 'bold']) {

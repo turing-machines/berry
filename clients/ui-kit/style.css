@@ -16,7 +16,7 @@
   --font-weight-semibold: var(--berry-font-weight-semibold, 600); --font-weight-bold: var(--berry-font-weight-bold, 700);
 }
 :root{--background:var(--berry-background,#fff);--foreground:var(--berry-foreground,#1c1f26);--card:var(--berry-card,#fff);--primary:var(--berry-primary,#1d6ef2);--muted:var(--berry-muted,#eef1f5);--border:var(--berry-border,#e3e7ee);font:15px/1.4667 var(--berry-font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif);color:var(--foreground);background:transparent;color-scheme:light dark}
-*{border-color:var(--border);scrollbar-color:var(--berry-scrollbar-thumb,#8a8f99) var(--berry-scrollbar-track,#f2f4f7);scrollbar-width:thin}
+*{border-color:var(--border)}
 body{display:flow-root;margin:0;padding:20px;overflow-wrap:anywhere}main,footer{max-width:960px;margin:auto;min-width:0}main :where(.flex,.grid){min-width:0}footer{margin-top:20px;padding-top:14px;border-top:1px solid var(--border);font-size:13px}footer button{padding:8px 12px;border:1px solid var(--border);border-radius:calc(8px * var(--berry-radius, 1));margin-right:8px;background:var(--card);cursor:pointer}button:disabled{opacity:.5;cursor:default}#ui-status{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}#ui-status:empty{display:none}
 /* Conversation placement owns its spacing. Domain components keep their own
    internal overflow; the output itself follows the conversation's scroll. */

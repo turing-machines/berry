@@ -4,6 +4,7 @@ import {SafeAreaView} from 'react-native-safe-area-context'
 import {useStyle} from '../ui/style.tsx'
 import type {WindowBarProps} from '../ui/contracts.ts'
 import {ActionMenu} from './action-menu'
+import {ToolbarControls} from '../ui/control-density.tsx'
 
 // A native window bar takes its own place above the content.
 export const windowBarInset = 0
@@ -16,7 +17,7 @@ export function WindowBar({title, status, problem, actions, menu}: WindowBarProp
         return menu ? <ActionMenu {...menu} trigger={name} /> : name
       })()}
       {!!status && <Text accessibilityLiveRegion="polite" style={{fontSize: scaled(12), color: problem ? color.danger : color.secondary}}>{status}</Text>}
-      <View style={{flex: 1}} />{actions}
+      <View style={{flex: 1}} /><ToolbarControls>{actions}</ToolbarControls>
     </View>
   </SafeAreaView>
 }

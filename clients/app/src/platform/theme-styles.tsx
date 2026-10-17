@@ -1,4 +1,5 @@
 import type {ThemeStylesProps} from '../ui/contracts.ts'
+import {scrollbars} from '../../../../utils/html.ts'
 
 // The document's own styles, for what the platform draws outside React Native:
 // focus, menus, prose, code and scrollbars, all from the active style.
@@ -30,10 +31,7 @@ export function ThemeStyles({style: {theme, color, font, radius, scaled}}: Theme
     [data-code-theme] .hljs-deletion { color: ${color.removed}; background: ${color.removedSoft}; }
     [data-code-theme] [data-frontmatter] .hljs-attr { color: ${color.accent}; }
     [data-code-theme] [data-frontmatter] .hljs-meta { color: ${color.muted}; }
-    @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: ${color.muted} ${color.ground}; } }
-    ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: ${color.ground}; }
-    ::-webkit-scrollbar-thumb { background: ${color.muted}; border: 2px solid ${color.ground}; border-radius: ${radius(8)}px; }
-    ::-webkit-scrollbar-thumb:hover { background: ${color.secondary}; }
+    :root { --berry-scrollbar-thumb: ${color.muted}; --berry-scrollbar-track: ${color.ground}; --berry-scrollbar-hover: ${color.secondary}; --berry-scrollbar-radius: ${radius(8)}px; }
+    ${scrollbars}
   `}</style>
 }

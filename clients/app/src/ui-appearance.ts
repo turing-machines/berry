@@ -9,7 +9,7 @@ export function useUIAppearance(inline=false) {
     background:color.surface,foreground:color.ink,card:inline?color.bubbleIn:color.surface,
     primary:color.accent,'primary-foreground':color.onAccent,muted:color.fill,
     'muted-foreground':color.secondary,border:color.border,destructive:color.danger,
-    'scrollbar-thumb':color.muted,'scrollbar-track':color.ground,
+    'scrollbar-thumb':color.muted,'scrollbar-track':color.ground,'scrollbar-hover':color.secondary,
   }}),[id,theme,color,font,factors,inline])
 }
 export type UIAppearance=ReturnType<typeof useUIAppearance>

@@ -14,7 +14,7 @@ export function ActionMenu({label, title, groups, header, trigger}: ActionMenuPr
     : <button ref={anchor as RefObject<HTMLButtonElement>} type="button" aria-label={label} aria-haspopup="menu" aria-expanded={!!open} aria-controls={open ? id : undefined}
       className="berry-menu-trigger" onClick={() => setOpen('first')} onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {event.preventDefault(); setOpen(event.key === 'ArrowUp' ? 'last' : 'first')}
-      }} style={{border: 0, borderRadius: radius(8), minWidth: scaled(32), height: scaled(32), padding: '0 6px 0 8px', color: color.ink,
+      }} style={{border: 0, borderRadius: radius(6), minWidth: scaled(28), height: scaled(28), padding: '0 6px 0 8px', color: color.ink,
         background: open && selection === 'fill' ? color.fill : 'transparent', display: 'flex', alignItems: 'center', gap: scaled(4), cursor: 'pointer', font: 'inherit', maxWidth: '100%'}}>
       {trigger}<Icon name="chevron-down" size={13} color={open && selection === 'ink' ? color.ink : color.muted} />
     </button>

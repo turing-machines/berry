@@ -35,8 +35,9 @@ export type Style = Readonly<{
   shadows: boolean
   // A selected control shows on a filled background, or by its ink alone.
   selection: 'fill' | 'ink'
-  // The window bar fades into the content under it, or lies flat on the window ground.
-  windowBar: 'gradient' | 'flat'
+  // The window bar fades into the content under it, or has no band at all: its
+  // controls float over content that reaches the window's top edge.
+  windowBar: 'gradient' | 'floating'
 }>
 
 const systemSans = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
@@ -70,10 +71,11 @@ const berry: Style = {
 }
 
 // Neutral greys with an ink accent, flat surfaces, small corners and lighter
-// type: a selected control is told apart by its stronger ink, never a fill.
+// type: a selected control is told apart by its stronger ink, never a fill,
+// and the window has no header band, only its controls floating over content.
 const minimalism: Style = {
   name: 'Minimalism',
-  description: 'Neutral and flat: no fills, gradients or shadows.',
+  description: 'Neutral and flat: no header, fills, gradients or shadows.',
   palettes: {
     light: {
       accent: '#18181b', onAccent: '#fafafa', accentSoft: '#f4f4f5',
@@ -96,7 +98,7 @@ const minimalism: Style = {
   },
   font: {sans: {web: 'Inter, "Segoe UI Variable Text", system-ui, ' + systemSans}, mono,
     weight: {normal: '400', medium: '500', semibold: '500', bold: '600'}},
-  scaling: 1, radius: 0.5, shadows: false, selection: 'ink', windowBar: 'flat',
+  scaling: 1, radius: 0.5, shadows: false, selection: 'ink', windowBar: 'floating',
 }
 
 export const styles = Object.freeze({berry, minimalism})

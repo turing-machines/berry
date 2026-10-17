@@ -33,7 +33,7 @@ export function reviewHTML(project) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(project.title)} · Video Studio</title>
 <style>
 :root{color-scheme:light dark;font:15px/1.5333 system-ui,sans-serif;color:var(--berry-foreground,CanvasText);background:var(--berry-background,Canvas)}
-*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--berry-scrollbar-thumb,auto) var(--berry-scrollbar-track,transparent)}
+*{box-sizing:border-box}
 body{margin:0}main{max-width:1100px;margin:auto;padding:20px}header{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:20px}h1{font-size:22px;font-weight:600;line-height:1.3;margin:6px 0;overflow-wrap:anywhere}p{margin:6px 0;color:var(--berry-muted-foreground,GrayText)}.label{font-size:13px;color:var(--berry-muted-foreground,GrayText)}
 video,img{display:block;width:100%;max-height:65vh;object-fit:contain;background:var(--berry-muted,Canvas);border:1px solid var(--berry-border,ButtonBorder);border-radius:18px}audio{width:100%}[hidden]{display:none!important}
 select,button{font:inherit;color:inherit;background:var(--berry-card,Canvas);border:1px solid var(--berry-border,ButtonBorder);border-radius:12px;padding:8px 12px;min-height:40px}button{cursor:pointer;text-align:left}button:hover,select:hover{background:var(--berry-muted,ButtonFace)}button[aria-pressed=true]{border-color:var(--berry-primary,Highlight);color:var(--berry-primary,Highlight);background:var(--berry-muted,ButtonFace)}:is(button,select,a,summary):focus-visible{outline:2px solid var(--berry-primary,Highlight);outline-offset:3px}select:disabled{opacity:.5}

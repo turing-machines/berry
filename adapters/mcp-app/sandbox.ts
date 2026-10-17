@@ -1,3 +1,5 @@
+import {scrollbars} from '../../utils/html.ts'
+
 // The web protocol requires a host-owned proxy between the host and the View.
 // This code has no machine credentials. Only the selected parent/window pair
 // may supply the resource; the child can forward protocol messages, not setup.
@@ -18,7 +20,10 @@ export const sandboxHTML = `<!doctype html><html><head><meta charset="utf-8"><st
         loaded = true
         clearInterval(ready)
         // A processed meta CSP cannot be relaxed by deleting its DOM node.
+        // Host scrollbars by default, colored from the standardized variables the View
+        // applies; the View's own scrollbar styles come later and win.
         const prefix = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + csp + '"><base href="' + location.href.split('?')[0] + '">'
+          + '<style>' + ${JSON.stringify(':root{--berry-scrollbar-thumb:var(--color-text-tertiary);--berry-scrollbar-track:var(--color-background-tertiary);--berry-scrollbar-hover:var(--color-text-secondary);--berry-scrollbar-radius:var(--border-radius-md)}' + scrollbars)} + '</style>'
         const doc = view.contentDocument
         doc.open(); doc.write(prefix + event.data.params.html); doc.close()
       } else if (loaded) view.contentWindow.postMessage(event.data, location.origin)

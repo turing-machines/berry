@@ -37,7 +37,7 @@ test('Mermaid previews wait for a closing fence without rewriting the source', (
 })
 
 test('diagram documents contain original inert input and deny external resources', async () => {
-  const color = {surface: '#ffffff', ink: '#222222', secondary: '#555555', border: '#dddddd', accent: '#1763d8', accentSoft: '#e8f0fe', panel: '#f7f8fa'}
+  const color = {surface: '#ffffff', ink: '#222222', secondary: '#555555', muted: '#666666', ground: '#f2f4f7', border: '#dddddd', accent: '#1763d8', accentSoft: '#e8f0fe', panel: '#f7f8fa'}
   const source = 'flowchart TD\n A["</script><script>window.bad=true</script>"] --> B'
   const html = diagramDocument(source, false, 'controlled-channel', color, {url: 'https://example.test/diagram.js'})
   const input = html.match(/<script id="input" type="application\/json">(.*?)<\/script>/s)![1]!
@@ -46,5 +46,7 @@ test('diagram documents contain original inert input and deny external resources
   assert.ok(html.includes("default-src 'none'"))
   assert.ok(html.includes("form-action 'none'"))
   assert.ok(html.includes('src="https://example.test/diagram.js"'))
+  // The diagram scrolls with the host's bars in the host's colors.
+  assert.ok(html.includes('--berry-scrollbar-thumb:#666666') && html.includes('::-webkit-scrollbar-thumb{'))
   assert.throws(() => diagramDocument('x'.repeat(diagramLimit + 1), false, 'large', color, {code: ''}), /too large/)
 })

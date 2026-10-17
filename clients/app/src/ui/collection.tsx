@@ -6,12 +6,14 @@ import {Icon} from './icon.tsx'
 import {useStyle} from './style.tsx'
 import {Button} from './button.tsx'
 import {useCompactControls} from './control-density.tsx'
+import {useBarLift} from './window-inset.tsx'
 export {Disclosure as Details} from './disclosure.tsx'
 
 export function CollectionPage({title, description, children, actions}: {title: string; description: string; children: ReactNode; actions?: ReactNode}) {
-  const {color, scaled, font} = useStyle(), {width} = useWindowDimensions()
+  const {color, scaled, font} = useStyle(), {width} = useWindowDimensions(), lift = useBarLift()
   // The scrollbar's room is kept, so content never shifts when a list grows past the window.
-  return <ScrollView style={{flex: 1, minWidth: 0, ...({scrollbarGutter: 'stable'} as object)}} contentContainerStyle={{width: '100%', maxWidth: scaled(1040), alignSelf: 'center', padding: scaled(width < 600 ? 18 : 36), gap: scaled(24)}}>
+  return <ScrollView style={{flex: 1, minWidth: 0, marginTop: -lift, ...({scrollbarGutter: 'stable'} as object)}} contentContainerStyle={{width: '100%', maxWidth: scaled(1040), alignSelf: 'center',
+    padding: scaled(width < 600 ? 18 : 36), paddingTop: scaled(width < 600 ? 18 : 36) + lift, gap: scaled(24)}}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: scaled(12)}}><View style={{gap: scaled(8), flexGrow: 1, flexBasis: scaled(240)}}>
       <Text accessibilityRole="header" style={{color: color.ink, fontSize: scaled(28), fontWeight: font.weight.bold, letterSpacing: scaled(-0.6)}}>{title}</Text>
       <Text style={{color: color.secondary, fontSize: scaled(15), lineHeight: scaled(23)}}>{description}</Text>

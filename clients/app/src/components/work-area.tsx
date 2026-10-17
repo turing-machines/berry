@@ -6,7 +6,7 @@ import {Text} from '../ui/text.tsx'
 import {Splitter} from '../platform/splitter'
 import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
-import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
+import {WindowInset, useBarLift, useWindowInset} from '../ui/window-inset.tsx'
 
 // A pane resized by a Splitter keeps the size it was dragged to. The size is
 // stored once a drag settles, never on every pointer move.
@@ -34,14 +34,16 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
   title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined;
   auxiliary?: ((resizing: boolean) => ReactNode) | undefined; wide?: boolean; storage?: Storage; children: ReactNode; header?: boolean
 }) {
-  const {color, scaled, font} = useStyle(), under = useWindowInset()
+  const {color, scaled, font} = useStyle(), under = useWindowInset(), barLift = useBarLift()
   const [width, setWidth] = useState(0)
   const dock = usePaneSize(storage, 'dock-width', 280), resizing = dock.resizing
   const maximum = Math.max(280, width - 8 - 320)
   const size = Math.max(280, Math.min(maximum, dock.size ?? (wide ? width * 0.55 : 420)))
   const docked = width >= 832
-  return <View style={{flex: 1, minWidth: 0, minHeight: 0, backgroundColor: color.ground}}>
-    {header && <View nativeID="workspace-header" style={{minHeight: scaled(52), paddingHorizontal: scaled(12), paddingVertical: scaled(2),
+  // A work area with its own header lifts it under a floating window bar.
+  const lift = header ? barLift : 0
+  return <View style={{flex: 1, minWidth: 0, minHeight: 0, marginTop: -lift, backgroundColor: color.ground}}>
+    {header && <View nativeID="workspace-header" style={{minHeight: scaled(52) + lift, paddingHorizontal: scaled(12), paddingTop: scaled(2) + lift, paddingBottom: scaled(2),
       flexDirection: 'row', alignItems: 'center', gap: scaled(8), borderBottomWidth: 1, borderColor: color.border, backgroundColor: color.panel}}>
       <View style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: scaled(10)}}>
         <Text accessibilityRole="header" numberOfLines={1} style={{flexShrink: 1, fontSize: scaled(15), fontWeight: font.weight.semibold, color: color.ink}}>{title}</Text>

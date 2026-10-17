@@ -155,7 +155,7 @@ export default async function run(session: DesktopSession) {
         await expect(page.getByText(/You can add it now/)).toBeVisible()
       })
       await session.step('Leave and resume the pending installation', async () => {
-        await page.getByRole('button', {name: 'Close install a bundle', exact: true}).click()
+        await page.getByRole('button', {name: 'Close add an agent', exact: true}).click()
         await page.getByRole('button', {name: 'Home', exact: true}).click()
         await allAgents(page)
         await page.getByRole('button', {name: 'Finish installation', exact: true}).click()
@@ -322,6 +322,11 @@ export default async function run(session: DesktopSession) {
         await expect(frame.locator('svg')).toBeVisible()
         await expect(frame.locator('svg')).toHaveAttribute('aria-roledescription', /flowchart/)
         await expect(frame.locator('svg')).toContainText('Incoming email')
+        // The diagram document scrolls with the host's bars in the host's colors.
+        const bars = await frame.locator('html').evaluate(node => ({
+          rules: [...node.ownerDocument.querySelectorAll('style')].filter(style => style.textContent!.includes('::-webkit-scrollbar-thumb{')).length,
+          thumb: getComputedStyle(node).getPropertyValue('--berry-scrollbar-thumb').trim()}))
+        assert.ok(bars.rules === 1 && /^#[0-9a-f]{6}$/i.test(bars.thumb), `Diagram scrollbars: ${JSON.stringify(bars)}`)
         await diagrams.nth(1).scrollIntoViewIfNeeded()
         await expect(diagrams.nth(1).frameLocator('iframe').locator('svg')).toContainText(/Assemble\s*context/)
         await diagrams.nth(2).scrollIntoViewIfNeeded()

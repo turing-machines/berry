@@ -8,12 +8,13 @@ import {TextField} from './text-field.tsx'
 import {CompactControls, useControlDescription} from './control-density.tsx'
 import {useStyle} from './style.tsx'
 import {Disclosure} from './disclosure.tsx'
+import {useBarLift} from './window-inset.tsx'
 
 /** A centered reading column; rows wrap to the pane's actual available space. */
 export const SettingsPage = forwardRef<ScrollView, ScrollViewProps & {title: string; description?: string; icon?: IconName}>(function SettingsPage({title, description, icon = 'options', children, ...props}, ref) {
-  const {color, scaled, radius, font} = useStyle()
-  return <CompactControls><ScrollView {...props} ref={ref} style={{flex: 1, minWidth: 0, backgroundColor: color.surface}} keyboardShouldPersistTaps="handled"
-    contentContainerStyle={{paddingHorizontal: scaled(24), paddingTop: scaled(40), paddingBottom: scaled(64), gap: scaled(32), width: '100%', maxWidth: scaled(808), alignSelf: 'center'}}>
+  const {color, scaled, radius, font} = useStyle(), lift = useBarLift()
+  return <CompactControls><ScrollView testID="settings-page" {...props} ref={ref} style={{flex: 1, minWidth: 0, marginTop: -lift, backgroundColor: color.surface}} keyboardShouldPersistTaps="handled"
+    contentContainerStyle={{paddingHorizontal: scaled(24), paddingTop: scaled(40) + lift, paddingBottom: scaled(64), gap: scaled(32), width: '100%', maxWidth: scaled(808), alignSelf: 'center'}}>
     <View style={{gap: scaled(18), paddingBottom: scaled(4)}}>
       <View style={{width: scaled(42), height: scaled(42), alignItems: 'center', justifyContent: 'center', backgroundColor: color.panel,
         borderWidth: 1, borderColor: color.border, borderRadius: radius(12)}}><Icon name={icon} size={22} color={color.secondary} /></View>

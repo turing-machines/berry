@@ -2,11 +2,12 @@ import type {WindowBarProps} from '../ui/contracts.ts'
 import {useEffect, type CSSProperties} from 'react'
 import {useStyle} from '../ui/style.tsx'
 import {ActionMenu} from './action-menu'
+import {ToolbarControls} from '../ui/control-density.tsx'
 
 
-// The bar floats over the window's content with its controls standing free. A
-// gradient style fades it from the window ground to clear at its lower edge; a
-// flat style lays it on the window ground.
+// The bar floats over the window's content with its controls standing free,
+// as compact as a toolbar's. A gradient style fades it from the window ground
+// to clear at its lower edge; a floating style draws no band at all.
 export const windowBarInset = 48
 export function WindowBar({title, status, problem, actions, menu}: WindowBarProps) {
   const {color, scaled, font, windowBar} = useStyle(), chrome = window.berry?.chrome
@@ -16,7 +17,7 @@ export function WindowBar({title, status, problem, actions, menu}: WindowBarProp
   const native = !!chrome
   const inset = native ? `env(titlebar-area-x, ${chrome.platform === 'darwin' ? '78px' : '0px'})` : '0px'
   return <header id="window-bar" style={{position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, height: windowBarInset, color: color.ink,
-    background: windowBar === 'gradient' ? `linear-gradient(to bottom, ${color.ground}, color-mix(in srgb, ${color.ground} 80%, transparent) 55%, transparent)` : color.ground,
+    background: windowBar === 'gradient' ? `linear-gradient(to bottom, ${color.ground}, color-mix(in srgb, ${color.ground} 80%, transparent) 55%, transparent)` : 'transparent',
     fontFamily: font.sans,
     boxSizing: 'border-box', userSelect: 'none',
     WebkitAppRegion: native ? 'drag' : undefined} as CSSProperties}>
@@ -31,7 +32,7 @@ export function WindowBar({title, status, problem, actions, menu}: WindowBarProp
       {!!status && <span role="status" style={{fontSize: scaled(12), color: problem ? color.danger : color.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{status}</span>}
       <div style={{flex: 1, minWidth: scaled(24)}} />
       {/* The app's own menu keeps clear of the system's window buttons. */}
-      <div style={{display: 'flex', alignItems: 'center', flexShrink: 0, paddingInlineEnd: scaled(native && chrome.platform !== 'darwin' ? 12 : 0), WebkitAppRegion: 'no-drag'} as CSSProperties}>{actions}</div>
+      <div style={{display: 'flex', alignItems: 'center', flexShrink: 0, paddingInlineEnd: scaled(native && chrome.platform !== 'darwin' ? 12 : 0), WebkitAppRegion: 'no-drag'} as CSSProperties}><ToolbarControls>{actions}</ToolbarControls></div>
       {native && chrome.platform !== 'darwin' && !!actions && <div aria-hidden="true" style={{width: scaled(1), height: scaled(20), flexShrink: 0, background: color.border}} />}
     </div>
   </header>

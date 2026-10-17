@@ -38,7 +38,7 @@ test('a style scales the Berry design and rounds its corners by its own factors'
   assert.equal(minimalism.color, styles.minimalism.palettes.dark, 'The color theme picks a palette inside the style')
   assert.equal(minimalism.shadow(6, 20), undefined, 'A flat style casts no shadow')
   assert.match(berry.shadow(6, 20) ?? '', /^0 6px 20px rgba/)
-  assert.deepEqual([berry.selection, minimalism.selection, berry.windowBar, minimalism.windowBar], ['fill', 'ink', 'gradient', 'flat'])
+  assert.deepEqual([berry.selection, minimalism.selection, berry.windowBar, minimalism.windowBar], ['fill', 'ink', 'gradient', 'floating'])
   assert.equal(resolveStyle('minimalism', 'light', 'native').font.sans, undefined, 'Native text keeps the platform interface font')
 })
 

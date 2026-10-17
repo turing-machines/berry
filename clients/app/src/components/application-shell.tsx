@@ -5,6 +5,7 @@ import {Text} from '../ui/text.tsx'
 import type {AccountController} from '../account.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {useStyle} from '../ui/style.tsx'
+import {useBarLift} from '../ui/window-inset.tsx'
 import {styleIds, styles} from '../ui/styles.ts'
 import {AccountMenu} from './account-menu.tsx'
 import {SettingRow, SettingsSection, SettingsChoices} from '../ui/settings.tsx'
@@ -18,12 +19,12 @@ export function ApplicationShell({account, position, place, items, home, dedicat
   navigate(place: 'home' | 'agents' | 'resources' | 'settings'): void; openAccount(): void; settings(): void
   notifications?: ReactNode; children: ReactNode
 }) {
-  const {color} = useStyle()
+  const {color} = useStyle(), barLift = useBarLift(), lift = position === 'bottom' ? 0 : barLift
   return <View style={{flex: 1, minHeight: 0, minWidth: 0, backgroundColor: color.ground,
     flexDirection: dedicated ? 'column' : position === 'left' ? 'row-reverse' : position === 'right' ? 'row' : position === 'top' ? 'column-reverse' : 'column'}}>
     <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>{children}</View>
     {!dedicated && <View testID="shell-rail" style={{flexDirection: position === 'left' || position === 'right' ? 'column' : 'row',
-      flexShrink: 0, backgroundColor: color.panel, borderColor: color.border,
+      flexShrink: 0, marginTop: -lift, paddingTop: lift, backgroundColor: color.panel, borderColor: color.border,
       borderTopWidth: position === 'bottom' ? 1 : 0, borderBottomWidth: position === 'top' ? 1 : 0,
       borderRightWidth: position === 'left' ? 1 : 0, borderLeftWidth: position === 'right' ? 1 : 0}}>
       <Navigation position={position} place={place} items={items} home={home} settingsInAccount navigate={navigate} trailing={<>
