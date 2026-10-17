@@ -13,7 +13,7 @@ import type {LocalComputerResource} from './resource.ts'
 import {validateEnvironment} from '../../adapters/secrets/environment.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import {commandProperties} from './tools.ts'
-import {directoryBundleLimits} from '../../adapters/workspace/directory.ts'
+import {readRetainedDirectory} from '../../adapters/workspace/directory.ts'
 import {materializeProgram, programEntry} from '../../adapters/workspace/program.ts'
 import {Pty} from './pty.ts'
 import {terminalView} from './terminal.ts'
@@ -46,14 +46,14 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   readonly version: string
   readonly recover?: NonNullable<ServiceDriver['recover']>
   readonly inspect?: NonNullable<ServiceDriver['inspect']>
-  readonly #content: Pick<ComponentContent, 'export'>
+  readonly #content: Pick<ComponentContent, 'value'>
   readonly #clock: Clock
   readonly #workspace: Workspace
   readonly #computer: LocalComputerResource
   readonly #grants: readonly string[] | undefined
   readonly #descriptor: Json
   #connections: ServiceConnectionAccess | undefined
-  constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[], accepted?: Json) {
+  constructor(content: Pick<ComponentContent, 'value'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[], accepted?: Json) {
     this.#content = content; this.#clock = clock; this.#workspace = workspace; this.#computer = computer
     this.#grants = grants && immutable(grants)
     if (grants !== undefined) this.delegation = immutable({permissions: grants, defaults: []})
@@ -216,11 +216,11 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     if ((!args.command && !args.program) || args.command !== undefined && (!args.command || args.command.includes('\0')) || args.args?.some(arg => arg.includes('\0'))) throw new Error('Supply a command or a captured program; process arguments must not contain NUL bytes')
     if (args.program) {
       // A root that is not a retained directory snapshot names nothing to materialize.
-      const bytes = await this.#content.export(args.program.root, directoryBundleLimits).catch(error => {
+      const snapshot = await readRetainedDirectory(ref => this.#content.value(ref), args.program.root).catch(error => {
         if (error instanceof Error && error.message.startsWith('Unknown value')) throw new Error(`No retained directory at ${args.program!.root}. program.root is the retained directory root for the program's files; a composition root, a prepared root or a workspace path does not identify one. Nothing was started.`)
         throw error
       })
-      programEntry(bytes, args.program.entry, args.command === undefined)
+      programEntry(snapshot.directory, args.program.entry, args.command === undefined)
     }
     if (args.url) {
       const url = new URL(args.url)
@@ -232,7 +232,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     const args = this.#configuration(configuration)
     if (args.recipient) {this.#requireGrant(args.authority); await this.#connection().verify(args.recipient, args.authority)}
     const cwd = await this.#workspace.directory(args.cwd ?? '.')
-    const program = args.program ? await materializeProgram(await this.#content.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined, signal) : undefined
+    const program = args.program ? await materializeProgram(ref => this.#content.value(ref), args.program.root, args.program.entry, args.command === undefined, signal) : undefined
     let process: ProcessHandle
     try { process = await this.#computer.own(id, {command: args.command ?? program!.entry,
       args: [...(program && args.command ? [program.entry] : []), ...(args.args ?? [])], cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes,

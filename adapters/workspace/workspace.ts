@@ -4,8 +4,10 @@ import { constants, realpathSync, statSync } from 'node:fs'
 import { lstat, open, opendir, mkdtemp, mkdir, link, rename, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { digest, encode, immutable } from '../../machine/memory/value.ts'
-import { buildDirectory, readDirectory, directoryName, DirectoryBudget, directoryAllowance, type Directory, type DirectoryAllowance } from './directory.ts'
+import { digest, encode, immutable, type Json } from '../../machine/memory/value.ts'
+import { directoryName, directoryFile, DirectoryBudget, directoryLimits, readRetainedDirectory, retainFileNode, type Directory, type DirectoryLimits } from './directory.ts'
+import { reference } from '../../machine/memory/memory.ts'
+import { fileLimits } from '../../machine/files.ts'
 import type { Schema } from '../../machine/control/tool-definition.ts'
 import {WorkspaceDisk} from './disk.ts'
 
@@ -419,12 +421,14 @@ export class Workspace {
     return { bytes, version: `sha256:${hash.digest('hex')}` }
   }
 
-  capture(path: string, signal: AbortSignal, allowance: DirectoryAllowance = directoryAllowance): Promise<Uint8Array> {
-    allowance = immutable(allowance)
+  // A directory retained value by value through put. Each file streams page by
+  // page, so neither a file nor the snapshot is ever held whole.
+  capture(path: string, put: (value: Json) => Promise<string>, signal: AbortSignal, limits: DirectoryLimits = directoryLimits) {
+    limits = immutable(limits)
     return this.#serialize(async () => {
-      const {bundle: _, ...limits} = allowance
       const budget = new DirectoryBudget(limits)
-      const capture = async (path: string, depth: number): Promise<Directory> => {
+      let bytes = 0
+      const capture = async (path: string, depth: number): Promise<string> => {
         signal.throwIfAborted()
         const target = await this.directory(path), before = await lstat(target)
         const names: string[] = []
@@ -435,33 +439,35 @@ export class Workspace {
           names.push(entry.name)
         }
         names.sort(compare)
-        const children: { name: string; value: Directory | { type: 'file'; blob: string; executable: boolean } }[] = []
+        const children: Json[] = []
         for (const name of names) {
           const child = join(path, name), stat = await lstat(await this.path(child))
-          if (stat.isDirectory()) children.push({ name, value: await capture(child, depth + 1) })
+          if (stat.isDirectory()) children.push({ name, value: reference(await capture(child, depth + 1)) })
           else {
-            const file = await this.bytes(child, signal, limits.fileBytes)
-            budget.file(file.bytes)
-            children.push({ name, value: { type: 'file', blob: file.content.toString('base64'), executable: Boolean(file.mode & 0o111) } })
+            budget.file()
+            const node = await retainFileNode(put, this.stream(child, fileLimits.bytes, signal), name, Boolean(stat.mode & 0o111), signal)
+            bytes += stat.size
+            children.push({ name, value: reference(await put(node)) })
           }
         }
         const after = await lstat(await this.directory(path))
         if (before.dev !== after.dev || before.ino !== after.ino || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
           throw new Refusal('Directory changed during capture')
         }
-        return { type: 'directory', children }
+        return put({ type: 'directory', children })
       }
-      const tree = await capture(path, 0)
+      const root = await capture(path, 0)
       signal.throwIfAborted()
-      return buildDirectory(tree, allowance)
+      return { root, ...budget.totals, bytes }
     })
   }
 
-  restore(path: string, bundle: Uint8Array, signal: AbortSignal, allowance: DirectoryAllowance = directoryAllowance) {
+  // The graph's whole shape is read before anything is created; files stream
+  // into a staged directory that appears only once every file is complete.
+  restore(path: string, read: (ref: string) => Json | Promise<Json>, root: string, signal: AbortSignal, limits: DirectoryLimits = directoryLimits) {
     signal.throwIfAborted()
-    // Validate the entire graph and expansion allowance before creating anything.
-    const { directory, root, ...totals } = readDirectory(bundle, allowance)
     return this.#serialize(async () => {
+      const { directory, root: _, ...totals } = await readRetainedDirectory(read, root, limits)
       const absent = async () => {
         const target = await this.path(path, true)
         const exists = await lstat(target).then(() => true, error => {
@@ -474,6 +480,7 @@ export class Workspace {
       signal.throwIfAborted()
       const target = await absent()
       const staging = await mkdtemp(join(dirname(target), '.berry-directory-'))
+      let bytes = 0
       try {
         const write = async (directory: Directory, path: string): Promise<void> => {
           for (const child of directory.children) {
@@ -482,18 +489,26 @@ export class Workspace {
             if (child.value.type === 'directory') {
               await mkdir(target, { mode: 0o700 })
               await write(child.value, target)
-            } else {
-              const handle = await open(target, 'wx', child.value.executable ? 0o700 : 0o600)
-              try { await handle.writeFile(Buffer.from(child.value.blob, 'base64')); await handle.sync() }
-              finally { await handle.close() }
+              continue
             }
+            const file = child.value, hash = createHash('sha256')
+            const handle = await open(target, 'wx', file.executable ? 0o700 : 0o600)
+            try {
+              for await (const chunk of directoryFile(read, file, signal)) {
+                this.#disk?.observe()
+                hash.update(chunk); bytes += chunk.length
+                await handle.write(chunk)
+              }
+              if ('file' in file && `sha256:${hash.digest('hex')}` !== file.file.sha256) throw new Error('Retained directory file digest mismatch')
+              await handle.sync()
+            } finally { await handle.close() }
           }
         }
         await write(directory, staging)
         await absent()
         signal.throwIfAborted()
         await rename(staging, target)
-        return { path, root, ...totals }
+        return { path, root, ...totals, bytes }
       } finally { await rm(staging, { recursive: true, force: true }) }
     })
   }

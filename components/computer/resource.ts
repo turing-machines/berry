@@ -104,7 +104,12 @@ export class LocalComputerResource extends ProcessResource implements ProcessExe
       ...(tool.definition.name === `${this.component}.exec` ? {port: commandPort} : {})})) : []),
       ...(this.#workspace ? fileTools(this.component, this.#workspace).map(tool => ({id: tool.definition.name, version: this.#workspace!.version, tool})) : [])]
   }
-  bind(content: ComponentContent): BoundComponent {return {bindings: this.#workspace ? directoryTools(this.component, this.#workspace, content) : []}}
+  bind(content: ComponentContent): BoundComponent {
+    if (!this.#workspace) return {bindings: []}
+    const {retain} = content
+    if (!retain) throw new Error('Directory snapshots require incremental Content retention')
+    return {bindings: directoryTools(this.component, this.#workspace, {retain: value => retain(value), value: root => content.value(root)})}
+  }
   override get resident(): boolean {return (this.commands?.live ?? 0) > 0}
   async close(): Promise<void> {
     this.#closed = true

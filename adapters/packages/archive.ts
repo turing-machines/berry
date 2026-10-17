@@ -2,6 +2,7 @@ import {fromBufferPromise} from 'yauzl'
 import {crc32} from 'node:zlib'
 import {addAbortSignal} from 'node:stream'
 import {directoryName, directoryLimits} from '../workspace/directory.ts'
+import {bundleLimits} from '../../machine/memory/bundle.ts'
 import {verifyPackageBytes} from './source.ts'
 
 // Archives are read into bounded content, never extracted into a host directory.
@@ -38,7 +39,8 @@ export async function readPackageArchive(bytes: Uint8Array, signal: AbortSignal)
         if (entry.uncompressedSize !== 0) throw new Error('Archive directory contains file data')
         continue
       }
-      if (entry.uncompressedSize > directoryLimits.fileBytes || (total += entry.uncompressedSize) > directoryLimits.bytes) throw new Error('Package archive byte limit exceeded')
+      // A package is one bundle: its files together fit the bundle it becomes.
+      if ((total += entry.uncompressedSize) > bundleLimits.bytes) throw new Error('Package archive byte limit exceeded')
       const stream = addAbortSignal(signal, await zip.openReadStreamPromise(entry)), chunks: Uint8Array[] = []
       let size = 0
       try {

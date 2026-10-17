@@ -6,14 +6,13 @@ import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
-import {readDirectory, type DirectoryAllowance} from '../adapters/workspace/directory.ts'
+import {readDirectoryValues, type DirectoryLimits} from '../adapters/workspace/directory.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
 // Host-only allowances do not broaden the directory Tools or installation
 // grants. The graph, directory and history formats each retain their owner.
 export const checkpointLimits = Object.freeze({bytes: 512 * 1024 * 1024, values: 1_000_000})
-const workspaceAllowance: DirectoryAllowance = Object.freeze({entries: 100_000, depth: 64,
-  bytes: 256 * 1024 * 1024, fileBytes: 16 * 1024 * 1024, bundle: checkpointLimits})
+const workspaceLimits: DirectoryLimits = Object.freeze({entries: 100_000, depth: 64})
 
 export async function captureCheckpoint(state: string, directory: string, signal: AbortSignal): Promise<Uint8Array> {
   signal.throwIfAborted()
@@ -26,9 +25,9 @@ export async function captureCheckpoint(state: string, directory: string, signal
   const history = await History.open(new FileStore(source), () => { throw new Error('Checkpoint requires initialized history') })
   try {
     const archived = importBundle(await history.export(undefined, checkpointLimits), checkpointLimits)
-    const files = importBundle(await workspace.capture('.', signal, workspaceAllowance), checkpointLimits)
     const memory = new Memory()
-    for (const content of [archived, files]) memory.prepare(Array.from(content.memory.closure(content.root), ref => content.memory.get(ref))).publish()
+    memory.prepare(Array.from(archived.memory.closure(archived.root), ref => archived.memory.get(ref))).publish()
+    const files = await workspace.capture('.', async value => memory.put(value), signal, workspaceLimits)
     const root = memory.put({type: 'machine-checkpoint', version: 1, history: reference(archived.root), workspace: reference(files.root)})
     signal.throwIfAborted()
     return exportBundle(memory, root, checkpointLimits)
@@ -41,8 +40,7 @@ export async function restoreCheckpoint(bytes: Uint8Array, directory: string, si
   if (!isObject(value) || !hasKeys(value, ['type', 'version', 'history', 'workspace']) || value.type !== 'machine-checkpoint' || value.version !== 1
     || !isReference(value.history!) || !isReference(value.workspace!)) throw new Error('Expected a machine checkpoint')
   const journal = exportBundle(memory, value.history.$ref, checkpointLimits)
-  const files = exportBundle(memory, value.workspace.$ref, checkpointLimits)
-  readDirectory(files, workspaceAllowance)
+  readDirectoryValues(ref => memory.get(ref), value.workspace.$ref, workspaceLimits)
   const candidate = await History.open(new MemoryStore(), () => {throw new Error('Checkpoint has no history')}, {bundle: journal, bundleLimits: checkpointLimits})
   const identity = {machineId: candidate.machineId, generation: candidate.generation, revision: candidate.revision}
   await candidate.close()
@@ -52,7 +50,7 @@ export async function restoreCheckpoint(bytes: Uint8Array, directory: string, si
   await mkdir(directory, {mode: 0o700})
   const workspace = new Workspace(directory)
   try {
-    await workspace.restore('workspace', files, signal, workspaceAllowance)
+    await workspace.restore('workspace', ref => memory.get(ref), value.workspace.$ref, signal, workspaceLimits)
     signal.throwIfAborted()
     const history = await History.open(new FileStore(join(directory, 'machine.sqlite')), () => {throw new Error('Checkpoint has no history')}, {bundle: journal, bundleLimits: checkpointLimits})
     await history.close()

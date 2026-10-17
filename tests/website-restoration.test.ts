@@ -90,7 +90,7 @@ test('a website resumes accepted restore intent after local boot termination wit
   const clock = new SystemClock(), workspace = new Workspace(root)
   const store = new MemoryStore(), history = await History.open(store, () => 'website')
   const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, ownerRoot)
-  const content = {export: async () => {throw new Error('This workspace website has no captured program')}}
+  const content = {value: async () => {throw new Error('This workspace website has no captured program')}}
   const first = new Services(new State(history), [new ProcessServiceDriver(content, clock, workspace, computer)], clock)
   let next: Services | undefined, restoredHistory: History | undefined, replacement: LocalComputerResource | undefined
   t.after(async () => {

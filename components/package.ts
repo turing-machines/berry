@@ -1,7 +1,7 @@
 import type {ComponentContent, BindingContext} from './contracts.ts'
 import {ComponentManager, readComponentDescriptor, componentMeaning, type ComponentPackage, type ComponentRecord, type ComponentPresentation, type ComponentCredential} from '../machine/components.ts'
 import {packageContent} from '../machine/package.ts'
-import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
+import {importBundle} from '../machine/memory/bundle.ts'
 import {reference, isReference, type Reference} from '../machine/memory/memory.ts'
 import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
@@ -18,7 +18,7 @@ import type {ComponentView} from '../machine/ui/components.ts'
 import {validateSchema, validateValue, type Schema} from '../machine/control/tool-definition.ts'
 import {isModelOperationResource, type ModelOperationResource} from '../machine/models/resource.ts'
 import {programEntry} from '../adapters/workspace/program.ts'
-import {directoryBundleLimits, readDirectory} from '../adapters/workspace/directory.ts'
+import {readDirectoryValues} from '../adapters/workspace/directory.ts'
 
 export type ModuleDefinition = Readonly<{implementation: 'host-module-v1'; program: Reference; entry: string;
   dependencies: readonly string[]; capabilities: readonly string[]; presentation: ComponentPresentation;
@@ -46,9 +46,9 @@ export function readComponentPackage(bytes: Uint8Array, profiles?: readonly Comp
     if (!hasKeys(value, ['implementation', 'program', 'entry', 'dependencies', 'capabilities', 'presentation',
       ...['configuration', 'defaults', 'contracts', 'optionalDependencies', 'credentials', 'secretUses'].filter(key => key in value)])
       || !isReference(value.program!) || typeof value.entry !== 'string' || !value.entry.endsWith('.mjs')) throw new Error('Host modules require an exact program directory and an ESM .mjs entry')
-    const bytes = exportBundle(memory, value.program.$ref, directoryBundleLimits)
-    programEntry(bytes, value.entry, false)
-    if (readDirectory(bytes).directory.children.some(child => child.name === 'berry-sdk.mjs')) throw new Error('berry-sdk.mjs is reserved for the published host SDK')
+    const {directory} = readDirectoryValues(ref => memory.get(ref), value.program.$ref)
+    programEntry(directory, value.entry, false)
+    if (directory.children.some(child => child.name === 'berry-sdk.mjs')) throw new Error('berry-sdk.mjs is reserved for the published host SDK')
     const definition = immutable(value) as ModuleDefinition
     const descriptor = readComponentDescriptor({id: content.package.name, revision: root, release: reference(root), execution: 'host-module-v1',
       dependencies: definition.dependencies, capabilities: definition.capabilities, presentation: definition.presentation,

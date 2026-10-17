@@ -349,9 +349,9 @@ bundle retains History (including State and installations) and the complete
 workspace directory, with binary files, executable flags and empty directories.
 Other filesystem writers are the operator's responsibility: capture is not an
 OS filesystem snapshot. Links and special files are refused. Host checkpoint
-limits are 512 MiB encoded, one million graph values, 100,000 directory entries,
-64 levels, 16 MiB per file and 256 MiB of file bytes; exceeding any limit refuses
-the whole capture, never silently skips files.
+limits are 512 MiB encoded, one million graph values, 100,000 directory entries
+and 64 levels; exceeding any limit refuses the whole capture, never silently
+skips files. A file larger than one 1 MiB page is kept as its pages.
 
 `npm run cli -- restore-checkpoint <archive> <absent-directory>` validates both
 closures before creating the destination. A successful receipt also appears as
@@ -728,11 +728,12 @@ interpretation and rendering. Linux installation must build `node-pty` if no
 native prebuild is available (`npm rebuild node-pty --foreground-scripts`).
 
 The assistant additionally has `computer.retain_directory`, `computer.inspect_directory`
-and `computer.export_directory`. Retain captures a selected directory as a common immutable bundle and returns its
+and `computer.export_directory`. Retain captures a selected directory as a common immutable graph and returns its
 root; inspect lists its files, sizes and digests; export restores that root into
 an absent workspace path. Binary files and
-empty directories survive reopening and bundle exchange. Limits are 1,024
-entries, depth 32, 1 MiB per file and 16 MiB total. These snapshots are shared
+empty directories survive reopening and bundle exchange. A file of any size is
+kept: one that fits a 1 MiB page inline, a larger one as its retained pages, and
+every file streams. Limits are 100,000 entries and depth 64. These snapshots are shared
 machine content under explicit Tool grants; capture is not an atomic filesystem
 snapshot. [Directory bundles](docs/WORKSPACE.md#directory-bundles) specifies the
 format, publication and host-platform limits.

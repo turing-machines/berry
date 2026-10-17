@@ -14,7 +14,7 @@ import {Hosting} from '../composition/hosting.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
-import {buildDirectory} from '../adapters/workspace/directory.ts'
+import {buildDirectory, readDirectory} from '../adapters/workspace/directory.ts'
 import {programEntry, materializeProgram} from '../adapters/workspace/program.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -47,18 +47,19 @@ test('incremental content linking validates retained edges and survives export a
 })
 
 test('captured program entries are portable files, clean up privately and cannot escape their directory', async () => {
-  const bytes = buildDirectory({type: 'directory', children: [{name:'entry.js', value:{type:'file', executable:false, blob:Buffer.from('export default 1').toString('base64')}}]})
+  const snapshot = readDirectory(buildDirectory({type: 'directory', children: [{name:'entry.js', value:{type:'file', executable:false, blob:Buffer.from('export default 1').toString('base64')}}]}))
+  const bytes = snapshot.directory
   for (const path of ['', '../entry.js', '/entry.js', 'x/../entry.js', 'entry.js/other', 'entry\\js', 'absent']) assert.throws(() => programEntry(bytes, path, false))
   assert.throws(() => programEntry(bytes, 'entry.js', true), /executable/)
   // A wrong path names what the snapshot holds at that level instead of leaving the caller to guess.
   assert.throws(() => programEntry(bytes, 'server/entry.js', false),
     /absent from the retained directory: server\/entry\.js\. There is no "server" in the root of the snapshot, which contains: entry\.js\. .*does not repeat that directory's own name\. Nothing was started\./)
-  const program = await materializeProgram(bytes, 'entry.js', false, new AbortController().signal)
+  const program = await materializeProgram(snapshot.read, snapshot.root, 'entry.js', false, new AbortController().signal)
   const {readFile} = await import('node:fs/promises')
   assert.equal(await readFile(program.entry, 'utf8'), 'export default 1')
   await program.close(); await program.close()
   await assert.rejects(readFile(program.entry), {code:'ENOENT'})
-  await assert.rejects(materializeProgram(bytes, 'entry.js', false, AbortSignal.abort()))
+  await assert.rejects(materializeProgram(snapshot.read, snapshot.root, 'entry.js', false, AbortSignal.abort()))
 })
 
 test('content selection survives without a loader and never acquires executable capabilities', async t => {

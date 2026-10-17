@@ -33,7 +33,7 @@ export class ComponentModule {
     const parsed = readComponentPackage(await this.#content.export(selected.package.release.$ref), [])
     if (componentMeaning(parsed.descriptor) !== componentMeaning(selected.package) || parsed.definition.implementation !== 'host-module-v1')
       throw new Error('Host module descriptor differs from the retained release')
-    const artifact = this.#artifact = await materializeProgram(await this.#content.export(parsed.definition.program.$ref), parsed.definition.entry, false, signal)
+    const artifact = this.#artifact = await materializeProgram(ref => this.#content.value(ref), parsed.definition.program.$ref, parsed.definition.entry, false, signal)
     try {
       const sdk = new URL('./sdk.ts', import.meta.url).href
       await writeFile(join(artifact.directory, 'berry-sdk.mjs'), `export * from ${JSON.stringify(sdk)};\n`, {flag: 'wx', mode: 0o400})

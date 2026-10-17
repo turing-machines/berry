@@ -184,8 +184,10 @@ test('archive and transport boundaries reject corruption, traversal, collisions,
     [{name: '../escape', content: ''}], [{name: '/absolute', content: ''}], [{name: 'a\\b', content: ''}],
     [{name: 'link', content: '../target', mode: 0xa1ff}], [...files, ...files],
     [{name: 'a', content: ''}, {name: 'a/b', content: ''}], [{name: 'a/b', content: ''}, {name: 'a', content: ''}],
-    [{name: 'A/one', content: ''}, {name: 'a/two', content: ''}], [{name: 'too-big', content: Buffer.alloc(1024 * 1024 + 1)}],
+    [{name: 'A/one', content: ''}, {name: 'a/two', content: ''}], [{name: 'bomb', content: Buffer.alloc(bundleLimits.bytes + 1)}],
   ]) await assert.rejects(readPackageArchive(archive(entries), signal()))
+  // A file's own size refuses nothing; the package's files together fit the bundle it becomes.
+  assert.equal((await readPackageArchive(archive([{name: 'asset.bin', content: Buffer.alloc(2 * 1024 * 1024, 7)}]), signal())).get('asset.bin')!.length, 2 * 1024 * 1024)
   const corrupt = Buffer.from(bytes), central = corrupt.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
   corrupt.writeUInt32LE(0, central + 16)
   await assert.rejects(readPackageArchive(corrupt, signal()), /Corrupt/)

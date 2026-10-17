@@ -6,7 +6,7 @@ import { isRoutine } from '../native/definition.ts'
 import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {isObject} from '../utils/object.ts'
-import {buildDirectory, DirectoryBudget, directoryName, type Directory} from '../adapters/workspace/directory.ts'
+import {buildDirectory, DirectoryBudget, directoryName, type DirectorySource} from '../adapters/workspace/directory.ts'
 import {readComponentPackage} from '../components/package.ts'
 import type { Source } from '../native/compile.ts'
 import { readFrontmatter } from '../native/references.ts'
@@ -73,12 +73,12 @@ export class SourceCapture {
 
   async directory(base: string): Promise<Uint8Array> {
     const budget = new DirectoryBudget()
-    const visit = async (path: string, depth: number): Promise<Directory> => {
+    const visit = async (path: string, depth: number): Promise<DirectorySource> => {
       this.#signal.throwIfAborted()
       const children = [...await this.#input.list(path, this.#signal)].sort((a, b) => compare(a.name, b.name))
       this.#entries += children.length
       if (this.#entries > bundleLimits.values) throw new Error('Source discovery exceeds bundle entry limit')
-      const captured: Directory['children'][number][] = []
+      const captured: DirectorySource['children'][number][] = []
       for (const child of children) {
         directoryName(child.name)
         budget.enter(depth + 1)
@@ -87,7 +87,7 @@ export class SourceCapture {
         else {
           if (child.type !== 'file') throw new Error('Component program entries must be regular files or directories')
           const bytes = (await this.read(file)).content
-          budget.file(bytes.byteLength)
+          budget.file()
           captured.push({name: child.name, value: {type: 'file', executable: false, blob: Buffer.from(bytes).toString('base64')}})
         }
       }
