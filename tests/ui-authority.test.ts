@@ -40,7 +40,7 @@ export default async function(input, tools) { return tools['${tool}'](input) }`}
 test('UI supplies attachment authority without owning canonical instance bindings', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
   const versions = {
-    "machine.instance.read": 'sha256:824450fe4cfa53d8f5701654449c6c381bc7a6c59340ebe858e6ead85c5902af',
+    "machine.instance.read": 'sha256:bf9b4b0ef50ebda56f2ac611ccf2283e3dd68e9e503dab1d5f35b43c53c9feee',
     "machine.instance.state.read": 'sha256:ca5baa638e68a96babd33c0d3076ce86cb4a2b7e1ff27c514779c792967faa01',
     "machine.instance.state.write": 'sha256:03e6f65dfdea1912b05869c3b93e40abfd6a9aaf0818ea912407c12c20fec758',
   }

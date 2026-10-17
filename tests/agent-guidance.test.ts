@@ -11,7 +11,12 @@ import {isObject} from '../utils/object.ts'
 for (const subject of permissionSubjects) test(`the actual ${subject} works with its offered tools and needs no access instructions or permission card`, async t => {
   const requests: any[] = []
   const f = await permissionConversation(subject, 'controlled-unused', '2', new JavaScript(), async (_url, init) => {
-    const body = JSON.parse(String(init!.body)); requests.push(body)
+    const body = JSON.parse(String(init!.body))
+    // A conversation with a router classifies each message first; this one is answered here.
+    if (body.questions && !body.messages) return Response.json({model: body.model, usage: {input_tokens: 1, output_tokens: 1},
+      answers: Object.fromEntries(Object.entries(body.questions as Record<string, {criteria: Record<string, string>}>).map(([name, question]) =>
+        [name, {type: 'choice', choice: 'here', confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, Number(label === 'here')]))}]))})
+    requests.push(body)
     assert.equal(body.stream, true)
     return new Response('data: '+JSON.stringify({choices: [{index: 0, delta: {role: 'assistant', content: 'Controlled instruction witness.'}, finish_reason: 'stop'}],
       usage: {prompt_tokens: 100, completion_tokens: 10}})+'\n\ndata: [DONE]\n\n', {headers: {'content-type': 'text/event-stream'}})

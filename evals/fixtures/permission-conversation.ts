@@ -12,6 +12,7 @@ import {machineTool} from '../../composition/machine-description.ts'
 import {userProfileTool} from '../../composition/user-profile.ts'
 import {contextTool} from '../../composition/context.ts'
 import {instanceTools} from '../../composition/instance.ts'
+import {Communication} from '../../composition/communication.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {htmlRenderer, jsonRenderer} from '../../composition/ui-renderers.ts'
 import {OpenRouterComponent} from '../../components/openrouter/component.ts'
@@ -70,7 +71,11 @@ export async function permissionConversation(subject: PermissionSubject, credent
       ['host.platform', process.platform], ['host.runtime', process.execPath], ['composition.workspace', '/permission-evaluation'],
     ]))
     ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
-    const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...instanceTools(machine), userProfileTool(async () => ({})),
+    // A conversation's router discovers agents and threads before each turn.
+    // Reading them is no effect; starting or messaging work stays guarded below.
+    const discovery = new Communication(machine, clock, ['machine.execution.list', 'machine.execution.inspect']).bindings
+      .filter(binding => ['machine.execution.list', 'machine.execution.inspect'].includes(binding.id))
+    const actual: Binding[] = [...catalog.bindings, ...ui.bindings, ...instanceTools(machine), ...discovery, userProfileTool(async () => ({})),
       contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
         components: async () => [{id: 'higgsfield', version: 1, selection: {package: HiggsfieldComponent.package,
