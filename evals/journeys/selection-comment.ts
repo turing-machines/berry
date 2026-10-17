@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {crc32, deflateSync} from 'node:zlib'
+import {writeFileSync} from 'node:fs'
 import type {Locator, Page} from '../../clients/app/node_modules/@playwright/test/index.js'
 import type {DesktopSession} from '../windows/session.ts'
 import {Api} from '../../clients/shared/api.ts'
+import {dragPointer} from '../windows/pointer.ts'
 import {builderWorkbenchServer} from '../../tests/fixtures/builder-workbench-server.ts'
 
 // The served page holds one block of a known color to select an area of.
@@ -101,7 +103,7 @@ export default async function run(session: DesktopSession) {
   const shot = async (name: string) => session.evidence.save(name, await session.page.screenshot({fullPage: true}), 'image/png')
   // Every change of the windows' shown, minimized and focused state, as evidence
   // of the window a capture saw: [id, visible, minimized, focused].
-  const samples: unknown[] = []
+  const samples: unknown[] = [], gestures: unknown[] = []
   let sampling = true
   const sampler = (async () => {
     let last = ''
@@ -116,7 +118,13 @@ export default async function run(session: DesktopSession) {
   try {
     await session.connectRemote(f.connection)
     const {page: window, expect} = session
-    await window.setViewportSize({width: 1400, height: 900})
+    // The window itself has the size the journey lays out, so page and screen coordinates agree.
+    await session.app.evaluate(({BrowserWindow}) => {
+      const item = BrowserWindow.getAllWindows().find((window: any) => window.webContents.getURL().startsWith('http'))! as any
+      if (item.isMinimized()) item.restore()
+      item.setContentBounds({x: 40, y: 40, width: 1400, height: 900})
+    })
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1400, 900])
     const api = new Api(f.connection, fetch)
     const main = window.locator('#workspace-main:visible'), panel = window.locator('#workspace-dock:visible')
     const composer = main.getByRole('textbox', {name: 'Message', exact: true})
@@ -310,35 +318,82 @@ export default async function run(session: DesktopSession) {
     await expect(composer).toHaveValue('')
     await shot('drop-message.png')
 
-    // Text and an image dragged out of the preview: the text becomes the draft's
-    // reply, shown above the field as messengers show one, and the image an attachment.
-    // Playwright's drag does not follow a drag that starts in the site's own
-    // cross-origin frame, so the browser's drag is dispatched with the data a
-    // drag out of that frame carries: the selection's text, or the image's markup.
+    // Text and an image dragged out of the preview, and an image out of a file,
+    // with the system's own pointer, as a person drags: the text becomes the
+    // draft's reply, shown above the field as messengers show one, and the images
+    // attachments. The window stays above others while the pointer moves.
+    const shown = (topmost: boolean) => session.app.evaluate(({BrowserWindow}, topmost) => {
+      const item = BrowserWindow.getAllWindows().find((window: any) => window.webContents.getURL().startsWith('http'))! as any
+      item.setAlwaysOnTop(topmost)
+      if (topmost) {item.show(); item.focus()}
+    }, topmost)
+    const onScreen = async (target: Locator, x?: number) => {
+      const box = (await target.boundingBox())!
+      return session.app.evaluate(({BrowserWindow, screen}, point) => {
+        const item = BrowserWindow.getAllWindows().find((window: any) => window.webContents.getURL().startsWith('http'))! as any
+        const bounds = item.getContentBounds(), zoom = item.webContents.getZoomFactor()
+        const dip = {x: Math.round(bounds.x + point.x * zoom), y: Math.round(bounds.y + point.y * zoom)}
+        return {dip, screen: screen.dipToScreenPoint(dip)}
+      }, {x: x ?? box.x + box.width / 2, y: box.y + box.height / 2})
+    }
+    // Each gesture keeps its evidence: whether its source began a drag, what the
+    // window was handed, where the pointer was released and whether the draft
+    // took it. The desktop is shared with a person using it: a gesture whose
+    // input did not reach its source, or whose pointer another hand moved away
+    // from the target, is given again; a drag released on its target and not
+    // taken fails.
+    const pull = async (label: string, host: Locator, source: Locator, target: Locator, done: Locator, x?: number) => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await host.evaluate(() => {
+          const record = globalThis as unknown as {dragStarts: number; counting?: boolean}
+          record.dragStarts = 0
+          if (!record.counting) {record.counting = true; addEventListener('dragstart', () => {record.dragStarts++}, true)}
+        })
+        await window.evaluate(() => {
+          const record = globalThis as unknown as {relayed: string[]; relaying?: boolean; berry?: {onDrag?(listener: (drag: {phase: string}) => void): () => void}}
+          record.relayed = []
+          if (!record.relaying) {record.relaying = true; record.berry?.onDrag?.(drag => {record.relayed.push(drag.phase)})}
+        })
+        const from = await onScreen(source, x), to = await onScreen(target)
+        await shown(true)
+        let released: {x: number; y: number}
+        try {
+          await dragPointer(from.screen, to.screen, session.signal)
+          released = await session.app.evaluate(({screen}) => screen.getCursorScreenPoint())
+        } finally {await shown(false)}
+        const taken = await done.waitFor({timeout: 5000}).then(() => true, () => false)
+        const started = await host.evaluate(() => (globalThis as unknown as {dragStarts: number}).dragStarts)
+        const displaced = Math.hypot(released.x - to.dip.x, released.y - to.dip.y) > 4
+        gestures.push({label, attempt, taken, started, target: to.dip, released, relayed: await window.evaluate(() => (globalThis as unknown as {relayed: string[]}).relayed)})
+        if (taken) return
+        if (started && !displaced) break
+      }
+      throw new Error(`The ${label} drag was not taken: ${JSON.stringify(gestures.at(-1))}`)
+    }
     await panel.getByRole('tab', {name: 'Sample site', exact: true}).click()
     const heading = site.getByRole('heading', {name: 'Sample site', exact: true})
     await heading.click({clickCount: 3})
-    const selection = await heading.evaluate(() => document.getSelection()!.toString())
-    const cdp = await session.app.context().newCDPSession(window)
-    const dropOn = async (target: Locator, items: {mimeType: string; data: string}[]) => {
-      const box = (await target.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2, data = {items, dragOperationsMask: 1}
-      for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', {type, x, y, data})
-    }
-    await dropOn(composer, [{mimeType: 'text/plain', data: selection}, {mimeType: 'text/html', data: `<h1>${selection}</h1>`}])
     const chip = main.locator('[data-composer]').getByTestId('reply-quote')
+    await pull('preview text', site.locator('body'), heading, main.getByTestId('message-bubble').filter({hasText: 'Unsent draft'}), chip, (await heading.boundingBox())!.x + 14)
     await expect(chip).toContainText('Sample site')
     await expect(chip.getByRole('button', {name: 'Remove reply', exact: true})).toBeVisible()
     await expect(composer).toHaveValue('')
-    const image = await site.locator('#mark').evaluate((node: HTMLImageElement) => node.src)
-    await dropOn(composer, [{mimeType: 'text/uri-list', data: image}, {mimeType: 'text/html', data: `<img src="${image}" alt="Mark">`}])
-    await expect(main.getByRole('button', {name: 'Remove mark.png', exact: true})).toBeVisible()
+    await pull('preview image', site.locator('body'), site.locator('#mark'), composer, main.getByRole('button', {name: 'Remove mark.png', exact: true}))
+    writeFileSync(join(f.directory, 'workspace', 'sample', 'photo.png'), mark)
+    await panel.getByRole('button', {name: 'Files', exact: true}).click()
+    await files.getByRole('button', {name: 'photo.png', exact: true}).click()
+    const photo = panel.locator('img[alt="photo.png"]')
+    await expect.poll(() => photo.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(96)
+    await pull('file image', window.locator('body'), photo, main.getByTestId('message-bubble').filter({hasText: 'Unsent draft'}), main.getByRole('button', {name: 'Remove photo.png', exact: true}))
     await composer.fill('Like this heading')
     await shot('reply-chip.png')
     await composer.press('Enter')
     const replied = (await session.wait(inputs, values => values.length === before + 4)).at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
-    assert.deepEqual(replied.parts.map(part => part.text ?? part.filename), ['> Sample site\n\nLike this heading', 'mark.png'])
-    assert.equal(replied.parts[1]!.mediaType, 'image/png')
-    assert.ok(Buffer.from(replied.parts[1]!.raw!, 'base64').equals(mark), 'The attached image is the bytes the site serves')
+    assert.deepEqual(replied.parts.map(part => part.text ?? part.filename), ['> Sample site\n\nLike this heading', 'mark.png', 'photo.png'])
+    for (const part of replied.parts.slice(1)) {
+      assert.equal(part.mediaType, 'image/png')
+      assert.ok(Buffer.from(part.raw!, 'base64').equals(mark), 'An attached image is the bytes the site serves and the file holds')
+    }
     await expect(main.locator('[data-composer]').getByTestId('reply-quote')).toHaveCount(0)
     // In the feed a reply shows its quote above the message, whether it was drafted,
     // made by the comment dialog, or typed as a block quote before replies existed.
@@ -354,7 +409,7 @@ export default async function run(session: DesktopSession) {
       quotes[text] = (await said(text).getByTestId('reply-quote').textContent())!
     }
     const answered = said('Like this heading').locator('xpath=ancestor::*[@data-testid="conversation-message"][1]')
-    await expect(answered.getByTestId('attachment-gallery').locator('img')).toHaveCount(1)
+    await expect(answered.getByTestId('attachment-gallery').locator('img')).toHaveCount(2)
     await said('Older reply').scrollIntoViewIfNeeded()
     await shot('reply-feed.png')
     const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: dropped.parts.map(part => part.text ?? part.filename),
@@ -365,6 +420,7 @@ export default async function run(session: DesktopSession) {
     sampling = false
     await sampler
     await session.evidence.json('windows', samples as any)
+    await session.evidence.json('gestures', gestures as any)
     try {
       await session.evidence.save('selection-comment-history.bundle', await f.machine.export(), 'application/json')
       await session.capture()

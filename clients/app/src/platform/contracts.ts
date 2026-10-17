@@ -88,5 +88,6 @@ export type AreaCommentProps = Readonly<{children(area: AreaSelection): ReactNod
 // its path), images dragged out of a page (named by their addresses), or
 // selected text, which the message replies to.
 export type WorkspacePath = Readonly<{resource: string; path: string; directory: boolean}>
-export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]; images: readonly string[]; reply?: Reply}>
+export type DroppedImage = Readonly<{address: string; name?: string}>
+export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]; images: readonly DroppedImage[]; reply?: Reply}>
 export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; children: ReactNode}>

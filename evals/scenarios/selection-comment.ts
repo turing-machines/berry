@@ -1,20 +1,20 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id:'selection-comment', version:'5', boundary:'desktop', modelMode:'controlled', timeoutMs:300000, evidenceBytes:134217728,
+export default scenario({id:'selection-comment', version:'6', boundary:'desktop', modelMode:'controlled', timeoutMs:300000, evidenceBytes:134217728,
   description:'Packaged Windows client: an area of the served preview and text of a workspace file are commented on through one dialog and sent as ordinary user messages; cancelling sends nothing; files dropped from the workspace tree and the system join the draft.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials:[]})
     await desktop.run('evals/journeys/selection-comment.ts')
   },
-  graders:[{id:'selection-comment',version:'5',required:true,async assess(evidence) {
+  graders:[{id:'selection-comment',version:'6',required:true,async assess(evidence) {
     const result = await evidence.json<{installations:number; ratio:number; pixels:{width:number; height:number; share:number}; dropped:string[]; replied:string[]; quotes:Record<string, string>; errors:string[]}>('desktop/result')
     return {status:result.installations === 1 && result.errors.length === 0 && result.pixels.share >= 0.99
       && Math.abs(result.pixels.width - 160 * result.ratio) <= 1 && Math.abs(result.pixels.height - 100 * result.ratio) <= 1
       && JSON.stringify(result.dropped) === JSON.stringify(['Unsent draft', 'index.html', 'notes.txt'])
-      && JSON.stringify(result.replied) === JSON.stringify(['> Sample site\n\nLike this heading', 'mark.png'])
+      && JSON.stringify(result.replied) === JSON.stringify(['> Sample site\n\nLike this heading', 'mark.png', 'photo.png'])
       && JSON.stringify(result.quotes) === JSON.stringify({'Like this heading': 'Sample site', 'Use a larger heading': 'Sample site', 'Older reply': 'Older quote'}) ? 'pass' : 'fail',
-      explanation:'A 160 by 100 area dragged over the preview\'s block is sent with its comment as one user message whose PNG has the area\'s size at the display\'s scale and, decoded with its color profile, the block\'s color only. Text dragged in a workspace file opens the same dialog without taking the selection; typing starts the comment, and the message quotes the text above it. The compact dialog adjoins the selection\'s frame below it, or above it once a growing comment leaves no room below, sharing the frame\'s border with square corners on that side. An area released while the window is minimized still opens the dialog. Cancel, Escape and clicking away clear the selection and send nothing; the composer draft stays. A file dragged from the workspace tree and a file dropped from the system join that draft and are sent with it. Text dragged out of the preview becomes the draft\'s reply chip and an image dragged out of it an attachment with the served bytes; the message carries the quote as its leading block quote, and the feed shows every quoted message, old ones included, as a reply above its text.',
+      explanation:'A 160 by 100 area dragged over the preview\'s block is sent with its comment as one user message whose PNG has the area\'s size at the display\'s scale and, decoded with its color profile, the block\'s color only. Text dragged in a workspace file opens the same dialog without taking the selection; typing starts the comment, and the message quotes the text above it. The compact dialog adjoins the selection\'s frame below it, or above it once a growing comment leaves no room below, sharing the frame\'s border with square corners on that side. An area released while the window is minimized still opens the dialog. Cancel, Escape and clicking away clear the selection and send nothing; the composer draft stays. A file dragged from the workspace tree and a file dropped from the system join that draft and are sent with it. Text and an image dragged with the system pointer out of the preview\'s cross-origin page, and an image dragged out of the file viewer, become the draft\'s reply chip and attachments with the served bytes; the message carries the quote as its leading block quote, and the feed shows every quoted message, old ones included, as a reply above its text.',
       evidence:['desktop/result','desktop/area-selection.png','desktop/area-dialog.png','desktop/area-dialog-above.png','desktop/area-message.png','desktop/text-dialog.png','desktop/text-comment.png',
         'desktop/cancelled.png','desktop/chat.png','desktop/drop-zone.png','desktop/drop-draft.png','desktop/drop-message.png','desktop/reply-chip.png','desktop/reply-feed.png','desktop/drop-events','desktop/windows','desktop/selection-comment-history.bundle']}
   }}],

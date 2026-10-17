@@ -40,6 +40,13 @@ export class Presentations {
       || new URL(event.senderFrame.url).origin !== this.#options.origin) throw new Error('Untrusted desktop request')
     return view
   }
+  // The view whose own subframe sent a message, which only its relayed drags may.
+  framed(event) {
+    const view = event.sender && !event.sender.isDestroyed() ? this.#views.get(event.sender.id) : undefined
+    const frame = event.senderFrame
+    return view && frame && frame !== event.sender.mainFrame && frame.top === event.sender.mainFrame
+      && new URL(event.sender.mainFrame.url).origin === this.#options.origin ? view : undefined
+  }
   broadcast(channel, value) {
     for (const view of this.#views.values()) if (!view.window.isDestroyed() && !view.window.webContents.isDestroyed()) view.window.webContents.send(channel, value)
   }

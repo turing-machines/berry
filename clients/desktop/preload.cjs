@@ -1,4 +1,43 @@
 const { contextBridge, ipcRenderer } = require('electron')
+
+// The browser refuses a drag from a page of another origin into the page that
+// embeds it (https://crbug.com/59081), so text selected in a site Berry shows,
+// or an image on it, could not be dragged into a conversation. In those pages
+// this script, apart from the page's own scripts, hands such a drag to the
+// window instead: the native drag gives way to the pointer that makes it. The
+// page's own draggable elements keep their native drags.
+function relayDrags() {
+  addEventListener('dragstart', event => {
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement
+    if (!event.isTrusted || event.defaultPrevented || !target || target.closest('[draggable="true"]')) return
+    const image = target instanceof HTMLImageElement ? target.currentSrc || target.src : ''
+    const text = image ? '' : String(getSelection() ?? '')
+    if (image ? !/^(https?:|data:image\/)/.test(image) || image.length > 20971520 : !text.trim() || text.length > 102400) return
+    event.preventDefault()
+    const root = document.documentElement, cursor = root.style.cursor
+    const send = (phase, pointer) => ipcRenderer.send('view:drag', {phase, x: pointer.screenX, y: pointer.screenY,
+      ...(phase === 'start' ? image ? {image} : {text, source: document.title.slice(0, 200)} : {})})
+    const move = pointer => send('move', pointer)
+    const select = selection => selection.preventDefault()
+    const finish = (phase, pointer) => {
+      removeEventListener('mousemove', move, true); removeEventListener('mouseup', release, true)
+      removeEventListener('selectstart', select, true); removeEventListener('keydown', key, true); removeEventListener('blur', leave)
+      root.style.cursor = cursor
+      send(phase, pointer)
+    }
+    const release = pointer => finish('end', pointer)
+    const key = press => {if (press.key === 'Escape') finish('cancel', {screenX: 0, screenY: 0})}
+    const leave = () => finish('cancel', {screenX: 0, screenY: 0})
+    // While the button is held, the pointer stays this page's, outside it too.
+    addEventListener('mousemove', move, true); addEventListener('mouseup', release, true)
+    addEventListener('selectstart', select, true); addEventListener('keydown', key, true); addEventListener('blur', leave)
+    root.style.cursor = 'copy'
+    send('start', event)
+  })
+}
+
+if (!process.isMainFrame) relayDrags()
+else {
 // One native subscription per document; individual frames own disposable
 // callbacks. Retaining several cards must not multiply IPC event listeners.
 const frameFailures = new Set()
@@ -55,4 +94,11 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
     return () => ipcRenderer.removeListener('app:resume', resume)
   },
   browser: Object.freeze({ present: bounds => ipcRenderer.invoke('browser:present', bounds), still: () => picture('browser:still') }),
+  // Drags a page of this window relays, in this window's coordinates.
+  onDrag: listener => {
+    const receive = (_event, drag) => listener(drag)
+    ipcRenderer.on('view:drag', receive)
+    return () => ipcRenderer.removeListener('view:drag', receive)
+  },
 }))
+}

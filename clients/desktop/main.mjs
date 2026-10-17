@@ -105,7 +105,8 @@ else {
         ...(process.platform === 'darwin' ? {trafficLightPosition: {x: 12, y: 16}} : {titleBarOverlay: {
           color: color.panel, symbolColor: color.ink, height: 48}}),
         // Compile-cache the client bundle on its first run rather than after V8's heat heuristic.
-        webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs'), v8CacheOptions: 'bypassHeatCheck',
+        // The preload also runs, isolated, in the pages a window shows, to relay their drags.
+        webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true, preload: join(app.getAppPath(), 'preload.cjs'), v8CacheOptions: 'bypassHeatCheck',
           additionalArguments: ['--berry-view=' + Buffer.from(JSON.stringify(descriptor)).toString('base64'),
             '--berry-log-level=' + (process.env.BERRY_LOG ?? 'info')]}})
       window.webContents.on('render-process-gone', (_event, details) => log.emit('error', 'renderer.exited', {
@@ -246,6 +247,21 @@ else {
         return {error: error instanceof Error ? error.message : 'The picture could not be taken'}
       }
     }
+    // A drag a page in a window hands over (see preload.cjs) reaches that
+    // window's own page in its coordinates, with what was dragged.
+    ipcMain.on('view:drag', (event, value) => {
+      const view = presentations.framed(event)
+      if (!view || !value || !['start', 'move', 'end', 'cancel'].includes(value.phase) || !Number.isFinite(value.x) || !Number.isFinite(value.y)) return
+      const bounds = view.window.getContentBounds(), zoom = event.sender.getZoomFactor()
+      const drag = {phase: value.phase, x: (value.x - bounds.x) / zoom, y: (value.y - bounds.y) / zoom}
+      if (value.phase === 'start') {
+        if (typeof value.image === 'string' && value.image.length <= 20971520) drag.image = value.image
+        else if (typeof value.text === 'string' && value.text.length <= 102400) drag.text = value.text
+        else return
+        if (typeof value.source === 'string') drag.source = value.source.slice(0, 200)
+      }
+      event.sender.send('view:drag', drag)
+    })
     // An image dragged out of a page is read by its address through the
     // desktop's browser, with its session, wherever the page showed it.
     ipcMain.handle('view:image', (event, address) => {

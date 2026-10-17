@@ -26,6 +26,8 @@ declare global {
     onStartup(listener: (state: Startup) => void): () => void
     // An area of this window's page in CSS pixels, as PNG bytes at the display's scale.
     capture(area: { x: number; y: number; width: number; height: number }): Promise<Uint8Array>
+    // A drag a page shown in this window hands over, in this window's coordinates.
+    onDrag?(listener: (drag: Readonly<{phase: 'start' | 'move' | 'end' | 'cancel'; x: number; y: number; text?: string; image?: string; source?: string}>) => void): () => void
     // An image a page shows, read by its web address through the desktop's browser.
     image(address: string): Promise<{ bytes: Uint8Array; mediaType: string }>
     browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>; still(): Promise<Uint8Array> } } }
