@@ -80,9 +80,10 @@ export async function withDesktopHistory<T>(host: string, state: string, candida
         const probe = new DatabaseSync(state, {readOnly: true, allowExtension: false})
         let version: unknown
         try {version = probe.prepare('PRAGMA user_version').get()!.user_version} finally {probe.close()}
-        if (version === 1) {
+        // The candidate's repacker names the earlier layouts it converts.
+        const {repackHistory, repackedLayouts} = await import(pathToFileURL(join(host, 'composition/history-repack.ts')).href)
+        if (repackedLayouts.includes(version)) {
           packed = state + '.repacked-' + randomUUID()
-          const {repackHistory} = await import(pathToFileURL(join(host, 'composition/history-repack.ts')).href)
           conversion = await repackHistory(state, packed)
         }
       }
