@@ -43,7 +43,7 @@ test('application entry carries only the original one-use code and never replays
     const api = new Api(hostedConnection(access(), scope), async (url, init) => {
       assert.equal(init?.credentials, 'omit')
       assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer bha1.controlled.opening')
-      const path = new URL(String(url)).pathname.split(scope.machineId)[1]!
+      const path = new URL(String(url)).pathname.split(scope.machineId + '/proxy')[1]!
       calls.push({path, body: JSON.parse(String(init?.body))})
       if (path === '/account-signin') return Response.json({...proof,
         ...(mode === 'ready' ? {status: 'ready'} : {}), ...(mode === 'foreign' ? {accountId: randomUUID()} : {})})
@@ -63,7 +63,7 @@ test('hosted connections admit only the original mount and bounded credential pr
   assert.deepEqual(connection(original), original)
   assert.equal(original.sameHost, false)
   for (const value of [{...original, sameHost: true}, {...original, url: scope.origin}, {...original, url: original.url + '/'},
-    {...original, url: original.url + '?token=leak'}, {...original, url: 'https://user:password@cloud.example.test/api/machines/' + scope.machineId},
+    {...original, url: original.url + '?token=leak'}, {...original, url: 'https://user:password@cloud.example.test/api/services/machines/v1/machines/' + scope.machineId + '/proxy'},
     {...original, url: original.url!.replace(scope.machineId, randomUUID())}, {...original, token: 'human-signed-session'},
     {...original, hosted: {...original.hosted, extra: true}}]) assert.throws(() => connection(value))
   assert.throws(() => hostedConnection({...access(), accountId: randomUUID()}, scope))

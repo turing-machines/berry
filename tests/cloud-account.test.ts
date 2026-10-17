@@ -108,7 +108,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
   const mail = new MailDirectoryPeer(state.accountId), hosting = new HostingPeer(state.accountId)
   if (hosted) {
     hosting.active = true
-    hosting.handle(new URL('https://fixture.invalid/api/hosted-machines'), 'POST', {id: state.machineId, profileRevision: hosting.profile!.revision})
+    hosting.handle(new URL('https://fixture.invalid/api/services/account/v1/machines'), 'POST', {id: state.machineId, profileRevision: hosting.profile!.revision})
   }
   const server = createServer((req, res) => {void (async () => {
     const url = new URL(req.url!, 'http://' + req.headers.host), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
@@ -148,13 +148,13 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       if (auth === state.active) {state.active = ''; state.logouts++}
       reply({success: true}); return
     }
-    if (url.pathname === '/api/device') {reply(auth === state.machineKey && !state.expires && state.active && !state.enrollment?.revokedAt ? state.enrollment : {}, auth === state.machineKey && !state.expires && state.active && !state.enrollment?.revokedAt ? 200 : 401); return}
-    if (url.pathname === '/api/device/mailboxes') {
+    if (url.pathname === '/api/services/enrollment/v1') {reply(auth === state.machineKey && !state.expires && state.active && !state.enrollment?.revokedAt ? state.enrollment : {}, auth === state.machineKey && !state.expires && state.active && !state.enrollment?.revokedAt ? 200 : 401); return}
+    if (url.pathname === '/api/services/mail/v1/mailboxes') {
       if (auth !== state.machineKey || !state.active || state.expires) {reply({}, 401); return}
       reply({contract: 'berry-cloud-mail-v1', enrollmentId: state.enrollment!.id, accountId: state.accountId,
         delivery: 'not-connected', mailboxes: [], profiles: []}); return
     }
-    if (url.pathname === '/api/device/models') {
+    if (url.pathname === '/api/services/models/v1/models') {
       state.discoveries++
       if (auth !== state.machineKey || !state.active || state.expires) {reply({}, 401); return}
       assert.equal(req.headers['x-berry-enrollment-id'], state.enrollment!.id)
@@ -164,7 +164,9 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires
       ? {session: {expiresAt: state.sessionExpiresAt}, user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
-    if (hosting.active && (['/api/hosting', '/api/machines'].includes(url.pathname) || url.pathname.startsWith('/api/hosted-machines'))) {
+    // One machine collection: a local machine's own creation is not a hosting request.
+    const localCreation = url.pathname === '/api/services/account/v1/machines' && req.method === 'POST' && input.kind === 'local'
+    if (hosting.active && !localCreation && (url.pathname === '/api/services/account/v1/hosting' || url.pathname.startsWith('/api/services/account/v1/machines'))) {
       if (req.method !== 'GET' && !url.pathname.endsWith('/access')) {
         const saved = await host.state.get('account', 'hosting-request')
         assert.ok(saved.value && typeof saved.value === 'object' && 'input' in saved.value, 'Machine intent precedes dispatch')
@@ -173,7 +175,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       if ('drop' in result && result.drop) {res.destroy(); return}
       reply(result.body, result.status); return
     }
-    if (url.pathname.startsWith('/api/mailboxes') || url.pathname === '/api/machines') {
+    if (url.pathname.startsWith('/api/services/account/v1/mailboxes') || url.pathname === '/api/services/account/v1/machines' && req.method === 'GET') {
       if (req.method !== 'GET') {
         const saved = await host.state.get('account', 'mail-request')
         assert.ok(saved.value && typeof saved.value === 'object' && 'input' in saved.value, 'Mail intent precedes dispatch')
@@ -182,18 +184,18 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       if (result.drop) {res.destroy(); return}
       reply(result.body, result.status); return
     }
-    if (url.pathname === '/api/catalog') {reply({offers: [], checkout: [], next: null}); return}
-    if (url.pathname === '/api/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
-    if (url.pathname === '/api/account/export') {reply({contract: 'berry-account-export-v1', accountId: state.accountId,
+    if (url.pathname === '/api/services/account/v1/offers') {reply({offers: [], checkout: [], next: null}); return}
+    if (url.pathname === '/api/services/account/v1/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
+    if (url.pathname === '/api/services/account/v1/export') {reply({contract: 'berry-account-export-v1', accountId: state.accountId,
       section: url.searchParams.get('section'), items: [], next: null}); return}
-    if (url.pathname === '/api/account/closure') {reply({closure: req.method === 'DELETE' ? null : {id: input.id}}); return}
-    if (url.pathname === '/api/billing/changes') {
+    if (url.pathname === '/api/services/account/v1/closure') {reply({closure: req.method === 'DELETE' ? null : {id: input.id}}); return}
+    if (url.pathname === '/api/services/account/v1/billing/changes') {
       if (state.drop === 'subscription') {state.drop = ''; res.destroy(); return}
       reply({phase: 'prepared'}); return
     }
-    if (url.pathname === '/api/billing/refresh') {reply({scheduled: true}); return}
+    if (url.pathname === '/api/services/account/v1/billing/refresh') {reply({scheduled: true}); return}
     if (url.pathname === '/api/auth/update-user') {state.profileName = input.name; reply({status: true}); return}
-    if (url.pathname === '/api/billing/checkouts') {
+    if (url.pathname === '/api/services/account/v1/billing/checkouts') {
       const saved = await machine.state!.get('component:' + address(['cloud', 'account']).slice(7), 'purchase')
       assert.deepEqual(saved.value, {id: input.id, priceId: input.priceId}, 'Purchase intent precedes dispatch')
       assert.equal(input.presentation, 'embedded_page')
@@ -201,18 +203,18 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       if (state.drop === 'purchase') {state.drop = ''; res.destroy(); return}
       reply({id: input.id, phase: 'prepared'}); return
     }
-    if (url.pathname === '/api/account') {
+    if (url.pathname === '/api/services/account/v1') {
       reply(req.method === 'POST' ? {id: state.accountId} : {account: {id: state.accountId}, credits: {available: '1000000000', reserved: '0', charged: '0'}}); return
     }
-    if (url.pathname === '/api/local-machines') {
+    if (url.pathname === '/api/services/account/v1/machines') {
       if (state.machineId) assert.equal(input.id, state.machineId)
       state.machineId = input.id; reply({id: state.machineId, kind: 'local', accountId: state.accountId}); return
     }
-    if (url.pathname === '/api/enrollments' && req.method === 'GET') {reply(state.enrollment ? [state.enrollment] : []); return}
-    if (/^\/api\/enrollments\/[^/]+$/.test(url.pathname) && req.method === 'GET') {
+    if (url.pathname === '/api/services/account/v1/enrollments' && req.method === 'GET') {reply(state.enrollment ? [state.enrollment] : []); return}
+    if (/^\/api\/services\/account\/v1\/enrollments\/[^/]+$/.test(url.pathname) && req.method === 'GET') {
       reply(state.enrollment?.id === url.pathname.split('/').at(-1) ? state.enrollment : {}, state.enrollment?.id === url.pathname.split('/').at(-1) ? 200 : 404); return
     }
-    if (url.pathname === '/api/enrollments' || url.pathname.endsWith('/rotate')) {
+    if (url.pathname === '/api/services/account/v1/enrollments' || url.pathname.endsWith('/rotate')) {
       const custody = state.externalCustody ? new SecretVault('vault', state.externalCustody) : store
       let held
       try {held = JSON.parse((await custody.read('BERRY_CLOUD'))!.value)} finally {if (custody !== store) custody.close()}
@@ -406,7 +408,7 @@ test('the ordinary hosted process makes every shipped agent available after sign
   const restored = await second.opened(1)
   assert.equal(restored.machineId, initial.machineId); assert.equal(restored.executionId, retained)
   assert.equal(f.state.exchanges, 1); assert.equal(f.state.grants, 1)
-  assert.ok(!f.state.requests.some(r => r.path === '/api/device/chat'), 'Opening Home must not submit inference')
+  assert.ok(!f.state.requests.some(r => r.path === '/api/services/models/v1/chat'), 'Opening Home must not submit inference')
   assert.deepEqual(f.state.errors, [])
 })
 
@@ -430,8 +432,8 @@ test('hosted affinity grants no session and enrolls the original directory machi
   assert.equal(connected.phase, 'connected'); assert.ok(connected.access)
   assert.equal(f.state.enrollment!.machineId, f.record.hosted!.machineId)
   assert.equal(f.state.enrollment!.sessionBound, true)
-  assert.ok(f.state.requests.some(r => r.path === `/api/hosted-machines/${f.state.machineId}`))
-  assert.ok(!f.state.requests.some(r => r.path === '/api/local-machines' || r.path === '/api/enrollments' && r.method === 'GET'))
+  assert.ok(f.state.requests.some(r => r.path === `/api/services/account/v1/machines/${f.state.machineId}/hosting`))
+  assert.ok(!f.state.requests.some(r => r.path === '/api/services/account/v1/machines' && r.method === 'GET' || r.path === '/api/services/account/v1/enrollments' && r.method === 'GET'))
   const before = await f.store.read('BERRY_CLOUD')
   assert.equal((await f.reopen()).enrollmentId, initial.enrollmentId)
   assert.equal((await f.send({action: 'refresh'})).phase, 'connected')
@@ -472,7 +474,7 @@ test('hosted transport access stays private, preserves custody and is tied to th
 test('hosted renewal remains available during account observation but cannot survive concurrent logout', async t => {
   const f = await fixture(t, true); await f.login()
   let entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
-  f.state.request = async path => {if (path === '/api/catalog') {entered.resolve(); await release.promise}}
+  f.state.request = async path => {if (path === '/api/services/account/v1/offers') {entered.resolve(); await release.promise}}
   const refresh = f.send({action: 'refresh'})
   await entered.promise
   try {
@@ -491,7 +493,7 @@ test('hosted renewal remains available during account observation but cannot sur
 
 test('a wrong hosted account cannot retain a subject, session or enrollment', async t => {
   const f = await fixture(t, true), owner = f.state.accountId
-  f.state.unavailable = '/api/account'
+  f.state.unavailable = '/api/services/account/v1'
   assert.match((await f.login()).message, /could not verify this hosted account/)
   assert.equal(await f.store.read('BERRY_CLOUD'), null)
   f.state.unavailable = ''
@@ -501,7 +503,7 @@ test('a wrong hosted account cannot retain a subject, session or enrollment', as
   assert.equal(refused.access, null); assert.equal(f.state.logouts, 2)
   assert.equal(await f.store.read('BERRY_CLOUD'), null); assert.equal(f.state.grants, 0)
   assert.equal(((await f.host.state.get('account', 'identity')).value as {subject: string | null}).subject, null)
-  assert.ok(!f.state.requests.some(r => r.path === '/api/account' && r.method === 'POST'))
+  assert.ok(!f.state.requests.some(r => r.path === '/api/services/account/v1' && r.method === 'POST'))
   f.state.accountId = owner
   assert.equal((await f.login()).phase, 'connected')
 })
@@ -517,7 +519,7 @@ test('hosted enrollment recovers its exact pending key after a lost acknowledgem
   assert.equal(f.state.grants, 1); assert.equal(f.state.proposals.length, 2)
   assert.deepEqual(f.state.proposals[0], f.state.proposals[1])
   assert.equal(f.state.machineKey, pending.secret)
-  assert.equal(f.state.requests.filter(r => r.path === '/api/local-machines').length, 0)
+  assert.equal(f.state.requests.filter(r => r.path === '/api/services/account/v1/machines' && r.method === 'GET').length, 0)
 })
 
 test('the built-in hosted account retains its exact projection and custody across State restoration', async t => {
@@ -612,7 +614,7 @@ test('confirmed input refusals clear only a new proposal; uncertainty followed b
   assert.equal(refused.phase, 'connected')
   f.mail.drop = true
   const unknown = await f.send({action: 'mail-rename', id: box.id, expectedRevision: '1', handle: 'first-change'})
-  f.mail.handle(`/api/mailboxes/${box.id}/name`, 'POST', {expectedRevision: '2', handle: 'other-machine'})
+  f.mail.handle(`/api/services/account/v1/mailboxes/${box.id}/name`, 'POST', {expectedRevision: '2', handle: 'other-machine'})
   const pending = unknown.mail!.pending!
   const conflict = await f.send({action: 'mail-resume', requestId: pending.requestId})
   assert.deepEqual(conflict.mail!.pending, pending)
@@ -938,7 +940,7 @@ test('account details and resume checks cannot turn temporary transport loss int
   const f = await fixture(t), original = await f.login()
   let now = Date.now()
   t.mock.method(f.host.clock, 'now', () => now)
-  f.state.unavailable = '/api/billing'
+  f.state.unavailable = '/api/services/account/v1/billing'
   const incomplete = await f.send({action: 'refresh'})
   assert.equal(incomplete.phase, 'unavailable'); assert.ok(incomplete.access)
   assert.deepEqual(incomplete.profile, original.profile)

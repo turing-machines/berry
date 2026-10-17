@@ -43,7 +43,7 @@ function cloud(output: Buffer) {
   const ready = () => inputs.every(file => uploaded.get(file.id)?.byteLength === file.bytes)
   const send: typeof fetch = async (url, init) => {
     const path = new URL(String(url)).pathname, method = init?.method ?? 'GET'
-    if (method === 'POST' && path === '/api/device/chat') {
+    if (method === 'POST' && path === '/api/services/models/v1/chat') {
       const request = JSON.parse(String(init!.body)) as ChatSubmission
       if (accepted.length && accepted[0]!.input !== request.input) return new Response(null, {status: 409})
       accepted.push(request)
@@ -51,8 +51,8 @@ function cloud(output: Buffer) {
       if (ready() && !generated) generated++
       return Response.json(page(request), {status: 202})
     }
-    const files = /^\/api\/device\/operations\/([^/]+)\/files(?:\/([^/]+))?$/.exec(path)
-    const operation = /^\/api\/device\/operations\/([^/]+)/.exec(path)?.[1]
+    const files = /^\/api\/services\/operations\/v1\/operations\/([^/]+)\/files(?:\/([^/]+))?$/.exec(path)
+    const operation = /^\/api\/services\/operations\/v1\/operations\/([^/]+)/.exec(path)?.[1]
     if (operation && operation !== accepted[0]?.id) return new Response(null, {status: 404})
     if (files && !files[2]) return Response.json({contract: 'berry-cloud-files-v1', enrollmentId, id: files[1], files: [
       ...inputs.map(file => ({...file, direction: 'input', receivedBytes: uploaded.get(file.id)?.byteLength ?? 0,
@@ -61,7 +61,7 @@ function cloud(output: Buffer) {
     if (files && method === 'PUT') {uploaded.set(files[2]!, Buffer.from(init!.body as Uint8Array)); return new Response(null, {status: 204})}
     if (files) return new Response(new Uint8Array(output), {headers: {'content-type': 'application/octet-stream', 'content-length': String(output.byteLength),
       'x-berry-file-digest': digest, 'x-berry-file-offset': '0'}})
-    if (/^\/api\/device\/operations\/[^/]+$/.test(path)) return Response.json(page(accepted[0]!))
+    if (/^\/api\/services\/operations\/v1\/operations\/[^/]+$/.test(path)) return Response.json(page(accepted[0]!))
     return new Response(null, {status: 404})
   }
   return {send, accepted, uploaded, generations: () => generated}

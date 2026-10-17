@@ -18,6 +18,14 @@ import type {Machine} from '../machine/machine.ts'
 import type {Secrets} from '../machine/secrets.ts'
 import type {ComponentManager} from '../machine/components.ts'
 import type {State, StateWrite} from '../machine/history/state.ts'
+import {path, Router, type MethodId} from '@berry/cloud-client/api'
+
+// This composition classifies its own requests with the account service's
+// router; refusals of these account actions carry a message a person can act on.
+const accountRoutes = new Router('account')
+const explained: ReadonlySet<MethodId> = new Set<MethodId>(['account.mailboxes', 'account.createMailbox', 'account.defaultMailbox', 'account.mailboxActivity',
+  'account.renameMailbox', 'account.mailboxAccess', 'account.setMailboxAccess', 'account.createMachine', 'account.machineHosting', 'account.desireMachine',
+  'account.machineAccess', 'account.hosting'])
 
 /** Account affinity survives a machine reset; custody remains with Secrets. */
 export async function retainCloudAccount(state: State): Promise<readonly Omit<StateWrite, 'version'>[]> {
@@ -252,7 +260,7 @@ export class CloudAccount implements HostChannel {
     const scope = this.#scope, models = this.#models
     if (!scope?.accountId || !models?.observedAt) return undefined
     const now = this.#host.clock.now()
-    return {source: this.#origin + '/api/device/models', observedAt: models.observedAt,
+    return {source: this.#origin + path('models.list'), observedAt: models.observedAt,
       profiles: models.profiles.filter(profile => models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > now),
       gateway: send => this.#gateway(scope, send),
       access: profile => ({identity: address({origin: this.#origin, connection: scope.id, enrollmentId: scope.enrollmentId,
@@ -355,7 +363,8 @@ export class CloudAccount implements HostChannel {
     let authority: 'session' | 'machine' = 'session'
     // Custody revocation is checked at every outbound use. Logout alone may
     // release a newly created, unsaved session after failed local custody.
-    if (path !== '/api/auth/sign-out') {
+    const called = accountRoutes.match(method, path.split('?')[0]!)?.method
+    if (called?.id !== 'auth.signOut') {
       const held = await this.#load()
       if (!held || ![held.value.session, held.value.credential?.secret, held.value.pending?.secret].includes(session)) throw new ConnectionRefusal('Credential access changed. Inspect Secrets before resuming.')
       if (session !== held.value.session) authority = 'machine'
@@ -372,7 +381,7 @@ export class CloudAccount implements HostChannel {
     if (!response.ok) {
       this.#connectionFailure = {at: this.#host.clock.now(), path: path.split('?')[0]!, method, stage: 'response', status: response.status}
       let detail: string | undefined
-      if (path.startsWith('/api/mailboxes') || path.startsWith('/api/hosted-machines') || path === '/api/hosting') {
+      if (called && explained.has(called.id)) {
         try {
           const value = await responseBody(response, 4096)
           const statuses: Record<string, number> = {invalid: 400, absent: 404, conflict: 409, capacity: 429, state: 409}
@@ -382,7 +391,7 @@ export class CloudAccount implements HostChannel {
       } else await response.body?.cancel()
       throw new CloudFailure(response.status, detail, authority)
     }
-    try {return await responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)}
+    try {return await responseBody(response, called?.response ?? 262144)}
     catch (error) {
       this.#connectionFailure = {at: this.#host.clock.now(), path: path.split('?')[0]!, method, stage: 'body', status: response.status}
       throw error
@@ -395,7 +404,7 @@ export class CloudAccount implements HostChannel {
     const held = await this.#load(), identity = (await this.#identity()).value
     if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before opening a hosted machine')
     if (this.#hosted && input.id !== this.#hosted.machineId) throw new ConnectionRefusal('This hosted connection can issue access only to its own machine')
-    const result = readHostedConnection(await this.#request(`/api/hosted-machines/${input.id}/access`, held.value.session, 'POST', {}, held.observed),
+    const result = readHostedConnection(await this.#request(path('account.machineAccess', {machine: input.id}), held.value.session, 'POST', {}, held.observed),
       {origin: this.#origin, accountId: identity.accountId, machineId: input.id})
     signal.throwIfAborted(); this.#stop.signal.throwIfAborted()
     const current = await this.#load()
@@ -407,9 +416,9 @@ export class CloudAccount implements HostChannel {
     this.#hostingFresh = false
     const held = await this.#load(), identity = (await this.#identity()).value
     if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing machines')
-    const profile = readHosting(await this.#request('/api/hosting', held.value.session, 'GET', undefined, held.observed))
-    const machines = readMachinePage(await this.#request('/api/machines' + (after ? '?after=' + after : ''), held.value.session, 'GET', undefined, held.observed), identity.accountId, after)
-    const detail = selected ? readHostedMachine(await this.#request(`/api/hosted-machines/${selected}`, held.value.session, 'GET', undefined, held.observed), identity.accountId, selected) : null
+    const profile = readHosting(await this.#request(path('account.hosting'), held.value.session, 'GET', undefined, held.observed))
+    const machines = readMachinePage(await this.#request(path('account.machines') + (after ? '?after=' + after : ''), held.value.session, 'GET', undefined, held.observed), identity.accountId, after)
+    const detail = selected ? readHostedMachine(await this.#request(path('account.machineHosting', {machine: selected}), held.value.session, 'GET', undefined, held.observed), identity.accountId, selected) : null
     this.#hosting = {profile, machines, next: machines.length === 50 ? machines.at(-1)!.id : null, selected: detail}
     this.#hostingFresh = true
   }
@@ -451,8 +460,8 @@ export class CloudAccount implements HostChannel {
     const create = request.action === 'machines-create', id = request.id as string
     this.#hostingFresh = false
     try {
-      const result = readMachine(await this.#request(create ? '/api/hosted-machines' : `/api/hosted-machines/${id}/desired`, held.value.session,
-        create ? 'POST' : 'PUT', create ? {id, profileRevision: request.profileRevision!}
+      const result = readMachine(await this.#request(create ? path('account.createMachine') : path('account.desireMachine', {machine: id}), held.value.session,
+        create ? 'POST' : 'PUT', create ? {id, kind: 'hosted', profileRevision: request.profileRevision!}
           : {expectedRevision: request.expectedRevision!, desired: request.desired!}, held.observed), identity.accountId, id)
       if (result.kind !== 'hosted' || !create && (result.desired !== request.desired || BigInt(result.revision) !== BigInt(String(request.expectedRevision)) + 1n)) throw new CloudFailure(0)
     } catch (error) {
@@ -471,11 +480,11 @@ export class CloudAccount implements HostChannel {
     const held = await this.#load(), identity = (await this.#identity()).value
     if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing email')
     await this.#checkSession(held, true)
-    const directory = readMailDirectory(await this.#request('/api/mailboxes', held.value.session), identity.accountId)
+    const directory = readMailDirectory(await this.#request(path('account.mailboxes'), held.value.session), identity.accountId)
     const machines: {id: string; kind: 'local' | 'hosted'}[] = []
     let after: string | undefined
     for (let page = 0; page < 3; page++) {
-      const values = await this.#request('/api/machines' + (after ? '?after=' + after : ''), held.value.session)
+      const values = await this.#request(path('account.machines') + (after ? '?after=' + after : ''), held.value.session)
       if (!Array.isArray(values) || values.length > 50) throw new ConnectionRefusal('Cloud returned an invalid machine list; refresh email settings')
       for (const value of values) {
         if (!isObject(value) || !uuid(value.id) || value.accountId !== identity.accountId || !['local', 'hosted'].includes(String(value.kind))
@@ -502,7 +511,7 @@ export class CloudAccount implements HostChannel {
     await this.#checkSession(held, true)
     if (input.action === 'mail-activity') {
       if (!hasKeys(input, ['action', 'id']) || !uuid(input.id) || !this.#mail?.directory.mailboxes.some(box => box.id === input.id)) throw new ConnectionRefusal('Select an observed mailbox before inspecting delivery')
-      const activity = readMailActivity(await this.#request(`/api/mailboxes/${input.id}/activity`, held.value.session), input.id)
+      const activity = readMailActivity(await this.#request(path('account.mailboxActivity', {mailbox: input.id}), held.value.session), input.id)
       this.#mail = {...this.#mail, activity}; return
     }
     let saved = await this.#host.state.get('account', 'mail-request')
@@ -526,17 +535,17 @@ export class CloudAccount implements HostChannel {
     }
     const request = proposal.input
     this.#validateMailRequest(request)
-    let path: string, body: Json, method = 'POST'
-    if (request.action === 'mail-default' && hasKeys(request, ['action'])) {path = '/api/mailboxes/default'; body = {}}
-    else if (request.action === 'mail-create' && hasKeys(request, ['action', 'id']) && uuid(request.id)) {path = '/api/mailboxes'; body = {id: request.id}}
+    let target: string, body: Json, method = 'POST'
+    if (request.action === 'mail-default' && hasKeys(request, ['action'])) {target = path('account.defaultMailbox'); body = {}}
+    else if (request.action === 'mail-create' && hasKeys(request, ['action', 'id']) && uuid(request.id)) {target = path('account.createMailbox'); body = {id: request.id}}
     else if (request.action === 'mail-rename' && uuid(request.id) && hasKeys(request, ['action', 'id', 'expectedRevision', 'handle'])) {
-      path = `/api/mailboxes/${request.id}/name`; body = {expectedRevision: request.expectedRevision!, handle: request.handle!}
+      target = path('account.renameMailbox', {mailbox: request.id}); body = {expectedRevision: request.expectedRevision!, handle: request.handle!}
     } else if (request.action === 'mail-access' && uuid(request.id) && uuid(request.machineId) && hasKeys(request, ['action', 'id', 'machineId', 'expectedRevision', 'mode'])) {
-      path = `/api/mailboxes/${request.id}/access/${request.machineId}`; method = 'PUT'; body = {expectedRevision: request.expectedRevision!, mode: request.mode!}
+      target = path('account.setMailboxAccess', {mailbox: request.id, machine: request.machineId}); method = 'PUT'; body = {expectedRevision: request.expectedRevision!, mode: request.mode!}
     } else throw new ConnectionRefusal('The saved email request is invalid; inspect it before dismissing')
     this.#mailFresh = false
     try {
-      const result = await this.#request(path, held.value.session, method, body, held.observed)
+      const result = await this.#request(target, held.value.session, method, body, held.observed)
       if (request.action === 'mail-access') {
         const permission = readMailboxAccess(result)
         if (permission.mailboxId !== request.id || permission.machineId !== request.machineId || permission.mode !== request.mode) throw new CloudFailure(0)
@@ -574,7 +583,7 @@ export class CloudAccount implements HostChannel {
     const epoch = this.#accessEpoch, phase = this.#phase, message = this.#message
     const checking = (async () => {
       const identity = (await this.#identity()).value
-      const session = await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session!, 'GET', undefined, held.observed)
+      const session = await this.#request(path('auth.session') + '?disableRefresh=true&disableCookieCache=true', held.value.session!, 'GET', undefined, held.observed)
       if (!isObject(session) || !isObject(session.user) || session.user.id !== identity.subject || session.user.emailVerified !== true
         || !isObject(session.session) || typeof session.session.expiresAt !== 'string'
         || !Number.isFinite(Date.parse(session.session.expiresAt)) || Date.parse(session.session.expiresAt) <= this.#host.clock.now()) throw new CloudFailure(401)
@@ -633,7 +642,7 @@ export class CloudAccount implements HostChannel {
     // One exchange only, even after an uncertain response or custody failure.
     // The verifier never enters a public observation, client or durable intent.
     this.#signIn = undefined
-    const response = await fetch(this.#origin + '/api/auth/electron/token', {method: 'POST', redirect: 'error',
+    const response = await fetch(this.#origin + path('auth.nativeToken'), {method: 'POST', redirect: 'error',
       signal: AbortSignal.any([signal, this.#stop.signal, AbortSignal.timeout(15000)]), headers: {'content-type': 'application/json'},
       body: JSON.stringify({token: input.code, state: pending.state, code_verifier: pending.verifier})})
     const token = response.headers.get('set-auth-token'), result = await responseBody(response, 65536)
@@ -645,9 +654,9 @@ export class CloudAccount implements HostChannel {
   }
   async #authenticate(input: Record<string, Json>) {
     const action = input.action
-    const paths: Record<string, string> = {signin: 'sign-in/email', signup: 'sign-up/email', verify: 'send-verification-email', reset: 'request-password-reset'}
-    const path = paths[String(action)]
-    if (!path || typeof input.email !== 'string' || input.email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) throw new ConnectionRefusal('Enter a valid email address.')
+    const methods: Record<string, 'auth.signIn' | 'auth.signUp' | 'auth.sendVerification' | 'auth.requestPasswordReset'> = {signin: 'auth.signIn', signup: 'auth.signUp', verify: 'auth.sendVerification', reset: 'auth.requestPasswordReset'}
+    const authMethod = methods[String(action)]
+    if (!authMethod || typeof input.email !== 'string' || input.email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) throw new ConnectionRefusal('Enter a valid email address.')
     const fields: Record<string, Json> = {email: input.email.trim()}
     if (action === 'signin' || action === 'signup') {
       if (typeof input.password !== 'string' || input.password.length < 12 || input.password.length > 128) throw new ConnectionRefusal('Use a password with 12–128 characters')
@@ -662,14 +671,14 @@ export class CloudAccount implements HostChannel {
     const held = await this.#load()
     if (held?.value.disconnecting) throw new ConnectionRefusal('Finish signing out before signing in')
     if (held?.value.session && action !== 'reset') {
-      const session = await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session)
+      const session = await this.#request(path('auth.session') + '?disableRefresh=true&disableCookieCache=true', held.value.session)
       if (session !== null) throw new ConnectionRefusal('An account session is already saved. Resume it or sign out first.')
     }
     let selected: CredentialStoreSelection | undefined
     if (action === 'signin') {
       selected = await this.#credentialSelection(held?.observed ?? null)
     }
-    const response = await fetch(this.#origin + '/api/auth/' + path, {method: 'POST', redirect: 'error',
+    const response = await fetch(this.#origin + path(authMethod), {method: 'POST', redirect: 'error',
       headers: {origin: this.#origin, 'content-type': 'application/json'}, body: JSON.stringify(fields),
       signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])})
     // Better Auth's signed header, never the unsigned token in its JSON body.
@@ -690,7 +699,7 @@ export class CloudAccount implements HostChannel {
     }
   }
   async #providers() {
-    const response = await fetch(this.#origin + '/api/auth/providers', {redirect: 'error',
+    const response = await fetch(this.#origin + path('auth.providers'), {redirect: 'error',
       signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])})
     const value = await responseBody(response, 4096)
     if (!response.ok || !isObject(value) || !Array.isArray(value.providers) || value.providers.length > 2 ||
@@ -704,7 +713,7 @@ export class CloudAccount implements HostChannel {
     if (!configuration.providers.includes(provider) || !configuration.applicationOrigin) throw new ConnectionRefusal('This sign-in provider is unavailable')
     const held = await this.#load()
     if (held?.value.disconnecting) throw new ConnectionRefusal('Finish signing out before signing in')
-    if (held?.value.session && await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session) !== null)
+    if (held?.value.session && await this.#request(path('auth.session') + '?disableRefresh=true&disableCookieCache=true', held.value.session) !== null)
       throw new ConnectionRefusal('Resume the saved account or sign out before signing in')
     const selected = await this.#credentialSelection(held?.observed ?? null)
     const login = await NativeLogin.open(this.#origin)
@@ -736,10 +745,10 @@ export class CloudAccount implements HostChannel {
     if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before changing your account')
     if (input.action === 'profile') {
       if (!hasKeys(input, ['action', 'name']) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) throw new ConnectionRefusal('Enter a profile name with 1–128 characters')
-      await this.#request('/api/auth/update-user', held.value.session, 'POST', {name: input.name.trim()})
+      await this.#request(path('auth.updateUser'), held.value.session, 'POST', {name: input.name.trim()})
     } else if (input.action === 'billing-refresh') {
       if (!hasKeys(input, ['action'])) throw new ConnectionRefusal('Refresh billing without additional fields')
-      await this.#request('/api/billing/refresh', held.value.session, 'POST', {})
+      await this.#request(path('account.refreshBilling'), held.value.session, 'POST', {})
     } else if (input.action === 'subscription') {
       if (!hasKeys(input, input.change === 'plan' ? ['action', 'id', 'subscriptionId', 'expected', 'change', 'priceId'] : ['action', 'id', 'subscriptionId', 'expected', 'change']) ||
         !uuid(input.id) || typeof input.subscriptionId !== 'string' || typeof input.expected !== 'string' ||
@@ -750,7 +759,7 @@ export class CloudAccount implements HostChannel {
       if (previous.value !== null && encode(previous.value) !== encode(proposal)) throw new ConnectionRefusal('Resume the original saved subscription request first')
       const saved = previous.value === null ? await this.#host.state.set('account', key, previous.version, proposal) : previous
       const {change, ...terms} = proposal
-      try {await this.#request('/api/billing/changes', held.value.session, 'POST', {...terms, action: change})}
+      try {await this.#request(path('account.changeSubscription'), held.value.session, 'POST', {...terms, action: change})}
       catch (error) {
         if (error instanceof CloudFailure && error.status === 409) await this.#host.state.set('account', key, saved.version, null)
         throw error
@@ -762,14 +771,14 @@ export class CloudAccount implements HostChannel {
       const proposal = {id: input.id, priceId: input.priceId}
       if (previous.value !== null && encode(previous.value) !== encode(proposal)) throw new ConnectionRefusal('Resume the original saved purchase before choosing another plan')
       const saved = previous.value === null ? await this.#host.state.set('account', 'purchase', previous.version, proposal) : previous
-      await this.#request('/api/billing/checkouts', held.value.session, 'POST', {...proposal, presentation: 'embedded_page'})
+      await this.#request(path('account.createCheckout'), held.value.session, 'POST', {...proposal, presentation: 'embedded_page'})
       await this.#host.state.set('account', 'purchase', saved.version, null)
     } else if (input.action === 'cancel-checkout') {
       if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original purchase')
-      await this.#request(`/api/billing/checkouts/${input.id}/cancel`, held.value.session, 'POST', {})
+      await this.#request(path('account.cancelCheckout', {checkout: input.id}), held.value.session, 'POST', {})
     } else if (input.action === 'catalog') {
       if (!hasKeys(input, ['action', 'after']) || typeof input.after !== 'string' || input.after.length > 128) throw new ConnectionRefusal('Use the observed catalog cursor')
-      this.#catalog = await this.#request('/api/catalog?after=' + encodeURIComponent(input.after), held.value.session) as Json
+      this.#catalog = await this.#request(path('account.offers') + '?after=' + encodeURIComponent(input.after), held.value.session) as Json
       return
     }
     await this.#refresh()
@@ -784,7 +793,7 @@ export class CloudAccount implements HostChannel {
         // This freshly issued session has not entered custody. Observe its exact
         // account before retaining subject affinity; no account is created here.
         await this.#assertServer()
-        const response = await fetch(this.#origin + '/api/account', {redirect: 'error', headers: {origin: this.#origin, authorization: 'Bearer ' + session.token},
+        const response = await fetch(this.#origin + path('account.get'), {redirect: 'error', headers: {origin: this.#origin, authorization: 'Bearer ' + session.token},
           signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])})
         const account = await responseBody(response)
         if (!response.ok && response.status !== 404) throw new ConnectionRefusal('Cloud could not verify this hosted account. Retry sign-in after account access returns.')
@@ -797,7 +806,7 @@ export class CloudAccount implements HostChannel {
     } finally {
       // No enrollment request precedes confirmed custody. A failed custody write
       // can have persisted, so revoke this new session without erasing that evidence.
-      if (!saved) try {await this.#request('/api/auth/sign-out', session.token, 'POST', {})} catch { /* Remote logout remains unconfirmed; no credentials are exposed. */ }
+      if (!saved) try {await this.#request(path('auth.signOut'), session.token, 'POST', {})} catch { /* Remote logout remains unconfirmed; no credentials are exposed. */ }
     }
   }
   async #resume(rotate = false) {
@@ -806,24 +815,24 @@ export class CloudAccount implements HostChannel {
     if (held.value.disconnecting) {await this.#disconnect(); return}
     const identity = await this.#identity(), token = held.value.session
     await this.#checkSession(held, true)
-    const account = await this.#request('/api/account', token, 'POST', {})
+    const account = await this.#request(path('account.create'), token, 'POST', {})
     if (!isObject(account) || !uuid(account.id) || identity.value.accountId !== null && identity.value.accountId !== account.id) throw new ConnectionRefusal('The saved session does not match the original account')
     if (identity.value.accountId === null) await this.#host.state.set('account', 'identity', identity.version, {...identity.value, accountId: account.id})
     if (!held.value.pending && held.value.credential && !rotate) {
       try {
-        const device = await this.#request('/api/device', held.value.credential.secret)
+        const device = await this.#request(path('enrollment.get'), held.value.credential.secret)
         if (!isObject(device) || device.id !== identity.value.enrollmentId || device.accountId !== account.id || device.machineId !== identity.value.machineId) throw new ConnectionRefusal('Machine credential scope changed')
         await this.#refresh(); return
       } catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
     }
     if (!held.value.pending) {
       const machine = this.#hosted
-        ? await this.#request(`/api/hosted-machines/${identity.value.machineId}`, token)
-        : await this.#request('/api/local-machines', token, 'POST', {id: identity.value.machineId})
+        ? await this.#request(path('account.machineHosting', {machine: identity.value.machineId}), token)
+        : await this.#request(path('account.createMachine'), token, 'POST', {id: identity.value.machineId, kind: 'local'})
       if (!isObject(machine) || machine.id !== identity.value.machineId || machine.kind !== (this.#hosted ? 'hosted' : 'local') || machine.accountId !== account.id) throw new ConnectionRefusal('Cloud did not confirm this machine\'s original account and kind')
       let revision: string | null = null
       try {
-        const found = await this.#request(`/api/enrollments/${identity.value.enrollmentId}`, token)
+        const found = await this.#request(path('account.enrollment', {enrollment: identity.value.enrollmentId}), token)
         if (!isObject(found) || found.id !== identity.value.enrollmentId || found.machineId !== identity.value.machineId || found.accountId !== account.id
           || found.revokedAt !== null || typeof found.revision !== 'string' || !/^[1-9][0-9]{0,18}$/.test(found.revision)) throw new ConnectionRefusal('The retained enrollment is revoked or changed. Inspect it in your account.')
         revision = found.revision
@@ -833,8 +842,8 @@ export class CloudAccount implements HostChannel {
     }
     const pending = held.value.pending!
     const response = pending.expectedRevision === null
-      ? await this.#request('/api/enrollments', token, 'POST', {id: identity.value.enrollmentId, machineId: identity.value.machineId, secret: pending.secret, expiresAt: pending.expiresAt}, held.observed)
-      : await this.#request(`/api/enrollments/${identity.value.enrollmentId}/rotate`, token, 'POST', pending, held.observed)
+      ? await this.#request(path('account.enroll'), token, 'POST', {id: identity.value.enrollmentId, machineId: identity.value.machineId, secret: pending.secret, expiresAt: pending.expiresAt}, held.observed)
+      : await this.#request(path('account.rotateEnrollment', {enrollment: identity.value.enrollmentId}), token, 'POST', pending, held.observed)
     const revision = String(BigInt(pending.expectedRevision ?? '0') + 1n)
     if (!isObject(response) || response.id !== identity.value.enrollmentId || response.machineId !== identity.value.machineId || response.accountId !== account.id
       || response.revision !== revision || response.expiresAt !== pending.expiresAt || response.revokedAt !== null || response.sessionBound !== true) throw new ConnectionRefusal('Enrollment acknowledgement did not match its retained proposal')
@@ -846,10 +855,10 @@ export class CloudAccount implements HostChannel {
     if (!held?.value.session) {this.#phase = 'signed-out'; this.#credits = null; this.#message = 'Sign in to connect this local machine.'; return}
     if (held.value.disconnecting) {this.#phase = 'disconnecting'; this.#message = 'Remote logout is not yet confirmed. Resume disconnect.'; return}
     if (held.value.pending || !held.value.credential) {this.#phase = 'pending'; this.#message = 'Resume the saved connection operation.'; return}
-    const result = await this.#request('/api/account', held.value.session), identity = (await this.#identity()).value
+    const result = await this.#request(path('account.get'), held.value.session), identity = (await this.#identity()).value
     if (!isObject(result) || !isObject(result.account) || result.account.id !== identity.accountId || !isObject(result.credits)
       || !['available', 'reserved', 'charged'].every(key => typeof (result.credits as Record<string, Json>)[key] === 'string')) throw new ConnectionRefusal('Cloud account observation does not match this connection')
-    const device = await this.#request('/api/device', held.value.credential.secret)
+    const device = await this.#request(path('enrollment.get'), held.value.credential.secret)
     if (!isObject(device) || device.accountId !== identity.accountId || device.id !== identity.enrollmentId || device.machineId !== identity.machineId) throw new ConnectionRefusal('Machine access could not be confirmed')
     const {available, reserved, charged} = result.credits as {available: string; reserved: string; charged: string}
     this.#credits = {available, reserved, charged}
@@ -857,8 +866,8 @@ export class CloudAccount implements HostChannel {
     this.#verifiedAt = new Date().toISOString()
     this.#periods = Array.isArray(result.periods) ? result.periods : []
     await this.#checkSession(held, true)
-    this.#catalog = await this.#request('/api/catalog', held.value.session) as Json
-    this.#billing = await this.#request('/api/billing', held.value.session) as Json
+    this.#catalog = await this.#request(path('account.offers'), held.value.session) as Json
+    this.#billing = await this.#request(path('account.billing'), held.value.session) as Json
     await this.#refreshModels()
   }
   async #disconnect() {
@@ -867,7 +876,7 @@ export class CloudAccount implements HostChannel {
     let held = await this.#load()
     if (!held) throw new ConnectionRefusal('The local credential is missing. Remote logout cannot be confirmed; inspect sessions in your browser account.')
     if (!held.value.disconnecting) {await this.#save({...held.value, disconnecting: true}, held.observed); held = (await this.#load())!}
-    if (held.value.session) try {await this.#request('/api/auth/sign-out', held.value.session, 'POST', {})} catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
+    if (held.value.session) try {await this.#request(path('auth.signOut'), held.value.session, 'POST', {})} catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
     await this.#save({...held.value, session: null, credential: null, pending: null, disconnecting: false}, held.observed)
     this.#phase = 'signed-out'; this.#credits = null; this.#message = 'You are signed out. Your conversations and local machine are still here.'
     this.#profile = null; this.#catalog = null; this.#billing = null
@@ -975,14 +984,14 @@ export class CloudAccount implements HostChannel {
       if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before managing account data')
       if (input.action === 'account-export') {
         if (!hasKeys(input, ['action','section','after']) || typeof input.section !== 'string' || typeof input.after !== 'string') throw new ConnectionRefusal('Select an account export page')
-        return await this.#request('/api/account/export?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after), held.value.session) as Json
+        return await this.#request(path('account.export') + '?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after), held.value.session) as Json
       }
       if (input.action === 'close-account') {
         if (!hasKeys(input, ['action','id','password']) || !uuid(input.id) || typeof input.password !== 'string') throw new ConnectionRefusal('Confirm account closure with your password')
-        return await this.#request('/api/account/closure', held.value.session, 'POST', {id: input.id, password: input.password}) as Json
+        return await this.#request(path('account.close'), held.value.session, 'POST', {id: input.id, password: input.password}) as Json
       }
       if (!hasKeys(input, ['action','id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original account closure')
-      return await this.#request('/api/account/closure', held.value.session, 'DELETE', {id: input.id}) as Json
+      return await this.#request(path('account.withdrawClosure'), held.value.session, 'DELETE', {id: input.id}) as Json
     }
     if (input.action === 'disconnect') this.#signIn = undefined
     if (input.action === 'select-server') {
@@ -1008,7 +1017,7 @@ export class CloudAccount implements HostChannel {
       if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original purchase')
       const held = await this.#load()
       if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before opening payment')
-      const payment = await this.#request(`/api/billing/checkouts/${input.id}/payment`, held.value.session)
+      const payment = await this.#request(path('account.checkoutPayment', {checkout: input.id}), held.value.session)
       if (!isObject(payment) || !hasKeys(payment, ['clientSecret', 'publishableKey']) || typeof payment.clientSecret !== 'string' || typeof payment.publishableKey !== 'string') throw new CloudFailure(0)
       return {origin: this.#origin, clientSecret: payment.clientSecret, publishableKey: payment.publishableKey}
     }
@@ -1016,7 +1025,7 @@ export class CloudAccount implements HostChannel {
       if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select a billing management request')
       const held = await this.#load()
       if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before managing payment')
-      const result = await this.#request('/api/billing/portal', held.value.session, 'POST', {id: input.id})
+      const result = await this.#request(path('account.portal'), held.value.session, 'POST', {id: input.id})
       if (!isObject(result) || typeof result.url !== 'string' || new URL(result.url).origin !== 'https://billing.stripe.com') throw new CloudFailure(0)
       return {url: result.url}
     }

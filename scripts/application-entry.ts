@@ -40,13 +40,13 @@ try {
       if (path === '/api/auth/providers') return send({providers: []})
       if (path === '/api/auth/sign-out') {signedIn = false; return send({success: true})}
       if (path === '/api/auth/update-user') {profile = request.postDataJSON().name; return send({success: true})}
-      if (path === '/api/account') return send({account: {id: accountId}, credits: {available: '0', reserved: '0', charged: '0'}, periods: []})
-      if (path === '/api/catalog') {await catalog.promise; return send({offers: [], checkout: [], next: null})}
-      if (path === '/api/billing') {await billing.promise; return send(fail ? {error: 'controlled outage'} : {purchases: [], mode: 'test', embedded: true}, fail ? 503 : 200)}
-      if (path === '/api/application') {await opening.promise; return send(fail ? {error: 'controlled unavailable'} : detail, fail ? 503 : 200)}
-      if (path === `/api/hosted-machines/${machineId}`) return send(detail)
-      if (path === `/api/hosted-machines/${machineId}/access`) return send(ticket())
-      const prefix = `/api/machines/${machineId}`
+      if (path === '/api/services/account/v1') return send({account: {id: accountId}, credits: {available: '0', reserved: '0', charged: '0'}, periods: []})
+      if (path === '/api/services/account/v1/offers') {await catalog.promise; return send({offers: [], checkout: [], next: null})}
+      if (path === '/api/services/account/v1/billing') {await billing.promise; return send(fail ? {error: 'controlled outage'} : {purchases: [], mode: 'test', embedded: true}, fail ? 503 : 200)}
+      if (path === '/api/services/account/v1/application') {await opening.promise; return send(fail ? {error: 'controlled unavailable'} : detail, fail ? 503 : 200)}
+      if (path === `/api/services/account/v1/machines/${machineId}/hosting`) return send(detail)
+      if (path === `/api/services/account/v1/machines/${machineId}/access`) return send(ticket())
+      const prefix = `/api/services/machines/v1/machines/${machineId}/proxy`
       if (path === prefix + '/resources/account') return send(method === 'POST' && request.postDataJSON().action === 'machine-access' ? ticket() : {
         contract: 'berry-cloud-account-v1', origin: cloud, phase: 'connected', message: 'Connected', busy: false, accountId, machineId,
         hosted: {contract: 'berry-hosted-account-v1', origin: cloud, accountId, machineId}, access: {until: Date.now() + 240000}})
@@ -57,12 +57,12 @@ try {
     })
     try {
       started = performance.now()
-      const projectionsStarted = Promise.all(['/api/catalog', '/api/billing'].map(path => page.waitForRequest(request => new URL(request.url()).pathname === path)))
+      const projectionsStarted = Promise.all(['/api/services/account/v1/offers', '/api/services/account/v1/billing'].map(path => page.waitForRequest(request => new URL(request.url()).pathname === path)))
       await page.goto(assets.url)
       await projectionsStarted
       await page.getByRole('button', {name: 'Account menu', exact: true}).waitFor()
       const shellMs = performance.now() - started
-      assert.ok(requests.some(item => item.path === '/api/catalog') && requests.some(item => item.path === '/api/billing'))
+      assert.ok(requests.some(item => item.path === '/api/services/account/v1/offers') && requests.some(item => item.path === '/api/services/account/v1/billing'))
       assert.equal(await page.getByRole('textbox', {name: 'Message', exact: true}).count(), 0)
       await page.getByRole('button', {name: 'Account menu', exact: true}).click()
       await page.getByRole('button', {name: 'Manage account', exact: true}).click()
@@ -74,7 +74,7 @@ try {
       // Holding these responses is the negative control: the predecessor never
       // exposes the account menu until both are released.
       await page.screenshot({path: join(directory, fail ? 'failure-before.png' : 'delayed-account.png')})
-      const machineRequested = fail ? undefined : page.waitForRequest(request => new URL(request.url()).pathname === `/api/machines/${machineId}/machine`)
+      const machineRequested = fail ? undefined : page.waitForRequest(request => new URL(request.url()).pathname === `/api/services/machines/v1/machines/${machineId}/proxy/machine`)
       catalog.resolve(); billing.resolve(); opening.resolve()
       if (fail) {
         await page.getByText('Some plan or billing details could not be refreshed. Your account is still open.', {exact: true}).waitFor()
@@ -95,7 +95,7 @@ try {
       await page.getByRole('button', {name: 'Sign out', exact: true}).click()
       await page.getByTestId('account-entry').waitFor()
       assert.equal(await page.getByRole('textbox', {name: 'Profile name', exact: true}).count(), 0)
-      assert.equal(requests.filter(item => item.path === '/api/application').length, 1, 'Recovery must not create another destination')
+      assert.equal(requests.filter(item => item.path === '/api/services/account/v1/application').length, 1, 'Recovery must not create another destination')
       assert.equal(requests.some(item => item.method === 'POST' && item.path.includes('/agents/')), false)
       assert.deepEqual(errors, [])
       results.push({case: fail ? 'unavailable-machine-and-billing' : 'delayed-machine-and-details', shellMs, accountMs, requests})

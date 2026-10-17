@@ -5,6 +5,7 @@ import type {Json} from '../../../machine/memory/value.ts'
 import {readAccount, type Account} from '../../../server/account.ts'
 import {immutable, record} from '../../../server/protocol.ts'
 import {readHostedConnection, readHostedMachine, readHosting, readMachine, readMachinePage} from '@berry/cloud-client/machines'
+import {path} from '@berry/cloud-client/api'
 
 
 function origin(value: unknown): string {
@@ -110,7 +111,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     return `cloud-browser/${this.#origin}/${accountId}/${kind}`
   }
   async #refresh(details = true): Promise<void> {
-    const session = this.#readSession(await this.#http('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', 'GET', undefined, undefined))
+    const session = this.#readSession(await this.#http(path('auth.session') + '?disableRefresh=true&disableCookieCache=true', 'GET', undefined, undefined))
     if (!session) {this.#retireReads(); clearTimeout(this.#expiry); this.#session = undefined; await this.#storage.write(this.#logoutKey(), 'null'); this.#publish({value: this.#empty('signed-out'), authenticated: false, connected: true, signingOut: false, loadingDetails: false, detailsError: ''}); return}
     const signout = await this.#storage.read(this.#logoutKey())
     this.#stop.signal.throwIfAborted()
@@ -127,11 +128,11 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     this.#session = session
     this.#observeExpiry()
     let raw: unknown
-    try {raw = await this.#http('/api/account')}
-    catch (error) {if (!(error instanceof Failure) || error.status !== 404) throw error; await this.#http('/api/account', 'POST', {}); raw = await this.#http('/api/account')}
+    try {raw = await this.#http(path('account.get'))}
+    catch (error) {if (!(error instanceof Failure) || error.status !== 404) throw error; await this.#http(path('account.create'), 'POST', {}); raw = await this.#http(path('account.get'))}
     const data = record(raw, 'account'), account = record(data.account, 'account identity')
     if (!uuid(account.id)) throw new Error('Invalid account identity')
-    const current = this.#readSession(await this.#http('/api/auth/get-session?disableRefresh=true&disableCookieCache=true'))
+    const current = this.#readSession(await this.#http(path('auth.session') + '?disableRefresh=true&disableCookieCache=true'))
     if (!current || current.id !== session.id || current.subject !== session.subject) throw new Failure(401)
     const pending = JSON.parse(await this.#storage.read(this.#key('purchase', account.id)) ?? 'null') as unknown
     const pendingSubscription = JSON.parse(await this.#storage.read(this.#key('subscription', account.id)) ?? 'null') as unknown
@@ -156,9 +157,9 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       && this.#session?.id === session.id && this.#session.subject === session.subject && this.state.authenticated
       && this.#origin === selected && this.state.value.accountId === accountId
     this.#publish({loadingDetails: true, detailsError: ''})
-    await Promise.all(['catalog', 'billing'].map(async field => {
+    await Promise.all(([['catalog', 'account.offers'], ['billing', 'account.billing']] as const).map(async ([field, method]) => {
       try {
-        const result = await this.#http('/api/' + field, 'GET', undefined, session, selected, controller.signal)
+        const result = await this.#http(path(method), 'GET', undefined, session, selected, controller.signal)
         if (current()) this.#publish({value: readAccount({...this.state.value, [field]: result})})
       } catch (error) {
         if (!current()) return
@@ -172,9 +173,9 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     const accountId = this.state.value.accountId
     if (!uuid(accountId) || input.after !== undefined && !uuid(input.after) || input.id !== undefined && !uuid(input.id)) throw new Error('Select an owned machine')
     const after = typeof input.after === 'string' ? input.after : null
-    const profile = readHosting(await this.#http('/api/hosting'))
-    const machines = readMachinePage(await this.#http('/api/machines' + (after ? '?after=' + after : '')), accountId, after)
-    const selected = typeof input.id === 'string' ? readHostedMachine(await this.#http('/api/hosted-machines/' + input.id), accountId, input.id) : null
+    const profile = readHosting(await this.#http(path('account.hosting')))
+    const machines = readMachinePage(await this.#http(path('account.machines') + (after ? '?after=' + after : '')), accountId, after)
+    const selected = typeof input.id === 'string' ? readHostedMachine(await this.#http(path('account.machineHosting', {machine: input.id})), accountId, input.id) : null
     this.#publish({value: readAccount({...this.state.value, hosting: {...this.state.value.hosting, data: {profile, machines, next: machines.length === 50 ? machines.at(-1)!.id : null, selected}, fresh: true, message: ''}})})
   }
   async #action(input: Record<string, Json>): Promise<unknown> {
@@ -182,7 +183,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     if (action === 'social') {
       if (this.#session || !['google', 'apple'].includes(String(input.provider))) throw new Error('Select an available sign-in provider')
       if (this.#social) {await this.#social(this.#origin, input.provider as 'google' | 'apple', this.#stop.signal); await this.#storage.write(this.#logoutKey(), 'null'); await this.#refresh(false); return}
-      const result = record(await this.#http('/api/auth/sign-in/social', 'POST', {provider: input.provider!,
+      const result = record(await this.#http(path('auth.signInSocial'), 'POST', {provider: input.provider!,
         callbackURL: this.#returnURL, errorCallbackURL: this.#returnURL, disableRedirect: true}, null), 'social sign-in')
       if (typeof result.url !== 'string' || new URL(result.url).origin !== (input.provider === 'google' ? 'https://accounts.google.com' : 'https://appleid.apple.com'))
         throw new Error('The provider sign-in address is invalid')
@@ -192,7 +193,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       if (!this.#session) throw new Error('Sign in before connecting Berry')
       const opening = accountAuthorization(this.#returnURL, this.#returnOrigin)
       const query = new URLSearchParams({client_id: 'berry-desktop', state: opening.state, code_challenge: opening.challenge})
-      const result = record(await this.#http('/api/auth/electron/transfer-user?' + query, 'POST', {}), 'native sign-in')
+      const result = record(await this.#http(path('auth.transferUser') + '?' + query, 'POST', {}), 'native sign-in')
       if (typeof result.electron_authorization_code !== 'string') throw new Error('Sign-in could not be confirmed')
       return {url: accountAuthorizationReturn(opening, result.electron_authorization_code)}
     }
@@ -208,7 +209,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     if (['signin', 'signup', 'verify', 'reset'].includes(String(action))) {
       if (this.#session) throw new Error('Sign out before signing in to another account')
       if (typeof input.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) throw new Error('Enter a valid email address')
-      const paths = {signin: 'sign-in/email', signup: 'sign-up/email', verify: 'send-verification-email', reset: 'request-password-reset'}
+      const methods = {signin: 'auth.signIn', signup: 'auth.signUp', verify: 'auth.sendVerification', reset: 'auth.requestPasswordReset'} as const
       const fields: Record<string, Json> = {email: input.email}
       if (action === 'signin' || action === 'signup') {
         if (typeof input.password !== 'string' || input.password.length < 12 || input.password.length > 128) throw new Error('Use a password with 12–128 characters')
@@ -217,7 +218,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       if (action === 'signup') {if (typeof input.name !== 'string' || !input.name.trim()) throw new Error('Enter your name'); fields.name = input.name.trim()}
       if (action === 'signup' || action === 'verify') fields.callbackURL = this.#returnOrigin
       if (action === 'reset') fields.redirectTo = this.#origin + '/reset-password'
-      await this.#http('/api/auth/' + paths[action as keyof typeof paths], 'POST', fields, undefined)
+      await this.#http(path(methods[action as keyof typeof methods]), 'POST', fields, undefined)
       if (action === 'signin') {await this.#storage.write(this.#logoutKey(), 'null'); await this.#refresh(false)}
       else this.#publish({value: {...this.#empty('signed-out'), feedback: 'success', message: 'Check your email, then return here to sign in.'}})
       return
@@ -227,7 +228,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
         throw new Error('Open a valid reset link and use a password with 12–128 characters')
       // Emailed links belong to this application's configured Cloud, regardless
       // of a developer's saved alternate server. Never forward reset authority.
-      await this.#http('/api/auth/reset-password', 'POST', {token: input.token, newPassword: input.password}, null, this.#initial)
+      await this.#http(path('auth.resetPassword'), 'POST', {token: input.token, newPassword: input.password}, null, this.#initial)
       if (this.#origin === this.#initial) {this.#session = undefined; this.#publish({authenticated: false, signingOut: false, connected: true, value: this.#empty('signed-out')})}
       this.#publish({value: {...this.state.value, feedback: 'success', message: 'Your password was changed. Sign in with your new password.'}})
       return
@@ -237,38 +238,38 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       await this.#storage.write(this.#logoutKey(), this.#session.id)
       clearTimeout(this.#expiry)
       this.#publish({authenticated: false, signingOut: true, loadingDetails: false, detailsError: '', value: {...this.#empty('disconnecting'), message: 'Signing out…'}})
-      await this.#http('/api/auth/sign-out', 'POST', {})
+      await this.#http(path('auth.signOut'), 'POST', {})
       this.#session = undefined
       await this.#refresh(); return
     }
     if (!this.state.value.accountId) throw new Failure(401)
     if (action === 'account-export') {
       if (typeof input.section !== 'string' || typeof input.after !== 'string') throw new Error('Select an account export page')
-      return this.#http('/api/account/export?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after))
+      return this.#http(path('account.export') + '?section=' + encodeURIComponent(input.section) + '&after=' + encodeURIComponent(input.after))
     }
     if (action === 'close-account') {
       if (!uuid(input.id) || typeof input.password !== 'string') throw new Error('Confirm account closure with your password')
-      return this.#http('/api/account/closure', 'POST', {id: input.id, password: input.password})
+      return this.#http(path('account.close'), 'POST', {id: input.id, password: input.password})
     }
     if (action === 'withdraw-closure') {
       if (!uuid(input.id)) throw new Error('Select the original account closure')
-      return this.#http('/api/account/closure', 'DELETE', {id: input.id})
+      return this.#http(path('account.withdrawClosure'), 'DELETE', {id: input.id})
     }
     if (action === 'profile') {
       if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) throw new Error('Enter a name of at most 128 characters')
-      await this.#http('/api/auth/update-user', 'POST', {name: input.name.trim()}); await this.#refresh(); return
+      await this.#http(path('auth.updateUser'), 'POST', {name: input.name.trim()}); await this.#refresh(); return
     }
     if (action === 'catalog') {
       if (typeof input.after !== 'string' || !input.after || input.after.length > 256) throw new Error('Select the current catalog page')
-      const catalog = await this.#http('/api/catalog?after=' + encodeURIComponent(input.after))
+      const catalog = await this.#http(path('account.offers') + '?after=' + encodeURIComponent(input.after))
       this.#publish({value: readAccount({...this.state.value, catalog})}); return
     }
     if (action === 'billing-refresh') {
-      await this.#http('/api/billing/refresh', 'POST', {}); await this.#refresh(); return
+      await this.#http(path('account.refreshBilling'), 'POST', {}); await this.#refresh(); return
     }
     if (action === 'billing-portal') {
       if (!uuid(input.id)) throw new Error('Select a billing management request')
-      const result = record(await this.#http('/api/billing/portal', 'POST', {id: input.id}), 'billing management')
+      const result = record(await this.#http(path('account.portal'), 'POST', {id: input.id}), 'billing management')
       if (typeof result.url !== 'string' || new URL(result.url).origin !== 'https://billing.stripe.com') throw new Error('Invalid payment management destination')
       return {url: result.url}
     }
@@ -281,7 +282,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       if (!saved || saved === 'null') await this.#storage.write(key, JSON.stringify(proposal))
       this.#publish({value: readAccount({...this.state.value, pendingSubscription: proposal})})
       const {change, ...terms} = proposal
-      try {await this.#http('/api/billing/changes', 'POST', {...terms, action: change!})}
+      try {await this.#http(path('account.changeSubscription'), 'POST', {...terms, action: change!})}
       catch (error) {
         if (error instanceof Failure && error.status === 409) {
           await this.#storage.write(key, 'null'); this.#publish({value: {...this.state.value, pendingSubscription: null}})
@@ -296,17 +297,17 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       if (saved && saved !== 'null' && saved !== JSON.stringify(proposal)) throw new Error('Resume the original saved purchase first')
       if (!saved || saved === 'null') await this.#storage.write(key, JSON.stringify(proposal))
       this.#publish({value: {...this.state.value, pendingPurchase: proposal}})
-      await this.#http('/api/billing/checkouts', 'POST', {...proposal, presentation: 'embedded_page'})
+      await this.#http(path('account.createCheckout'), 'POST', {...proposal, presentation: 'embedded_page'})
       await this.#storage.write(key, 'null'); await this.#refresh(); return
     }
     if (action === 'payment' || action === 'cancel-checkout') {
       if (!uuid(input.id)) throw new Error('Select your purchase')
       if (action === 'payment') {
-        const value = record(await this.#http(`/api/billing/checkouts/${input.id}/payment`), 'payment')
+        const value = record(await this.#http(path('account.checkoutPayment', {checkout: input.id})), 'payment')
         if (typeof value.clientSecret !== 'string' || typeof value.publishableKey !== 'string') throw new Error('Invalid payment presentation')
         return {origin: this.#origin, publishableKey: value.publishableKey, clientSecret: value.clientSecret}
       }
-      await this.#http(`/api/billing/checkouts/${input.id}/cancel`, 'POST', {}); await this.#refresh(); return
+      await this.#http(path('account.cancelCheckout', {checkout: input.id}), 'POST', {}); await this.#refresh(); return
     }
     if (action === 'machines-refresh') {await this.#machines(input); return}
     if (['machines-create', 'machines-desire', 'machines-resume', 'machines-dismiss'].includes(String(action))) {
@@ -326,8 +327,8 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       if (!uuid(request.id) || (create ? typeof request.profileRevision !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(request.profileRevision)
         : request.action !== 'machines-desire' || !['running', 'stopped'].includes(String(request.desired)) || typeof request.expectedRevision !== 'string' || !/^[1-9][0-9]{0,18}$/.test(request.expectedRevision))) throw new Error('Invalid saved machine request')
       this.#publish({value: readAccount({...this.state.value, hosting: {...this.state.value.hosting, pending: saved, fresh: false}})})
-      const result = readMachine(await this.#http(create ? '/api/hosted-machines' : `/api/hosted-machines/${request.id}/desired`, create ? 'POST' : 'PUT',
-        create ? {id: request.id, profileRevision: String(request.profileRevision)} : {expectedRevision: String(request.expectedRevision), desired: String(request.desired)}), this.state.value.accountId!, request.id)
+      const result = readMachine(await this.#http(create ? path('account.createMachine') : path('account.desireMachine', {machine: request.id}), create ? 'POST' : 'PUT',
+        create ? {id: request.id, kind: 'hosted', profileRevision: String(request.profileRevision)} : {expectedRevision: String(request.expectedRevision), desired: String(request.desired)}), this.state.value.accountId!, request.id)
       if (result.kind !== 'hosted' || !create && (result.desired !== request.desired || BigInt(result.revision) !== BigInt(String(request.expectedRevision)) + 1n)) throw new Error('Machine acknowledgement did not match the retained request')
       await this.#storage.write(key, 'null'); await this.#refresh(); await this.#machines({id: request.id}); return
     }
@@ -345,23 +346,23 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
       if (!uuid(accountId)) throw new Error('Refresh the original account first')
       if (action === 'application-select') {
         if (!uuid(input.id)) throw new Error('Select an owned hosted machine')
-        const selected = readMachine(await http('/api/application', 'POST', {machineId: input.id}), accountId)
+        const selected = readMachine(await http(path('account.application'), 'POST', {machineId: input.id}), accountId)
         if (selected.id !== input.id) throw new Error('Application destination changed')
         return selected
       }
       if (action === 'open' || action === 'open-status') {
         const id = action === 'open'
-          ? readMachine(await http('/api/application', 'POST', {}), accountId).id : input.id
+          ? readMachine(await http(path('account.application'), 'POST', {}), accountId).id : input.id
         if (!uuid(id)) throw new Error('Observe the original application destination')
-        const detail = readHostedMachine(await http(`/api/hosted-machines/${id}`), accountId, id)
+        const detail = readHostedMachine(await http(path('account.machineHosting', {machine: id})), accountId, id)
         if (detail.desired !== 'running' || detail.refusal === 'restart_exhausted') return {status: 'unavailable'}
         if (detail.hosting.observed?.phase !== 'running') return {status: 'starting', machineId: id}
-        return {status: 'ready', connection: readHostedConnection(await http(`/api/hosted-machines/${id}/access`, 'POST', {}),
+        return {status: 'ready', connection: readHostedConnection(await http(path('account.machineAccess', {machine: id}), 'POST', {}),
           {origin: selected, accountId, machineId: id})}
       }
       if (action === 'machine-access') {
         if (!uuid(input.id)) throw new Error('Select an owned hosted machine')
-        return readHostedConnection(await http(`/api/hosted-machines/${input.id}/access`, 'POST', {}),
+        return readHostedConnection(await http(path('account.machineAccess', {machine: input.id}), 'POST', {}),
           {origin: selected, accountId, machineId: input.id})
       }
     } catch (error) {
@@ -380,7 +381,7 @@ export class BrowserAccount extends ObservableState<BrowserAccountSnapshot> {
     if (action === 'providers') {
       const selected = this.#origin
       try {
-        const result = await this.#http('/api/auth/providers', 'GET', undefined, null, selected)
+        const result = await this.#http(path('auth.providers'), 'GET', undefined, null, selected)
         return !this.#stop.signal.aborted && this.#origin === selected ? result as Json : undefined
       } catch {return undefined}
     }

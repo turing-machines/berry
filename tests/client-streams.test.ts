@@ -19,7 +19,7 @@ test('hosted observations select SSE without periodic resource reads', async () 
   const stream = api.observe('account', AbortSignal.timeout(5000))
   assert.deepEqual((await stream.next()).value, {ready: true})
   await stream.return(undefined)
-  assert.deepEqual(paths, [`/api/machines/${scope.machineId}/observations`])
+  assert.deepEqual(paths, [`/api/services/machines/v1/machines/${scope.machineId}/proxy/observations`])
   await released.promise
 })
 
