@@ -2,6 +2,8 @@ import {useEffect, useRef, useState} from 'react'
 import {Text, View} from 'react-native'
 import type {DroppedImage, FileDropProps, PickedFile, WorkspacePath} from './contracts.ts'
 import {useTheme} from '../ui/theme.tsx'
+import {pageText, picture, textQuote, type Annotation} from '../annotation.ts'
+import {selectionAnnotation, shownFile} from './selection-source.ts'
 
 // The one format a workspace entry carries while it is dragged.
 const entryType = 'application/x-berry-workspace-entry'
@@ -41,7 +43,7 @@ function draggedImage(html: string): DroppedImage | undefined {
 /** The bytes of an image dragged out of a page: read in place when the address
  * holds them, through the desktop's browser for a web address, and directly
  * where no desktop serves this client. */
-export async function imageFile({address, name: given}: DroppedImage): Promise<PickedFile> {
+export async function imageFile({address, name: given, annotation}: DroppedImage): Promise<PickedFile> {
   const url = new URL(address)
   let image: Blob
   if (url.protocol === 'data:' || url.protocol === 'blob:') image = await (await fetch(url)).blob()
@@ -53,27 +55,33 @@ export async function imageFile({address, name: given}: DroppedImage): Promise<P
   }
   if (!image.type.startsWith('image/')) throw new Error('The dropped item is not an image')
   const name = given ?? (url.protocol === 'data:' ? '' : decodeURIComponent(url.pathname.split('/').pop() ?? ''))
-  return {file: image, filename: /\.[a-z0-9]{2,5}$/i.test(name) ? name : `image.${image.type.slice(6).split('+')[0] || 'png'}`}
+  return {file: image, filename: /\.[a-z0-9]{2,5}$/i.test(name) ? name : `image.${image.type.slice(6).split('+')[0] || 'png'}`, ...(annotation ? {annotation} : {})}
 }
 
 /** The one drop target of a conversation: files from the system, entries from
  * a workspace's files, images and selected text dragged out of a page, shown as
  * a drop zone while they are dragged over. Text moved within a field stays the
  * field's own. */
-export function FileDrop({onDrop, children}: FileDropProps) {
+export function FileDrop({onDrop, served, children}: FileDropProps) {
   const {color} = useTheme(), root = useRef<View>(null), [over, setOver] = useState(false)
   const [carried, setCarried] = useState<Readonly<{x: number; y: number; label: string}>>()
-  const latest = useRef(onDrop)
-  latest.current = onDrop
+  const latest = useRef(onDrop), serving = useRef(served)
+  latest.current = onDrop; serving.current = served
   const enabled = !!onDrop
   useEffect(() => {
     if (!enabled) return
     const element = root.current as unknown as HTMLElement
     // Entering and leaving nested elements pair up; the zone shows while any is entered.
-    let depth = 0, source: Element | undefined
-    // A drag that starts in this window names where it came from, such as a file's path.
-    const start = (event: DragEvent) => {source = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement ?? undefined : undefined}
-    const end = () => {source = undefined}
+    let depth = 0, source: Element | undefined, origin: Annotation | undefined
+    // A drag that starts in this window knows where it came from: the marked
+    // text's file or message, or the file a picture shows.
+    const start = (event: DragEvent) => {
+      source = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement ?? undefined : undefined
+      const selection = document.getSelection()
+      origin = source instanceof HTMLImageElement ? shownFile(source)
+        : selection?.rangeCount && !selection.isCollapsed ? selectionAnnotation(selection.getRangeAt(0)) : undefined
+    }
+    const end = () => {source = undefined; origin = undefined}
     const carries = (event: DragEvent) => !source?.closest(fields)
       && [...event.dataTransfer?.types ?? []].some(type => type === 'Files' || type === entryType || type === 'text/uri-list' || type === 'text/plain')
     const enter = (event: DragEvent) => {if (carries(event)) {event.preventDefault(); depth++; setOver(true)}}
@@ -88,12 +96,12 @@ export function FileDrop({onDrop, children}: FileDropProps) {
       // An image dragged out of this window is named by its description, such as
       // a file's name, where the browser names it only by its kind.
       const named = source instanceof HTMLImageElement && /\.[a-z0-9]{2,5}$/i.test(source.alt) ? source.alt : undefined
-      const files = [...transfer.files].map(file => ({file, filename: named && transfer.files.length === 1 ? named : file.name}))
+      const known = origin && {annotation: origin}
+      const files = [...transfer.files].map(file => ({file, filename: named && transfer.files.length === 1 ? named : file.name, ...transfer.files.length === 1 ? known : {}}))
       const image = files.length || entries.length ? undefined : draggedImage(transfer.getData('text/html'))
       const quote = files.length || entries.length || image ? '' : transfer.getData('text/plain')
-      const label = source?.closest('[data-source]')?.getAttribute('data-source') ?? undefined
-      latest.current?.({files, entries, images: image ? [image] : [], ...(quote.trim() ? {reply: {quote, ...(label ? {source: label} : {})}} : {})})
-      source = undefined
+      latest.current?.({files, entries, images: image ? [{...image, ...known}] : [], ...(quote.trim() ? {reply: {quote, ...known}} : {})})
+      source = undefined; origin = undefined
     }
     document.addEventListener('dragstart', start, true)
     document.addEventListener('dragend', end, true)
@@ -114,17 +122,22 @@ export function FileDrop({onDrop, children}: FileDropProps) {
     const relay = window.berry?.onDrag
     if (!enabled || !relay) return
     const element = root.current as unknown as HTMLElement
-    let dragged: Readonly<{text?: string; image?: string; source?: string}> | undefined
+    let dragged: Readonly<{text?: string; image?: string; annotation?: Annotation | undefined}> | undefined
     const inside = (x: number, y: number) => {const hit = document.elementFromPoint(x, y); return !!hit && element.contains(hit)}
     const stop = relay(drag => {
-      if (drag.phase === 'start') dragged = drag.image ? {image: drag.image} : {text: drag.text ?? '', ...(drag.source ? {source: drag.source} : {})}
+      // The page names itself, the element holding the text and the text around it.
+      if (drag.phase === 'start') dragged = drag.image ? {image: drag.image, annotation: picture(drag.image, undefined, undefined, serving.current?.(drag.image))}
+        : {text: drag.text ?? '', annotation: drag.page && drag.element && drag.quote ? pageText(drag.page, drag.element,
+          textQuote(drag.quote.before + drag.quote.exact + drag.quote.after, drag.quote.before.length, drag.quote.before.length + drag.quote.exact.length),
+          serving.current?.(drag.page.url)) : undefined}
       if (!dragged) return
       const here = drag.phase !== 'cancel' && inside(drag.x, drag.y)
       if (drag.phase === 'end' || drag.phase === 'cancel') {
         const value = dragged
         dragged = undefined; setOver(false); setCarried(undefined)
-        if (here) latest.current?.({files: [], entries: [], images: value.image ? [{address: value.image}] : [],
-          ...(value.text?.trim() ? {reply: {quote: value.text, ...(value.source ? {source: value.source} : {})}} : {})})
+        const known = value.annotation && {annotation: value.annotation}
+        if (here) latest.current?.({files: [], entries: [], images: value.image ? [{address: value.image, ...known}] : [],
+          ...(value.text?.trim() ? {reply: {quote: value.text, ...known}} : {})})
         return
       }
       setOver(here)

@@ -5,7 +5,7 @@ import {fullFormats} from 'ajv-formats/dist/formats.js'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
-import {readContent} from '../../machine/ports/content.ts'
+import {isMediaPart, readContent} from '../../machine/ports/content.ts'
 import {actionName} from '../../machine/ui/content.ts'
 
 type Component = {description:string;slots:string[];events:string[];schema:Record<string,Json>}
@@ -142,7 +142,7 @@ function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
     if(element.type==='ReferenceChip'){
       const prop=element.props.reference
       const reference=isObject(prop) && ('$state' in prop || '$bindState' in prop) ? lookup(spec.state,prop.$state ?? prop.$bindState) : prop
-      if(isObject(reference) && reference.kind==='file')try {readContent({parts:[reference.part!]})}
+      if(isObject(reference) && reference.kind==='file')try {if(!readContent({parts:[reference.part!]})!.parts.every(isMediaPart))throw Error('a file reference holds media')}
       catch(error){fail('invalid attachment at '+id+': '+(error instanceof Error ? error.message : String(error)))}
     }
     if(element.visible!==undefined && typeof element.visible!=='boolean'){

@@ -1,4 +1,5 @@
 import {Gallery,type MediaPart} from './attachments.tsx'
+import {isMediaPart} from '../../../../machine/ports/content.ts'
 import {Notice} from '../ui/notice.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
@@ -169,7 +170,7 @@ export function Surface({api, source: presented, identity, onInstance, onOpen, o
     }
   }, [api, source.surface, source.revision, opened, mountable, format, attempt, identity])
   if(value?.content){
-    const parts=value.content.parts.filter((part):part is MediaPart=>!('text' in part))
+    const parts=value.content.parts.filter(isMediaPart)
     return <Gallery parts={parts} onOpen={index=>onOpen?.(parts,index)}/>
   }
   const unavailable = value ? publicationUnavailable(value.format, formats, api.sameHost) : undefined

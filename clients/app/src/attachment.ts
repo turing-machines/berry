@@ -1,7 +1,6 @@
 import {MediaType} from '../../../utils/media-type.ts'
-import type {Part} from '../../../machine/ports/content.ts'
+import type {MediaPart, Part} from '../../../machine/ports/content.ts'
 
-type FilePart = Exclude<Part, {text: string}>
 export const attachmentLimit = 100 * 1024 * 1024
 export const attachmentLimitMessage = 'Attachments can total up to 100 MiB per message. Remove a file or choose smaller files.'
 // Preserve native small-media delivery within the existing JSON/draft allowance.
@@ -48,7 +47,7 @@ const extensions: Record<string, keyof typeof kinds> = {
   mp3: 'audio', wav: 'audio', m4a: 'audio', ogg: 'audio', flac: 'audio',
   mp4: 'video', mov: 'video', webm: 'video', avi: 'video', mkv: 'video',
 }
-export function attachmentInfo(part: FilePart) {
+export function attachmentInfo(part: MediaPart) {
   const mime = new MediaType(part.mediaType), extension = part.filename?.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase()
   // The extension is a display hint only. Preview and download keep the original
   // media type and bytes; a filename never grants executable content a preview.

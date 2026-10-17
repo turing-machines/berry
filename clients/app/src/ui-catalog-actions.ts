@@ -2,7 +2,7 @@ import type {Json} from '../../../machine/memory/value.ts'
 import type {Api} from '../../shared/api.ts'
 import type {SurfaceReference} from '../../../machine/ui/content.ts'
 import type {ResolvedSurface} from '../../../server/observations.ts'
-import type {Part} from '../../../machine/ports/content.ts'
+import type {MediaPart} from '../../../machine/ports/content.ts'
 import {hasKeys, isObject} from '../../../utils/object.ts'
 import {readUIReference} from './ui-reference.ts'
 
@@ -10,7 +10,7 @@ type Identity = {machineId: string; generation: number}
 type CatalogContext = {api: Api; source: SurfaceReference; opened: boolean; value: ResolvedSurface | undefined;
   machine: Identity | undefined; current(): Identity | undefined;
   onInstance: ((id: string, kind?: 'instance' | 'execution') => void) | undefined;
-  onFile: ((part: Exclude<Part, {text: string}>) => void) | undefined}
+  onFile: ((part: MediaPart) => void) | undefined}
 
 // Integration of trusted installed catalog controls with application services.
 // Generic surface publication, rendering and action delivery own no grant policy.

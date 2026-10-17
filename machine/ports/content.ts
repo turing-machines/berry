@@ -9,7 +9,15 @@ export type Part = Readonly<{ text: string }>
   | Readonly<{ mediaType: string; raw: string; filename?: string }>
   | Readonly<{ mediaType: string; url: string; filename?: string }>
   | RetainedPart
+  | DataPart
 export type RetainedPart = Readonly<{mediaType: string; file: Readonly<{$ref: string}>; bytes: number; filename: string}>
+// A2A's structured data part: JSON a model reads as JSON text, such as the
+// annotation that says where a quoted passage came from. It is content for the
+// agent, not something a person's view of the message shows.
+export type DataPart = Readonly<{data: Json; mediaType?: string}>
+// Inline, linked or retained media: what a person's view shows as an attachment.
+export type MediaPart = Exclude<Part, Readonly<{text: string}> | DataPart>
+export const isMediaPart = (part: Part): part is MediaPart => !('text' in part) && !('data' in part)
 export type Content = Readonly<{ parts: readonly Part[] }>
 
 export function readContent(value: Json | undefined): Content | undefined {
@@ -19,9 +27,14 @@ export function readContent(value: Json | undefined): Content | undefined {
   if (!Array.isArray(parts) || !parts.length) throw new Error('Invalid content parts: expected a nonempty array')
   for (const [index, part] of parts.entries()) {
     const path = `parts[${index}]`
-    if (!isObject(part)) throw new Error(`Invalid content part at ${path}: expected {text} or {mediaType, raw|url, filename?}`)
+    if (!isObject(part)) throw new Error(`Invalid content part at ${path}: expected {text}, {data, mediaType?} or {mediaType, raw|url, filename?}`)
     if ('text' in part) {
       if (!hasKeys(part, ['text']) || typeof part.text !== 'string') throw new Error(`Invalid text part at ${path}: expected only {text: string}`)
+      continue
+    }
+    if ('data' in part) {
+      if (!hasKeys(part, ['data'], ['mediaType'])) throw new Error(`Invalid data part at ${path}: expected only {data, mediaType?}`)
+      if (part.mediaType !== undefined) new MediaType(part.mediaType, `${path}.mediaType`)
       continue
     }
     if ('file' in part) {
@@ -47,7 +60,7 @@ export function readContent(value: Json | undefined): Content | undefined {
 }
 
 export function modality(part: Part): string {
-  if ('text' in part) return 'text'
+  if ('text' in part || 'data' in part) return 'text'
   const type = new MediaType(part.mediaType).type
   return ['image', 'audio', 'video'].includes(type) ? type : 'file'
 }

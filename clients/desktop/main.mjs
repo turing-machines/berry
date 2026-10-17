@@ -247,6 +247,10 @@ else {
         return {error: error instanceof Error ? error.message : 'The picture could not be taken'}
       }
     }
+    const bounded = (value, size) => typeof value === 'string' && value.length <= size
+    // A page a frame reports: its web address and title.
+    const pageOf = value => bounded(value?.url, 8192) && /^https?:/i.test(value.url)
+      ? {url: value.url, title: typeof value.title === 'string' ? value.title.slice(0, 200) : ''} : undefined
     // A drag a page in a window hands over (see preload.cjs) reaches that
     // window's own page in its coordinates, with what was dragged.
     ipcMain.on('view:drag', (event, value) => {
@@ -258,9 +262,35 @@ else {
         if (typeof value.image === 'string' && value.image.length <= 20971520) drag.image = value.image
         else if (typeof value.text === 'string' && value.text.length <= 102400) drag.text = value.text
         else return
-        if (typeof value.source === 'string') drag.source = value.source.slice(0, 200)
+        // Dragged text names its page, the element holding it and the text around it.
+        const page = pageOf(value.page), quote = value.quote
+        if (page && bounded(value.element, 1024) && quote && bounded(quote.exact, 102400) && bounded(quote.before, 64) && bounded(quote.after, 64))
+          Object.assign(drag, {page, element: value.element, quote: {before: quote.before, exact: quote.exact, after: quote.after}})
       }
       event.sender.send('view:drag', drag)
+    })
+    // What a page a window shows in one of its frames, named by the frame's
+    // name, shows at a point of its viewport, as that frame's page answers
+    // within a bound (see preload.cjs). No answer is not knowing, not a failure.
+    const inspections = new Map()
+    let inspection = 0
+    ipcMain.on('view:inspected', (event, value) => {
+      const pending = presentations.framed(event) && Number.isSafeInteger(value?.id) ? inspections.get(value.id) : undefined
+      if (!pending || pending.frame !== event.senderFrame) return
+      inspections.delete(value.id); clearTimeout(pending.timer)
+      const page = pageOf(value)
+      pending.resolve({value: page && Number.isFinite(value.scrollX) && Number.isFinite(value.scrollY)
+        ? {...page, scrollX: value.scrollX, scrollY: value.scrollY, ...(bounded(value.element, 1024) ? {element: value.element} : {})} : null})
+    })
+    ipcMain.handle('view:inspect', (event, name, point) => {
+      presentations.trusted(event)
+      const frame = typeof name === 'string' ? event.sender.mainFrame.frames.find(child => child.name === name) : undefined
+      if (!frame || !Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return {value: null}
+      const id = ++inspection
+      return new Promise(resolve => {
+        inspections.set(id, {frame, resolve, timer: setTimeout(() => {inspections.delete(id); resolve({value: null})}, 2000)})
+        frame.send('view:inspect', {id, x: point.x, y: point.y})
+      })
     })
     // An image dragged out of a page is read by its address through the
     // desktop's browser, with its session, wherever the page showed it.

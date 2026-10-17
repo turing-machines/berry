@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {attachmentInfo, attachmentAllowance, attachmentLimit, inlineAttachment, inlined} from '../clients/app/src/attachment.ts'
 import {commentMessage} from '../clients/app/src/selection-comment.ts'
 import {blockQuote, readReply, replyText} from '../clients/app/src/reply.ts'
+import {workspaceFile} from '../clients/app/src/annotation.ts'
 
 test('attachment allowance includes retained files, multiple picks and exact padded inline bytes', async () => {
   const file = {mediaType: 'video/mp4', filename: 'reference.mp4', bytes: attachmentLimit - 1, file: {$ref: 'sha256:' + 'a'.repeat(64)}}
@@ -14,7 +15,8 @@ test('attachment allowance includes retained files, multiple picks and exact pad
 
 test('a reply is the message\'s leading block quote, which every reader reads back, old messages included', () => {
   assert.equal(blockQuote('\n  first line\n\nsecond  \n'), '>   first line\n>\n> second')
-  assert.equal(replyText({quote: 'a\nb', source: 'notes.md'}, ' Rename this '), '> a\n> b\n\nRename this')
+  // Where the quote came from is never part of the text.
+  assert.equal(replyText({quote: 'a\nb', annotation: workspaceFile('notes.md')}, ' Rename this '), '> a\n> b\n\nRename this')
   assert.equal(replyText({quote: 'only a quote'}, '  '), '> only a quote')
   assert.equal(replyText(undefined, 'Plain'), 'Plain')
   assert.deepEqual(readReply('> a\n> b\n\nRename this'), {quote: 'a\nb', text: 'Rename this'})

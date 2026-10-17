@@ -7,6 +7,9 @@ import { Client } from '../clients/app/src/client.ts'
 import {Conversation, canSend, conversationWorking} from '../clients/app/src/conversation.ts'
 import {commentMessage} from '../clients/app/src/selection-comment.ts'
 import {inlineAttachment} from '../clients/app/src/attachment.ts'
+import {fileText, messageAnnotation, workspaceFile} from '../clients/app/src/annotation.ts'
+import {messageContent} from '../clients/app/src/message-content.ts'
+import {isMediaPart, type Part} from '../machine/ports/content.ts'
 
 import { Host } from '../composition/host.ts'
 import {Agents} from '../machine/agents.ts'
@@ -342,7 +345,7 @@ test('a comment on a selection takes the draft path as one ordinary message and 
 test('a drafted reply is kept with the draft and sent as the message\'s leading quote', async t => {
   const f = await fixture(t), client = f.create()
   await client.connect()
-  const reply = {quote: 'Sample site', source: 'sample/program/index.html'}
+  const reply = {quote: 'Sample site'}
   await client.conversation!.edit({text: 'Use a larger heading', attachments: [], reply})
   client.close()
   const reopened = f.create()
@@ -355,6 +358,27 @@ test('a drafted reply is kept with the draft and sent as the message\'s leading 
   await until(() => conversation.snapshot().messages.length === 2)
   assert.equal(conversation.snapshot().messages[0]!.content, '> Sample site\n\nUse a larger heading')
   assert.deepEqual(conversation.snapshot().draft, {text: '', attachments: []})
+})
+
+test('where a drafted quote and attachment came from stays with the draft and reaches the agent as the message\'s annotation, not its text', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  const text = '<h1>Sample site</h1>\n', quoted = fileText('sample/program/index.html', text, 4, 15), shown = workspaceFile('sample/photo.png', 'image/png')
+  const image = {mediaType: 'image/png', raw: 'iVBORw==', filename: 'photo.png'}
+  const draft = {text: 'Like this', attachments: [{...image, annotation: shown}], reply: {quote: 'Sample site', annotation: quoted}}
+  await client.conversation!.edit(draft)
+  client.close()
+  const reopened = f.create()
+  await reopened.connect()
+  const conversation = reopened.conversation!
+  assert.deepEqual(conversation.snapshot().draft, draft)
+  await conversation.send()
+  await until(() => conversation.snapshot().messages.length === 2)
+  const sent = conversation.snapshot().messages[0]!.content as {parts: readonly Part[]}
+  assert.deepEqual(sent, {parts: [{text: '> Sample site\n\nLike this'}, image, messageAnnotation('Like this', [quoted, shown])]})
+  // The person's view of the message is its text and its picture.
+  assert.deepEqual(messageContent(sent, true), {text: '> Sample site\n\nLike this', parts: sent.parts})
+  assert.deepEqual(sent.parts.filter(isMediaPart), [image])
 })
 
 test('client replays media and complete answers after reconnect without duplicating streamed text or losing a draft', async t => {

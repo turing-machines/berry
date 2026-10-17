@@ -3,14 +3,16 @@ import type {Api, Connection} from '../../../shared/api.ts'
 import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
 import type {ClientLogging} from '../../../shared/logging.ts'
 
-import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
+import type {MediaPart, RetainedPart} from '../../../../machine/ports/content.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {ReactNode} from 'react'
 import type {Conversation} from '../conversation.ts'
 import type {Reply} from '../reply.ts'
+import type {Annotation, Served} from '../annotation.ts'
 
-export type PickedFile = Readonly<{file: Blob; filename: string; release?(): void}>
-export type MediaSource = Readonly<{part: Exclude<Part, {text: string} | RetainedPart>; release(): void}>
+// A file to attach, with where it came from when that is known.
+export type PickedFile = Readonly<{file: Blob; filename: string; annotation?: Annotation; release?(): void}>
+export type MediaSource = Readonly<{part: Exclude<MediaPart, RetainedPart>; release(): void}>
 
 export type Startup = Readonly<{status: string; phase: string; startedAt?: number; error?: string}>
 export type Presentation = Readonly<{
@@ -43,7 +45,7 @@ export interface Environment {
   pick(maximum: number): Promise<readonly PickedFile[]>
   pickBundle?(maximum: number): Promise<{name: string; bytes: Uint8Array} | null>
   media(part: RetainedPart, api: Api, signal: AbortSignal): Promise<MediaSource>
-  download(part: Exclude<Part, {text: string}>, api: Api): Promise<void>
+  download(part: MediaPart, api: Api): Promise<void>
   notify?(notice: {title: string; text: string}): Promise<boolean>
   // The OS login item, where the system supports one; it is the only record.
   startAtLogin?(enabled?: boolean): Promise<boolean>
@@ -86,8 +88,9 @@ export type AreaCommentProps = Readonly<{children(area: AreaSelection): ReactNod
 // What is dropped on a conversation: files from the system, a file or folder
 // dragged from a workspace's files (named by the workspace view's resource and
 // its path), images dragged out of a page (named by their addresses), or
-// selected text, which the message replies to.
+// selected text, which the message replies to. Each keeps where it came from
+// when that is known. A page's address may name the workspace file serving it.
 export type WorkspacePath = Readonly<{resource: string; path: string; directory: boolean}>
-export type DroppedImage = Readonly<{address: string; name?: string}>
+export type DroppedImage = Readonly<{address: string; name?: string; annotation?: Annotation}>
 export type Dropped = Readonly<{files: readonly PickedFile[]; entries: readonly WorkspacePath[]; images: readonly DroppedImage[]; reply?: Reply}>
-export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; children: ReactNode}>
+export type FileDropProps = Readonly<{onDrop?: ((dropped: Dropped) => void) | undefined; served?: ((url: string) => Served | undefined) | undefined; children: ReactNode}>

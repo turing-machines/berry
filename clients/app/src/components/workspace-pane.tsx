@@ -18,6 +18,7 @@ import type {PickedFile, WorkspacePath} from '../platform/contracts.ts'
 import {attachmentLimitMessage} from '../attachment.ts'
 import type {IconName} from '../ui/icon.tsx'
 import {MediaType} from '../../../../utils/media-type.ts'
+import {workspaceFile} from '../annotation.ts'
 
 type Folder = {listing: WorkspaceListing} | {error: string}
 type Tab = {path: string; file?: WorkspaceFile; error?: string}
@@ -82,7 +83,7 @@ export async function workspaceFiles(api: Api, paths: readonly WorkspacePath[], 
     const blob = 'raw' in file ? new Blob([Uint8Array.from(atob(file.raw), character => character.charCodeAt(0))], {type: file.mediaType})
       : new Blob([file.text], {type: 'text/plain'})
     if ((total += blob.size) > allowance) throw new Error(attachmentLimitMessage)
-    files.push({file: blob, filename: base(path)})
+    files.push({file: blob, filename: base(path), annotation: workspaceFile(path, 'raw' in file ? file.mediaType : undefined)})
   }
   for (const {resource, path, directory} of paths) {
     if (!directory) {await add(resource, path); continue}
@@ -244,7 +245,8 @@ export function WorkspacePane({api, view, storage, views = [], focus, actions}: 
   const content = !opened ? <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
     <Text style={{color: color.muted}}>Select a file to read it.</Text>
   </View> : file && 'text' in file ? <Code key={opened.path} text={file.text} language={language(opened.path)} title={opened.path} fill />
-    : media ? <View style={{flex: 1, minHeight: 0, padding: 12, alignItems: 'center', justifyContent: 'center'}}>
+    // A file's path names the source of a picture dragged or framed from it, as the code view's does.
+    : media ? <View {...{dataSet: {source: opened.path}}} style={{flex: 1, minHeight: 0, padding: 12, alignItems: 'center', justifyContent: 'center'}}>
       <View style={{width: '100%', height: '100%', minHeight: 0, alignItems: 'center', justifyContent: 'center'}}>{media}</View>
     </View> : <View style={{padding: 16, gap: 8}}>
       <Text selectable style={{color: color.ink, fontWeight: '600'}}>{opened.path}</Text>

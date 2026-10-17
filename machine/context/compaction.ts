@@ -36,6 +36,7 @@ export function summaryInput(context: Context, end: number, instructions: string
     if (!content) return original ? value ?? null : textEvidence(value ?? null)
     return { parts: content.parts.map(part => {
       if ('text' in part) return original ? part : {text: describeEvidenceText(part.text)}
+      if ('data' in part) return original ? part : {text: describeEvidenceText(encode(part.data))}
       if (original) return { text: `[Original ${part.mediaType} input remains attached to primary model requests.]` }
       media.push(part)
       return { text: `[Evidence media ${media.length}: ${part.mediaType}]` }
@@ -104,6 +105,6 @@ export class Compaction {
 
 function textBytes(input: Json): number {
   const content = readContent(input)
-  const text = content ? content.parts.flatMap(part => 'text' in part ? [part.text] : []).join('') : encode(input)
+  const text = content ? content.parts.flatMap(part => 'text' in part ? [part.text] : 'data' in part ? [encode(part.data)] : []).join('') : encode(input)
   return utf8Length(text)
 }

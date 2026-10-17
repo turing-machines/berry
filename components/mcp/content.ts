@@ -1,5 +1,5 @@
 import type {ToolResult} from '../../machine/control/tool.ts'
-import {readContent, type Part} from '../../machine/ports/content.ts'
+import {readContent, type MediaPart, type Part} from '../../machine/ports/content.ts'
 import {isObject} from '../../utils/object.ts'
 import {address, encode} from '../../machine/memory/value.ts'
 
@@ -30,7 +30,7 @@ export function mcpContent(outcome: ToolResult, output = false): {result: ToolRe
     const {_meta, ...publicItem} = item
     const audience = isObject(item.annotations) && Array.isArray(item.annotations.audience) ? item.annotations.audience : undefined
     const model = !audience || audience.includes('assistant'), user = !audience || audience.includes('user')
-    let part: Exclude<Part, {text: string}> | undefined
+    let part: MediaPart | undefined
     if ((item.type === 'image' || item.type === 'audio') && typeof item.mimeType === 'string' && typeof item.data === 'string')
       part = {mediaType: item.mimeType, raw: item.data}
     if (item.type === 'resource_link' && typeof item.uri === 'string' && item.uri.startsWith('https:'))

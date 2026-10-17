@@ -1,5 +1,5 @@
 import {connectMcpApp} from './mcp-app.ts'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {ActivityIndicator, Text, View} from 'react-native'
 import type {SiteViewProps} from './contracts.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
@@ -15,7 +15,8 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
   const [loaded, setLoaded] = useState(false)
   const {color} = useTheme()
   const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
-  const frame = useRef<HTMLIFrameElement>(null)
+  // The frame's name lets the desktop ask its page what it shows at a point.
+  const frame = useRef<HTMLIFrameElement>(null), frameName = 'berry-site' + useId()
   const document = useRef({url, loaded: false})
   if (document.current.url !== url) document.current = {url, loaded: false}
   const appearance=useUIAppearance(inline)
@@ -97,7 +98,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, onReady,
     {!loaded && <View pointerEvents="none" style={{position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center'}}>
       <ActivityIndicator accessibilityLabel={'Opening ' + name} color={color.accent} />
     </View>}
-    <iframe key={url + ':' + attempt} ref={frame} inert={inert} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; setLoaded(true); present();if(!onResize)ready.current?.()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
+    <iframe key={url + ':' + attempt} ref={frame} name={frameName} inert={inert} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; setLoaded(true); present();if(!onResize)ready.current?.()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
     sandbox={format === 'mcp-app' ? 'allow-scripts allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-downloads'}
     style={{border: 0, display: 'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></View></>
 }

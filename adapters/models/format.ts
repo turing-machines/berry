@@ -3,7 +3,7 @@ import { encode, type Json } from '../../machine/memory/value.ts'
 import { modelJson } from './json-text.ts'
 import { schemaDocument, validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult, CallNotification } from '../../machine/models/generation.ts'
-import { readContent, type Content, type Part } from '../../machine/ports/content.ts'
+import { readContent, isMediaPart, type Content, type DataPart, type Part, type RetainedPart } from '../../machine/ports/content.ts'
 import { MediaType } from '../../utils/media-type.ts'
 import {mediaEvidence} from '../../machine/context/evidence.ts'
 import type { Budget } from '../../machine/control/limits.ts'
@@ -101,11 +101,15 @@ export function fileText(part: Readonly<{mediaType: string; raw?: string; url?: 
   catch {throw new Error(`${part.filename ?? 'The attached file'} is declared ${mime.essence} but is not valid UTF-8 text`)}
 }
 
-export function modelContent(input: Json) {
+// What a model reads: text and inline or linked media. A data part is read as
+// its JSON text.
+export type ModelPart = Exclude<Part, RetainedPart | DataPart>
+
+export function modelContent(input: Json): Readonly<{parts: readonly ModelPart[]}> | undefined {
   const content = readContent(input)
   // An explicit retained reference is tool-readable data, not inline provider
   // media. Keep the original reference in History and never fetch it implicitly.
-  if (content) return {parts: content.parts.map(part => 'file' in part ? {text: mediaEvidence(part)} : part)}
+  if (content) return {parts: content.parts.map(part => 'file' in part ? {text: mediaEvidence(part)} : 'data' in part ? {text: encode(part.data)} : part)}
   const pending: {value: Json; path: string}[] = [{value: input, path: '$'}]
   while (pending.length) {
     const {value, path} = pending.pop()!
@@ -140,7 +144,7 @@ export function toolContent(input: Json, present: (value: Json) => Json): Json {
   return present({ parts: content.parts.map(part => {
     try { present({ parts: [part] }); return part }
     catch (error) {
-      if ('text' in part || !(error instanceof Error)) throw error
+      if (!isMediaPart(part) || !(error instanceof Error)) throw error
       return { text: `Media omitted from model context: ${part.mediaType}${part.filename ? ` (${part.filename})` : ''}. ${error.message}. The original Tool result is retained. This omission concerns model presentation, not whether the tool executed or the media exists. The model has not observed the omitted pixels or audio. Use an authorized reader or conversion tool to inspect a supported representation when the task requires it; do not recreate the original effect to obtain another copy.` }
     }
   }) })

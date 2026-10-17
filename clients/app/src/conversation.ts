@@ -2,13 +2,14 @@ import type {Storage} from '../../shared/storage.ts'
 import { Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type HistoryPage, type Page } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation, type PresentedSurface} from '../../../machine/ui/content.ts'
-import { modality, readContent, type Part } from '../../../machine/ports/content.ts'
+import { isMediaPart, modality, readContent, type Part } from '../../../machine/ports/content.ts'
 import {MediaType} from '../../../utils/media-type.ts'
 import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
 import {readConversationActivity, type ConversationActivity} from '../../../machine/ports/activity.ts'
 import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
 import {readConversationConfigure, readConversationRestart, readConversationSettings, type ConversationConfigure, type ConversationRestart, type ConversationSettings} from '../../../machine/ports/settings.ts'
 import {questionResponse} from './message-content.ts'
+import {messageAnnotation, type Annotation} from './annotation.ts'
 import {readClientState} from './client-storage.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
@@ -22,7 +23,9 @@ import {activityReportId} from './activity.ts'
 import {readReply, replyText, type Reply} from './reply.ts'
 
 // A draft may reply to quoted text; the message it becomes carries the quote first.
-export type Draft = Readonly<{ text: string; attachments: readonly Part[]; reply?: Reply }>
+// A drafted attachment keeps where it came from until the message is sent.
+export type DraftAttachment = Part & Readonly<{annotation?: Annotation}>
+export type Draft = Readonly<{ text: string; attachments: readonly DraftAttachment[]; reply?: Reply }>
 type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
 type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
@@ -107,7 +110,7 @@ export function conversationWorking(state: Snapshot): boolean {
 export function unsupportedAttachments(state: Snapshot, attachments: readonly Part[]): boolean {
   const accepted = state.settings?.revision ? state.settings.attachments : undefined
   return !!accepted && attachments.some(part => {
-    if ('file' in part) return false
+    if ('file' in part || 'data' in part) return false
     const kind = modality(part)
     if ('raw' in part && kind !== 'image' && kind !== 'audio' && new MediaType(part.mediaType).textual && accepted.includes('text-file')) return false
     return !accepted.includes('url' in part ? 'link' : kind === 'image' || kind === 'audio' ? kind : 'file')
@@ -255,7 +258,7 @@ export class Conversation extends ObservableState<Snapshot> {
   #decode(text: string | null): Saved {
     const saved = text === null ? {draft: empty} : JSON.parse(text) as Saved
     if (!saved || !saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
-      || saved.draft.reply !== undefined && (typeof saved.draft.reply?.quote !== 'string' || saved.draft.reply.source !== undefined && typeof saved.draft.reply.source !== 'string')
+      || saved.draft.reply !== undefined && (typeof saved.draft.reply?.quote !== 'string' || saved.draft.reply.annotation !== undefined && !Array.isArray(saved.draft.reply.annotation?.target))
       || saved.executionId !== undefined && typeof saved.executionId !== 'string'
       || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
       || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
@@ -528,9 +531,13 @@ export class Conversation extends ObservableState<Snapshot> {
     try {
       let pending = this.#saved.pending
       if (!pending) {
-        const sent = message ?? this.#saved.draft, attachments = sent.attachments, text = replyText(sent.reply, sent.text)
-        if (!change && !text.trim() && !attachments.length) return
-        const content: Json = change ?? (attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text)
+        const sent = message ?? this.#saved.draft, text = replyText(sent.reply, sent.text)
+        if (!change && !text.trim() && !sent.attachments.length) return
+        // Where the quote and the attachments came from is told to the agent in
+        // one annotation after them; the person's view of the message shows none.
+        const annotation = messageAnnotation(sent.text, [sent.reply?.annotation, ...sent.attachments.map(part => part.annotation)])
+        const parts: readonly Part[] = [...(text.trim() ? [{ text }] : []), ...sent.attachments.map(({annotation: _annotation, ...part}) => part as Part), ...(annotation ? [annotation] : [])]
+        const content: Json = change ?? (parts.length === 1 && 'text' in parts[0]! ? text : { parts })
         pending = { id: this.#identity(), content, at: Date.now() }
         const draft = change || message ? this.#saved.draft : empty
         this.#saved = { ...this.#saved, pending, draft }
@@ -655,7 +662,9 @@ export class Conversation extends ObservableState<Snapshot> {
     const reply = restored.quote !== undefined ? {quote: restored.quote} : draft.reply
     this.#saved = {...this.#saved, pending: undefined, draft: {
       text: [restored.text, draft.text].filter(Boolean).join('\n'),
-      attachments: [...parts.filter(part => !('text' in part)), ...draft.attachments],
+      // An annotation describes the draft that was sent; the restored draft is
+      // a new one, without it.
+      attachments: [...parts.filter(isMediaPart), ...draft.attachments],
       ...(reply ? {reply} : {}),
     }}
   }
@@ -687,7 +696,7 @@ export class Conversation extends ObservableState<Snapshot> {
       let presentation = false
       try { presentation = record.kind === 'message' && Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
       let attachments=typeof response?.content==='string' && !!fencedCode(response.content,'attachments')
-      try{attachments ||= record.kind==='message' && !!readContent(response?response.content:record.content)?.parts.some(part=>!('text' in part))}catch{}
+      try{attachments ||= record.kind==='message' && !!readContent(response?response.content:record.content)?.parts.some(isMediaPart)}catch{}
       const declared = record.kind === 'message' && isObject(record.content) && record.content.type === 'ui.presentation'
       const inline = declared || typeof response?.content === 'string' && !!fencedCode(response.content,'spec')
       const audio = record.kind === 'message' && audioInvitation(record.content)

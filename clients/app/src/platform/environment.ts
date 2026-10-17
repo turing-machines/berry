@@ -26,8 +26,14 @@ declare global {
     onStartup(listener: (state: Startup) => void): () => void
     // An area of this window's page in CSS pixels, as PNG bytes at the display's scale.
     capture(area: { x: number; y: number; width: number; height: number }): Promise<Uint8Array>
-    // A drag a page shown in this window hands over, in this window's coordinates.
-    onDrag?(listener: (drag: Readonly<{phase: 'start' | 'move' | 'end' | 'cancel'; x: number; y: number; text?: string; image?: string; source?: string}>) => void): () => void
+    // A drag a page shown in this window hands over, in this window's coordinates,
+    // with the page, the element holding dragged text and the text around it.
+    onDrag?(listener: (drag: Readonly<{phase: 'start' | 'move' | 'end' | 'cancel'; x: number; y: number; text?: string; image?: string
+      page?: Readonly<{url: string; title: string}>; element?: string; quote?: Readonly<{before: string; exact: string; after: string}>}>) => void): () => void
+    // What a page shown in a frame of this window, named by the frame's name,
+    // shows at a point of its viewport: its address, how far it is scrolled and
+    // the element there.
+    inspect?(frame: string, point: { x: number; y: number }): Promise<{ url: string; title: string; scrollX: number; scrollY: number; element?: string } | null>
     // An image a page shows, read by its web address through the desktop's browser.
     image(address: string): Promise<{ bytes: Uint8Array; mediaType: string }>
     browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void>; still(): Promise<Uint8Array> } } }

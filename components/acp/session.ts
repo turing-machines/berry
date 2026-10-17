@@ -1,5 +1,5 @@
 import type {AgentCapabilities, ContentBlock, SessionConfigOption, SessionModeState} from '@agentclientprotocol/sdk'
-import {address, type Json} from '../../machine/memory/value.ts'
+import {address, encode, type Json} from '../../machine/memory/value.ts'
 import {readContent, type Part} from '../../machine/ports/content.ts'
 import {mediaEvidence} from '../../machine/context/evidence.ts'
 import {readConversationSettings, type ConversationSettings, type ConversationSetting} from '../../machine/ports/settings.ts'
@@ -56,6 +56,7 @@ export function promptParts(content: Json): readonly Part[] {
   let text = 0, bytes = 0, nonempty = false
   for (const part of parts) {
     if ('text' in part) {text += Buffer.byteLength(part.text); nonempty ||= !!part.text.trim()}
+    else if ('data' in part) text += Buffer.byteLength(encode(part.data))
     else {
       nonempty = true
       if (part.filename && part.filename.length > 1024) throw new Error('ACP attachment name exceeds its allowance')
@@ -73,6 +74,8 @@ export function promptParts(content: Json): readonly Part[] {
 export function sessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
   return promptParts(content).map(part => {
     if ('text' in part) return {type: 'text', text: part.text}
+    // An agent reads a data part, such as where a quote came from, as its JSON text.
+    if ('data' in part) return {type: 'text', text: encode(part.data)}
     if ('file' in part) return {type: 'text', text: mediaEvidence(part)}
     if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
     const media = new MediaType(part.mediaType), kind = media.type

@@ -1,5 +1,5 @@
 import type {Json} from '../../../machine/memory/value.ts'
-import {readContent, type Part} from '../../../machine/ports/content.ts'
+import {isMediaPart, readContent, type Part} from '../../../machine/ports/content.ts'
 import {readPresentation, readSurface, type Presentation} from '../../../machine/ui/content.ts'
 import type {InputAnswer} from '../../../machine/ui/input.ts'
 import {hasKeys, isObject} from '../../../utils/object.ts'
@@ -50,7 +50,7 @@ export function messageContent(value: Json, mine: boolean): Readonly<{
       try{
         if(block.body.length>262144 || fencedCode(block.after,'attachments'))throw Error('Invalid attachment response')
         const content=readContent(JSON.parse(block.body))
-        if(!content || content.parts.length>32 || content.parts.some(part=>'text' in part))throw Error('Invalid attachments')
+        if(!content || content.parts.length>32 || !content.parts.every(isMediaPart))throw Error('Invalid attachments')
         return {text,parts:content.parts}
       }catch{return {text:[text,'Attachment metadata is invalid.'].filter(Boolean).join('\n'),parts:[]}}
     }

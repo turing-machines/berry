@@ -14,7 +14,8 @@ import {attachmentInfo} from '../attachment.ts'
 import {useEdge} from './feed-entry.tsx'
 import {PanelHeader} from '../ui/panel-header.tsx'
 
-export type MediaPart = Exclude<Part, { text: string }>
+import {isMediaPart, type MediaPart} from '../../../../machine/ports/content.ts'
+export type {MediaPart}
 export const mediaUri = (part: MediaSource['part']): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
 const name = (part: MediaPart) => attachmentInfo(part).name
 const visual = (part: MediaPart) => ['image', 'video'].includes(new MediaType(part.mediaType).type)
@@ -93,7 +94,7 @@ export const ComposerStrip = memo(function ComposerStrip({ parts, onRemove }: { 
   const { color } = useTheme()
   if (!parts.length) return null
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, padding: 2 }}>
-    {parts.map((part, index) => 'text' in part ? null : visual(part) ? <View key={index} style={{ width: 54, height: 54, borderRadius: 11, overflow: 'hidden', backgroundColor: color.fill }}>
+    {parts.map((part, index) => !isMediaPart(part) ? null : visual(part) ? <View key={index} style={{ width: 54, height: 54, borderRadius: 11, overflow: 'hidden', backgroundColor: color.fill }}>
       <Thumbnail part={part} />
       <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${name(part)}`} onPress={() => onRemove(index)} hitSlop={7}
         style={{ position: 'absolute', top: 3, right: 3, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' }}>

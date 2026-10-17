@@ -1,8 +1,8 @@
-import { address, type Json } from '../memory/value.ts'
-import { readContent, type Part } from '../ports/content.ts'
+import { address, encode, type Json } from '../memory/value.ts'
+import { readContent, isMediaPart, type MediaPart } from '../ports/content.ts'
 import { validateBase64 } from '../../utils/base64.ts'
 
-export function mediaEvidence(part: Exclude<Part, {text: string}>): string {
+export function mediaEvidence(part: MediaPart): string {
   return JSON.stringify({recorded_media: {identity: address(part), mediaType: part.mediaType,
     ...(part.filename ? {filename: part.filename} : {}),
     ...('file' in part ? {file: part.file, bytes: part.bytes} : 'raw' in part ? {bytes: part.raw.length * 3 / 4 - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)} : {url: part.url})},
@@ -18,15 +18,14 @@ export function textEvidence(value: Json): Json {
   let content: ReturnType<typeof readContent>
   try { content = readContent(value) }
   catch { /* Ordinary retained application data may also have a field named parts. */ }
-  if (content) return {parts: content.parts.map(part => 'text' in part ? {text: describeEvidenceText(part.text)} : {
-    text: mediaEvidence(part),
-  })}
+  if (content) return {parts: content.parts.map(part => 'text' in part ? {text: describeEvidenceText(part.text)}
+    : 'data' in part ? {text: describeEvidenceText(encode(part.data))} : {text: mediaEvidence(part)})}
   // A native media part may be nested in application input rather than in a
   // model content envelope. Recognize it through the same content validator.
   if (value && typeof value === 'object' && !Array.isArray(value) && 'mediaType' in value) {
     try {
       const part = readContent({parts: [value]})!.parts[0]!
-      if (!('text' in part)) return {text: mediaEvidence(part)}
+      if (isMediaPart(part)) return {text: mediaEvidence(part)}
     } catch { /* Malformed media remains diagnostic evidence, not a valid part. */ }
   }
   if (typeof value === 'string') return describeEvidenceText(value)

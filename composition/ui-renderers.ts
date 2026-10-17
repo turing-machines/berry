@@ -10,7 +10,7 @@ import type {UICatalog} from './ui-catalogs.ts'
 import {catalog, catalogId} from '../adapters/a2ui/catalog.ts'
 import {catalog as jsonCatalog, type JsonRenderCatalog} from '../adapters/json-render/catalog.ts'
 import {jsonRenderFiles,jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
-import {readContent,type Content,type Part} from '../machine/ports/content.ts'
+import {isMediaPart,readContent,type Content,type Part} from '../machine/ports/content.ts'
 import {isObject} from '../utils/object.ts'
 import {readInlineSpec,inlineDocument} from '../adapters/json-render/stream.ts'
 
@@ -62,7 +62,7 @@ export function createJsonRenderer(selected:JsonRenderCatalog):UIRenderer {
       const reference=element.props.reference
       if(element.type==='ReferenceChip' && !element.children?.length && isObject(reference) && reference.kind==='file'){
         const content=readContent({parts:[reference.part!]})
-        if(!content || content.parts.some(part=>'text' in part))return false
+        if(!content || !content.parts.every(isMediaPart))return false
         parts.push(...content.parts);return true
       }
       // Only inert file-only documents project as attachments. Authored state,

@@ -8,6 +8,8 @@ import {Button} from '../ui/button.tsx'
 import {ToolbarControls} from '../ui/control-density.tsx'
 import {metrics} from '../ui/tokens.ts'
 import {useTheme} from '../ui/theme.tsx'
+import {pageArea, type Annotation} from '../annotation.ts'
+import {selectionAnnotation, shownFile} from './selection-source.ts'
 
 type Area = Readonly<{x: number; y: number; width: number; height: number}>
 // A surface offers what is selected, where it is on screen, whether it already
@@ -62,7 +64,8 @@ export function SelectionComment({conversation, children}: SelectionCommentProps
       // The marked text stays visible while the comment field holds the focus.
       const marked = range.cloneRange(), mark = typeof Highlight === 'undefined' ? undefined : new Highlight(marked)
       if (mark) CSS.highlights.set(highlight, mark)
-      present({selected: {kind: 'text', text}, anchor: range.getBoundingClientRect(), framed: false, range: marked, clear: () => {
+      const annotation = selectionAnnotation(range)
+      present({selected: {kind: 'text', text, ...annotation && {annotation}}, anchor: range.getBoundingClientRect(), framed: false, range: marked, clear: () => {
         if (mark && CSS.highlights.get(highlight) === mark) CSS.highlights.delete(highlight)
         const current = document.getSelection()
         if (current?.rangeCount && sameRange(current.getRangeAt(0), marked)) current.removeAllRanges()
@@ -188,6 +191,21 @@ function CommentDialog({offer, conversation, close}: {offer: Offer; conversation
   </div>
 }
 
+// Where an area is: on a page a frame shows, the page's address, the area in
+// the page's own CSS pixels and the element at its centre, as the page reports
+// them through the desktop; on a view of a workspace file, that file. Not
+// knowing never holds the comment back.
+async function areaAnnotation(area: Area, layer: HTMLElement): Promise<Annotation | undefined> {
+  const x = area.x + area.width / 2, y = area.y + area.height / 2
+  const under = document.elementsFromPoint(x, y).filter(element => !layer.contains(element))
+  const frame = under.find((element): element is HTMLIFrameElement => element instanceof HTMLIFrameElement)
+  if (!frame) return shownFile(under[0])
+  const box = frame.getBoundingClientRect()
+  const seen = frame.name ? await window.berry?.inspect?.(frame.name, {x: x - box.left, y: y - box.top}).catch(() => null) : null
+  return pageArea(seen ? {url: seen.url, title: seen.title} : {url: frame.src},
+    {x: area.x - box.left + (seen?.scrollX ?? 0), y: area.y - box.top + (seen?.scrollY ?? 0), width: area.width, height: area.height}, seen?.element)
+}
+
 /** A view's area tool: its button and the layer that selects an area of what
  * the view shows, captured as the person sees it. */
 export function AreaComment({children}: AreaCommentProps) {
@@ -235,7 +253,9 @@ function AreaLayer({offer, capture, done}: {offer(offer: Offer): void; capture(a
       const selected = between(from, point(event))
       if (selected.width < 8 || selected.height < 8) {setArea(undefined); return}
       setArea(selected); setHeld(true)
-      void capture(selected).then(bytes => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'})}, anchor: selected, framed: true, clear: done}),
+      const located = areaAnnotation(selected, layer.current!)
+      void Promise.all([capture(selected), located]).then(([bytes, annotation]) => offer({selected: {kind: 'image', image: new Blob([bytes as Uint8Array<ArrayBuffer>], {type: 'image/png'}),
+        ...annotation && {annotation}}, anchor: selected, framed: true, clear: done}),
         // A capture that fails keeps the selection and says why; dragging again or Escape goes on.
         error => {setHeld(false); setError(failure(error, 'The area could not be captured'))})
     }}>

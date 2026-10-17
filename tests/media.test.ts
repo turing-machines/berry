@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { models } from '../composition/models.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { composeRoutines } from '../composition/native.ts'
-import { readContent } from '../machine/ports/content.ts'
+import { isMediaPart, modality, readContent } from '../machine/ports/content.ts'
+import { encode } from '../machine/memory/value.ts'
 import { userContent as openrouter } from '../components/openrouter/content.ts'
 import { userContent as anthropic } from '../components/anthropic/content.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -36,6 +37,21 @@ test('retained file parts preserve Content edges and present explicit unobserved
     {...part, file: {$ref: 'not-content'}}, {...part, file: {...part.file, access: true}}]) {
     assert.throws(() => readContent({parts: [malformed]}), /Invalid retained file/)
   }
+})
+
+test('a data part is content a model and an agent read as its JSON text, never as media', () => {
+  const data = {'@context': 'http://www.w3.org/ns/anno.jsonld', type: 'Annotation',
+    target: [{type: 'SpecificResource', source: {type: 'resource_link', uri: 'notes.md', name: 'notes.md'}}]}
+  const part = {data, mediaType: 'application/ld+json;profile="http://www.w3.org/ns/anno.jsonld"'}, value = {parts: [{text: 'Rename this'}, part]}
+  assert.deepEqual(readContent(value), value)
+  assert.deepEqual(readContent({parts: [{data: null}]}), {parts: [{data: null}]})
+  assert.equal(modality(part), 'text')
+  assert.equal(isMediaPart(part), false)
+  // A model that reads only text reads it; no provider receives a part it has no form for.
+  for (const compile of [openrouter, anthropic]) assert.deepEqual(compile(value, ['text']), [{type: 'text', text: 'Rename this'}, {type: 'text', text: encode(data)}])
+  assert.deepEqual(sessionPrompt(value, {})[1], {type: 'text', text: encode(data)})
+  for (const malformed of [{data, raw: 'AAAA'}, {data, filename: 'annotation.json'}, {data, mediaType: 'not a media type'}])
+    assert.throws(() => readContent({parts: [malformed]}))
 })
 
 test('content accepts open MIME types and rejects malformed, ambiguous or credential-bearing media', () => {

@@ -91,6 +91,27 @@ async function selectText(target: Page, scope: Locator, text: string) {
   await drag(target, {x: box.left + 1, y: box.y}, {x: box.right - 1, y: box.y})
 }
 
+// The annotation a sent message carries for the agent, as History keeps it.
+const annotationMediaType = 'application/ld+json;profile="http://www.w3.org/ns/anno.jsonld"'
+type Annotated = {'@context': string; type: string; motivation: string; body?: {value: string; purpose: string}[]
+  target: {source: {type: string; uri: string; name: string; mimeType?: string}; selector?: Selector | Selector[]}[]}
+type Selector = {type: string; value?: string; exact?: string; start?: number; end?: number; refinedBy?: Selector}
+function annotationOf(content: unknown): Annotated {
+  const parts = (content as {parts?: {data?: unknown; mediaType?: string}[]}).parts ?? []
+  const annotated = parts.filter(part => 'data' in part)
+  assert.equal(annotated.length, 1, 'A message carries one annotation')
+  assert.equal(annotated[0]!.mediaType, annotationMediaType)
+  const data = annotated[0]!.data as Annotated
+  assert.deepEqual([data['@context'], data.type, data.motivation], ['http://www.w3.org/ns/anno.jsonld', 'Annotation', 'commenting'])
+  assert.ok(data.target.every(target => target.source.type === 'resource_link'))
+  return data
+}
+// Each target as its source and selectors, the site's own address written <site>/.
+function targetsOf(annotation: Annotated, site: string): string[] {
+  const selector = (item: Selector): string => `${item.type}(${item.value ?? item.exact ?? `${item.start},${item.end}`})${item.refinedBy ? '>' + selector(item.refinedBy) : ''}`
+  return annotation.target.map(target => [target.source.uri.replace(site, '<site>/'), ...[target.selector ?? []].flat().map(selector)].join(' '))
+}
+
 export default async function run(session: DesktopSession) {
   assert.equal(process.platform, 'win32')
   const packaged = await import(pathToFileURL(join(dirname(process.execPath), '../host/adapters/code/javascript.ts')).href)
@@ -178,7 +199,14 @@ export default async function run(session: DesktopSession) {
     const areaText = 'Darken this blue\nand round its corners'
     const sent = await session.wait(inputs, values => values.length === before + 1)
     const area = sent.at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
-    assert.equal(area.parts.length, 2)
+    assert.equal(area.parts.length, 3)
+    // The agent is told where the area is: on the page, in its CSS pixels, over its block.
+    const siteUrl = await site.locator('body').evaluate(() => location.href)
+    const frameBox = (await panel.locator('iframe[title="Sample site"]').boundingBox())!
+    const sources: Record<string, string[]> = {}, notes: Record<string, string[]> = {}
+    sources.area = targetsOf(annotationOf(area), siteUrl)
+    assert.deepEqual(sources.area, [`<site>/ FragmentSelector(xywh=${Math.round(from.x - frameBox.x)},${Math.round(from.y - frameBox.y)},160,100)`, '<site>/ CssSelector(#swatch)'])
+    assert.equal(annotationOf(area).body?.[0]?.value, 'Darken this blue\nand round its corners')
     assert.equal(area.parts[0]!.text, areaText)
     assert.equal(area.parts[1]!.mediaType, 'image/png')
     assert.equal(area.parts[1]!.filename, 'selection.png')
@@ -246,7 +274,11 @@ export default async function run(session: DesktopSession) {
     await expect(dialog).toBeHidden()
     const quoted = '> Sample site\n\nUse a larger heading'
     const after = await session.wait(inputs, values => values.length === before + 2)
-    assert.equal(after.at(-1), quoted)
+    const commented = after.at(-1) as {parts: {text?: string}[]}
+    assert.equal(commented.parts[0]!.text, quoted)
+    sources.text = targetsOf(annotationOf(commented), siteUrl)
+    const at = page.indexOf('<h1>Sample site') + 4
+    assert.deepEqual(sources.text, [`sample/program/index.html TextQuoteSelector(Sample site) TextPositionSelector(${at},${at + 11}) FragmentSelector(line=4,5)`])
     await expect(main.getByTestId('message-bubble').filter({hasText: 'Use a larger heading'})).toHaveCount(1)
     assert.equal(await window.evaluate(() => CSS.highlights.has('berry-comment')), false)
 
@@ -336,9 +368,12 @@ export default async function run(session: DesktopSession) {
     assert.equal((await inputs()).length, before + 2)
     await composer.press('Enter')
     const dropped = (await session.wait(inputs, values => values.length === before + 3)).at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
-    assert.deepEqual(dropped.parts.map(part => part.text ?? part.filename), ['Unsent draft', 'index.html', 'notes.txt'])
-    assert.equal(Buffer.from(dropped.parts[1]!.raw!, 'base64').toString(), page)
-    assert.equal(Buffer.from(dropped.parts[2]!.raw!, 'base64').toString(), 'Notes from the system.')
+    sources.dropped = targetsOf(annotationOf(dropped), siteUrl)
+    assert.deepEqual(sources.dropped, ['sample/program/index.html'])
+    const droppedParts = dropped.parts.filter(part => !('data' in part))
+    assert.deepEqual(droppedParts.map(part => part.text ?? part.filename), ['Unsent draft', 'index.html', 'notes.txt'])
+    assert.equal(Buffer.from(droppedParts[1]!.raw!, 'base64').toString(), page)
+    assert.equal(Buffer.from(droppedParts[2]!.raw!, 'base64').toString(), 'Notes from the system.')
     await expect(composer).toHaveValue('')
     await shot('drop-message.png')
 
@@ -427,8 +462,19 @@ export default async function run(session: DesktopSession) {
     await width(1400)
     await composer.press('Enter')
     const replied = (await session.wait(inputs, values => values.length === before + 4)).at(-1) as {parts: {text?: string; mediaType?: string; filename?: string; raw?: string}[]}
-    assert.deepEqual(replied.parts.map(part => part.text ?? part.filename), ['> Sample site\n\nLike this heading', 'mark.png', 'photo.png'])
-    for (const part of replied.parts.slice(1)) {
+    // The page text by its element and quote, the picture by its address, the
+    // file's picture by its path; the static site names no workspace file.
+    const reply = annotationOf(replied)
+    sources.replied = targetsOf(reply, siteUrl)
+    notes.replied = (reply.body ?? []).map(body => `${body.purpose}: ${body.value.replaceAll(siteUrl, '<site>/')}`)
+    assert.equal(sources.replied.length, 3)
+    assert.deepEqual(sources.replied, ['<site>/ CssSelector(body > h1)>TextQuoteSelector(Sample site)', '<site>/mark.png', 'sample/photo.png'])
+    assert.deepEqual(notes.replied, ['commenting: Like this heading',
+      'describing: The workspace file serving <site>/ is not known: its service serves an installed site, not a workspace directory.',
+      'describing: The workspace file serving <site>/mark.png is not known: its service serves an installed site, not a workspace directory.'])
+    const repliedParts = replied.parts.filter(part => !('data' in part))
+    assert.deepEqual(repliedParts.map(part => part.text ?? part.filename), ['> Sample site\n\nLike this heading', 'mark.png', 'photo.png'])
+    for (const part of repliedParts.slice(1)) {
       assert.equal(part.mediaType, 'image/png')
       assert.ok(Buffer.from(part.raw!, 'base64').equals(mark), 'An attached image is the bytes the site serves and the file holds')
     }
@@ -518,8 +564,23 @@ export default async function run(session: DesktopSession) {
     await chip.getByRole('button', {name: 'Remove reply', exact: true}).click()
     await expect(chip).toHaveCount(0)
     assert.equal((await inputs()).length, before + 5)
-    const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: dropped.parts.map(part => part.text ?? part.filename),
-      replied: replied.parts.map(part => part.text ?? part.filename), quotes, errors}
+    // The last of the agent's answers, which the selection below marks.
+    const noted = main.getByTestId('message-bubble').filter({hasText: /^Noted\.$/}).last()
+    const notedId = (await noted.locator('xpath=ancestor::*[@data-testid="conversation-message"][1]').getAttribute('data-message-id'))!
+    await selectText(window, main, 'Noted.')
+    await expect(dialog).toBeVisible()
+    await window.keyboard.type('Why noted?')
+    await window.keyboard.press('Enter')
+    const chat = (await session.wait(inputs, values => values.length === before + 6)).at(-1) as {parts: {text?: string}[]}
+    assert.equal(chat.parts[0]!.text, '> Noted.\n\nWhy noted?')
+    assert.deepEqual(annotationOf(chat).target, [{type: 'SpecificResource', source: {type: 'resource_link', uri: notedId, name: 'message'}}])
+    sources.chat = targetsOf(annotationOf(chat), siteUrl).map(target => target === notedId ? '<message>' : target)
+    await expect(said('Why noted?')).toHaveCount(1)
+    for (const term of ['@context', 'resource_link', 'SpecificResource', 'Selector', 'xywh=']) await expect(main).not.toContainText(term)
+    await expect(main.locator('[data-composer]')).not.toContainText('resource_link')
+    await shot('annotated-feed.png')
+    const result = {installations: f.installs().length, ratio, display, pixels, area: areaText, quoted, dropped: droppedParts.map(part => part.text ?? part.filename),
+      replied: repliedParts.map(part => part.text ?? part.filename), quotes, sources, notes, errors}
     await session.evidence.json('result', result)
     assert.deepEqual(errors, [])
   } finally {

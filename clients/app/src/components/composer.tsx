@@ -28,7 +28,7 @@ export function useAttachments(conversation: Conversation) {
       const picked = await source(attachmentAllowance(conversation.snapshot().draft.attachments))
       try {
         let inline = conversation.snapshot().draft.attachments.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
-        for (const {file, filename} of picked) {
+        for (const {file, filename, annotation} of picked) {
           attachmentAllowance(conversation.snapshot().draft.attachments, file.size)
           const small = inlined(file, inline)
           setTransfer(`${small ? 'Reading' : 'Uploading'} ${filename}…`)
@@ -36,7 +36,7 @@ export function useAttachments(conversation: Conversation) {
           if (small) inline += file.size
           if (!same()) throw new Error(`Another conversation is open now; ${filename} was not attached.`)
           const current = conversation.snapshot()
-          await conversation.edit({...current.draft, attachments: [...current.draft.attachments, part]})
+          await conversation.edit({...current.draft, attachments: [...current.draft.attachments, annotation ? {...part, annotation} : part]})
         }
       } finally {for (const file of picked) file.release?.()}
     }

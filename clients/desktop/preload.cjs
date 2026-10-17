@@ -1,5 +1,39 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+// An element of the page named so that it is found again: by its nearest
+// identified ancestor, then step by step by tag and place among its siblings.
+function selectorOf(element) {
+  const steps = []
+  for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+    if (node.id && document.querySelectorAll('#' + CSS.escape(node.id)).length === 1) {steps.unshift('#' + CSS.escape(node.id)); break}
+    const tag = node.localName, same = [...node.parentElement?.children ?? [node]].filter(child => child.localName === tag)
+    steps.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(node) + 1})` : tag)
+  }
+  return (steps.join(' > ') || 'html').slice(0, 1024)
+}
+const page = () => ({url: location.href, title: document.title.slice(0, 200)})
+
+// Selected text by the element holding it, its own text and the text just
+// before and after it there, which tell it apart from the same words elsewhere.
+function quoted(selection) {
+  const range = selection.rangeCount ? selection.getRangeAt(0) : undefined
+  if (!range) return {}
+  // The element the text is in: a selection that runs on only into the space
+  // before the next block, as a triple click makes, is still its own block's.
+  const selected = range.toString(), span = document.createRange()
+  let element = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement
+  while (element && !element.contains(range.endContainer)) {
+    span.setStart(range.startContainer, range.startOffset); span.setEnd(element, element.childNodes.length)
+    const within = span.toString()
+    if (selected.startsWith(within) && !selected.slice(within.length).trim()) break
+    element = element.parentElement
+  }
+  if (!element) return {}
+  span.setStart(element, 0); span.setEnd(range.startContainer, range.startOffset)
+  const text = element.textContent ?? '', start = span.toString().length, exact = text.slice(start, start + selected.length)
+  return {element: selectorOf(element), quote: {before: text.slice(Math.max(0, start - 64), start), exact, after: text.slice(start + exact.length, start + exact.length + 64)}}
+}
+
 // The browser refuses a drag from a page of another origin into the page that
 // embeds it (https://crbug.com/59081), so text selected in a site Berry shows,
 // or an image on it, could not be dragged into a conversation. In those pages
@@ -11,12 +45,12 @@ function relayDrags() {
     const target = event.target instanceof Element ? event.target : event.target?.parentElement
     if (!event.isTrusted || event.defaultPrevented || !target || target.closest('[draggable="true"]')) return
     const image = target instanceof HTMLImageElement ? target.currentSrc || target.src : ''
-    const text = image ? '' : String(getSelection() ?? '')
+    const selection = getSelection(), text = image ? '' : String(selection ?? '')
     if (image ? !/^(https?:|data:image\/)/.test(image) || image.length > 20971520 : !text.trim() || text.length > 102400) return
     event.preventDefault()
     const root = document.documentElement, cursor = root.style.cursor
     const send = (phase, pointer) => ipcRenderer.send('view:drag', {phase, x: pointer.screenX, y: pointer.screenY,
-      ...(phase === 'start' ? image ? {image} : {text, source: document.title.slice(0, 200)} : {})})
+      ...(phase === 'start' ? image ? {image} : {text, page: page(), ...quoted(selection)} : {})})
     const move = pointer => send('move', pointer)
     const select = selection => selection.preventDefault()
     const finish = (phase, pointer) => {
@@ -36,7 +70,16 @@ function relayDrags() {
   })
 }
 
-if (!process.isMainFrame) relayDrags()
+// The window asks what this page shows at a point of its viewport, such as
+// under an area a person comments on.
+function answerInspections() {
+  ipcRenderer.on('view:inspect', (_event, request) => {
+    const element = document.elementFromPoint(request.x, request.y)
+    ipcRenderer.send('view:inspected', {id: request.id, ...page(), scrollX, scrollY, ...(element ? {element: selectorOf(element)} : {})})
+  })
+}
+
+if (!process.isMainFrame) {relayDrags(); answerInspections()}
 else {
 // One native subscription per document; individual frames own disposable
 // callbacks. Retaining several cards must not multiply IPC event listeners.
@@ -67,6 +110,7 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
   showFiles: () => ipcRenderer.invoke('view:files'),
   capture: area => picture('view:capture', area),
   image: address => picture('view:image', address),
+  inspect: (frame, point) => picture('view:inspect', frame, point),
   shortcut: target => ipcRenderer.invoke('view:shortcut', target),
   close: () => ipcRenderer.invoke('view:close'),
   notify: notice => ipcRenderer.invoke('notifications:show', notice),

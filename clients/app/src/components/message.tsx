@@ -12,7 +12,7 @@ import {InlineUI} from './inline-ui.tsx'
 import {Prose} from '../platform/prose'
 import {isObject} from '../../../../utils/object.ts'
 import {fencedCode} from '../../../../utils/markdown.ts'
-import {readContent} from '../../../../machine/ports/content.ts'
+import {isMediaPart, readContent} from '../../../../machine/ports/content.ts'
 import {readReply} from '../reply.ts'
 import {QuoteBubble} from './reply.tsx'
 
@@ -39,7 +39,7 @@ function MessageBody({value,mine,provisional,inert=false,onOpen}: {value:Json;mi
   const retained = inert ? readContent(value) : undefined
   const {text,parts}=inert ? {text: retained ? retained.parts.filter(part => 'text' in part).map(part => part.text).join('\n')
     : typeof value === 'string' ? value : JSON.stringify(value), parts: retained?.parts ?? []} : messageContent(value,mine)
-  const media = parts.filter((part): part is MediaPart => !('text' in part))
+  const media = parts.filter(isMediaPart)
   // A person's message that opens with a quote replies to it, as in messengers.
   const reply: Readonly<{quote?: string; text: string}> = mine ? readReply(text) : {text}
   const bubble = !!reply.text && <View testID="message-bubble" style={{ maxWidth: mine ? '80%' : '100%', opacity: mine && provisional ? 0.72 : 1, borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),

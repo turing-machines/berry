@@ -19,7 +19,7 @@ export async function prepareAttachments(content: Json, capabilities: AgentCapab
   let total = 0
   for (const part of promptParts(content)) {
     signal.throwIfAborted()
-    if ('text' in part || 'url' in part) {result.push(...sessionPrompt({parts: [part]}, capabilities)); continue}
+    if ('text' in part || 'data' in part || 'url' in part) {result.push(...sessionPrompt({parts: [part]}, capabilities)); continue}
     if ('file' in part) {
       if (!memory) throw new Error('The attached file is not available to this operation. Nothing was sent.')
       const file = readFile(await memory.get(part.file.$ref))

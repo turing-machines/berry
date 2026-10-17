@@ -30,7 +30,7 @@ import {SessionSettings} from './conversation-settings.tsx'
 import {offerReference, offerUnavailable, resolveOffer, serviceUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {openExternalLink} from '../platform/external-link'
-import {LinkDestinations, serviceAt, type LinkResolver} from '../links.ts'
+import {LinkDestinations, serviceAt, servedFile, type LinkResolver} from '../links.ts'
 import {WindowInset, useWindowInset} from '../ui/window-inset.tsx'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
@@ -329,7 +329,7 @@ export function AgentWorkspace({api, state, feed, active=true, focused=true, env
         <ConversationFeed conversation={feed} api={api} environment={environment}
         readOnly={!!state.work && !state.work.acceptsInput}
         onOpen={openAttachment} onPresent={(source, title) => setPanel({type: 'surface', source, title})}
-        onInstance={showAgent} newConversation={newConversation} manage={manage}
+        onInstance={showAgent} newConversation={newConversation} manage={manage} served={href => servedFile(services, href)}
         sender={id => {const item = state.instances?.find(item => item.id === id); return item && displayName(item)}} /></WindowInset.Provider> : null
         : <Activity api={api} executionId={state.executionId} instanceId={state.work ? undefined : instanceId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}

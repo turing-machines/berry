@@ -1,9 +1,11 @@
+import type {Annotation} from './annotation.ts'
+
 // A reply quotes text above a message, as messengers show one. The message
 // carries it as its leading Markdown block quote followed by a blank line: a
 // model reads the quoted text as text, and messages sent before replies existed
-// read as replies without being rewritten. The source names where the quote
-// came from while it is drafted; it is not part of the message.
-export type Reply = Readonly<{quote: string; source?: string}>
+// read as replies without being rewritten. Where the quote came from is its
+// annotation, which the message carries for the agent apart from its text.
+export type Reply = Readonly<{quote: string; annotation?: Annotation}>
 
 // Markdown's block quote, line by line, so the quoted text keeps its lines and
 // their indentation; blank lines around the quote are not part of it.

@@ -13,6 +13,7 @@ import {Composer, useAttachments} from './composer.tsx'
 import {workspaceFiles} from './workspace-pane.tsx'
 import {FileDrop, imageFile} from '../platform/file-drop'
 import type {Dropped} from '../platform/contracts.ts'
+import type {Served} from '../annotation.ts'
 import {Message} from './message.tsx'
 import {FeedEntry} from './feed-entry.tsx'
 import {ActivityMessage, type ActivityState} from './activity-message.tsx'
@@ -28,9 +29,11 @@ import {displayName} from '../ui/collection.tsx'
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'})
 
-export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onInstance, newConversation, manage, readOnly=false, sender}: {
+export function ConversationFeed({conversation, api, environment, onOpen, onPresent, onInstance, newConversation, manage, readOnly=false, sender, served}: {
   conversation: Conversation; api: Api; environment: Environment
   readOnly?: boolean
+  // The workspace file a page shown in this window comes from, when that is known.
+  served?: ((url: string) => Served | undefined) | undefined
   // The name of a conversation that sent a message here.
   sender?: ((instance: string) => string | undefined) | undefined
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
@@ -112,7 +115,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
     if (dropped.files.length || dropped.entries.length || dropped.images.length) void attachments.add(async allowance =>
       [...dropped.files, ...await workspaceFiles(api, dropped.entries, allowance), ...await Promise.all(dropped.images.map(imageFile))])
   } : undefined
-  return <FileDrop onDrop={drop}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+  return <FileDrop onDrop={drop} served={served}><KeyboardAvoidingView style={{flex: 1, minWidth: 0, minHeight: 0}} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     {hydrated.current === identity ? <ConversationList key={identity}
       ref={list} conversation={conversation} state={feedState} inset={composerHeight + 64} onAtBottom={setAtBottom}
       header={state.loadingHistory ? <ActivityIndicator color={color.muted} /> : null}
