@@ -112,8 +112,10 @@ test('a navigation reports an empty first screen and each resource that failed, 
   const server = createServer((request, response) => {
     if (request.url === '/assets/officer.png') { response.writeHead(404); response.end('Not found'); return }
     if (request.url === '/favicon.ico') { response.writeHead(204); response.end(); return }
+    if (request.url === '/heavy.css') { response.setHeader('content-type', 'text/css'); response.end('/*' + 'x'.repeat(2_000_000) + '*/'); return }
     response.setHeader('content-type', 'text/html')
     if (request.url === '/blank') { response.end('<!doctype html><title>Blank</title><body style="margin:0;background:#000"><div style="height:300vh"></div><p>Far below</p></body>'); return }
+    if (request.url === '/heavy') { response.end('<!doctype html><title>Heavy</title><link rel="stylesheet" href="/heavy.css"><h1>Heavy site</h1>'); return }
     if (request.url === '/broken') { response.end('<!doctype html><title>Broken</title><h1>Archive</h1><img alt="Officer" src="/assets/officer.png">'); return }
     response.end('<!doctype html><title>Healthy</title><h1>Healthy site</h1>')
   })
@@ -136,4 +138,7 @@ test('a navigation reports an empty first screen and each resource that failed, 
   assert.equal(healthy.first_screen, 'content')
   assert.deepEqual(healthy.failed, [])
   assert.deepEqual(healthy.loading, [])
+  const heavy = JSON.parse((await navigate('/heavy'))!)
+  assert.ok(heavy.weight.bytes >= 2_000_004, JSON.stringify(heavy.weight))
+  assert.deepEqual(heavy.weight.largest[0], {url: url + '/heavy.css', bytes: 2_000_004}, 'The weight names what a visitor downloads most')
 })

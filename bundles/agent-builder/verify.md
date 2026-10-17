@@ -155,7 +155,9 @@ identity differs. Never mark it not_observed because installation is pending.
 Exercise the candidate the way its user does: the real interface, the process
 behind it, the routine it calls and the data that results, in one journey.
 Evidence is an action with its expected and actual result; a build, a click or
-a status code alone proves no effect.
+a status code alone proves no effect. When the goal changes part of a delivered
+result, observe that part where it changed; for the rest, one look that the
+page still opens as before is enough, not a new walk through every section.
 
 The builder's scripts in candidate.verification are claims until you run them.
 Read each and judge whether it exercises the requirement the way its user meets

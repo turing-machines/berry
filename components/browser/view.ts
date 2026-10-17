@@ -55,8 +55,11 @@ export class BrowserView implements HostChannel {
         if (visible.length < 8) visible.push({tag: node.localName, id: node.id.slice(0, 128), display: getComputedStyle(node).display})
       }
       const failed = new Map<string, string>(), loading = new Set<string>(), complete = document.readyState === 'complete'
-      for (const entry of performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+      const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[]
+      for (const entry of resources)
         if (entry.responseStatus >= 400) failed.set(entry.name, `HTTP ${entry.responseStatus}`)
+      // What a visitor downloads: the page's resources by their encoded bytes.
+      const sized = resources.map(entry => ({url: entry.name, bytes: entry.encodedBodySize})).filter(entry => entry.bytes > 0)
       for (const image of document.images) if (image.currentSrc && !failed.has(image.currentSrc))
         if (!image.complete) loading.add(image.currentSrc); else if (!image.naturalWidth) failed.set(image.currentSrc, 'image did not load')
       for (const video of document.querySelectorAll('video')) if (video.error) failed.set(video.currentSrc || video.src, 'video did not load')
@@ -74,6 +77,7 @@ export class BrowserView implements HostChannel {
           : node instanceof HTMLCanvasElement || node instanceof SVGSVGElement
             || [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && !!child.textContent?.trim())) && shown(node))
       return {first_screen: content ? 'content' : 'empty', document: document.readyState,
+        weight: {bytes: sized.reduce((sum, entry) => sum + entry.bytes, 0), largest: sized.sort((a, b) => b.bytes - a.bytes).slice(0, 3)},
         failed: [...failed].slice(0, 12).map(([url, reason]) => ({url, reason})), loading: [...loading].slice(0, 8),
         checked, unchecked: nodes.length - checked, visible_hidden_count: count, visible_hidden: visible}
     })
