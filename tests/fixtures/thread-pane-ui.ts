@@ -1,4 +1,26 @@
 import type {Page, Locator, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
+import {settings} from './client-navigation.ts'
+
+// A screenshot's most frequent color and the share of its pixels within a few levels of it.
+const dominant = (page: Page, png: Buffer) => page.evaluate(async bytes => {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], {type: 'image/png'}))
+  const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!
+  context.drawImage(bitmap, 0, 0)
+  const data = context.getImageData(0, 0, bitmap.width, bitmap.height).data, counts = new Map<number, number>()
+  for (let index = 0; index < data.length; index += 4) {
+    const key = data[index]! << 16 | data[index + 1]! << 8 | data[index + 2]!
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const [top] = [...counts].sort((a, b) => b[1] - a[1])[0]!, color = [top >> 16 & 255, top >> 8 & 255, top & 255]
+  let near = 0
+  for (let index = 0; index < data.length; index += 4) if (color.every((value, channel) => Math.abs(data[index + channel]! - value) <= 6)) near++
+  return {color, share: near / (data.length / 4)}
+}, [...png])
+const oneColor = async (page: Page, png: Buffer) => (await dominant(page, png)).share
+const sameColor = async (page: Page, a: Buffer, b: Buffer) => {
+  const [first, second] = await Promise.all([dominant(page, a), dominant(page, b)])
+  return first.color.every((value, channel) => Math.abs(value - second.color[channel]!) <= 6)
+}
 
 // A thread opens beside the conversation as in a chat app: its card names the
 // agent, the request and the thread's state; the pane reaches the window's top
@@ -71,7 +93,34 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   await expect(dock.getByText('Itinerary ready: Alfama on Saturday, Belém on Sunday.', {exact: true})).toBeVisible()
   await expect(pane.getByText('Ready', {exact: true})).toBeVisible()
   await expect(card.getByTestId('catalog-reference-status')).toHaveText('Ready', {timeout: 30000})
+  // Messages scrolled under the pane's bar fade out beneath it, in every style
+  // and theme: beside its name and state the bar shows one color, not the text.
+  const legible = async (look: string) => {
+    expect(await thread.evaluate(node => [...node.querySelectorAll('[data-testid="message-bubble"]')]
+      .some(row => {const rect = row.getBoundingClientRect(); return rect.top < 36 && rect.bottom > 12})), `${look}: a message lies under the bar`).toBe(true)
+    const state = await box(pane.getByRole('status')), shut = await box(dock.getByRole('button', {name: 'Close side panel', exact: true}))
+    const left = state.x + state.width + 6, clip = {x: left, y: state.y - 4, width: shut.x - 6 - left, height: state.height + 8}
+    expect(clip.width, look).toBeGreaterThan(24)
+    expect(await oneColor(page, await page.screenshot({clip})), `${look}: scrolled messages show through the bar`).toBeGreaterThanOrEqual(0.98)
+    // The window bar beside it lies over the same ground, without a band of its own.
+    const menu = await box(page.getByRole('button', {name: 'Agent menu', exact: true})), windowBar = await box(page.locator('#window-bar'))
+    const beside = {x: menu.x + menu.width + 12, y: clip.y, width: windowBar.x + windowBar.width - 12 - (menu.x + menu.width + 12), height: clip.height}
+    const [paneColor, barColor] = await Promise.all([page.screenshot({clip: {...clip, width: 4}}), page.screenshot({clip: {...beside, width: 4}})])
+    expect(await oneColor(page, await page.screenshot({clip: beside})), `${look}: the window bar shows one color`).toBeGreaterThanOrEqual(0.98)
+    expect(await sameColor(page, paneColor, barColor), `${look}: both bars lie over one ground`).toBe(true)
+  }
+  await legible('Berry light')
   await screenshot('thread-pane.png')
+  for (const [style, theme] of [['Minimalism', 'Light'], ['Minimalism', 'Dark'], ['Berry', 'Dark'], ['Berry', 'Light']] as const) {
+    await settings(page)
+    await page.getByRole('button', {name: style, exact: true}).click()
+    await page.getByRole('button', {name: theme, exact: true}).click()
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
+    await expect(dock.getByTestId('pane-title')).toHaveText('Trip planner')
+    await expect(dock.getByText('Itinerary ready: Alfama on Saturday, Belém on Sunday.', {exact: true})).toBeVisible()
+    await legible(`${style} ${theme.toLowerCase()}`)
+    if (style !== 'Berry' || theme !== 'Light') await screenshot(`thread-pane-${style.toLowerCase()}-${theme.toLowerCase()}.png`)
+  }
 
   // A thread the thread starts opens in its place, with the way back.
   await threadComposer.fill('Ask the researcher')

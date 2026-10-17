@@ -3,6 +3,7 @@ import {View} from 'react-native'
 import {PaneBar, WindowBar, windowBarInset} from '../platform/window-bar'
 import type {BarControl, WindowBarProps} from '../ui/contracts.ts'
 import {WindowInset} from '../ui/window-inset.tsx'
+import {useStyle} from '../ui/style.tsx'
 
 type Slot = WindowBarProps & {owner: object}
 type Pane = Readonly<{owner: object; left: number; covers: boolean}>
@@ -16,7 +17,9 @@ export function WindowFrame({children, title}: {children: ReactNode; title: ((va
   const [slot, setSlot] = useState<Slot>(), [pane, setPane] = useState<Pane>()
   const value = useMemo<Frame>(() => ({title: setSlot, pane: setPane}), [])
   useLayoutEffect(() => {title?.(slot?.title ?? '')}, [title, slot?.title])
-  return <Frame.Provider value={value}><View style={{flex: 1, minHeight: 0, paddingTop: windowBarInset}}>
+  // Content fading out under the bar shows the ground beneath it.
+  const {color} = useStyle()
+  return <Frame.Provider value={value}><View style={{flex: 1, minHeight: 0, paddingTop: windowBarInset, backgroundColor: color.ground}}>
     <WindowBar {...slot} title={slot?.title || 'Berry'} pane={pane} />
     <WindowInset.Provider value={windowBarInset}>{children}</WindowInset.Provider>
   </View></Frame.Provider>

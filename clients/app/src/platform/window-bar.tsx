@@ -57,6 +57,14 @@ function titlebarArea() {
   return {start, buttons, end: chrome ? `calc(${start} + env(titlebar-area-width, calc(100vw - ${buttons})))` : '100vw'}
 }
 
+// Content that scrolls under a bar, the window's or a pane's, fades out beneath
+// it whatever the bar draws: a gradient band alone, or a floating style's none,
+// left scrolled text crossing the bar's title and controls. Below the bar the
+// content is whole.
+export function fadeUnderBar(inset: number): CSSProperties {
+  return inset ? {maskImage: `linear-gradient(to bottom, transparent ${inset - 12}px, #000 ${inset + 4}px)`} : {}
+}
+
 function useBand(): CSSProperties {
   const {color, font, windowBar} = useStyle()
   return {zIndex: 10, height: windowBarInset, color: color.ink, fontFamily: font.sans, boxSizing: 'border-box', userSelect: 'none',
