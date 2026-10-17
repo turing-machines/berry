@@ -59,7 +59,8 @@ dedicated `/images` and `/videos` JSON APIs. Its Sora/image convenience methods
 have different schemas. SDK retries are disabled. Control owns bounded recovery;
 the provider retains original jobs in its existing scoped State. Content retains
 bytes; results contain file references and provider observations. Image response
-buffering is bounded to 48 MiB; video retention to 256 MiB. SDK-only hidden
+buffering is bounded to 48 MiB; a video of any size is retained, reordered whole to
+play while it downloads. SDK-only hidden
 response metadata is excluded from machine JSON.
 
 After an acknowledged video submission, failed polls/downloads request recovery

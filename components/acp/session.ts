@@ -53,19 +53,17 @@ export function sessionConfiguration(metadata: SessionMetadata): SessionConfigur
 export function promptParts(content: Json): readonly Part[] {
   const parts = typeof content === 'string' ? [{text: content}] : readContent(content)?.parts
   if (!parts?.length || parts.length > 32) throw new Error('ACP accepts text or at most 32 content parts')
-  let text = 0, bytes = 0, nonempty = false
+  // ACP sets no size on content; the frame it travels in bounds a prompt.
+  let nonempty = false
   for (const part of parts) {
-    if ('text' in part) {text += Buffer.byteLength(part.text); nonempty ||= !!part.text.trim()}
-    else if ('data' in part) text += Buffer.byteLength(encode(part.data))
-    else {
+    if ('text' in part) nonempty ||= !!part.text.trim()
+    else if (!('data' in part)) {
       nonempty = true
       if (part.filename && part.filename.length > 1024) throw new Error('ACP attachment name exceeds its allowance')
-      if ('raw' in part) bytes += Buffer.byteLength(part.raw, 'base64')
-      else if ('file' in part) text += Buffer.byteLength(mediaEvidence(part))
-      else if (part.url.length > 8192) throw new Error('ACP attachment link exceeds its allowance')
+      if ('url' in part && part.url.length > 8192) throw new Error('ACP attachment link exceeds its allowance')
     }
   }
-  if (!nonempty || text > 65536 || bytes > 3 * 1048576) throw new Error('ACP accepts nonempty content up to 64 KiB of text and 3 MiB of attachments')
+  if (!nonempty) throw new Error('ACP accepts nonempty content')
   return parts
 }
 

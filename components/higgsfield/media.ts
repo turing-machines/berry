@@ -1,3 +1,4 @@
+import {constants} from 'node:buffer'
 import {createHiggsfieldClient, APIError, AuthenticationError, BadInputError, NotEnoughCreditsError, ValidationError} from '@higgsfield/client/v2'
 import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
@@ -179,7 +180,8 @@ export class HiggsfieldMedia extends MediaGenerationResource {
         const chunks: Uint8Array[] = []
         let bytes = 0
         for await (const chunk of response.body) {
-          signal.throwIfAborted(); bytes += chunk.length; if (bytes > 256 * 1024 * 1024) throw new Error('Output exceeds 256 MiB'); chunks.push(chunk)
+          // A video is reordered whole to play while it downloads; one buffer holds it.
+          signal.throwIfAborted(); bytes += chunk.length; if (bytes > constants.MAX_LENGTH) throw new Error('Output exceeds what one buffer holds'); chunks.push(chunk)
         }
         // A video is kept ready to play while it downloads, its streams unchanged.
         const media = mime.essence === 'video/mp4' ? fastStart(Buffer.concat(chunks)) : Buffer.concat(chunks)

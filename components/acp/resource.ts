@@ -1091,6 +1091,11 @@ export class ACPResource extends Resource {
           refusal = 'Could not make the attachments available to this agent. Your message was not sent.'
         }
       }
+      // ACP sets no size on a prompt; it travels in one frame of this connection.
+      // A prompt that frame cannot carry is refused before it is sent.
+      if (!refusal && prompt && Buffer.byteLength(JSON.stringify({jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'session/prompt',
+        params: {sessionId: native, prompt}})) + 1 > transport!.outputBytes)
+        refusal = 'This message is too large for one message to this agent. Attach long text or large content as a file. Nothing was sent.'
       if (!refusal && prompt) {
         phase = 'turn'
         deadline?.enter('work')

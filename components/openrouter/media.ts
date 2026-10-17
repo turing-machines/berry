@@ -1,3 +1,4 @@
+import {constants} from 'node:buffer'
 import OpenAI from 'openai'
 import {readFileSync} from 'node:fs'
 import {MediaGenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
@@ -179,7 +180,8 @@ export class OpenRouterMedia extends MediaGenerationResource {
       const chunks: Uint8Array[] = []
       let bytes = 0
       for await (const chunk of response.body) {
-        bytes += chunk.length; if (bytes > 256 * 1024 * 1024) throw new Error('Video exceeds the 256 MiB allowance'); chunks.push(chunk)
+        // The video is reordered whole to play while it downloads; one buffer holds it.
+        bytes += chunk.length; if (bytes > constants.MAX_LENGTH) throw new Error('Video exceeds what one buffer holds'); chunks.push(chunk)
       }
       // The job's video is kept ready to play while it downloads.
       const video = fastStart(Buffer.concat(chunks))

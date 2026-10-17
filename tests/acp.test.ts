@@ -1070,11 +1070,13 @@ test('text attachments preserve Unicode and use ACP text resources; invalid enco
   assert.equal(sessionPrompt({parts:[{mediaType:'text/plain',raw}]},capabilities,blob)[0]!.type, 'resource')
 })
 
-test('session content validates exact envelopes, MIME, HTTPS references and finite aggregate input before dispatch', () => {
+test('session content validates exact envelopes, MIME and HTTPS references before dispatch, and leaves size to the frame', () => {
   for (const content of ['', {parts: []}, {parts: [{mediaType: 'image/png', raw: 'not canonical'}]},
-    {parts: [{mediaType: 'text/plain', url: 'file:///private'}]}, {parts: [{mediaType: 'text/plain', url: 'https://user:secret@example.test'}]},
-    {parts: [{mediaType: 'application/pdf', raw: Buffer.alloc(3 * 1048576 + 1).toString('base64')}]}, 'x'.repeat(65537)])
+    {parts: [{mediaType: 'text/plain', url: 'file:///private'}]}, {parts: [{mediaType: 'text/plain', url: 'https://user:secret@example.test'}]}])
     assert.throws(() => readSessionOperation({operation: 'prompt', content}))
+  // ACP sets no size on content: long text and a large attachment are valid prompts.
+  for (const content of [{parts: [{mediaType: 'application/pdf', raw: Buffer.alloc(3 * 1048576 + 1).toString('base64')}]}, 'x'.repeat(65537)])
+    assert.equal(readSessionOperation({operation: 'prompt', content}).operation, 'prompt')
   assert.throws(() => sessionPrompt({parts: [{text: 'Never dispatch alone'}, {mediaType: 'image/png', raw: 'YWJj'}]}, {}), /Nothing was sent/)
   assert.deepEqual(sessionPrompt({parts: [{mediaType: 'text/plain', url: 'https://example.test'}]}, {}),
     [{type: 'resource_link', uri: 'https://example.test', name: 'Attachment', mimeType: 'text/plain'}])

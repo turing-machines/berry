@@ -215,7 +215,7 @@ it cannot mint a replacement key. Accepted jobs are observed through validated
 original URLs. Confirmed `failed`, `nsfw`, `canceled` terminate that job, without
 resubmission. No automatic remote cancellation or replacement generation follows
 from local abort, missing response or download failure. Completed files are retained
-in Content (256 MiB per output, at most four outputs), independently of the vendor's
+in Content (at most four outputs of any size), independently of the vendor's
 minimum seven-day retention. Reopening a completed result performs no provider IO.
 
 ## Evidence and limitations
