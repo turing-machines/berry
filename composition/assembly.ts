@@ -191,6 +191,30 @@ async function retainedDeclaration(root: string, history: Pick<Machine, 'value' 
   return Object.freeze({root, data, configuration, modelPolicy: configuration.models!, bundle: (ref: string) => history.export(ref)})
 }
 
+// A machine's host capabilities follow the installed app as its permission
+// ceiling does: a capability the app's distribution newly declares joins the
+// retained selection, and one the person removed stays removed. The
+// declaration last followed is kept beside the selection, which is retained as
+// a person's selection is, for the next opening.
+async function followCapabilities(machine: Machine, distribution: string, declared: () => readonly string[], content: AssemblyDeclaration): Promise<readonly string[]> {
+  const state = machine.state!, held = await state.get('machine.configuration', 'capabilities.declared'), selected = content.data.capabilities
+  const value = held.value as {distribution?: unknown; capabilities?: unknown} | undefined
+  if (held.version && (!isObject(value) || typeof value.distribution !== 'string' || !Array.isArray(value.capabilities)
+    || value.capabilities.some(name => typeof name !== 'string'))) throw new Error('Invalid retained distribution capabilities')
+  if (held.version && value!.distribution === distribution) return selected
+  const followed = held.version ? value!.capabilities as readonly string[] : selected, next = [...declared()]
+  const added = next.filter(name => !followed.includes(name) && !selected.includes(name))
+  const writes: {namespace: string; key: string; version: number; value: Json}[] = [{namespace: 'machine.configuration', key: 'capabilities.declared', version: held.version, value: {distribution, capabilities: next}}]
+  const source = await state.get('machine.configuration', 'source')
+  if (added.length && source.version && isReference(source.value)) {
+    const declaration = await machine.value(source.value.$ref)
+    if (!isObject(declaration)) throw new Error('Invalid retained machine configuration source')
+    writes.push({namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(await machine.retain({...declaration, capabilities: [...selected, ...added]}))})
+  }
+  await state.setBatch(writes)
+  return added.length ? [...selected, ...added] : selected
+}
+
 function configurationOf({data, modelPolicy}: Pick<ReturnType<typeof readAssembly>, 'data' | 'modelPolicy'>): HostConfiguration {
   return {capabilities: data.capabilities, packages: data.packages, limits: data.limits, models: modelPolicy}
 }
@@ -215,7 +239,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
   // validated only when this opening initializes from it or when the host
   // ceiling has not yet followed the permissions it declares.
   const distributed = () => source instanceof AssemblySource ? source : source = new AssemblySource(source)
-  let content!: AssemblyDeclaration, data!: AssemblyDefinition
+  let content!: AssemblyDeclaration, data!: AssemblyDefinition, capabilities: readonly string[] = []
   const lifecycle = log.scope('assembly')
   const snapshot = new Map(environment)
   const managed = 'bind' in installed && installed.managed === true
@@ -247,9 +271,10 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
         await machine.state!.set('machine.configuration', 'source', 0, reference(root))
       }
     } else await machine.admit(await content.bundle(content.root))
-    // The host ceiling follows the installed app, as its bundled agents do.
-    if (managed) await new MachinePermissions(machine.state!).follow(source instanceof AssemblySource ? source.root : bundleRoot(source),
-      () => distributed().data.permissions, data.permissions)
+    // The host ceiling and capabilities follow the installed app, as its bundled agents do.
+    const app = source instanceof AssemblySource ? source.root : bundleRoot(source)
+    if (managed) await new MachinePermissions(machine.state!).follow(app, () => distributed().data.permissions, data.permissions)
+    capabilities = managed ? await followCapabilities(machine, app, () => distributed().data.capabilities, content) : data.capabilities
     if ('bind' in installed) installed.validate?.(data.capabilities,
       data.entry === null || applicationEntry(data) ? undefined : data.entry)
     // Only host Steps need a configured entry. Prepared applications are
@@ -366,7 +391,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     let suppliedBindings: readonly Binding[]
     try {
       try {
-        suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, configurationOf(content), publish,
+        suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, {...configurationOf(content), capabilities}, publish,
           managed ? update : undefined) : installed
       } finally {preparing = false; changed.resolve()}
       await publish()

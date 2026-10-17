@@ -67,3 +67,43 @@ test('a reopened machine follows the permissions its newer distribution declares
   assert.deepEqual(sorted((await new MachinePermissions(machine!.state!).read()).permissions), ['profile', 'read'],
     'A permission the newer app declares joins the saved ceiling')
 })
+
+test('a reopened machine follows the host capabilities its newer distribution declares', {timeout: 30000}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-capabilities-follow-')), declaration = join(directory, 'machine.yaml')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const tool = (id: string): Binding => ({id, version: '1', tool: {definition: {name: id, description: 'Controlled ' + id},
+    execute: async () => ({isError: false, content: id})}})
+  // A renamed capability: the newer app offers it from its own component.
+  const initial = {models: {preference: []}, packages: {held: {version: '1'}, renamed: {version: '1'}}, capabilities: ['read'], entry: null, permissions: ['read'],
+    limits: {calls: 64, steps: 192, concurrency: 1, timeout: 60000}}
+  let store = new MemoryStore(), host: HostComponents | undefined, machine: Machine | undefined
+  const open = async () => {
+    const bytes = await buildAssembly(declaration)
+    const held = new TestComponent<ComponentContribution, []>('held', [], () => ({value: {bindings: [tool('read')]}}))
+    const renamed = new TestComponent<ComponentContribution, []>('renamed', [], () => ({value: {bindings: [tool('session.read')]}}))
+    host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes),
+      [{targets: ['read'], component: held}, {targets: ['session.read'], component: renamed}]).open()
+    machine = (await openAssembly(store, bytes, host, {}, async () => {throw new Error('No network in the capability witness')}, host.code)).machine
+  }
+  const close = async () => {
+    await host?.close(); await machine?.close()
+    store = new MemoryStore(await Array.fromAsync(store.read()))
+    host = undefined; machine = undefined
+  }
+  t.after(close)
+  const selected = async () => {
+    const source = await machine!.state!.get('machine.configuration', 'source')
+    return {version: source.version, capabilities: (await machine!.value((source.value as {$ref: string}).$ref) as {capabilities: readonly string[]}).capabilities}
+  }
+  await writeFile(declaration, stringify(initial))
+  await open()
+  assert.deepEqual((await selected()).capabilities, ['read'])
+  await close()
+  await writeFile(declaration, stringify({...initial, capabilities: ['read', 'session.read']}))
+  await open()
+  const followed = await selected()
+  assert.deepEqual(followed.capabilities, ['read', 'session.read'], 'A capability the newer app declares joins the retained selection')
+  await close()
+  await open()
+  assert.deepEqual(await selected(), followed, 'An unchanged distribution changes nothing')
+})
