@@ -20,7 +20,7 @@ function changeSummary(change: HarnessChange, title: string): string {
     : change.kind === 'updated' ? `Updated on this computer · ${when(change.at)}` : `Berry updated how it connects to ${title}`
 }
 function changeText(change: HarnessChange, title: string): string {
-  if (change.kind === 'moved') return `The ${title} command now starts a different installation: ${change.from} → ${change.to}.`
+  if (change.kind === 'moved') return `The ${title} command on this computer now starts a different installation.`
   if (change.kind === 'updated') return `${title} was updated on this computer on ${when(change.at)}. Berry uses the new version automatically.`
   if (change.kind === 'connection') return `Berry updated how it connects to ${title}.`
   return change.access.length ? `Berry has a newer conversation setup for ${title}. It also needs: ${change.access.map(item => item.title).join(', ')}.`
@@ -31,6 +31,17 @@ function untilConfirmed(change: HarnessChange, title: string): string | undefine
     : change.kind === 'setup' ? `Until you confirm, ${title} keeps its current setup.` : undefined
 }
 const reviewed = (changes: readonly HarnessChange[] | undefined) => changes?.filter(change => change.review) ?? []
+// One reason in plain words; a moved installation also names both files.
+function ChangeReason({change, title}: {change: HarnessChange; title: string}) {
+  const {color} = useTheme()
+  return <View style={{flex: 1, gap: 4}}>
+    <Text style={{color: color.ink, lineHeight: 22}}>{changeText(change, title)}</Text>
+    {change.kind === 'moved' && <>
+      <Text selectable style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>Before: {change.from}</Text>
+      <Text selectable style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>Now: {change.to}</Text>
+    </>}
+  </View>
+}
 
 // Agents found on this computer. Without `agent`, the ones the person can still
 // add or update; with it, the one installed as that agent, managed from its page.
@@ -100,9 +111,9 @@ export function DiscoveredAgents({api, state, search = '', refresh, open, apply,
         ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
           : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
         : reasons.length ? 'This update has several parts:' : 'Choose which Berry tools this agent can use. Your conversations and history stay as they are.'}</Text>
-        : <Text testID="agent-update-reason" style={{color: color.ink, lineHeight: 22}}>{changeText(reasons[0]!, review.title)}</Text>}
+        : <View testID="agent-update-reason"><ChangeReason change={reasons[0]!} title={review.title} /></View>}
       {!added && reasons.length > 1 && <View testID="agent-update-reasons" style={{gap: 6}}>{reasons.map(change => <View key={change.kind} style={{flexDirection: 'row', gap: 8}}>
-        <Text style={{color: color.secondary, lineHeight: 22}}>•</Text><Text style={{flex: 1, color: color.ink, lineHeight: 22}}>{changeText(change, review.title)}</Text>
+        <Text style={{color: color.secondary, lineHeight: 22}}>•</Text><ChangeReason change={change} title={review.title} />
       </View>)}</View>}
       {!added && reasons.flatMap(change => untilConfirmed(change, review.title) ?? []).map(text => <Text key={text} style={{color: color.secondary, lineHeight: 21}}>{text}</Text>)}
       {!added && review.tools && <Details label={`Berry tools${review.access?.length ? ' · ' + review.access.length + ' selected' : ''}`}>
