@@ -1,6 +1,6 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
-export default scenario({id:'gen-ui-actions',version:'1',boundary:'desktop',modelMode:'controlled',timeoutMs:240000,evidenceBytes:67108864,
+export default scenario({id:'gen-ui-actions',version:'2',boundary:'desktop',modelMode:'controlled',timeoutMs:240000,evidenceBytes:67108864,
   description:'Original long-choice question after a real Native source update: wrap, selection, keyboard, mixed answer, lost acknowledgement, actual next work and reload.',
   async run(context){const desktop=await DesktopDriver.open(context,{credentials:[]});await desktop.run('evals/journeys/gen-ui-actions.ts')},
   graders:[{id:'gen-ui-actions',version:'1',required:true,async assess(evidence){

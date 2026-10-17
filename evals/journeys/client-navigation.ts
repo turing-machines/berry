@@ -139,6 +139,16 @@ export default async function run(session: DesktopSession) {
   await session.evidence.json('notifications', await session.api.resource('notifications', session.signal))
   assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), retained, 'Navigation adds no instance beyond the explicit notification witness')
   await history(page)
+  // History offers search once it holds more than four items; a fifth,
+  // explicit witness brings it.
+  await expect(page.getByTestId('instance-' + noticeExecution)).toBeVisible()
+  await expect(page.getByRole('textbox', {name: 'Search history', exact: true})).toHaveCount(0)
+  const note = "---\nname: note\ndescription: Finish one literal note for the History search witness.\nlanguage: javascript\ntools: []\n---\nexport default () => \"Navigation note\""
+  const notePreparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'note.md', content: note}], 'note', [], []), session.signal), [], session.signal)
+  const noteExecution = await session.api.invoke(notePreparation.root, 'note', 'navigation-note', session.signal)
+  assert.equal((await session.wait(() => session.api.inspect(noteExecution, session.signal), item => !!item.outcome)).outcome!.status, 'completed')
+  retained.push(noteExecution)
+  await expect(page.getByTestId('instance-' + noteExecution)).toBeVisible()
   await page.getByRole('textbox', {name: 'Search history', exact: true}).fill('not a saved conversation')
   await expect(page.getByText('No matching history', {exact: true})).toBeVisible()
   await page.getByRole('button', {name: 'Show all history', exact: true}).click()
@@ -284,5 +294,5 @@ export default async function run(session: DesktopSession) {
   assert.equal((await session.api.info(session.signal)).machineId, initial.machineId)
   let inferenceCalls = 0
   for (const instance of opened) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
-  await session.evidence.json('result', {home: true, homeInstance: home, taskbar: true, utilitiesAfterViews: true, directSwitching: true, overflow: true, notificationOverlay: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
+  await session.evidence.json('result', {home: true, homeInstance: home, taskbar: true, utilitiesAfterViews: true, directSwitching: true, overflow: true, notificationOverlay: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, historySearch: true, narrowLayout: true, inferenceCalls})
 }
