@@ -1,11 +1,13 @@
-import {getEnvironmentData} from 'node:worker_threads'
 import {pathToFileURL} from 'node:url'
 import {readFileSync} from 'node:fs'
 import {createRequire, registerHooks} from 'node:module'
 // A WSL snapshot's Unix node_modules symlink is not traversable by Windows.
 // Resolve only package imports against the recorded, read-only dependency root.
-const config = getEnvironmentData('berry.evaluation.dependencies')
-const dependencyRoot = pathToFileURL(config.dependencies).href
+// The root travels in this module's own URL, so every child process and worker
+// that keeps this preload resolves as its parent does.
+const recorded = new URL(import.meta.url).searchParams.get('dependencies')
+if (!recorded) throw new Error('The evaluation dependency preload names no dependency root')
+const dependencyRoot = pathToFileURL(recorded).href
 // This workspace package is captured with the subject. Resolve its own exports
 // before installing hooks, instead of following the host's Unix package link or
 // accidentally importing mutable code from outside the sealed snapshot.

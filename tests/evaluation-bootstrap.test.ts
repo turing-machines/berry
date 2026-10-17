@@ -4,6 +4,7 @@ import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
+import {heapLimit, modulePreloads} from '../utils/node-arguments.ts'
 
 test('Windows evaluator bootstrap resolves captured Cloud exports without using an ambient workspace package', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-evaluator-bootstrap-'))
@@ -47,6 +48,14 @@ test('Windows evaluator bootstrap resolves captured Cloud exports without using 
   const worker = run()
   assert.equal(worker.status, 0, worker.stderr)
   assert.equal(worker.stdout, 'captured-client:captured-operation:recorded-dependency')
+  // A process owner is a separate process with a minimal environment and only
+  // the module preloads of its parent: the preload's own URL carries the root.
+  await writeFile(bridge, `import {fork} from 'node:child_process';
+    const child = fork(new URL('../../worker.mjs', import.meta.url), [], {execArgv: process.execArgv, env: {PATH: process.env.PATH ?? ''}, stdio: 'inherit'});
+    await new Promise((resolve, reject) => {child.on('error', reject); child.on('exit', code => code ? reject(Error('Child failed')) : resolve())})`)
+  const child = run()
+  assert.equal(child.status, 0, child.stderr)
+  assert.equal(child.stdout, 'captured-client:captured-operation:recorded-dependency')
   await writeFile(bridge, 'import {value} from "@berry/cloud-client/ambient-only"; process.stdout.write(value)')
   const unknown = run()
   assert.notEqual(unknown.status, 0)
@@ -58,4 +67,11 @@ test('Windows evaluator bootstrap resolves captured Cloud exports without using 
   assert.notEqual(missing.status, 0)
   assert.match(missing.stderr, /MODULE_NOT_FOUND/)
   assert.equal(missing.stdout, '', 'Missing captured bytes never fall back to the ambient client')
+})
+
+test('a Berry child keeps its parent\'s module preloads, and a process its heap limit, and nothing else', () => {
+  assert.deepEqual(modulePreloads(['--max-old-space-size=4096', '--import', 'file:///hook.mjs?dependencies=C%3A%5Cdeps', '--inspect', '--require=setup.cjs', '--expose-gc']),
+    ['--import', 'file:///hook.mjs?dependencies=C%3A%5Cdeps', '--require=setup.cjs'])
+  assert.deepEqual(heapLimit(['--import', 'hook.mjs', '--max-old-space-size', '512', '--inspect']), ['--max-old-space-size', '512'])
+  assert.deepEqual(heapLimit(['--max-old-space-size=4096']), ['--max-old-space-size=4096'])
 })

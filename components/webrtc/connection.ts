@@ -7,6 +7,7 @@ import {AudioAttachment, type AudioAttachmentScope} from '../../machine/audio-at
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {limits, monotonic, type IceServer, type Observation, type WorkerInput, type WorkerOutput} from './protocol.ts'
 import {nativeImplementation, verifyWebRTCNative} from './native.ts'
+import {modulePreloads} from '../../utils/node-arguments.ts'
 
 type Reply = Extract<WorkerOutput, {op: 'reply'}>
 export class WebRTCAudioConnection implements RealtimeAudioConnection {
@@ -51,7 +52,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
     verifyWebRTCNative()
     this.#native = nativeImplementation()
     this.#child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [this.#native], {
-      execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+      execArgv: modulePreloads(process.execArgv), serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
       // Native media has no ambient provider credentials or authoring workspace.
       env: Object.fromEntries(['SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
     })

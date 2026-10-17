@@ -12,6 +12,7 @@ import type {SandboxConfiguration} from '../sandbox/contract.ts'
 import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+import {modulePreloads} from '../../utils/node-arguments.ts'
 import {processBoot, readProcessBoot, type ProcessBoot} from './boot.ts'
 import {readSubjectIdentity, terminateSubject, type SubjectIdentity} from './process-identity.ts'
 import {ProcessAbsent} from './contract.ts'
@@ -257,8 +258,10 @@ export class ProcessOwners {
       // Launch inputs and admitted credentials cross the private IPC channel. The
       // subject environment is never placed in argv or a persistent journal.
       const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+      // The owner resolves modules as this process does: its module preloads
+      // come along, its V8 and inspector flags and its environment do not.
       const child = fork(fileURLToPath(new URL('./owner-worker.ts', import.meta.url)), [directory],
-        {env: environment, execArgv: [], detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']})
+        {env: environment, execArgv: modulePreloads(process.execArgv), detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc']})
       const startup = new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new OwnerUnavailable('Process owner start acknowledgement was lost; inspect the retained service')), 30000)
         child.once('message', value => {
@@ -267,7 +270,7 @@ export class ProcessOwners {
           else reject(new OwnerUnavailable('Process owner could not confirm startup; inspect its journal'))
         })
         child.once('error', () => {clearTimeout(timer); reject(new OwnerUnavailable('Process owner transport failed'))})
-        child.once('exit', () => {clearTimeout(timer); reject(new OwnerUnavailable('Process owner exited before acknowledging startup'))})
+        child.once('exit', (code, signal) => {clearTimeout(timer); reject(new OwnerUnavailable(`Process owner exited before acknowledging startup (${signal ?? 'code ' + code})`))})
       })
       child.send({configuration: {...this.#configuration, ...(sandbox ? {sandbox} : {})}, launch, added, redactions, ...(cleanup ? {cleanup} : {})} satisfies OwnerStart, () => {})
       try {await startup}

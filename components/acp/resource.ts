@@ -39,6 +39,7 @@ import {TranscriptWriter, appendTranscript} from './transcript.ts'
 import {historyReadSchema, readHistoryValue, type HistoryRead} from '../../machine/history-read.ts'
 import {ACPReports, acpMessageContent} from './presentation.ts'
 import {retainFile} from '../../machine/files.ts'
+import {modulePreloads} from '../../utils/node-arguments.ts'
 
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
@@ -889,18 +890,21 @@ export class ACPResource extends Resource {
         const local=fileURLToPath(new URL('../../adapters/mcp/delegation-worker.ts',import.meta.url)),remote=hostComputerAccess(this.#computer)
         const worker=remote ? await remote.hostFile(local,signal) : local
         if(typeof this.#computer.runtime!=='string')throw new Error('This Computer does not supply a native helper runtime')
+        // The helper is Berry's own code: on this host it resolves modules as
+        // this process does; a remote host runs its own copy without them.
+        const helper=[...(remote ? [] : modulePreloads(globalThis.process.execArgv)),worker]
         const owner=call.id+':mcp:'+mcpGeneration
         operation='claim scoped MCP process'
         association={...association,processes:[...association.processes!,owner]}
         held=await this.#state.set('sessions',session,held.version,association,signal)
         operation='launch scoped MCP process'
-        const process=await this.#computer.own(owner,{...selected.launch,command:this.#computer.runtime,args:[worker],inputBytes:262144,bytes:1048576,
+        const process=await this.#computer.own(owner,{...selected.launch,command:this.#computer.runtime,args:helper,inputBytes:262144,bytes:1048576,
           timeout:acpProcessLifetime},selected.environment,this.#lifetime.signal)
         mcp=new ACPToolBridge(process,request.tools,()=>!failed && !cancelling && !signal.aborted && phase==='turn',emit,()=>stop('scoped MCP transport unconfirmed'))
         operation='await scoped MCP readiness'
         const ready=await mcp.ready
         mcpServers=initialized.agentCapabilities?.mcpCapabilities?.http ? [{type:'http',name:'berry',url:ready.url,headers:[{name:'Authorization',value:'Bearer '+ready.token}]}]
-          : [{name:'berry',command:this.#computer.runtime,args:[worker,'--stdio-client'],env:[{name:'BERRY_SCOPED_MCP_URL',value:ready.url},{name:'BERRY_SCOPED_MCP_TOKEN',value:ready.token}]}]
+          : [{name:'berry',command:this.#computer.runtime,args:[...helper,'--stdio-client'],env:[{name:'BERRY_SCOPED_MCP_URL',value:ready.url},{name:'BERRY_SCOPED_MCP_TOKEN',value:ready.token}]}]
       }}
       await openMCP()
       if (app.native) {

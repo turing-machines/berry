@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads'
 import { limits, version, validateSource } from './limits.ts'
 import { address, immutable } from '../../machine/memory/value.ts'
+import { modulePreloads } from '../../utils/node-arguments.ts'
 import { encodeInput } from './input.ts'
 import type { Step, StepInput } from '../../machine/control/step.ts'
 import type { CodeRuntime, CodeOptions } from '../../machine/code.ts'
@@ -92,11 +93,8 @@ export class JavaScript implements CodeRuntime {
 
   #open(): Worker {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-      // Preserve explicit module preloads, but exclude process-only V8 flags.
       // Workers must resolve the same captured dependencies as their owner.
-      execArgv: process.execArgv.flatMap((arg, index, args) =>
-        arg === '--import' || arg === '--require' ? [arg, args[index + 1]!]
-        : arg.startsWith('--import=') || arg.startsWith('--require=') ? [arg] : []),
+      execArgv: modulePreloads(process.execArgv),
       resourceLimits: { maxOldGenerationSizeMb: 64 },
     })
     this.#worker = worker

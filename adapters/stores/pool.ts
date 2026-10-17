@@ -3,6 +3,7 @@ import {fork, type ChildProcess} from 'node:child_process'
 import type {Request, Reply, Operation, Open} from './protocol.ts'
 import {journalLayout} from './layout.ts'
 import type {StoreEndpoint} from './transport.ts'
+import {heapLimit, modulePreloads} from '../../utils/node-arguments.ts'
 
 type Waiting = {
   request: Request
@@ -40,9 +41,7 @@ class StorageWorker {
       // Journal frames contain JSON and encoded record strings only. V8's
       // advanced serializer retains large native buffers in the coordinator.
       serialization: 'json', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-      execArgv: process.execArgv.flatMap((arg, index, args) =>
-        arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
-        : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
+      execArgv: [...modulePreloads(process.execArgv), ...heapLimit(process.execArgv)],
     }) : new Worker(new URL('./worker.ts', import.meta.url))
     this.stopped = this.#exited.promise
     this.#worker.on('message', (input: Reply) => {

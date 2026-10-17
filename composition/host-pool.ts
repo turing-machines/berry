@@ -23,6 +23,7 @@ import type {HostUse, PooledStart, RuntimeSource} from './resident-hosts.ts'
 import {hostResumeKey, resumeFingerprint, resumePoint} from './host-resume.ts'
 import type {GroupConfiguration, GroupMessage, GroupRequest, GroupStart, GroupReply} from './host-pool-worker.ts'
 import {inspectRuntime, type CandidateInspection} from './runtime-inspection.ts'
+import {heapLimit, modulePreloads} from '../utils/node-arguments.ts'
 export type {HostUse} from './resident-hosts.ts'
 
 type GroupUse = Readonly<{
@@ -59,9 +60,7 @@ class Group {
     this.#worker = fork(runtime ? pathToFileURL(join(runtime.directory, 'composition/host-pool-worker.ts')) : new URL('./host-pool-worker.ts', import.meta.url), [], {
       serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       env: {...process.env, NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE ?? join(configuration.root, 'compile-cache')},
-      execArgv: process.execArgv.flatMap((arg, index, args) =>
-        arg === '--import' || arg === '--require' || arg === '--max-old-space-size' ? [arg, args[index + 1]!]
-        : arg.startsWith('--import=') || arg.startsWith('--require=') || arg.startsWith('--max-old-space-size=') ? [arg] : []),
+      execArgv: [...modulePreloads(process.execArgv), ...heapLimit(process.execArgv)],
     })
     this.#worker.on('message', (message: GroupMessage) => {
       if (message.kind === 'storage') {
