@@ -524,7 +524,9 @@ test('an emptied group stays idle for the idle residence and serves the next wak
   assert.equal((await c.request('/machine')).machineId, c.machineId)
   assert.equal(workers.length, 1, 'The next wake reuses the idle process')
   assert.equal((await f.pool.statistics()).idleGroups, 0)
-  assert.equal(await f.pool.reclaim('idle-group'), true)
+  // The woken Home may still be settling its first turn; it sleeps once idle.
+  const deadline = Date.now() + 10_000
+  while (!await f.pool.reclaim('idle-group')) {assert.ok(Date.now() < deadline); await delay(10)}
   const exited = once(workers[0]!, 'close', {signal: AbortSignal.timeout(10000)})
   await use.close()
   await exited
