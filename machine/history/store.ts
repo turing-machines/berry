@@ -11,6 +11,9 @@ export type Commit = Readonly<{
 }>
 
 export type StoreBoundary = Readonly<{sequence: number; commit: string; hash: string}>
+// The owners' folds as of a revision: a cache, never a second record. It
+// applies only while the commit before that revision is the one it names.
+export type Snapshot = Readonly<{revision: number; head: string; bytes: Uint8Array}>
 export type ContentLocation = Readonly<{sequence: number; ref: string}>
 export type StoreRecord = Readonly<{sequence: number; record: string}>
 export const readBatchLimit = 32
@@ -33,9 +36,13 @@ export interface Store {
   get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]>
   // Complete records with their page bodies, for copying or exporting.
   read(): AsyncIterable<string>
-  // Journal entries: each commit's envelope with the links of the pages it
-  // introduced. Opening reads these; page bodies come from get() on demand.
-  entries(): AsyncIterable<string>
+  // Journal entries after a sequence: each commit's envelope with the links of
+  // the pages it introduced. Opening reads these; page bodies come from get().
+  entries(after?: number, limit?: number): AsyncIterable<string>
+  // The latest snapshot whose head is still the commit before its revision.
+  loadSnapshot(): Promise<Snapshot | undefined>
+  // Replace the snapshot. Its revision and head name an acknowledged commit.
+  saveSnapshot(snapshot: Snapshot): Promise<void>
   // Restore a validated history into empty storage in one atomic publication.
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void>
   // The sequence check and durable append are one transaction. An error may

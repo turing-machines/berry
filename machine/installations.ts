@@ -1,7 +1,7 @@
 import { compare } from '../utils/string.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { History, type Transaction } from './history/history.ts'
-import { State, stateChange, type StateCondition, type StateWrite } from './history/state.ts'
+import { State, type StateCondition, type StateWrite } from './history/state.ts'
 import {reviewUpdate, requireUpdateReview, type UpdateReview, type UpdateOwner} from './updates.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Memory, type Reference } from './memory/memory.ts'
@@ -249,17 +249,16 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
 
   static async open(history: History, bindings: Bindings, state = new State(history), preparing = false): Promise<Installations> {
     const installations = new Installations(history, bindings, state)
-    const changes: {sequence: number; change: NonNullable<ReturnType<typeof stateChange>>}[] = []
-    for (let sequence = history.generation; sequence < history.revision; sequence++) for (const event of history.at(sequence).events) {
-      const change = stateChange(event)
-      if (change && ['installations', 'selected.installations'].includes(change.namespace)) changes.push({sequence, change})
-    }
+    // Accepted installations, then each selection's current head. Every head was
+    // validated when accepted; restoring reads State, not every commit.
+    const changes = ['installations', 'selected.installations'].flatMap(namespace => state.heads(namespace).map(([key, head]) =>
+      ({sequence: head.version, change: {namespace, key, value: head.value}})))
     // Retained records are independent reads: keep a few in flight, well within
     // History's read capacity, and apply them in their original order.
     const read = async ({change}: (typeof changes)[number]) => {
       const value = await history.value(change.value.$ref)
       if (change.namespace !== 'installations') return {value, installation: undefined, packaged: undefined}
-      if (change.previous !== 0 || !isReference(value) || change.key !== value.$ref) throw new Error('Invalid installation acceptance')
+      if (!isReference(value) || change.key !== value.$ref) throw new Error('Invalid installation acceptance')
       const installation = readInstallation(await history.value(value.$ref))
       const packaged = installation.package ? readPackage(await history.value(installation.package.$ref)) : undefined
       return {value, installation, packaged}

@@ -19,8 +19,7 @@ const history = await History.open({
       after = records.at(-1)!.sequence
     }
   },
-  async *entries() {
-    let after = -1
+  async *entries(after = -1) {
     for (;;) {
       const records = sqlite.entries(after)
       if (!records.length) return
@@ -28,6 +27,8 @@ const history = await History.open({
       after = records.at(-1)!.sequence
     }
   },
+  async loadSnapshot() { return sqlite.loadSnapshot() },
+  async saveSnapshot(snapshot) { sqlite.saveSnapshot(snapshot.revision, snapshot.head, snapshot.bytes) },
   async initialize(records) { sqlite.initialize(records) },
   async append(sequence, record) { sqlite.append(sequence, record) },
   async reset(sequence, record) { sqlite.reset(sequence, record) },

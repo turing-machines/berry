@@ -651,8 +651,22 @@ use layout 3, and portable bundles use version 2. Old physical formats (schema 1
 and layout 2) require the explicit offline repacker; normal opening never
 converts or resets them.
 
-**Reading content on demand.** Opening scans every commit envelope and the links
-of its pages, never page bodies.
+**Reading content on demand.** A full opening scans every commit envelope and
+the links of its pages, never page bodies.
+
+**Snapshots.** A machine opens from its latest snapshot and the commits after
+it. A snapshot is a cache of folds, never a second record: one row per journal
+holding each owner's section (History's index of values, pages, roots and commit
+hashes, State's heads and Control's fold), each with its revision and fold id.
+History's section is as of the earliest owner revision, so every owner's suffix
+is resident. The row applies only while the commit before its revision still has
+the hash it names; reset and erasure delete it. An owner discards a section whose
+fold id or bytes it does not accept and makes History resident from its
+generation for a full fold. Commits before the snapshot stay in storage: owners
+and queries read them through `History.read` or `History.hydrate`, and export
+hydrates History when its closure reaches them. Closing saves a snapshot once
+the suffix outgrows max(64, revision/32) commits, which bounds the snapshot
+bytes written per commit; a failed save is logged and the next opening replays.
 Ordinary values are then released. A cache miss asks the same Store for groups
 of at most 32 indexed physical pages in their accepted record sequences. History
 checks page encoding and addresses, bounded expanded bytes/entries/traversal,

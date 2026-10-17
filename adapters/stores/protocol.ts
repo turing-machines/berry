@@ -5,7 +5,11 @@ import type {Json} from '../../machine/memory/value.ts'
 
 export type StoreEndpoint = Readonly<{url: string; token: string}>
 export type Operation = Readonly<
-  | {operation: 'read' | 'entries'; after: number}
+  | {operation: 'read'; after: number}
+  | {operation: 'entries'; after: number; limit?: number}
+  | {operation: 'load-snapshot'}
+  // Snapshot bytes travel as base64 in both the thread and HTTP transports.
+  | {operation: 'save-snapshot'; revision: number; head: string; bytes: string}
   | {operation: 'get'; locations: readonly ContentLocation[]}
   | {operation: 'append'; sequence: number; record: string}
   | {operation: 'reset'; sequence: number; record: string; retained: readonly Readonly<{sequence: number; record: string}>[]}
@@ -20,4 +24,5 @@ export type Request = Readonly<{id: number; store: number} & (Operation | Open |
 export type NativeStatistics = {threadId: number; processId: number; heap: ReturnType<typeof getHeapStatistics>; cpu: NodeJS.CpuUsage; loop: ReturnType<typeof performance.eventLoopUtilization>}
 export type Reply = Readonly<{id: number; store: number; records?: readonly Readonly<{sequence: number; record: string}>[];
   values?: readonly (string | undefined)[]; error?: string; boundaries?: readonly StoreBoundary[]; statistics?: NativeStatistics;
-  endpoint?: StoreEndpoint; checkpoint?: Readonly<{head: string; machineId: string; value: Json}>}>
+  endpoint?: StoreEndpoint; checkpoint?: Readonly<{head: string; machineId: string; value: Json}>
+  snapshot?: Readonly<{revision: number; head: string; bytes: string}>}>

@@ -2,6 +2,7 @@ import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 import {address, encode, immutable, EncodedValue, type Json} from '../memory/value.ts'
 import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
+import {decodeSnapshot, encodeSnapshot, SnapshotReader, SnapshotWriter, type Section} from './snapshot.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
 import {readDocumentSync, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
 import {createRecord, packedRecord, retainedRecord, readIndexedRecord, readJournalEntry, pageIndex, type JournalEntry, type PageLinks, type StoredRecord} from './record.ts'
@@ -10,8 +11,13 @@ import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
 import {Logger, logError} from '../../utils/log.ts'
 
-type Location = Readonly<{ sequence: number; bytes: number; root?: import('../memory/memory.ts').Reference; commit?: Commit }>
-type Options = Readonly<{ bundle?: Uint8Array; capacity?: number; bundleLimits?: BundleLimits; cacheBytes?: number; log?: Logger }>
+// A commit's location holds the commit while it is resident and null before
+// that, when History opened from a snapshot after it.
+type Location = Readonly<{ sequence: number; bytes: number; root?: import('../memory/memory.ts').Reference; commit?: Commit | null }>
+// A snapshot opening restores History's index and leaves earlier commits in
+// storage; their owners restore from the same snapshot or hydrate History.
+type Options = Readonly<{ bundle?: Uint8Array; capacity?: number; bundleLimits?: BundleLimits; cacheBytes?: number; log?: Logger; snapshot?: boolean }>
+class NotResident extends Error {}
 
 export type Transaction = Readonly<{
   commit(expected: number, events: readonly Json[], values?: readonly Json[]): Promise<Commit>
@@ -29,8 +35,16 @@ export function contentRoot(event: Json): string | undefined {
 export class History {
   #log: Logger
   readonly #store: Store
-  readonly #commits: Commit[] = []
-  readonly #roots = new Set<string>()
+  // Commits from #first on are resident; every commit's hash is indexed.
+  #commits: Commit[] = []
+  #first = 0
+  #generation = 0
+  #machineId = ''
+  #hashes: string[] = []
+  readonly #roots = new Map<string, number>()
+  #sections: ReadonlyMap<string, Section> | undefined
+  #snapshotted = 0
+  #hydrating: Promise<void> = Promise.resolve()
   #index = new Map<string, Location>()
   readonly #cache: ValueCache
   readonly #blocks = new Map<string, ReturnType<typeof documentLinks> & {sequence: number; bytes: number}>()
@@ -59,13 +73,17 @@ export class History {
     try { history = new History(store, options.capacity ?? 256, options.cacheBytes ?? 8 * 1024 * 1024, options.log ?? Logger.silent()) }
     catch (error) { await store.close().catch(() => {}); throw error }
     const started = history.#log.time()
-    try {await history.#open(newMachineId, options.bundle, options.bundleLimits ?? bundleLimits)}
+    try {await history.#open(newMachineId, options.bundle, options.bundleLimits ?? bundleLimits, options.snapshot === true)}
     catch (error) {history.#log.emit('error', 'history.open', {...logError(error), outcome: 'failed', durationMs: history.#log.elapsed(started)}); throw error}
     history.#log = history.#log.with({machineId: history.machineId})
     history.#log.emit('info', 'history.open', {outcome: 'completed', durationMs: history.#log.elapsed(started),
-      revision: history.revision, generation: history.generation, values: history.#index.size})
+      revision: history.revision, generation: history.generation, values: history.#index.size,
+      ...(history.#first > history.#generation ? {snapshot: history.#first} : {})})
     return history
   }
+
+  // What History's own snapshot section holds and how it is encoded.
+  static readonly fold = address({history: 1})
 
   static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number; revision?: number}>, cleanup: () => void | Promise<void>, replacement?: readonly StoreRecord[]): Promise<void> {
     try {
@@ -112,7 +130,7 @@ export class History {
     } finally {await store.close()}
   }
 
-  async #open(newMachineId: () => string, bundle: Uint8Array | undefined, allowance: BundleLimits): Promise<void> {
+  async #open(newMachineId: () => string, bundle: Uint8Array | undefined, allowance: BundleLimits, snapshot: boolean): Promise<void> {
     const store = this.#store
     try {
       if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 1) throw new Error('Invalid history admission capacity')
@@ -140,10 +158,11 @@ export class History {
           records.push(text)
         }
         await store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
-      } else for await (const entry of store.entries()) {
-        this.#restore(readJournalEntry(entry))
+      } else {
+        const after = snapshot ? await this.#resume() : -1
+        for await (const entry of store.entries(after)) this.#restore(readJournalEntry(entry))
       }
-      if (this.#commits.length === 0) {
+      if (this.#hash === null) {
         const machineId = newMachineId()
         if (!/^[a-zA-Z0-9-]{1,128}$/.test(machineId)) throw new Error('Invalid machine identity')
         await this.#append({ version: 1, machineId, sequence: 0, previous: null, events: [], values: [] }, {})
@@ -154,15 +173,22 @@ export class History {
     }
   }
 
-  get machineId(): string { return this.#commits[0]!.machineId }
-  get generation(): number { return this.#commits[0]!.sequence }
-  get revision(): number { return (this.#commits.at(-1)?.sequence ?? -1) + 1 }
-  get commits(): readonly Commit[] { return this.#commits.slice() }
+  get machineId(): string { return this.#machineId }
+  get generation(): number { return this.#generation }
+  get revision(): number { return this.#first + this.#commits.length }
+  get commits(): readonly Commit[] {
+    if (this.#first > this.#generation) throw new Error('Commits before the snapshot are not resident; hydrate History first')
+    return this.#commits.slice()
+  }
+  // A resident commit. An owner folding from an earlier revision hydrates first.
   at(sequence: number): Commit {
     if (!Number.isSafeInteger(sequence) || sequence < this.generation || sequence >= this.revision) throw new Error('Invalid commit sequence')
-    return this.#commits[sequence - this.generation]!
+    if (sequence < this.#first) throw new Error('Commit is not resident; hydrate History or read it')
+    return this.#commits[sequence - this.#first]!
   }
-  get roots(): readonly string[] { return [...this.#roots] }
+  get roots(): readonly string[] { return [...this.#roots.keys()] }
+  // The revision of the snapshot History opened from or last saved.
+  get snapshotted(): number { return this.#snapshotted }
   get available(): boolean { return !this.#closed && !this.#failed && !this.#resetting }
   get pending(): number { return this.#pending }
   get capacity(): number { return this.#capacity }
@@ -259,7 +285,7 @@ export class History {
     const snapshot = await this.#snapshot([...held.roots, ...prepared.edges.flat().filter(ref => index.has(ref)), ...existing])
     const descriptors = snapshot.values, blocks = snapshot.blocks, pages = new Set(Object.keys(blocks))
     for (const ref of Object.keys(descriptors)) {
-      if (index.get(ref)!.commit) throw new Error('A generation replacement cannot retain discarded History')
+      if (index.get(ref)!.commit !== undefined) throw new Error('A generation replacement cannot retain discarded History')
       selected.add(ref)
     }
     const added = Object.fromEntries(prepared.refs.flatMap((ref, i) => selected.has(ref) ? [] : [[ref, prepared.values[i]!]]))
@@ -292,7 +318,8 @@ export class History {
       await Promise.allSettled(this.#reads.values())
       const record = createRecord(commit, {}, () => false)
       await this.#store.reset(commit.sequence, encode(record))
-      this.#commits.length = 0
+      this.#commits = []
+      this.#hash = null
       this.#roots.clear()
       this.#index = new Map()
       this.#cache.clear()
@@ -320,6 +347,7 @@ export class History {
     if (!location) throw new Error(`Unknown value: ${ref}`)
     this.#readable()
     if (location.commit) return location.commit as Json
+    if (location.commit === null) return (await this.read([location.sequence]))[0] as Json
     const cached = this.#cache.get(ref)
     if (cached !== undefined) {
       this.#log.emit('trace', 'history.read', {cached: true, cacheBytes: this.#cache.bytes})
@@ -402,6 +430,19 @@ export class History {
   }
   exportStream(root?: string, allowance: BundleLimits = bundleLimits): AsyncIterableIterator<Uint8Array> {
     this.#available()
+    try {return this.#exportStream(root, allowance)}
+    catch (error) {
+      if (!(error instanceof NotResident)) throw error
+      // The closure reaches commits still in storage: read them, then export.
+      const history = this
+      return (async function* () {
+        await history.hydrate()
+        yield* history.#exportStream(root, allowance)
+      })()
+    }
+  }
+
+  #exportStream(root: string | undefined, allowance: BundleLimits): AsyncIterableIterator<Uint8Array> {
     const selected = root ?? this.#hash!, index = this.#index, encoder = new BundleEncoder(selected, allowance)
     const refs = [...closure(selected, ref => {
       const item = index.get(ref)
@@ -449,7 +490,16 @@ export class History {
     return memory
   }
 
-  async #snapshot(roots: readonly string[], allowance: BundleLimits = bundleLimits) {
+  async #snapshot(roots: readonly string[], allowance: BundleLimits = bundleLimits): Promise<{values: Record<string, StoredValue>; blocks: Record<string, Json>}> {
+    try {return await this.#capture(roots, allowance)}
+    catch (error) {
+      if (!(error instanceof NotResident)) throw error
+      await this.hydrate()
+      return this.#capture(roots, allowance)
+    }
+  }
+
+  async #capture(roots: readonly string[], allowance: BundleLimits) {
     const index = this.#index, selected = new Set<string>()
     const values: Record<string, StoredValue> = Object.create(null), blocks: Record<string, Json> = Object.create(null)
     for (const root of roots) if (!selected.has(root)) for (const ref of closure(root, ref => {
@@ -481,6 +531,149 @@ export class History {
     }
     if (index !== this.#index) throw new Error('Machine generation changed during content capture')
     return {values, blocks}
+  }
+
+  // An owner's section of the snapshot History opened from, handed over once.
+  takeSection(name: string): Section | undefined {
+    const section = this.#sections?.get(name)
+    if (section) this.#sections = new Map([...this.#sections!].filter(([key]) => key !== name))
+    return section
+  }
+
+  // Commits from a sequence on become resident, read from storage once and
+  // matched against the hashes History already indexed.
+  hydrate(from = this.generation): Promise<void> {
+    const hydrating = this.#hydrating.then(() => this.#hydrate(from))
+    this.#hydrating = hydrating.catch(() => {})
+    return hydrating
+  }
+
+  async #hydrate(from: number): Promise<void> {
+    this.#readable()
+    if (!Number.isSafeInteger(from) || from < this.generation || from > this.revision) throw new Error('Invalid commit sequence')
+    if (from >= this.#first) return
+    const first = this.#first, loaded = await this.#stored(from, first)
+    if (first !== this.#first) throw new Error('Machine generation changed while hydrating History')
+    for (const [offset, commit] of loaded.entries()) {
+      const hash = this.#hashes[from + offset - this.#generation]!
+      this.#index.set(hash, {...this.#index.get(hash)!, commit})
+    }
+    this.#commits = [...loaded, ...this.#commits]
+    this.#first = from
+    this.#log.emit('info', 'history.hydrate', {from, commits: loaded.length})
+  }
+
+  // The commits at ascending sequences: resident ones from memory, earlier
+  // ones from storage, each consecutive run in one read.
+  async read(sequences: readonly number[]): Promise<readonly Commit[]> {
+    this.#readable()
+    for (const [index, sequence] of sequences.entries())
+      if (!Number.isSafeInteger(sequence) || sequence < this.generation || sequence >= this.revision || index > 0 && sequence <= sequences[index - 1]!)
+        throw new Error('Invalid commit sequence')
+    const commits: Commit[] = []
+    for (let index = 0; index < sequences.length;) {
+      const sequence = sequences[index]!
+      if (sequence >= this.#first) {commits.push(this.#commits[sequence - this.#first]!); index++; continue}
+      let end = index + 1
+      while (end < sequences.length && sequences[end] === sequences[end - 1]! + 1 && sequences[end]! < this.#first) end++
+      commits.push(...await this.#stored(sequence, sequences[end - 1]! + 1))
+      index = end
+    }
+    return commits
+  }
+
+  async #stored(from: number, to: number): Promise<Commit[]> {
+    const generation = this.#generation, commits: Commit[] = []
+    for await (const entry of this.#store.entries(from - 1, to - from)) {
+      const {commit, hash} = readJournalEntry(entry).record, sequence = from + commits.length
+      if (generation !== this.#generation || commit.sequence !== sequence || hash !== this.#hashes[sequence - generation]
+        || new EncodedValue(commit).ref !== hash) throw new Error('Stored commit differs from its indexed hash')
+      commits.push(commit)
+    }
+    if (commits.length !== to - from) throw new Error('Committed history is missing from storage')
+    return commits
+  }
+
+  // Save a snapshot of owners' sections. History adds its own index as of the
+  // earliest owner revision, so every owner's suffix is resident on opening.
+  async saveSnapshot(sections: ReadonlyMap<string, Section>): Promise<boolean> {
+    this.#available()
+    const revision = Math.min(this.revision, ...[...sections.values()].map(section => section.revision))
+    if (revision <= this.generation || sections.has('history')) return false
+    const own = this.#section(revision), head = this.#hashes[revision - 1 - this.generation]!, generation = this.generation
+    const bytes = encodeSnapshot(new Map([['history', own], ...sections]))
+    await this.#store.saveSnapshot({revision, head, bytes})
+    if (generation === this.generation) this.#snapshotted = revision
+    this.#log.emit('info', 'history.snapshot', {revision, bytes: bytes.byteLength})
+    return true
+  }
+
+  #section(revision: number): Section {
+    const writer = new SnapshotWriter(), generation = this.generation
+    writer.uint(generation); writer.uint(revision); writer.text(this.machineId)
+    for (let sequence = generation; sequence < revision; sequence++) {
+      const hash = this.#hashes[sequence - generation]!
+      writer.ref(hash); writer.uint(this.#index.get(hash)!.bytes)
+    }
+    const values = [...this.#index].filter(([, location]) => location.commit === undefined && location.sequence < revision)
+    writer.uint(values.length)
+    for (const [ref, location] of values) {writer.ref(ref); writer.uint(location.sequence); writer.uint(location.bytes); writer.ref(location.root!.$ref)}
+    const blocks = [...this.#blocks].filter(([, item]) => item.sequence < revision)
+    writer.uint(blocks.length)
+    for (const [ref, item] of blocks) {
+      writer.ref(ref); writer.uint(item.sequence); writer.uint(item.bytes)
+      writer.uint(item.blocks.length); for (const link of item.blocks) writer.ref(link)
+      writer.uint(item.values.length); for (const link of item.values) writer.ref(link)
+    }
+    const roots = [...this.#roots].filter(([, sequence]) => sequence < revision)
+    writer.uint(roots.length)
+    for (const [root, sequence] of roots) {writer.ref(root); writer.uint(sequence)}
+    return {revision, fold: History.fold, bytes: writer.finish()}
+  }
+
+  // The index as of the snapshot revision; its suffix is restored as usual.
+  async #resume(): Promise<number> {
+    const stored = await this.#store.loadSnapshot()
+    if (!stored) return -1
+    try {
+      const sections = decodeSnapshot(stored.bytes), own = sections.get('history')
+      if (!own || own.fold !== History.fold || own.revision !== stored.revision) throw new Error('History snapshot section does not apply')
+      const reader = new SnapshotReader(own.bytes), generation = reader.uint(), revision = reader.uint(), machineId = reader.text()
+      if (revision !== stored.revision || generation >= revision || !/^[a-zA-Z0-9-]{1,128}$/.test(machineId)) throw new Error('Invalid History snapshot')
+      const located = (sequence: number) => {
+        if (sequence < generation || sequence >= revision) throw new Error('Invalid History snapshot')
+        return sequence
+      }
+      for (let sequence = generation; sequence < revision; sequence++) {
+        const hash = reader.ref(), bytes = reader.uint()
+        if (this.#index.has(hash)) throw new Error('Invalid History snapshot')
+        this.#hashes.push(hash)
+        this.#index.set(hash, {sequence, bytes, commit: null})
+      }
+      for (let count = reader.uint(); count > 0; count--) {
+        const ref = reader.ref(), sequence = located(reader.uint()), bytes = reader.uint(), root = reader.ref()
+        if (this.#index.has(ref)) throw new Error('Invalid History snapshot')
+        this.#index.set(ref, {sequence, bytes, root: Object.freeze({$ref: root})})
+      }
+      const links = (count: number) => Object.freeze(Array.from({length: count}, () => reader.ref()))
+      for (let count = reader.uint(); count > 0; count--) {
+        const ref = reader.ref(), sequence = located(reader.uint()), bytes = reader.uint(), blocks = links(reader.uint()), values = links(reader.uint())
+        if (this.#blocks.has(ref)) throw new Error('Invalid History snapshot')
+        this.#blocks.set(ref, {blocks, values, bytes, sequence})
+      }
+      for (let count = reader.uint(); count > 0; count--) {
+        const root = reader.ref()
+        this.#roots.set(root, located(reader.uint()))
+      }
+      if (!reader.done || this.#hashes.at(-1) !== stored.head) throw new Error('Invalid History snapshot')
+      this.#generation = generation; this.#first = this.#snapshotted = revision; this.#machineId = machineId; this.#hash = stored.head
+      this.#sections = sections
+      return revision - 1
+    } catch (error) {
+      this.#log.emit('warn', 'history.snapshot-discarded', logError(error))
+      this.#hashes = []; this.#index = new Map(); this.#blocks.clear(); this.#roots.clear()
+      return -1
+    }
   }
 
   async commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Promise<Commit> {
@@ -531,6 +724,7 @@ export class History {
     this.#log.emit('debug', 'history.encode', {durationMs: this.#log.elapsed(started), values: keys.length,
       count: Object.keys(record.blocks).length, bytes: prepared.values.reduce((total, value) => total + value.bytes, 0)})
     await this.#persist(record)
+    this.#sections = undefined
     for (let index = 0; index < keys.length; index++) this.#cache.put(prepared.values[index]!)
     return commit
   }
@@ -556,15 +750,15 @@ export class History {
     const encoded = isObject(commit) ? new EncodedValue(commit) : undefined
     if (!commit || !encoded || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
       || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
-      || this.#commits.length > 0 && commit.sequence !== this.revision
+      || this.#hash !== null && commit.sequence !== this.revision
       || (commit.previous === null ? this.#hash !== null : !isReference(commit.previous) || commit.previous.$ref !== this.#hash)
       || typeof commit.machineId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(commit.machineId)
-      || this.#commits.length > 0 && commit.machineId !== this.machineId
+      || this.#hash !== null && commit.machineId !== this.machineId
       || !Array.isArray(commit.events) || !Array.isArray(commit.values) || commit.values.some(ref => !isReference(ref))
       || encode(commit.values) !== encode(Object.keys(values).sort().map(reference))
       || encoded.ref !== hash) throw new Error('Corrupt or unsupported history commit')
-    if (this.#commits.length === 0 && (commit.events.length !== 0 || commit.values.length !== 0)) throw new Error('Invalid machine origin')
-    if (this.#commits.length > 0 && commit.events.length === 0) throw new Error('Empty execution commit')
+    if (this.#hash === null && (commit.events.length !== 0 || commit.values.length !== 0)) throw new Error('Invalid machine origin')
+    if (this.#hash !== null && commit.events.length === 0) throw new Error('Empty execution commit')
     const available = (ref: string) => this.has(ref) || Object.hasOwn(values, ref)
     prepareValues([encoded], available)
     for (const [ref, value] of Object.entries(values)) {
@@ -582,19 +776,26 @@ export class History {
   // Restoration passes the commit size it already derived with its address.
   #publish(record: Omit<StoredRecord, 'blocks'>, indexed: ReadonlyMap<string, PageLinks>, commitBytes = utf8Length(encode(record.commit))): void {
     const {commit, hash, values} = record
+    if (this.#hash === null) {
+      this.#generation = this.#first = this.#snapshotted = commit.sequence
+      this.#machineId = commit.machineId
+      this.#hashes = []
+    }
     for (const [ref, value] of Object.entries(values)) this.#index.set(ref,
       {sequence: commit.sequence, root: value.root, bytes: value.bytes})
     for (const [ref, links] of indexed) this.#blocks.set(ref, {...links, sequence: commit.sequence})
     this.#index.set(hash, {sequence: commit.sequence, bytes: commitBytes, commit})
     this.#commits.push(commit)
+    this.#hashes.push(hash)
     this.#hash = hash
     for (const event of commit.events) {
       const root = contentRoot(event)
-      if (root !== undefined) this.#roots.add(root)
+      if (root !== undefined && !this.#roots.has(root)) this.#roots.set(root, commit.sequence)
     }
   }
 
   #edges(location: Location): readonly string[] {
+    if (location.commit === null) throw new NotResident('Commit is not resident')
     if (location.commit) return references(location.commit)
     return documentReferences(location.root!.$ref, ref => {
       const item = this.#blocks.get(ref)

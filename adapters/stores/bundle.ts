@@ -2,7 +2,7 @@ import {mkdtemp, open, rm, type FileHandle} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {BundleReader, bundleLimits, type BundleLimits} from '../../machine/memory/bundle.ts'
-import {validateReadBatch, type Store, type Commit, type ContentLocation} from '../../machine/history/store.ts'
+import {validateReadBatch, type Store, type Commit, type ContentLocation, type Snapshot} from '../../machine/history/store.ts'
 import {address, encode, EncodedValue, type Json} from '../../machine/memory/value.ts'
 import {isReference} from '../../machine/memory/memory.ts'
 import {readDocument, documentLinks, type StoredValue} from '../../machine/memory/document.ts'
@@ -75,11 +75,15 @@ export class BundleStore implements Store {
     }
   }
 
-  async *entries(): AsyncIterable<string> {
-    for await (const {commit, values, pages} of this.#records())
+  async *entries(after = -1, limit = Infinity): AsyncIterable<string> {
+    for await (const {commit, values, pages} of this.#records()) if (commit.sequence > after && limit-- > 0)
       yield journalEntry(encode({commit, hash: address(commit), values}), pages.map(({ref, text}) =>
         ({ref, links: pageLinks({...documentLinks(JSON.parse(text) as Json), bytes: Buffer.byteLength(text)})})).sort((a, b) => a.ref < b.ref ? -1 : 1))
   }
+
+  // A read-only source keeps no snapshot; opening replays its records.
+  async loadSnapshot(): Promise<Snapshot | undefined> {return undefined}
+  async saveSnapshot(): Promise<void> {throw new Error('Bundle storage is read-only')}
 
   async *#records() {
     const emitted = new Set<string>(), committed = new Set<string>()

@@ -308,14 +308,15 @@ export class Executions {
   async at(id: string, revision: number): Promise<ExecutionView> {
     if (!Number.isSafeInteger(revision) || revision <= this.#history.generation || revision > this.#history.revision) throw new Error('Invalid history revision')
     let execution: Execution | undefined
-    for (const sequence of this.#index.sequences.get(id) ?? []) {
-      if (sequence >= revision) break
+    const sequences = (this.#index.sequences.get(id) ?? []).filter(sequence => sequence < revision)
+    const commits = await this.#history.read(sequences)
+    for (const [index, sequence] of sequences.entries()) {
       const exists = (ref: string): void => {
         if (!this.#history.has(ref, sequence + 1)) throw new Error('Historical event references a later value')
       }
       const read = async (ref: string): Promise<Json> => { exists(ref); return this.#history.value(ref) }
       const size = (ref: string): number => this.#history.size(ref, sequence + 1)
-      for (const value of this.#history.at(sequence).events) {
+      for (const value of commits[index]!.events) {
         if (!value || typeof value !== 'object' || !('executionId' in value) || value.executionId !== id) continue
         const event = await readEvent(value, read)
         if (event.type === 'execution.started') execution = new Execution(event, true)
@@ -335,14 +336,15 @@ export class Executions {
     const after = options.after ?? 0, limit = options.limit ?? 64
     this.#page(after, limit, size)
     const selected = sequences.slice(after, after + limit), events: Event[] = []
+    const commits = await this.#history.read(selected)
     options.signal.throwIfAborted()
-    for (const sequence of selected) {
+    for (const [index, sequence] of selected.entries()) {
       options.signal.throwIfAborted()
       const read = (ref: string) => {
         if (!this.#history.has(ref, sequence + 1)) throw new Error('Historical event references a later value')
         return this.#history.value(ref)
       }
-      for (const value of this.#history.at(sequence).events) {
+      for (const value of commits[index]!.events) {
         if (value && typeof value === 'object' && 'executionId' in value && value.executionId === id) {
           events.push(await readEvent(value, read))
         }

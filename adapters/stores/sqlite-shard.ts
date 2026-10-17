@@ -55,7 +55,9 @@ export class SqliteShard {
     const records = this.#records
     return {
       page: (after: number) => {check(); return records.page(namespace, after)},
-      entries: (after: number) => {check(); return records.entries(namespace, after)},
+      entries: (after: number, limit?: number) => {check(); return records.entries(namespace, after, limit)},
+      loadSnapshot: () => {check(); return records.loadSnapshot(namespace)},
+      saveSnapshot: (revision: number, head: string, bytes: Uint8Array) => {check(true); records.saveSnapshot(namespace, revision, head, bytes)},
       get: (locations: readonly ContentLocation[]) => {check(); return records.get(namespace, locations)},
       boundaries: () => {check(); return records.boundaries(namespace)},
       checkpoint: (key: string, value?: import('../../machine/memory/value.ts').Json) => {

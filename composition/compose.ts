@@ -29,10 +29,14 @@ type Capacity = number | ((history: History, state: State) => number | Promise<n
 type RestoredMachine = Readonly<{machine: Machine; bind(bindings: readonly Binding[], load?: CompositionLoader, resources?: Promise<void>): Promise<void>}>
 
 async function restore(history: History, bindings: readonly Binding[], capacity: Capacity, options: Pick<Options, 'clock' | 'log'>, preparing = false): Promise<RestoredMachine> {
+  // Owners restore from History's snapshot and fold only its suffix; without
+  // their sections, History reads every commit for a full fold.
+  if (!State.restore(history, history.takeSection('state'))) await history.hydrate()
   const resources = new Bindings(bindings), state = new State(history)
   const installations = await Installations.open(history, resources, state, preparing)
   const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
-  const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, options.log), installations, state)
+  const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots, options.log,
+    history.takeSection('control')), installations, state)
   const release = preparing ? resources.defer([...machine.installations.flatMap(item => item.installation.bindings),
     ...machine.executions.flatMap(execution => [execution.target,
       ...(execution.position ? [execution.position.target] : []), ...execution.calls.flatMap(call => call.target ? [call.target] : [])])]) : () => {}
@@ -70,7 +74,7 @@ async function restore(history: History, bindings: readonly Binding[], capacity:
 // a subsequent operation and cannot silently close that owner's History.
 export async function restoreMachine(storage: string | Store, capacity: Capacity, options: Pick<Options, 'clock' | 'log'> = {}): Promise<RestoredMachine> {
   const history = await History.open(typeof storage === 'string' ? new FileStore(storage) : storage, randomUUID,
-    options.log ? {log: options.log} : {})
+    {snapshot: true, ...(options.log ? {log: options.log} : {})})
   try {return await restore(history, [], capacity, options, true)}
   catch (error) {await history.close(); throw error}
 }
@@ -101,7 +105,7 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
     })
   }
   const history = await History.open(typeof storage === 'string' ? new FileStore(storage) : storage, randomUUID, {
-    ...(bundle ? {bundle, bundleLimits: allowance} : {}),
+    snapshot: true, ...(bundle ? {bundle, bundleLimits: allowance} : {}),
     ...(options.log ? {log: options.log} : {}),
   })
   try {
