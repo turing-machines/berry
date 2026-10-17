@@ -85,7 +85,7 @@ export class Control {
   // What a checkpoint holds and how Control replays History after it. Change it
   // with any change to the fold: the events it accepts, the projection it
   // builds, or the encoding of a checkpoint.
-  static readonly fold = address({control: 1})
+  static readonly fold = address({control: 2})
 
   // A checkpoint is a cache of the fold at a revision, never a second record:
   // one that does not apply is discarded and History is replayed in full.

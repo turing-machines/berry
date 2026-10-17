@@ -31,11 +31,24 @@ function indexes() {
     sequences: new Map<string, number[]>(),
     activity: new Map<string, Activity>(),
     portTimes: new Map<string, number[]>(),
-    messages: new Map<string, {executionId: string; at: number; record: PortRecord}[]>(),
+    messages: new Map<string, ThreadMessage[]>(),
     messageStarts: new Map<string, number[]>(),
   }
 }
 type Indexes = ReturnType<typeof indexes>
+type ThreadMessage = {executionId: string; at: number; record: PortRecord}
+
+// A thread's messages are its executions' own port records. A checkpoint names
+// them as runs of [executionId, first sequence, count] instead of copying them.
+function runs(items: readonly ThreadMessage[]): [string, number, number][] {
+  const runs: [string, number, number][] = []
+  for (const {executionId, record} of items) {
+    const last = runs.at(-1)
+    if (last?.[0] === executionId && last[1] + last[2] === record.sequence) last[2]++
+    else runs.push([executionId, record.sequence, 1])
+  }
+  return runs
+}
 
 // Disposable indexes over accepted events. Control publishes only after the
 // journal acknowledges the complete transition; queries never admit work.
@@ -52,6 +65,7 @@ export class Executions {
   snapshot(): Json {
     return Object.fromEntries(Object.entries(this.#index).map(([name, index]) => [name, name === 'executions'
       ? [...this.#index.executions.values()].map(execution => execution.view)
+      : name === 'messages' ? [...this.#index.messages].map(([thread, items]) => [thread, runs(items)])
       : index instanceof Map || index instanceof Set ? [...index] : index])) as Json
   }
   // Only an empty projection takes a checkpoint; History replays after it.
@@ -59,10 +73,20 @@ export class Executions {
   restore(snapshot: Json): void {
     if (this.#index.ids.length) throw new Error('Only an empty projection restores a checkpoint')
     const saved = snapshot as Readonly<Record<string, readonly Json[]>>, owned = (value: Json) => Array.isArray(value) ? [...value] : value
-    this.#index = Object.fromEntries(Object.entries(indexes()).map(([name, index]) => [name, name === 'executions'
+    const index = Object.fromEntries(Object.entries(indexes()).map(([name, index]) => [name, name === 'executions'
       ? new Map(saved[name]!.map(view => [(view as unknown as ExecutionView).id, new Execution(view as unknown as ExecutionView)]))
+      : name === 'messages' ? index
       : index instanceof Map ? new Map(saved[name]!.map(entry => [(entry as readonly Json[])[0], owned((entry as readonly Json[])[1]!)]))
       : index instanceof Set ? new Set(saved[name]) : [...saved[name]!]])) as unknown as Indexes
+    for (const [thread, runs] of saved.messages as readonly (readonly [string, readonly (readonly [string, number, number])[]])[]) {
+      index.messages.set(thread, runs.flatMap(([executionId, first, count]) => {
+        const records = index.executions.get(executionId)?.view.ports[executionId]?.records.slice(first - 1, first - 1 + count)
+        const times = index.portTimes.get(executionId)?.slice(first - 1, first - 1 + count)
+        if (records?.length !== count || times?.length !== count) throw new Error('Checkpoint names an unknown port record')
+        return records.map((record, offset) => ({executionId, at: times[offset]!, record}))
+      }))
+    }
+    this.#index = index
   }
   get(id: string): Execution | undefined { return this.#index.executions.get(id) }
   has(id: string): boolean { return this.#index.executions.has(id) }
