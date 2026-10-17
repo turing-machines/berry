@@ -93,7 +93,7 @@ test('foreign SQLite databases and corrupt committed records fail closed', async
   await history.commit(1, [{ type: 'original' }])
   await history.close()
   const corrupt = new DatabaseSync(path)
-  corrupt.exec("UPDATE commits SET record = replace(record, 'original', 'modified') WHERE sequence = 1")
+  corrupt.exec("UPDATE commits SET envelope = replace(envelope, 'original', 'modified') WHERE sequence = 1")
   corrupt.close()
   await assert.rejects(async () => await History.open(new FileStore(path), () => 'unused'), /Corrupt/)
 })

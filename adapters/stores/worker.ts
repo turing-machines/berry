@@ -19,7 +19,7 @@ function reply(value: Reply, close = false) {
     if (close) {stopping = true; server?.closeAllConnections(); server?.close(); process.disconnect()}
   })
 }
-type OpenedStore = Pick<SqliteStore, 'get' | 'page' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>
+type OpenedStore = Pick<SqliteStore, 'get' | 'page' | 'entries' | 'append' | 'initialize' | 'reset' | 'boundaries' | 'close'>
   & Partial<Pick<ReturnType<SqliteShard['open']>, 'checkpoint' | 'invalidateCheckpoints'>>
 const stores = new Map<number, {store: OpenedStore; erasing: boolean; checkpointOnly: boolean; shard?: SqliteShard; token?: string; revoked?: boolean}>()
 const shards = new Map<string, SqliteShard>()
@@ -79,10 +79,13 @@ function execute(request: Request): Reply {
     if (request.operation === 'read') {
       return {...identity, records: store.page(request.after)}
     }
+    if (request.operation === 'entries') {
+      return {...identity, records: store.entries(request.after)}
+    }
     if (request.operation === 'initialize') store.initialize(request.records)
     else if (request.operation === 'close') {store.close(); stores.delete(request.store)}
     else if (request.operation === 'reset') store.reset(request.sequence, request.record, request.retained)
-    else store.append(request.sequence, request.record)
+    else if (request.operation === 'append') store.append(request.sequence, request.record)
     return identity
   } catch (error) {
     return {...identity, error: error instanceof Error ? error.message : 'Storage operation failed'}
@@ -158,7 +161,7 @@ const server = !parentPort ? createServer((request, response) => {
   void (async () => {
     if (request.headers['content-type'] !== 'application/json' || request.headers['content-encoding']) throw new Error('Invalid journal representation')
     const value = await readStoreJSON(request) as Operation
-    if (!value || typeof value !== 'object' || !['read', 'get', 'append', 'reset', 'initialize', 'boundaries', 'checkpoint'].includes(value.operation))
+    if (!value || typeof value !== 'object' || !['read', 'entries', 'get', 'append', 'reset', 'initialize', 'boundaries', 'checkpoint'].includes(value.operation))
       throw new Error('Invalid journal operation')
     if (stores.get(id!) !== held || held.revoked) throw new Error('Journal connection was released')
     enqueue({request: {...value, store: id!, id: --sequence}, deliver: result => {

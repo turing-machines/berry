@@ -218,7 +218,7 @@ test('History Reset retains configured State in its shared namespace while the n
   assert.equal(await peer.value(address('neighbor content')), 'neighbor content')
 })
 
-test('a damaged value in a shared journal refuses only its own History, while the journal opens and its neighbor reads on', async t => {
+test('a damaged value in a shared journal refuses only its own reads, while the journal opens and its neighbor reads on', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-shared-damage-'))
   let pool = new FileStorePool(1, root)
   const histories: History[] = []
@@ -232,12 +232,13 @@ test('a damaged value in a shared journal refuses only its own History, while th
   await pool.close()
   const journal = (await readdir(join(root, '.journals'))).find(name => name.endsWith('.sqlite'))!
   const db = new DatabaseSync(join(root, '.journals', journal))
-  assert.ok(Number(db.prepare(`UPDATE blocks SET value = replace(value, 'damaged-', 'altered-') WHERE value LIKE '%damaged-%'`).run().changes) >= 1)
+  assert.ok(Number(db.prepare(`UPDATE blocks SET body = replace(body, 'damaged-', 'altered-') WHERE body LIKE '%damaged-%'`).run().changes) >= 1)
   db.close()
   pool = new FileStorePool(1, root)
-  const damaged = new FileStore(join(root, '0.sqlite'), {}, pool)
-  await assert.rejects(History.open(damaged, () => assert.fail('Must recover original History')), /Corrupt history record/)
-  await damaged.close()
+  // Opening reads envelopes and page links; a page is verified when it is read.
+  const damaged = await History.open(new FileStore(join(root, '0.sqlite'), {}, pool), () => assert.fail('Must recover original History'))
+  histories.push(damaged)
+  await assert.rejects(damaged.value(address(values[0])), /Invalid immutable content block/)
   const neighbor = await History.open(new FileStore(join(root, '1.sqlite'), {}, pool), () => assert.fail('Must recover original History'))
   histories.push(neighbor)
   assert.equal(await neighbor.value(address(values[1])), values[1])

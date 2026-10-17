@@ -90,7 +90,7 @@ test('replacement recovery refuses a changed original, foreign database or alter
     last:2,head:address(encode(stored)),count:1,blocks:0}))
   if(fault!=='origin'){
    const db=new DatabaseSync(path+(fault==='foreign-replacement'?'.reset-new':''))
-   if(fault==='original-head')db.exec(`UPDATE commits SET record=json_set(record,'$.hash','${address('changed')}') WHERE sequence=1`)
+   if(fault==='original-head')db.exec(`UPDATE commits SET envelope=json_set(envelope,'$.hash','${address('changed')}') WHERE sequence=1`)
    else db.exec('PRAGMA application_id=123')
    db.close()
   }

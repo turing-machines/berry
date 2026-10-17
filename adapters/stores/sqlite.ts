@@ -7,17 +7,14 @@ import {address, encode} from '../../machine/memory/value.ts'
 import {type StoreBoundary, type ContentLocation, type StoreRecord} from '../../machine/history/store.ts'
 import {hasKeys} from '../../utils/object.ts'
 import {readRecord} from '../../machine/history/record.ts'
-import {SqliteRecords} from './sqlite-records.ts'
+import {SqliteRecords, journalSchema, journalVersion, upgradeJournal} from './sqlite-records.ts'
 
 const applicationId = 0x42455259
 // synchronous=EXTRA selects when to sync. On macOS, fullfsync separately asks
 // SQLite's Unix VFS to flush the device cache with F_FULLFSYNC, including WAL
 // checkpoints. Apply it to every writable history generation before admission.
 export const durableSync = 'PRAGMA synchronous=EXTRA; ' + (process.platform === 'darwin' ? 'PRAGMA fullfsync=ON; ' : '')
-const schema = `CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
-  CREATE TABLE blocks (ref TEXT PRIMARY KEY, sequence INTEGER NOT NULL REFERENCES commits(sequence), value TEXT NOT NULL) STRICT;
-  CREATE INDEX blocks_sequence ON blocks(sequence);
-  PRAGMA application_id=${applicationId}; PRAGMA user_version=2`
+const schema = journalSchema(false) + `PRAGMA application_id=${applicationId}; PRAGMA user_version=${journalVersion}`
 
 function metadata(record: string): string {
   const {blocks: _, ...value} = readRecord(record)
@@ -75,11 +72,9 @@ export class SqliteStore {
       const id = this.#db.prepare('PRAGMA application_id').get()!['application_id']
       const version = this.#db.prepare('PRAGMA user_version').get()!['user_version']
       const tables = this.#db.prepare('SELECT name FROM sqlite_schema').all()
-      if (!this.#readOnly && id === 0 && version === 0 && tables.length === 0) {
-        this.#db.exec(schema)
-      } else if (id !== applicationId || version !== 2) {
-        throw new Error('Not a supported Berry history database')
-      }
+      if (!this.#readOnly && id === 0 && version === 0 && tables.length === 0) this.#db.exec(schema)
+      else if (!this.#readOnly && id === applicationId && version === 2) upgradeJournal(this.#db, false)
+      else if (id !== applicationId || version !== journalVersion) throw new Error('Not a supported Berry history database')
       // The read transaction pins one database snapshot for the complete probe.
       // Its connection cannot create a database, repair it, or acquire a writer.
       if (!this.#readOnly) this.#db.exec('COMMIT')
@@ -108,9 +103,13 @@ export class SqliteStore {
     return this.#queries().page('', after)
   }
 
+  entries(after: number): readonly Readonly<{sequence: number; record: string}>[] {
+    return this.#queries().entries('', after)
+  }
+
   reset(sequence: number, record: string, retained: readonly StoreRecord[] = []): void {
     this.#writable()
-    const head = this.#db.prepare("SELECT sequence, record ->> '$.hash' AS hash FROM commits ORDER BY sequence DESC LIMIT 1").get()
+    const head = this.#db.prepare("SELECT sequence, envelope ->> '$.hash' AS hash FROM commits ORDER BY sequence DESC LIMIT 1").get()
     if (!head || Number(head['sequence']) + 1 !== sequence || typeof head['hash'] !== 'string') throw new Error('Stale store sequence')
     reference(head['hash'])
     const staged = this.#path + '.reset-new'
@@ -190,11 +189,11 @@ export class SqliteStore {
       const db = new DatabaseSync(path, {readOnly: true, allowExtension: false})
       try {
         if (db.prepare('PRAGMA application_id').get()!['application_id'] !== applicationId
-          || db.prepare('PRAGMA user_version').get()!['user_version'] !== 2) throw new Error('Not a supported Berry history database')
-        const row = db.prepare("SELECT sequence, record, record ->> '$.hash' AS hash, record ->> '$.commit.machineId' AS machine FROM commits ORDER BY sequence DESC LIMIT 1").get()
-        const first = replacement ? db.prepare('SELECT record FROM commits ORDER BY sequence LIMIT 1').get() : undefined
-        if (!row || (replacement ? row['sequence'] !== value.last || address(String(row['record'])) !== value.head
-          || first?.['record'] !== metadata(value.record)
+          || db.prepare('PRAGMA user_version').get()!['user_version'] !== journalVersion) throw new Error('Not a supported Berry history database')
+        const row = db.prepare("SELECT sequence, envelope, envelope ->> '$.hash' AS hash, envelope ->> '$.commit.machineId' AS machine FROM commits ORDER BY sequence DESC LIMIT 1").get()
+        const first = replacement ? db.prepare('SELECT envelope FROM commits ORDER BY sequence LIMIT 1').get() : undefined
+        if (!row || (replacement ? row['sequence'] !== value.last || address(String(row['envelope'])) !== value.head
+          || first?.['envelope'] !== metadata(value.record)
           || db.prepare('SELECT COUNT(*) AS n FROM commits').get()!['n'] !== value.count
           || db.prepare('SELECT COUNT(*) AS n FROM blocks').get()!['n'] !== value.blocks : Number(row['sequence']) + 1 !== value.sequence
           || row['hash'] !== value.previous || row['machine'] !== origin.commit.machineId))

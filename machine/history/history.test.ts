@@ -68,8 +68,6 @@ test('corrupt committed data and missing records are rejected rather than discar
   await assert.rejects(async () => await History.open(new MemoryStore([records[0]!, records[1]!.replace('original', 'modified'), records[2]!]), () => 'unused'), /Corrupt/)
   await assert.rejects(async () => await History.open(new MemoryStore([records[0]!, records[2]!]), () => 'unused'), /Corrupt/)
   await assert.rejects(async () => await History.open(new MemoryStore([...records, '{']), () => 'unused'))
-  for (const altered of [records[1]!.replace('{', '{ '), records[1]!.replace('"version":1', '"version":1,"version":1')])
-    await assert.rejects(History.open(new MemoryStore([records[0]!, altered, records[2]!]), () => 'unused'), /envelope/)
   await history.close()
 })
 

@@ -85,8 +85,8 @@ function workspace(t: TestContext) {
   const recorded = () => {
     const db = new DatabaseSync(state, { readOnly: true })
     try {
-      return db.prepare('SELECT record FROM commits ORDER BY sequence').all()
-        .flatMap(row => JSON.parse(row.record as string).commit.events) as Record<string, any>[]
+      return db.prepare('SELECT envelope FROM commits ORDER BY sequence').all()
+        .flatMap(row => JSON.parse(row.envelope as string).commit.events) as Record<string, any>[]
     } finally { db.close() }
   }
   return { directory, state, effects, recorded }

@@ -16,9 +16,12 @@ export class FileStore implements Store {
     this.#connection = (pool ?? this.#owned!).open(path, options)
   }
 
-  async *read(): AsyncIterable<string> {
+  read(): AsyncIterable<string> {return this.#pages('read')}
+  entries(): AsyncIterable<string> {return this.#pages('entries')}
+
+  async *#pages(operation: 'read' | 'entries'): AsyncIterable<string> {
     const page = (after: number) => {
-      const reply = this.#connection.request({operation: 'read', after})
+      const reply = this.#connection.request({operation, after})
       void reply.catch(() => {})
       return reply
     }

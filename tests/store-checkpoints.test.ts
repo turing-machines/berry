@@ -54,7 +54,7 @@ test('shared journal reopen preserves History and checkpoint corruption cannot b
   assert.deepEqual((await fresh.checkpoint('host-resume'))?.value, {wakeAt: 1}, 'An oversized write rolls back atomically')
   await fresh.close(); await upgraded.close()
   const db = new DatabaseSync(dbPath)
-  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 2)
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 3)
   db.prepare('UPDATE checkpoints SET value = ?').run('{"broken":"hint"}'); db.close()
   const readerPool = new FileStorePool(1, root); pools.push(readerPool)
   const reader = new FileStore(path, {checkpointOnly: true}, readerPool)

@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite'
 import {closeSync, openSync} from 'node:fs'
-import {SqliteRecords} from './sqlite-records.ts'
+import {SqliteRecords, journalSchema, journalVersion, upgradeJournal} from './sqlite-records.ts'
 import {durableSync} from './sqlite.ts'
 import {readRecord} from '../../machine/history/record.ts'
 import {encode, address} from '../../machine/memory/value.ts'
@@ -24,16 +24,10 @@ export class SqliteShard {
       db.exec('PRAGMA busy_timeout=0; PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; ' + durableSync + 'BEGIN EXCLUSIVE')
       const id = db.prepare('PRAGMA application_id').get()!.application_id
       const version = db.prepare('PRAGMA user_version').get()!.user_version
-      if (id === 0 && version === 0 && !db.prepare('SELECT name FROM sqlite_schema').all().length) {
-        db.exec(`CREATE TABLE commits (namespace TEXT NOT NULL, sequence INTEGER NOT NULL, record TEXT NOT NULL,
-          PRIMARY KEY(namespace, sequence)) STRICT, WITHOUT ROWID;
-          CREATE TABLE blocks (namespace TEXT NOT NULL, ref TEXT NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL,
-          PRIMARY KEY(namespace, ref), FOREIGN KEY(namespace, sequence) REFERENCES commits(namespace, sequence)) STRICT, WITHOUT ROWID;
-          CREATE INDEX blocks_sequence ON blocks(namespace, sequence);
-          CREATE TABLE checkpoints (namespace TEXT NOT NULL, key TEXT NOT NULL,
-        head TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(namespace, key)) STRICT, WITHOUT ROWID;
-          PRAGMA application_id=${applicationId}; PRAGMA user_version=2`)
-      } else if (id !== applicationId || version !== 2) throw new Error('Not a supported shared Berry journal')
+      if (id === 0 && version === 0 && !db.prepare('SELECT name FROM sqlite_schema').all().length)
+        db.exec(journalSchema(true) + `PRAGMA application_id=${applicationId}; PRAGMA user_version=${journalVersion}`)
+      else if (id === applicationId && version === 2) upgradeJournal(db, true)
+      else if (id !== applicationId || version !== journalVersion) throw new Error('Not a supported shared Berry journal')
       db.exec('COMMIT')
       // Opening never scans the whole file: a pool's journal holds thousands of
       // machines, and a cold quick_check of 4 GiB took 281 s on staging, beyond
@@ -62,6 +56,7 @@ export class SqliteShard {
     const records = this.#records
     return {
       page: (after: number) => {check(); return records.page(namespace, after)},
+      entries: (after: number) => {check(); return records.entries(namespace, after)},
       get: (locations: readonly ContentLocation[]) => {check(); return records.get(namespace, locations)},
       boundaries: () => {check(); return records.boundaries(namespace)},
       checkpoint: (key: string, value?: import('../../machine/memory/value.ts').Json) => {

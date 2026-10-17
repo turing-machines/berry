@@ -31,7 +31,11 @@ export interface Store {
   // Return only the addressed physical blocks, in the requested order.
   // Missing records/values are undefined; a stored JSON null is the text "null".
   get(locations: readonly ContentLocation[]): Promise<readonly (string | undefined)[]>
+  // Complete records with their page bodies, for copying or exporting.
   read(): AsyncIterable<string>
+  // Journal entries: each commit's envelope with the links of the pages it
+  // introduced. Opening reads these; page bodies come from get() on demand.
+  entries(): AsyncIterable<string>
   // Restore a validated history into empty storage in one atomic publication.
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void>
   // The sequence check and durable append are one transaction. An error may

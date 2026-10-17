@@ -4,7 +4,7 @@ import {address, encode, immutable, EncodedValue, type Json} from '../memory/val
 import {readBatchLimit, type Store, type Commit, type ResetStore, type StoreRecord} from './store.ts'
 import { Memory, reference, isReference, prepareValues, references } from '../memory/memory.ts'
 import {readDocumentSync, packDocument, documentLinks, documentReferences, documentLimits, type StoredValue} from '../memory/document.ts'
-import {createRecord, packedRecord, retainedRecord, readIndexedRecord, type StoredRecord} from './record.ts'
+import {createRecord, packedRecord, retainedRecord, readIndexedRecord, readJournalEntry, pageIndex, type JournalEntry, type PageLinks, type StoredRecord} from './record.ts'
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
@@ -120,7 +120,7 @@ export class History {
         // Decode while the supplied bytes and allowance still belong to this
         // opening boundary, before the first asynchronous storage observation.
         const imported = importBundle(bundle, allowance)
-        for await (const _record of store.read()) throw new Error('History restoration requires empty storage')
+        for await (const _entry of store.entries()) throw new Error('History restoration requires empty storage')
         const records: string[] = []
         const chain: { ref: string; commit: Commit }[] = []
         let ref: string | null = imported.root
@@ -140,8 +140,8 @@ export class History {
           records.push(text)
         }
         await store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
-      } else for await (const record of store.read()) {
-        this.#restore(readIndexedRecord(record))
+      } else for await (const entry of store.entries()) {
+        this.#restore(readJournalEntry(entry))
       }
       if (this.#commits.length === 0) {
         const machineId = newMachineId()
@@ -298,7 +298,7 @@ export class History {
       this.#cache.clear()
       this.#blocks.clear()
       this.#blockCache.clear()
-      this.#publish(record)
+      this.#publish(record, pageIndex(record.blocks))
     } catch (error) { this.#failed = true; throw error }
     finally { this.#resetting = false }
   }
@@ -543,7 +543,7 @@ export class History {
         durationMs: this.#log.elapsed(started)})
       this.#failed = true; throw error
     }
-    this.#publish(record)
+    this.#publish(record, pageIndex(record.blocks))
     this.#log.emit('debug', 'history.write', {durationMs: this.#log.elapsed(writing), bytes: utf8Length(encoded),
       count: Object.keys(record.blocks).length, revision: commit.sequence})
     this.#log.emit('debug', 'history.append', {outcome: 'completed', revision: commit.sequence,
@@ -551,8 +551,8 @@ export class History {
       bytes: utf8Length(encoded)})
   }
 
-  #restore({record: parsed, blocks: indexed}: ReturnType<typeof readIndexedRecord>): void {
-    const {commit, hash, values, blocks} = parsed
+  #restore({record: parsed, blocks: indexed}: JournalEntry): void {
+    const {commit, hash, values} = parsed
     const encoded = isObject(commit) ? new EncodedValue(commit) : undefined
     if (!commit || !encoded || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
       || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
@@ -569,19 +569,18 @@ export class History {
     prepareValues([encoded], available)
     for (const [ref, value] of Object.entries(values)) {
       if (this.#index.has(ref)
-        || !this.#blocks.has(value.root.$ref) && !Object.hasOwn(blocks, value.root.$ref)) throw new Error('Invalid immutable value')
+        || !this.#blocks.has(value.root.$ref) && !indexed.has(value.root.$ref)) throw new Error('Invalid immutable value')
     }
     for (const [ref, links] of indexed) {
       if (this.#blocks.has(ref)) throw new Error('History repeats a content block')
-      if (links.values.some(ref => !available(ref)) || links.blocks.some(ref => !this.#blocks.has(ref) && !Object.hasOwn(blocks, ref))) throw new Error('Invalid immutable content closure')
+      if (links.values.some(ref => !available(ref)) || links.blocks.some(ref => !this.#blocks.has(ref) && !indexed.has(ref))) throw new Error('Invalid immutable content closure')
     }
     for (const event of commit.events) contentRoot(event)
     this.#publish(parsed, indexed, encoded.bytes)
   }
 
   // Restoration passes the commit size it already derived with its address.
-  #publish(record: StoredRecord, indexed: ReadonlyMap<string, ReturnType<typeof documentLinks> & {bytes: number}> = new Map(Object.entries(record.blocks)
-    .map(([ref, block]) => [ref, {...documentLinks(block), bytes: utf8Length(encode(block))}])), commitBytes = utf8Length(encode(record.commit))): void {
+  #publish(record: Omit<StoredRecord, 'blocks'>, indexed: ReadonlyMap<string, PageLinks>, commitBytes = utf8Length(encode(record.commit))): void {
     const {commit, hash, values} = record
     for (const [ref, value] of Object.entries(values)) this.#index.set(ref,
       {sequence: commit.sequence, root: value.root, bytes: value.bytes})
