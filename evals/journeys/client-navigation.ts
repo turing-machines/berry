@@ -195,8 +195,8 @@ export default async function run(session: DesktopSession) {
   assert.ok(lateLayout.callbacks > 0)
   assert.deepEqual(lateLayout.errors, [], 'A queued native-browser callback cannot read an unmounted ref')
   await session.evidence.json('retired-browser-layout', lateLayout)
-  await page.getByRole('button', {name: 'Scheduled', exact: true}).click()
-  await expect(page.getByText('Nothing scheduled', {exact: true})).toBeVisible()
+  // History offers a section only once it has something to show.
+  await expect(page.getByRole('button', {name: 'Scheduled', exact: true})).toHaveCount(0)
   await settings(page)
   await page.getByRole('button', {name: 'Dark', exact: true}).click()
   await page.getByRole('button', {name: 'Home', exact: true}).click()
@@ -270,18 +270,19 @@ export default async function run(session: DesktopSession) {
   await expect(row.getByText(unavailable.reason!, {exact: true})).toBeVisible()
   await session.evidence.save('diagnostics.png', await session.page.screenshot(), 'image/png')
   await row.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
-  // Restart selects fresh dynamic origins. Draft retention was checked above
-  // within the same client origin; machine history is independent of that scope.
-  await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
-  // Send appears only with something to send.
-  await expect(session.page.getByRole('button', {name: 'Send', exact: true})).toHaveCount(0)
+  // The draft survives the restart with its conversation; it cannot be sent
+  // while the agent is unavailable.
+  await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
+  await expect(session.page.getByRole('button', {name: 'Send', exact: true})).toBeDisabled()
   await expect(session.page.getByText(unavailable.reason!, {exact: true})).toHaveCount(0)
-  const interfaceNotice = session.page.getByText('This interface is unavailable with the current setup.', {exact: true})
-  await expect(interfaceNotice).toBeVisible()
-  const interfaceDetails = interfaceNotice.locator('..').getByRole('button', {name: 'Technical details', exact: true})
-  await interfaceDetails.click()
+  // The conversation says plainly that its agent is unavailable; the reason is
+  // one disclosure away.
+  const notice = session.page.getByText('This agent is unavailable right now. Your conversation is saved and continues when the agent is available again.', {exact: true})
+  await expect(notice).toBeVisible()
+  const details = notice.locator('..').getByRole('button', {name: 'Technical details', exact: true})
+  await details.click()
   await expect(session.page.getByText(unavailable.reason!, {exact: true})).toBeVisible()
-  await interfaceDetails.click()
+  await details.click()
   await allAgents(session.page)
   await session.page.getByRole('button', {name: 'Manage Agent Builder', exact: true}).click()
   await session.page.getByRole('button', {name: 'Remove Agent Builder', exact: true}).click()

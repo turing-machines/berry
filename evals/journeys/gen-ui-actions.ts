@@ -27,10 +27,10 @@ export default async function run(session:DesktopSession) {
     await account.start();await account.send({action:'signin',email:peer.email,password:peer.state.password},session.signal)
     const url=await host.listen();await f.warm();await f.update();const source=await f.ask()
     await session.connectRemote({url,token,sameHost:true});await startupView(page)
-    // The declared interface waits for the person to open it, and the paused
-    // turn keeps its question in view below the agent's own words.
+    // The declared interface waits for the person to open it. The finished
+    // account folds into one line and keeps the question it asked in view.
     await expect(page.locator('iframe[title="Attached form"]')).toHaveCount(0)
-    await expect(page.getByText('Waiting for you',{exact:true})).toBeVisible()
+    await expect(page.getByRole('button',{name:/^Worked for /,expanded:false})).toBeVisible()
     const first=page.getByRole('radio',{name:tracedQuestion.options[0]!.label,exact:true})
     await expect(first).toBeVisible()
     for(const width of [1180,390])for(const theme of ['light','dark'] as const) {
