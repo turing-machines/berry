@@ -44,7 +44,7 @@ test('the published route table is unambiguous, typed by its bodies and marks ho
       : x.prefix && y.prefix ? agree(x.fixed.slice(0, n), y.fixed) : (x.prefix ? y : x).fixed.length > n && agree(x.fixed.slice(0, n), y.fixed)
     assert.ok(!unify, `${a.id} overlaps ${b.id}`)
   }
-  assert.deepEqual(routes.filter(route => !route.remote).map(route => route.id), ['machine.work', 'machine.stop'])
+  assert.deepEqual(routes.filter(route => !route.remote).map(route => route.id), ['machine.work', 'machine.history', 'machine.stop'])
   assert.deepEqual(transferLimits, {json: 8_388_608, event: 2_097_152, bundle: bundleLimits.bytes, file: fileLimits.bytes,
     application: 8_388_608, applicationResponse: 67_108_864})
   assert.deepEqual([...requestHeaders, ...responseHeaders].filter(name => name !== name.toLowerCase()), [])
