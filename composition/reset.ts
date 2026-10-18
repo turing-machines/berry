@@ -102,6 +102,14 @@ export class Reset {
       retained.entries.map(entry => entry.value), retained.roots)
   }
 
+  // A reset proceeds over the earlier generation's unconfirmed cleanup and
+  // keeps what failed for diagnosis.
+  unconfirmed(error: unknown): void {
+    const errors = error instanceof AggregateError ? error.errors : [error]
+    writeFileSync(join(this.#directory, 'reset-cleanup.json'), JSON.stringify({at: Date.now(),
+      errors: errors.map(error => error instanceof Error ? error.message : 'Resource cleanup unconfirmed')}), {mode: 0o600, flush: true})
+  }
+
   async complete(): Promise<void> {
     if (!this.pending) return
     const file = join(this.#directory, 'reset-pending.json')

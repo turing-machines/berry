@@ -7,6 +7,10 @@ import {immutable} from '../machine/memory/value.ts'
 import {Logger, logError} from '../utils/log.ts'
 import type {Store} from '../machine/history/store.ts'
 import {IdleReopen} from './idle-reopen.ts'
+import type {Reset} from './reset.ts'
+import type {Machine} from '../machine/machine.ts'
+import type {HostChannel} from '../server/channel.ts'
+import {mkdirSync} from 'node:fs'
 
 export type HostStart = Readonly<{
   bundle: Uint8Array | AssemblySource
@@ -16,7 +20,15 @@ export type HostStart = Readonly<{
   bind?: 'loopback' | 'all-ipv4'
   clientOrigin?: string
   budgetUSD?: string
+  // A machine that can be reset reopens once its reset completes.
+  reset?: Reset
+  // The startup phases a person waiting on this host is shown, such as the desktop shell's.
+  progress?: (phase: StartupPhase) => void
+  // Once the machine is readable at url, its activation waits for this. A
+  // failure ends the opening after the Host has accepted the machine.
+  readable?: (opened: Readonly<{host: Host; machine: Machine; url: string; channels: readonly HostChannel[]}>) => Promise<void>
 }>
+export type StartupPhase = 'components' | 'assembly' | 'history' | 'restoring' | 'services'
 export type HostAnnouncement = Readonly<{
   url: string
   machineId: string
@@ -26,7 +38,9 @@ export type HostAnnouncement = Readonly<{
 }>
 export type HostRun = Readonly<{closed: Promise<void>; released: Promise<void>}>
 
-// One machine activation, independent of an OS process or its signal handlers.
+// One machine activation, independent of an OS process or its signal handlers,
+// for every host: the desktop shell, a served machine and the hosted pool.
+// Environment differences are its options, never another activation loop.
 // closed retains the activation result; released joins its original cleanup.
 // Neither promise certifies an unobserved external effect or another process.
 export function runHost(start: HostStart, signal: AbortSignal,
@@ -87,12 +101,16 @@ export function runHost(start: HostStart, signal: AbortSignal,
           })
         })
         const reopenRequired = () => idle.request(current?.machine)
+        await start.reset?.complete()
+        // A reset erases the workspace; every opening finds it present.
+        if (components.workspace) mkdirSync(components.workspace, {recursive: true})
         phase = 'components'
-        installed = new HostComponents({...components,
-          ...(components.hostedAccount ? {accountReopenRequired: reopenRequired} : {})}, undefined, undefined, undefined, undefined, undefined, log)
+        start.progress?.('components')
+        installed = new HostComponents({...components, accountReopenRequired: reopenRequired}, undefined, undefined, undefined, undefined, undefined, log)
         await installed.open()
         if (stopping) break
         phase = 'assembly'
+        start.progress?.('assembly'); start.progress?.('history')
         const initialized = Promise.withResolvers<void>()
         void initialized.promise.catch(() => {})
         let usage: ReturnType<typeof usageResource> | undefined, url: string | undefined, listening: Promise<void> | undefined
@@ -100,29 +118,35 @@ export function runHost(start: HostStart, signal: AbortSignal,
           storage = openStore?.()
           current = await openAssembly(storage ?? components.state, source, installed, {}, fetch, installed.code, undefined, installed.files,
             budgetUSD, log, (machine, configuration) => {
-              const original = installed!
-              host = new Host(machine, {...configuration, ...server}, new SystemClock(),
+              const original = installed!, reset = start.reset
+              const accepted = host = new Host(machine, {...configuration, ...server}, new SystemClock(),
                 () => [...original.channels(machine), ...(usage ? [usage] : [])],
-                undefined, undefined, log, () => original.release(machine), initialized.promise, () => original.residency(machine))
+                reset ? () => reset.request(machine.id, machine.generation) : undefined, reset ? () => reset.capture(machine) : undefined,
+                log, () => original.release(machine), initialized.promise, () => original.residency(machine))
               if (stopping) {void host.close(); return}
               phase = 'http'
               // Handoff ends when Host accepts the machine, before fallible IO.
-              // Assembly must not reclaim its writer after a listener failure.
-              listening = (serve ? serve(host) : host.listen(port)).then(address => {
+              // Assembly must not reclaim its writer after a listener failure,
+              // so the activation waits for readiness but never for its failure.
+              listening = (serve ? serve(host) : host.listen(port)).then(async address => {
                 url = address
                 // Reopening initial account setup retains its selected listener.
                 port = Number(new URL(url).port)
                 report({url, machineId: machine.id, phase: 'readable'})
+                await start.readable?.({host: accepted, machine, url, channels: original.channels(machine)})
               })
               void listening.catch(() => {})
+              return start.readable ? listening.catch(() => {}) : undefined
             })
           await listening
           const {machine, assembly} = current
           machine.watch(error => {if (!error) idle.settle(machine)})
           idle.settle(machine)
           phase = 'startup'
-          const executionId = !stopping && machine.available ? await startAssembly(machine, assembly, Date.now()) : undefined
+          start.progress?.('restoring')
+          const executionId = !stopping && machine.available ? await startAssembly(machine, assembly, Date.now(), true) : undefined
           usage = usageResource(assembly.usage)
+          start.progress?.('services')
           initialized.resolve()
           phase = 'running'
           if (!stopping) {
@@ -137,13 +161,19 @@ export function runHost(start: HostStart, signal: AbortSignal,
           // Before handoff only assembly/storage owns the failed acquisition.
           // A generic rejection is not its positive writer-release receipt.
           if (!host) failures.push(error)
-          if (!(stopping || reopen && host?.closing)) throw error
-          log.emit('info', 'host.initialization-cancelled', {reason: stopping ? 'shutdown' : 'reopen'})
+          if (!(stopping || (reopen || start.reset?.pending) && host?.closing)) throw error
+          log.emit('info', 'host.initialization-cancelled', {reason: stopping ? 'shutdown' : start.reset?.pending ? 'reset' : 'reopen'})
         } finally {
-          await cleanup()
+          try {await cleanup()}
+          catch (error) {
+            // A reset proceeds over unconfirmed cleanup, which it records.
+            if (stopping || !start.reset?.pending) throw error
+            failures.splice(0)
+            start.reset.unconfirmed(error)
+          }
           current = undefined
         }
-      } while (reopen && !stopping)
+      } while ((reopen || start.reset?.pending) && !stopping)
     } catch (error) {
       log.emit('error', 'host.activation-failed', {...logError(error), phase})
       throw error
