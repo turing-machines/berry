@@ -19,7 +19,6 @@
     "tests/client-prose.test.ts",
     "tests/client-protocol.test.ts",
     "tests/client-rendering.test.ts",
-    "tests/client-storage.test.ts",
     "tests/message-content.test.ts",
     "tests/retained-files.test.ts",
     "tests/views.test.ts",

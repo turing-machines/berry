@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Views, seenRevisions, serviceHasView, serviceJoins, sessionJoins, unseenAttention} from '../clients/app/src/views.ts'
+import {Views, retireGenerations, seenRevisions, serviceHasView, serviceJoins, sessionJoins, unseenAttention, viewScope} from '../clients/app/src/views.ts'
 import type {Service} from '../machine/services.ts'
 import {executionStatus, resolveOffer, threadAttention, threadStatus} from '../clients/app/src/presentation.ts'
 import type {ThreadStatus} from '../clients/app/src/ui/thread-status.ts'
@@ -144,7 +144,7 @@ test('view preferences serialize closes/reopens and survive reload independently
 
 test('a failed view write retains the acknowledged preference and reports failure', async () => {
   let fails = true
-  const views = new Views({read: async () => '["service"]', write: async () => {
+  const views = new Views({read: async () => JSON.stringify({closed: ['service'], opened: []}), write: async () => {
     if (fails) throw new Error('Storage unavailable')
   }}, 'views')
   await views.load()
@@ -157,8 +157,8 @@ test('a failed view write retains the acknowledged preference and reports failur
   assert.equal(views.snapshot().error, undefined)
 })
 
-test('live discovery migrates closed preferences and retains opened views after activity finishes', async () => {
-  let saved = '["closed-thread"]', writes = 0
+test('live discovery keeps closed preferences and retains opened views after activity finishes', async () => {
+  let saved = JSON.stringify({closed: ['closed-thread'], opened: []}), writes = 0
   const storage = {read: async () => saved, write: async (_key: string, value: string) => {saved = value; writes++}}
   const views = new Views(storage, 'views')
   await views.load()
@@ -177,6 +177,28 @@ test('live discovery migrates closed preferences and retains opened views after 
   await reopened.open('earlier-result')
   assert.deepEqual(reopened.snapshot().opened, ['earlier-result'])
   assert.equal(writes, 3)
+})
+
+test('a workspace pane and an activity panel come back as the person left them, in their machine generation only', async () => {
+  const saved = new Map<string, string>()
+  const storage = {read: async (key: string) => saved.get(key) ?? null, write: async (key: string, value: string) => {saved.set(key, value)}}
+  const views = new Views(storage, viewScope('machine', 1, 'main'))
+  await views.workspace('workspace-1', {files: false, expanded: ['src'], tabs: ['src/index.html', 'README.md'], selected: 'file:README.md'})
+  await views.interface('thread', {open: false, activity: true})
+  const restored = new Views(storage, viewScope('machine', 1, 'main')); await restored.load()
+  assert.deepEqual(restored.snapshot().workspaces?.['workspace-1'], {files: false, expanded: ['src'], tabs: ['src/index.html', 'README.md'], selected: 'file:README.md'})
+  assert.deepEqual(restored.snapshot().interfaces?.thread, {open: false, activity: true})
+  const reset = new Views(storage, viewScope('machine', 2, 'main')); await reset.load()
+  assert.equal(reset.snapshot().workspaces, undefined, 'A reset machine starts from the default layout')
+  assert.throws(() => views.workspace('workspace-1', {files: true, expanded: [], tabs: Array.from({length: 65}, (_, n) => `file-${n}`)}), /Invalid saved workspace layout/)
+})
+
+test('a connected generation leaves only its own scope under its machine, beside device choices and other machines', async () => {
+  const saved = new Map([['machine/1/main/views', '{}'], ['machine/1/bundle-proposal', 'null'], ['machine/threads/old', '{}'], ['machine/selected-agent', 'a'],
+    ['machine/2/main/views', '{}'], ['machine/2/window/threads/t', '{}'], ['other/1/main/views', '{}'], ['appearance', 'dark'], ['dock-width', '320']])
+  await retireGenerations({read: async key => saved.get(key) ?? null, write: async (key, value) => {saved.set(key, value)},
+    keys: async () => [...saved.keys()], remove: async key => {saved.delete(key)}}, 'machine', 2)
+  assert.deepEqual([...saved.keys()].sort(), ['appearance', 'dock-width', 'machine/2/main/views', 'machine/2/window/threads/t', 'other/1/main/views'])
 })
 
 test('view observations are immutable and stable until an acknowledged change', async () => {

@@ -9,7 +9,7 @@ import {readConversationActivity, type ConversationActivity} from '../../../mach
 import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
 import {readConversationConfigure, readConversationRestart, readConversationSettings, type ConversationConfigure, type ConversationRestart, type ConversationSettings} from '../../../machine/ports/settings.ts'
 import {questionResponse} from './message-content.ts'
-import {readClientState} from './client-storage.ts'
+import {viewScope} from './views.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
 import {ObservableState} from '../../shared/state.ts'
@@ -45,7 +45,7 @@ function readDraft(value: unknown): Draft | undefined {
 }
 type Pending = Readonly<{ id: string; content: Json; at?: number }>
 export type ReadingAnchor = Readonly<{id: string; position: number; offset: number; transcript?: TranscriptPosition}>
-type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
+type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null;
   navigated?: readonly string[]}>
 // One step of the work between a message and its reply: words the work said
 // about itself (its own or a connected child's), a report of an operation, or a
@@ -121,7 +121,7 @@ export type Snapshot = Readonly<{
 }>
 
 export type ConversationContext = Readonly<{machineId: string; generation: number; agent: Agent;
-  thread?: ThreadView; opened: boolean; startup: boolean}>
+  thread?: ThreadView; opened: boolean}>
 
 // A conversation works exactly while it owes the person something: a message
 // being sent, or a running execution that has not said it waits or only
@@ -269,10 +269,6 @@ export class Conversation extends ObservableState<Snapshot> {
       this.publish({})
     }
   }
-  #scope(machineId: string): string {
-    const scope = machineId
-    return this.#viewId === 'main' ? scope : `${scope}/views/${this.#viewId}`
-  }
   // Presentation freshness is a disposable client fact, never an authored flag.
   // Claim once so switching views or closing a component cannot auto-open it again.
   claimPresentation(messageId: string, index: number): boolean {
@@ -309,7 +305,6 @@ export class Conversation extends ObservableState<Snapshot> {
     const saved = isObject(read) ? {...read, draft: readDraft(read.draft) ?? empty} : read
     if (!saved
       || saved.executionId !== undefined && typeof saved.executionId !== 'string'
-      || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
       || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
       throw new Error('Saved conversation could not be read')
     if (saved.navigated !== undefined && (!Array.isArray(saved.navigated) || saved.navigated.length > 128 || saved.navigated.some(id => typeof id !== 'string' || id.length > 512))) throw new Error('Invalid saved presentation correlation')
@@ -320,43 +315,31 @@ export class Conversation extends ObservableState<Snapshot> {
     return immutable(saved)
   }
 
-  async #current(saved: Saved, generation: number, signal: AbortSignal): Promise<boolean> {
-    if (saved.generation !== undefined) return saved.generation === generation
-    if (generation === 0) return true
-    if (!saved.executionId) return false
-    // Historical drafts without a generation can be adopted only when the
-    // current machine still resolves their exact execution. IDs are opaque.
-    try {await this.#api.status(saved.executionId, signal); return true}
-    catch (error) {if (error instanceof ApiError && error.status === 404) return false; throw error}
-  }
-
   async #belongs(executionId: string, threadId: string, signal: AbortSignal): Promise<boolean> {
     try { return (await this.#api.status(executionId, signal)).threadId === threadId }
     catch (error) { if (error instanceof ApiError && error.status === 404) return false; throw error }
   }
 
   // A draft belongs to its thread; before a session opens, to its agent's launcher.
-  async #draft(scope: string, agent: Agent, thread: ThreadView | undefined, generation: number, signal: AbortSignal,
-    opened: boolean, startup: boolean): Promise<{key: string; saved: Saved; transferred?: string}> {
+  async #draft(scope: string, agent: Agent, thread: ThreadView | undefined, signal: AbortSignal,
+    opened: boolean): Promise<{key: string; saved: Saved; transferred?: string}> {
     const launcher = `${scope}/agents/${agent.id}`, key = thread ? `${scope}/threads/${thread.id}` : launcher
-    if (key === this.#key) return {key, saved: await this.#current(this.#saved, generation, signal) ? this.#saved : {draft: empty}}
-    const text = await readClientState(this.#storage, key, this.#api.url)
+    if (key === this.#key) return {key, saved: this.#saved}
+    const text = await this.#storage.read(key)
     signal.throwIfAborted()
     if (text !== null) {
       const saved = this.#decode(text)
-      if (!await this.#current(saved, generation, signal)) return {key, saved: {draft: empty}}
       if (thread && saved.executionId !== undefined && !await this.#belongs(saved.executionId, thread.id, signal))
         throw new Error('Saved conversation belongs to another thread; its draft and pending input were not changed')
       return {key, saved}
     }
-    for (const source of thread ? [launcher, scope] : startup ? [scope] : []) {
-      const original = source === this.#key ? JSON.stringify(this.#saved) : await readClientState(this.#storage, source, this.#api.url)
+    // A draft written before its session opened moves to that session.
+    for (const source of thread ? [launcher] : []) {
+      const original = source === this.#key ? JSON.stringify(this.#saved) : await this.#storage.read(source)
       signal.throwIfAborted()
       if (original === null) continue
       let saved = this.#decode(original)
-      if (!await this.#current(saved, generation, signal)) continue
-      const belongs = thread ? saved.executionId !== undefined ? await this.#belongs(saved.executionId, thread.id, signal)
-        : source === launcher && opened : saved.executionId === undefined
+      const belongs = saved.executionId !== undefined ? await this.#belongs(saved.executionId, thread!.id, signal) : opened
       signal.throwIfAborted()
       if (!belongs) continue
       // Edits may continue while reconnecting to this same owner. A storage
@@ -385,20 +368,20 @@ export class Conversation extends ObservableState<Snapshot> {
     while (!lifetime.signal.aborted) try {
       await this.#writes.catch(() => {})
       lifetime.signal.throwIfAborted()
-      const {machineId, generation, agent, thread, opened, startup} = context
-      const scope = this.#scope(machineId), id = thread?.executionId ?? agent.executionId
-      const held = await this.#draft(scope, agent, thread, generation, lifetime.signal, opened, startup)
+      const {machineId, generation, agent, thread, opened} = context
+      const scope = viewScope(machineId, generation, this.#viewId), id = thread?.executionId ?? agent.executionId
+      const held = await this.#draft(scope, agent, thread, lifetime.signal, opened)
       lifetime.signal.throwIfAborted()
-      const saved = held.key === this.#key && await this.#current(this.#saved, generation, lifetime.signal) ? this.#saved : held.saved
+      const saved = held.key === this.#key ? this.#saved : held.saved
       this.#key = held.key
-      this.#saved = {...saved, generation, executionId: id}
+      this.#saved = {...saved, executionId: id}
       if (!retained) {this.#cursor = 0; this.#previewId = undefined; this.#previewSource = undefined}
       this.publish({machineId, generation, agent: thread ?? agent, threadId: thread?.id, agentId: agent.id, executionId: id,
         ...(!retained ? {execution: undefined, messages: [], commands: undefined, settings: undefined, activity: undefined, preview: '', previewEntry: undefined, previewSource:undefined, history: undefined} : {}), anchor: this.#saved.anchor,
         selecting: false, draft: this.#saved.draft, pending: this.#saved.pending, sending: false})
       await this.#save()
       lifetime.signal.throwIfAborted()
-      if (held.transferred) await this.#write(held.transferred, JSON.stringify({draft: empty, generation}))
+      if (held.transferred) await this.#write(held.transferred, JSON.stringify({draft: empty}))
       lifetime.signal.throwIfAborted()
       if (id) {
         if (thread && retained && this.hasNewer) this.publish({execution:await this.#api.status(id,lifetime.signal)})

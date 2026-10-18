@@ -4,4 +4,5 @@ export interface Storage {
   read(key: string): Promise<string | null>
   write(key: string, value: string): Promise<void>
   keys?(): Promise<readonly string[]>
+  remove?(key: string): Promise<void>
 }

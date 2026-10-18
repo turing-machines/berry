@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
 import {ActivityIndicator, Pressable, ScrollView, View} from 'react-native'
 import {Text} from '../ui/text.tsx'
 import {Icon} from '../ui/icon.tsx'
@@ -20,6 +20,7 @@ import {workspaceBytes} from '../platform/workspace-bytes'
 import type {IconName} from '../ui/glyphs.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
 import {workspaceFile, type Machine} from '../annotation.ts'
+import type {Views} from '../views.ts'
 
 type Folder = {listing: WorkspaceListing} | {error: string}
 type Tab = {path: string; file?: WorkspaceFile; error?: string}
@@ -126,8 +127,10 @@ export function useHeldWorkspace(api: Api, view: InstalledComponentView | undefi
 // One selected tab decides the content: a caller's view or a file. The tree is
 // its own toggle beside whichever tab is selected. A caller asks for one of its
 // views with focus, a new request object each time.
-export function WorkspacePane({api, view, storage, views = [], focus, actions}: {
+export function WorkspacePane({api, view, storage, presentation, views = [], focus, actions}: {
   api: Api; view: InstalledComponentView | undefined; storage?: Storage | undefined
+  // Where the pane's layout is kept: its tree, opened folders and tabs come back as they were left.
+  presentation: Views
   views?: readonly PaneView[]; focus?: Readonly<{id: string}> | undefined; actions?: ReactNode
 }) {
   const {color, scaled, radius, font, selection} = useStyle()
@@ -176,6 +179,28 @@ export function WorkspacePane({api, view, storage, views = [], focus, actions}: 
     if (!signal.aborted) setTabs(current => current.map(item => item.path === path ? tab : item))
   }), [once, send])
   useEffect(() => {if (view) list('.')}, [list, view])
+  // The layout the person left comes back once, before it is saved again; a
+  // caller's focus still decides the tab in front.
+  const saved = useSyncExternalStore(presentation.subscribe, presentation.snapshot)
+  const [restored, setRestored] = useState<string>()
+  useEffect(() => {
+    if (!view || !saved.ready || restored === view.resource) return
+    const layout = saved.workspaces?.[view.resource]
+    if (layout) {
+      setFiles(layout.files)
+      setExpanded(new Set(['.', ...layout.expanded]))
+      for (const folder of layout.expanded) list(folder)
+      setTabs(layout.tabs.map(path => ({path})))
+      for (const path of layout.tabs) read(path)
+      if (!focus && layout.selected) setSelected(layout.selected)
+    }
+    setRestored(view.resource)
+  }, [view, saved.ready, restored, list, read])
+  useEffect(() => {
+    if (!view || restored !== view.resource) return
+    void presentation.workspace(view.resource, {files, expanded: [...expanded].filter(path => path !== '.'), tabs: tabs.map(tab => tab.path),
+      ...(selected ? {selected} : {})})
+  }, [presentation, view, restored, files, expanded, tabs.map(tab => tab.path).join('\n'), selected])
   const latest = useRef({expanded, tabs})
   latest.current = {expanded, tabs}
   // The pane follows the workspace's own change reports, never a timer.

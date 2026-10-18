@@ -1,5 +1,5 @@
 import type {Storage} from '../../../shared/storage.ts'
-import {useEffect, useId, useRef, useState, type ReactNode, type Ref} from 'react'
+import {useEffect, useId, useRef, type ReactNode, type Ref} from 'react'
 import {Pressable, ScrollView, View, useWindowDimensions, type LayoutChangeEvent} from 'react-native'
 import {Text} from '../ui/text.tsx'
 import {Icon} from '../ui/icon.tsx'
@@ -7,28 +7,15 @@ import type {IconName} from '../ui/glyphs.ts'
 import {AgentIcon} from './agent-icon.tsx'
 import type {Icon as McpIcon} from '../../../../machine/icon.ts'
 import {useStyle} from '../ui/style.tsx'
+import {usePreference} from '../ui/preference.ts'
 import type {Attention} from '../presentation.ts'
 
 export type TaskbarPosition = 'left' | 'bottom' | 'top' | 'right'
 
 export function useTaskbarPosition(storage: Storage) {
-  const [position, update] = useState<TaskbarPosition>('bottom'), [ready, setReady] = useState(false), [error, setError] = useState('')
-  const writes = useRef(Promise.resolve())
-  useEffect(() => {
-    let live = true
-    void storage.read('taskbar-position').then(value => {
-      if (live && ['left', 'bottom', 'top', 'right'].includes(value ?? '')) update(value as TaskbarPosition)
-    }).catch(() => {if (live) setError('Taskbar position could not be restored')})
-      .finally(() => {if (live) setReady(true)})
-    return () => {live = false}
-  }, [storage])
-  const setPosition = (next: TaskbarPosition) => {
-    update(next); setError('')
-    // Keep rapid choices in order when the platform storage is asynchronous.
-    writes.current = writes.current.then(() => storage.write('taskbar-position', next))
-      .then(() => setError('')).catch(() => setError('Taskbar position could not be saved'))
-  }
-  return {position, setPosition, ready, error}
+  const {value, choose, ready, error} = usePreference<TaskbarPosition>(storage, 'taskbar-position', 'Taskbar position',
+    saved => ['left', 'bottom', 'top', 'right'].includes(saved) ? saved as TaskbarPosition : undefined, 'bottom')
+  return {position: value, setPosition: choose, ready, error}
 }
 
 export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; icons?: readonly McpIcon[] | undefined; status: string;

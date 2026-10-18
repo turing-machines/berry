@@ -28,7 +28,7 @@ import {WindowPane, useWindowTitle} from './window-frame.tsx'
 import {AgentIcon} from './agent-icon.tsx'
 import {OpenedReferences} from '../ui-appearance.ts'
 import type {OpenedReference} from '../ui-reference.ts'
-import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
+import {serviceHasView, Views, viewScope, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
 import {Dialog} from '../platform/dialog.tsx'
@@ -144,6 +144,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
       api.log.scope('client').emit('info', 'client.panel', {reason: 'restore'})
       setPanel({type: 'agent', threads: [{kind: savedView.current.companionKind ?? 'thread', id: savedView.current.companion}]})
     }
+    else if (savedView.current?.activity) setPanel({type: 'activity'})
     else if (conversation && savedView.current?.open) setPanel({type: 'interface'})
     setRestored(true)
   }, [viewState.ready, restored, threadId, conversation])
@@ -152,7 +153,8 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
   useEffect(() => {
     if (!restored || !threadId) return
     void views.interface(threadId, {open: panel?.type === 'interface', ...(choice === undefined ? {} : {choice}),
-      ...(companion ? {companion: companion.id, ...(companion.kind === 'execution' ? {companionKind: 'execution' as const} : {})} : {})})
+      ...(companion ? {companion: companion.id, ...(companion.kind === 'execution' ? {companionKind: 'execution' as const} : {})} : {}),
+      ...(panel?.type === 'activity' ? {activity: true as const} : {})})
   }, [views, threadId, restored, choice, panel?.type, companion?.id, companion?.kind])
   const [presentationError,setPresentationError]=useState('')
   const installed = state.agents?.find(item => item.id === thread?.agentId)
@@ -306,7 +308,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     : panel.type === 'activity' ? <Activity api={api} executionId={state.executionId} threadId={threadId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
           onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
-        : panel.type === 'interface' ? <WorkspacePane api={api} view={code} storage={environment.storage} views={preview ? [preview] : []}
+        : panel.type === 'interface' ? <WorkspacePane api={api} view={code} storage={environment.storage} presentation={views} views={preview ? [preview] : []}
           focus={projectFocus} actions={<Button label="Close side panel" icon="close" compact onPress={closePanel} />} />
         : panel.type === 'surface' ? <View style={{flex: 1, minHeight: 0}}>
           <PanelHeader title={panel.title} close={closePanel} />
@@ -404,8 +406,8 @@ function ThreadPane({api, environment, destination, services, componentViews, ba
   const viewId = `${environment.presentation.viewId.slice(0, 120)}:dock`
   const client = useMemo(() => new Client(api, environment.storage, environment.identity, viewId, destination),
     [api, environment, viewId, destination.machineId, destination.generation, destination.id,destination.kind])
-  const views = useMemo(() => new Views(environment.storage, `${destination.machineId}/${destination.generation}/${viewId}/closed-views`, api.url),
-    [api, environment, destination.machineId, destination.generation, viewId])
+  const views = useMemo(() => new Views(environment.storage, viewScope(destination.machineId, destination.generation, viewId)),
+    [environment, destination.machineId, destination.generation, viewId])
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const {color, scaled} = useStyle()

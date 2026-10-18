@@ -4,7 +4,7 @@ import {destination, type Destination} from '../../../machine/ports/destination.
 import {openDestination} from '../../shared/opening.ts'
 import {ObservableState} from '../../shared/state.ts'
 import {Conversation} from './conversation.ts'
-import {readClientState} from './client-storage.ts'
+import {retireGenerations, viewScope} from './views.ts'
 import {logError} from '../../../utils/log.ts'
 
 export type Snapshot = Readonly<{
@@ -101,7 +101,6 @@ export class Client extends ObservableState<Snapshot> {
     else this.publish({resetPhase: state.phase})
   }
 
-  #scope(machineId: string): string {return this.#viewId === 'main' ? machineId : `${machineId}/views/${this.#viewId}`}
   #write(key: string, text: string): Promise<void> {
     const write = this.#writes.catch(() => {}).then(() => this.#storage.write(key, text))
     this.#writes = write
@@ -132,6 +131,7 @@ export class Client extends ObservableState<Snapshot> {
       const info = await this.#api.info(lifetime.signal)
       if (this.#expected && (info.machineId !== this.#expected.machineId || info.generation !== this.#expected.generation))
         throw new Error('Destination belongs to another machine or generation')
+      await retireGenerations(this.#storage, info.machineId, info.generation)
       const requested = this.#destination
       if (this.#destination) {
         const target = this.#destination
@@ -158,9 +158,9 @@ export class Client extends ObservableState<Snapshot> {
         void this.#observeAgents(lifetime.signal)
         return
       }
-      const scope = this.#scope(info.machineId)
+      const scope = viewScope(info.machineId, info.generation, this.#viewId)
       const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.sessionId : undefined)
-        ?? await readClientState(this.#storage, `${scope}/selected-agent`, this.#api.url) ?? info.entry
+        ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
       lifetime.signal.throwIfAborted()
       let thread = findThread(sessions, selected)
       const listed = info.agents.find(agent => thread ? agent.sessionId === thread.id || agent.id === thread.agentId : agent.id === selected)
@@ -217,7 +217,7 @@ export class Client extends ObservableState<Snapshot> {
             this.publish({execution: state.execution, executionId: state.executionId})
         })
         await conversation.connect({machineId: info.machineId, generation: info.generation, agent,
-          ...(thread ? {thread} : {}), opened: open && selected === agent.id || adoptingHome, startup: agent.id === info.entry})
+          ...(thread ? {thread} : {}), opened: open && selected === agent.id || adoptingHome})
         lifetime.signal.throwIfAborted()
       } else {
         if (id) this.publish({execution: await this.#api.status(id, lifetime.signal)})
@@ -275,8 +275,8 @@ export class Client extends ObservableState<Snapshot> {
     const signal = this.#lifetime.signal
     this.publish({ launching: true, error: undefined })
     try {
-      const key = `${this.#scope(this.state.machineId!)}/${this.state.generation}/launch/${id}`
-      const requestId = await readClientState(this.#storage, key, this.#api.url) || this.#identity()
+      const key = `${viewScope(this.state.machineId!, this.state.generation!, this.#viewId)}/launch/${id}`
+      const requestId = await this.#storage.read(key) || this.#identity()
       await this.#write(key, requestId)
       signal.throwIfAborted()
       const {sessionId} = await this.#api.startAgent(id, requestId, signal)
@@ -448,12 +448,8 @@ export class Client extends ObservableState<Snapshot> {
         }
         await pause(250, signal)
       }
+      // The new generation is a new scope: its drafts and choices start empty.
       await this.#writes.catch(() => {})
-      const scope = this.#scope(machineId!)
-      const keys = new Set([scope, ...(this.state.agents ?? []).map(agent => `${scope}/agents/${agent.id}`),
-        ...(this.state.sessions ?? []).flatMap(session => [session, ...session.threads]).map(thread => `${scope}/threads/${thread.id}`)])
-      for (const key of keys) await this.#storage.write(key, JSON.stringify({draft: {text: '', attachments: []}}))
-      await this.#storage.write(`${scope}/selected-agent`, '')
       this.#selected = undefined
       this.#work = undefined
       this.#destination = undefined

@@ -142,25 +142,9 @@ export const environment: Environment = {
   },
   storage: {
     keys: async () => Object.keys(localStorage).filter(key => key.startsWith('berry:')).map(key => key.slice(6)),
-    read: async key => {
-      const name = `berry:${key}`, current = localStorage.getItem(name)
-      const marker = `/views/${viewId}`
-      const offset = key.indexOf(marker)
-      if (current !== null || window.berry || initial || offset < 0) return current
-      // Adopt the previous single-view state once; new independent views never
-      // clone its draft or pending submission. Failed writes leave the source.
-      const scope = key.slice(0, offset), owner = `berry:${scope}/primary-view`
-      return navigator.locks.request(owner, () => {
-        const selected = localStorage.getItem(owner)
-        if (selected !== null && selected !== viewId) return null
-        const old = `berry:${scope}${key.slice(offset + marker.length)}`, value = localStorage.getItem(old)
-        if (value !== null) localStorage.setItem(name, value)
-        localStorage.setItem(owner, viewId)
-        if (value !== null) localStorage.removeItem(old)
-        return value
-      })
-    },
+    read: async key => localStorage.getItem(`berry:${key}`),
     write: async (key, value) => { localStorage.setItem(`berry:${key}`, value) },
+    remove: async key => { localStorage.removeItem(`berry:${key}`) },
   },
   connection: async () => {
     if (window.berry) return window.berry.savedConnection()

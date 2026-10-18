@@ -24,6 +24,7 @@ import type {Environment} from '../platform/contracts.ts'
 import {ComponentCredentialField} from './secret-settings.tsx'
 import {credentialName} from '../../../../machine/secret-names.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
+import type {Views} from '../views.ts'
 
 export function ComponentSettings({api, apply, onNavigate, initialComponent}: {api: Api; apply?(): Promise<void>; onNavigate(): void; initialComponent?: string | undefined}) {
   const {color, scaled, radius, font} = useStyle(), snapshot = useResource(api, 'components', true, readComponents)
@@ -403,12 +404,13 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
   </View>
 }
 
-export function ComponentViewPane({api, view, environment, close, resizing = false}: {api: Api; view: InstalledComponentView; environment: Environment; close(): void; resizing?: boolean}) {
+export function ComponentViewPane({api, view, environment, presentation, close, resizing = false}: {api: Api; view: InstalledComponentView; environment: Environment
+  presentation: Views; close(): void; resizing?: boolean}) {
   const {color, scaled} = useStyle(), observation = useResource(api, view.resource, view.available && view.profile === 'json', immutable)
   if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} resizing={resizing} close={close} />
   if (view.available && view.profile === 'retrieval-v2') return <RetrievalPane api={api} view={view} environment={environment} close={close} />
   if (view.available && view.profile === 'oauth-connections-v1') return <AuthorizationPane api={api} view={view} close={close} />
-  if (view.available && view.profile === 'workspace-v1') return <WorkspacePane api={api} view={view} storage={environment.storage}
+  if (view.available && view.profile === 'workspace-v1') return <WorkspacePane api={api} view={view} storage={environment.storage} presentation={presentation}
     actions={<Button label="Close component view" icon="close" compact onPress={close} />} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: scaled(24), gap: scaled(12)}}>
     <PanelHeader title={view.title} close={close} closeLabel="Close component view" />
