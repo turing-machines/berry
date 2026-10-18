@@ -8,11 +8,15 @@ import type {HostConfiguration} from './machine-config.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
 import type {Target} from '../machine/control/call.ts'
 
+// The installed app's declaration, by its root, read only when the machine
+// has not yet followed it.
+export type Declared = Readonly<{distribution: string; packages: () => HostConfiguration['packages']}>
+
 // A preflight and the real machine have different owners. Releasing one must
 // never close the shared host components or another machine's bound resources.
 export interface MachineComponents {
   bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration?: HostConfiguration,
-    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void): readonly Binding[] | Promise<readonly Binding[]>
+    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void, declared?: Declared): readonly Binding[] | Promise<readonly Binding[]>
   // Stateful component selection must use the actual restored machine, never
   // an empty speculative owner whose defaults could activate removed resources.
   managed?: true

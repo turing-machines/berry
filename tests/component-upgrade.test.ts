@@ -172,3 +172,52 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
     assert.deepEqual(await incompatible.machine.outcome(incompatible.machine.inspect(execution).outcome!), outcome)
   } finally {await incompatible.machine.close(); await changed.close()}
 })
+
+// Incident 2026-10-18: a retained machine kept Browser on revision 2 after the
+// app shipped only revision 3, so it had no browser Tools and its bundled
+// agents could not follow the app. A component the machine's declaration
+// installed follows the app's revision while it is still on the one the app
+// last applied; the person's choices and a renamed predecessor stay.
+test('a component the app ships follows its revision, keeping the person\'s choices; a removal, a chosen revision and a renamed predecessor stay', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-component-follow-')), runtime = new JavaScript()
+  t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
+  const declaration = (computer: string, calls: number) => stringify({packages: {'berry/web': {version: '4'}, 'berry/serper': {version: '1'},
+    'berry/local-computer': {version: computer}}, capabilities: ['web_fetch'], entry: null, permissions: [], limits: {calls, steps: 32, concurrency: 1, timeout: 10000}})
+  let store = new MemoryStore(), host!: HostComponents, opened!: Awaited<ReturnType<typeof openAssembly>>
+  const open = async (yaml: string) => {
+    await writeFile(join(directory, 'assembly.yaml'), yaml)
+    const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
+    host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
+    opened = await openAssembly(store, bytes, host, {}, noNetwork, runtime)
+  }
+  const reopen = async (yaml: string) => {
+    await host.release(opened.machine); await opened.machine.close(); await host.close()
+    store = new MemoryStore(await Array.fromAsync(store.read()))
+    await open(yaml)
+  }
+  await open(declaration('2', 16))
+  t.after(async () => {await host.release(opened.machine); await opened.machine.close(); await host.close()})
+  const state = () => opened.machine.state!, manager = () => new ComponentManager(state(), [WebComponent.package]).open()
+  const shipped = (await (await manager()).read('web')).selection!
+  assert.equal((await (await manager()).read('computer')).selection!.package.revision, '2')
+  // The machine as an earlier app left it: Web on a revision this app no longer
+  // ships and disabled by the person, Serper removed by the person.
+  const web = await state().get('machine.components', 'web'), applied = await state().get('machine.configuration', 'components.declared')
+  await state().set('machine.components', 'web', web.version, {...shipped, enabled: false, package: {...shipped.package, revision: 'retired'}})
+  await state().set('machine.configuration', 'components.declared', applied.version,
+    {distribution: null, components: {...(applied.value as {components: Record<string, string>}).components, web: 'retired'}})
+  const serper = await (await manager()).read('serper')
+  await (await manager()).select('serper', serper.version, null)
+  await reopen(declaration('3', 16))
+  const followed = (await (await manager()).read('web')).selection!
+  assert.equal(followed.package.revision, WebComponent.package.revision, 'The app\'s revision replaces the retired one')
+  assert.equal(followed.enabled, false, 'The person\'s choice to keep it disabled stays')
+  assert.equal((await (await manager()).read('serper')).selection, null, 'A removal is the person\'s choice')
+  assert.equal((await (await manager()).read('computer')).selection!.package.revision, '2',
+    'A shipped predecessor whose Tools the newer revision renamed stays until the person reviews the update')
+  // The person then chooses another revision of Web; a newer app keeps it.
+  const current = await state().get('machine.components', 'web')
+  await state().set('machine.components', 'web', current.version, {...followed, package: {...followed.package, revision: 'chosen'}})
+  await reopen(declaration('3', 32))
+  assert.equal((await (await manager()).read('web')).selection!.package.revision, 'chosen', 'A revision the person chose stays theirs')
+})

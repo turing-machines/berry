@@ -41,12 +41,12 @@ export async function retainMachineSetup(state: State, history: Pick<History, 'v
       after = keys.at(-1)!
     }
   }
-  const initialization = await state.get('machine.configuration', 'components')
-  if (initialization.version) entries.set(encode(['machine.configuration', 'components']),
-    {namespace: 'machine.configuration', key: 'components', value: initialization.value})
-  const source = await state.get('machine.configuration', 'source')
-  if (source.version) entries.set(encode(['machine.configuration', 'source']),
-    {namespace: 'machine.configuration', key: 'source', value: source.value})
+  // The source, the component initialization and what the app last applied
+  // to each kind of selection belong to the setup reset keeps.
+  for (const key of ['components', 'source', 'capabilities.declared', 'components.declared', 'installations.declared']) {
+    const held = await state.get('machine.configuration', key)
+    if (held.version) entries.set(encode(['machine.configuration', key]), {namespace: 'machine.configuration', key, value: held.value})
+  }
   // Read the same configuration owner used at ordinary opening, without binding
   // implementations or starting agents. No reset-only agent list is introduced.
   if (!configuration && !(history instanceof History)) throw new Error('Offline configuration capture requires History')

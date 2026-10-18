@@ -128,7 +128,8 @@ export class Host {
     this.#configuring = Promise.resolve().then(async () => {
       while (this.#configurationChanged && !this.#stopping) {
         this.#configurationChanged = false
-        await this.#agents.renewSelections()
+        const failed = await this.#agents.renewSelections()
+        if (failed.length) this.#log.emit('warn', 'agents.renewal', {outcome: 'failed', count: failed.length})
         await this.#agents.followSelections()
       }
     }).catch(error => this.#fail(error)).finally(() => {

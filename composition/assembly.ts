@@ -9,6 +9,7 @@ import { bundleRoot, exportBundle, importBundle } from '../machine/memory/bundle
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import { Bindings, UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
 import {MachinePermissions, admits, authorized, joinOptional} from '../machine/permissions.ts'
+import {followSet} from '../machine/follow.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
@@ -191,28 +192,29 @@ async function retainedDeclaration(root: string, history: Pick<Machine, 'value' 
   return Object.freeze({root, data, configuration, modelPolicy: configuration.models!, bundle: (ref: string) => history.export(ref)})
 }
 
-// A machine's host capabilities follow the installed app as its permission
-// ceiling does: a capability the app's distribution newly declares joins the
-// retained selection, and one the person removed stays removed. The
-// declaration last followed is kept beside the selection, which is retained as
-// a person's selection is, for the next opening.
+// A machine's host capabilities follow the installed app three ways, as its
+// permission ceiling does: a capability the app newly declares joins the
+// retained selection, one the app no longer declares leaves it, and the
+// person's own changes stay. The declaration last followed is kept beside the
+// selection, which is retained as a person's selection is, for the next opening.
 async function followCapabilities(machine: Machine, distribution: string, declared: () => readonly string[], content: AssemblyDeclaration): Promise<readonly string[]> {
   const state = machine.state!, held = await state.get('machine.configuration', 'capabilities.declared'), selected = content.data.capabilities
   const value = held.value as {distribution?: unknown; capabilities?: unknown} | undefined
   if (held.version && (!isObject(value) || typeof value.distribution !== 'string' || !Array.isArray(value.capabilities)
     || value.capabilities.some(name => typeof name !== 'string'))) throw new Error('Invalid retained distribution capabilities')
   if (held.version && value!.distribution === distribution) return selected
-  const followed = held.version ? value!.capabilities as readonly string[] : selected, next = [...declared()]
-  const added = next.filter(name => !followed.includes(name) && !selected.includes(name))
+  const applied = held.version ? value!.capabilities as readonly string[] : selected, next = [...declared()]
+  const followed = followSet(applied, selected, next)
+  const changed = followed.length !== selected.length || followed.some(name => !selected.includes(name))
   const writes: {namespace: string; key: string; version: number; value: Json}[] = [{namespace: 'machine.configuration', key: 'capabilities.declared', version: held.version, value: {distribution, capabilities: next}}]
   const source = await state.get('machine.configuration', 'source')
-  if (added.length && source.version && isReference(source.value)) {
+  if (changed && source.version && isReference(source.value)) {
     const declaration = await machine.value(source.value.$ref)
     if (!isObject(declaration)) throw new Error('Invalid retained machine configuration source')
-    writes.push({namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(await machine.retain({...declaration, capabilities: [...selected, ...added]}))})
+    writes.push({namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(await machine.retain({...declaration, capabilities: [...followed]}))})
   }
   await state.setBatch(writes)
-  return added.length ? [...selected, ...added] : selected
+  return changed ? followed : selected
 }
 
 function configurationOf({data, modelPolicy}: Pick<ReturnType<typeof readAssembly>, 'data' | 'modelPolicy'>): HostConfiguration {
@@ -358,25 +360,31 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
       }
       changed.resolve(); changed = Promise.withResolvers<void>()
     }
-    // The installed app's own package for each agent it ships: one of the
-    // machine's packages, or one installed later from a package the app
-    // publishes, by its name. Renewal builds it off the opening path; a
-    // retained machine keeps its own package list.
+    // The installed app's own package for each agent it ships. An agent the
+    // machine's declaration installed is a system part and takes the package
+    // the app's own declaration carries; one installed later from a package
+    // the app publishes is a user part and takes that package, built as the
+    // declaration is: against the capabilities the app declares, never against
+    // the Tools this machine happens to supply now. Renewal builds it off the
+    // opening path, and a package that cannot be built keeps its reason.
     const shipped = (machine: Machine): Distribution => async id => {
-      const selector = content.data.packages.find(item => item.id === id)?.package
+      if (content.data.packages.some(item => item.id === id)) {
+        const app = distributed(), declared = app.data.packages.find(item => item.id === id)?.content
+        return declared && {type: 'system', bytes: app.bundle(declared.$ref), grants: assembly.grants}
+      }
       const preparation = machine.selections.find(item => item.id === id)?.preparation
       const name = machine.installations.find(item => item.root === preparation)?.package?.name
-      const manifest = selector !== undefined ? distribution.manifest(selector) : name === undefined ? undefined : distribution.named(name)
+      const manifest = name === undefined ? undefined : distribution.named(name)
       if (!manifest) return undefined
       const building = lifecycle.time()
       try {
-        const bytes = await buildFile(manifest, machine.targets.map(target => target.id))
+        const bytes = await buildFile(manifest, distributed().data.capabilities)
         lifecycle.emit('info', 'assembly.distribution', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(building)})
-        return {bytes, grants: assembly.grants}
+        return {type: 'user', bytes, grants: assembly.grants}
       } catch (error) {
         lifecycle.emit('warn', 'assembly.distribution', {machineId: machine.id, outcome: 'failed', durationMs: lifecycle.elapsed(building),
           errorType: error instanceof Error ? error.name : 'Error'})
-        return undefined
+        throw error
       }
     }
     let published = false
@@ -396,7 +404,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     try {
       try {
         suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, {...configurationOf(content), capabilities}, publish,
-          managed ? update : undefined) : installed
+          managed ? update : undefined, managed ? {distribution: app, packages: () => distributed().data.packages} : undefined) : installed
       } finally {preparing = false; changed.resolve()}
       await publish()
       lifecycle.emit('info', 'assembly.resources', {machineId: machine.id, outcome: 'completed', durationMs: lifecycle.elapsed(resourcesStarted), count: suppliedBindings.length})

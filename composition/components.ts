@@ -8,6 +8,8 @@ import {Device, type DeviceDescription} from '../machine/device.ts'
 import {MailResource, type MailResourceDescription} from '../machine/mail.ts'
 import {address, encode, immutable} from '../machine/memory/value.ts'
 import type {Machine} from '../machine/machine.ts'
+import type {StateWrite} from '../machine/history/state.ts'
+import {isObject} from '../utils/object.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
 import {ComponentManager, type ComponentPackage, type ComponentPlan, type ComponentObservation} from '../machine/components.ts'
 import {componentCapabilities} from '../machine/component-capabilities.ts'
@@ -60,6 +62,7 @@ import type {BoundComponent, ComponentContribution, ComponentContributions} from
 import {ComponentAccess} from './component-access.ts'
 import {distribution, defaultConfiguration} from './distribution.ts'
 import type {HostConfiguration} from './machine-config.ts'
+import type {Declared} from './component-bindings.ts'
 import {readConnectionAccess, type ConnectionAccess} from './connection-access.ts'
 import type {HostChannel} from '../server/channel.ts'
 
@@ -231,6 +234,63 @@ class ComponentAttachment {
   }
 }
 
+// A component the machine's declaration installed is a system part and follows
+// the revision the installed app declares, as the app's bundled agents do,
+// keeping the person's configuration, dependencies, trust and disabled choice.
+// It moves only while it is still on the revision the app last applied, and
+// only when the app's revision serves every capability and contract of the
+// selected one or the selected one is no longer shipped: a shipped predecessor
+// whose Tools the newer revision renamed stays until the person reviews the
+// update. A removal stays. What the app last applied is written with the
+// selection; a failed move keeps the earlier selection with its reason and is
+// tried again at the next opening.
+async function followComponents(machine: Machine, manager: ComponentManager, selected: HostConfiguration['packages'], declared: Declared,
+  signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
+  const state = machine.state!, failures = new Map<string, string>()
+  let held = await state.get('machine.configuration', 'components.declared')
+  const value = held.value as {distribution?: unknown; components?: unknown} | undefined
+  if (held.version && (!isObject(value) || value.distribution !== null && typeof value.distribution !== 'string' || !isObject(value.components)
+    || Object.values(value.components).some(revision => typeof revision !== 'string'))) throw new Error('Invalid retained declared components')
+  if (held.version && value!.distribution === declared.distribution) return failures
+  const applied: Record<string, string> = held.version ? {...value!.components as Record<string, string>} : {}
+  const previous = held.version ? value!.distribution as string | null : null
+  const record = (root: string | null): StateWrite => ({namespace: 'machine.configuration', key: 'components.declared', version: held.version,
+    value: {distribution: root, components: {...applied}}})
+  const app = declared.packages()
+  for (const request of selected) {
+    if (request.content || request.component) continue
+    const id = request.id ?? distribution.component(request.package)?.package.id
+    const own = app.find(item => !item.content && !item.component && (item.id ?? distribution.component(item.package)?.package.id) === id)
+    const shipped = own && distribution.component(own.package)?.package
+    if (id === undefined || !shipped) continue
+    const current = await manager.read(id), chosen = current.selection
+    if (!chosen || chosen.package.id !== shipped.id) continue
+    const revision = chosen.package.revision
+    if (revision === shipped.revision || applied[id] !== undefined && applied[id] !== revision) {
+      if (revision === shipped.revision) applied[id] = revision
+      continue
+    }
+    const serves = chosen.package.capabilities.every(name => shipped.capabilities.includes(name))
+      && (chosen.package.contracts ?? []).every(name => shipped.contracts?.includes(name))
+    if (!serves && manager.packages.some(item => item.id === shipped.id && item.revision === revision)) continue
+    const last = applied[id]
+    try {
+      const write = await manager.selectionWrite(id, current.version, {package: shipped.id, revision: shipped.revision, enabled: chosen.enabled,
+        ...(chosen.configuration === undefined ? {} : {configuration: chosen.configuration}), dependencies: chosen.dependencies,
+        ...(chosen.trusted === undefined ? {} : {trusted: chosen.trusted})})
+      applied[id] = shipped.revision
+      held = (await state.setBatch([write, record(previous)], signal, [{namespace: 'selected.installations', key: id, version: 0}]))[1]!
+    } catch (error) {
+      if (last === undefined) delete applied[id]
+      else applied[id] = last
+      if (signal.aborted) throw error
+      failures.set(id, `The app's revision ${shipped.revision} could not be selected: ${error instanceof Error ? error.message : 'selection failed'}`)
+    }
+  }
+  await state.setBatch([record(failures.size ? previous : declared.distribution)], signal)
+  return failures
+}
+
 // Host assembly connects machine modules and installed capabilities. It never
 // turns application execution, UI or language helpers into component packages.
 export class HostComponents implements MachineComponents {
@@ -370,7 +430,7 @@ export class HostComponents implements MachineComponents {
   }
 
   async bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration = this.#configuration,
-    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void): Promise<readonly Binding[]> {
+    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void, declared?: Declared): Promise<readonly Binding[]> {
     grants = immutable(grants)
     configuration = immutable(configuration)
     if (this.#closing) throw new Error('Host components are closing')
@@ -379,7 +439,7 @@ export class HostComponents implements MachineComponents {
     this.#attachments.set(machine, attachment)
     try {return await attachment.open(async () => {
       await this.open()
-      return this.#bind(attachment, machine, grants, configured, configuration, restored, supplied)
+      return this.#bind(attachment, machine, grants, configured, configuration, restored, supplied, declared)
     })}
     catch (error) {
       if (attachment.status === 'closed' && this.#attachments.get(machine) === attachment) this.#attachments.delete(machine)
@@ -388,7 +448,7 @@ export class HostComponents implements MachineComponents {
   }
 
   async #bind(attachment: ComponentAttachment, machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration: HostConfiguration,
-    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void): Promise<readonly Binding[]> {
+    restored?: () => void | Promise<void>, supplied?: (bindings: readonly Binding[]) => void, declared?: Declared): Promise<readonly Binding[]> {
     const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
     const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
     attachment.signal.throwIfAborted()
@@ -422,6 +482,8 @@ export class HostComponents implements MachineComponents {
         ...(request.dependencies === undefined ? {} : {dependencies: request.dependencies}),
         ...(request.trusted === undefined ? {} : {trusted: request.trusted})}}]
     }))
+    const following = declared ? await followComponents(machine, manager, configuration.packages, declared, attachment.signal) : new Map<string, string>()
+    if (following.size) this.#log.emit('warn', 'component.follow', {machineId: machine.id, outcome: 'failed', count: following.size})
     const secrets = await Secrets.open(machine.state!, this.#context?.state ?? machine.id)
     attachment.own(secrets)
     attachment.signal.throwIfAborted()
@@ -434,8 +496,11 @@ export class HostComponents implements MachineComponents {
     let hosting: Hosting | undefined
     const services = () => {if (!hosting) throw new Error('Component Services are not available'); return hosting.services}
     let plan = await manager.plan()
-    const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,
-      appliedVersion: entry.record.version, status: entry.available ? 'pending' : 'unavailable', ...(entry.reason ? {reason: entry.reason} : {})}))
+    const observations: ComponentObservation[] = [...plan].map(([id, entry]) => {
+      const reason = [entry.reason, following.get(id)].filter(Boolean).join('. ')
+      return {id, revision: entry.record.selection?.package.revision ?? null,
+        appliedVersion: entry.record.version, status: entry.available ? 'pending' : 'unavailable', ...(reason ? {reason} : {})}
+    })
     const available = (id: string) => plan.get(id)?.available === true && observations.find(item => item.id === id)?.status !== 'failed'
     const failed = (id: string, error: unknown) => {
       const observation = observations.find(item => item.id === id)!

@@ -215,29 +215,46 @@ test('a conversation whose exact program is no longer supplied follows its agent
 // the machine's first opening, and a separate follower then raced renewal, so
 // one opening made three preparations and moved Home three times. One owner
 // now decides what a selection runs, and moves only to an available program.
-test('an agent the app ships follows the app\'s own package, while a removal and an unavailable package stay', async t => {
+// Incident 2026-10-18: renewal swallowed every failure, so an agent that could
+// not follow the app looked as if the app did not ship it.
+test('an agent the app ships follows the app\'s package while on the one it last applied; the person\'s package, a removal and a failure stay with reasons', async t => {
   const shipping: CompositionLoader = (read, root) => {
     if ((read(root) as {revision: string}).revision === 'broken') throw new Error('This program needs a resource the machine lacks')
     return composition(read, root)
   }
   shipping.describe = () => ({entry: 'entry'})
-  shipping.inspect = async () => ({permissions: [], problems: [], exports: ['entry']})
+  shipping.inspect = async (read, root) => ({problems: [], exports: ['entry'],
+    permissions: (read(root) as {revision: string}).revision === 'asking' ? [{id: 'mail', title: 'Mail', description: 'Send mail', available: true}] : []})
   const machine = await compose(new MemoryStore(), [], 1, {load: shipping, clock})
   t.after(() => machine.close())
-  for (const id of ['diary', 'removed', 'waiting']) await machine.selectInstallation(id, 0, await machine.prepare(bytes('first'), []))
+  for (const id of ['diary', 'removed', 'waiting', 'mine', 'studio']) await machine.selectInstallation(id, 0, await machine.prepare(bytes('first'), []))
   await machine.selectInstallation('removed', machine.selections.find(item => item.id === 'removed')!.version, null)
-  const shipped = new Map([['diary', bytes('second')], ['removed', bytes('second')], ['waiting', bytes('broken')]])
+  // The person replaced the package the app last applied to "mine".
+  const first = machine.selections.find(item => item.id === 'mine')!.root!
+  await machine.state!.set('machine.configuration', 'installations.declared', 0, {installations: {mine: first}})
+  await machine.selectInstallation('mine', machine.selections.find(item => item.id === 'mine')!.version, await machine.prepare(bytes('own'), []))
+  const shipped = new Map([['diary', bytes('second')], ['removed', bytes('second')], ['waiting', bytes('broken')], ['mine', bytes('second')]])
   const before = new Map(machine.selections.map(item => [item.id, item]))
-  const agents = new Agents(machine, {limits}, clock, async id => shipped.has(id) ? {bytes: shipped.get(id)!, grants: []} : undefined)
+  const agents = new Agents(machine, {limits}, clock, async id => id === 'studio' ? {type: 'user', bytes: bytes('asking'), grants: ['mail']}
+    : shipped.has(id) ? {type: 'system', bytes: shipped.get(id)!, grants: []} : undefined)
 
-  await agents.renewSelections()
+  const failed = await agents.renewSelections()
   const diary = machine.selections.find(item => item.id === 'diary')!
   assert.equal(machine.installations.find(item => item.root === diary.preparation)!.agents.entry!.description, 'second',
     'The agent now runs the app\'s package')
   assert.deepEqual(machine.selections.find(item => item.id === 'removed'), before.get('removed'), 'A removal is the person\'s choice')
+  assert.deepEqual(machine.selections.find(item => item.id === 'mine'), before.get('mine'), 'The person\'s own package stays theirs')
   assert.deepEqual(machine.selections.find(item => item.id === 'waiting'), before.get('waiting'), 'An agent never moves to a program it cannot run')
+  assert.deepEqual(machine.selections.find(item => item.id === 'studio'), before.get('studio'), 'A user agent never gains a grant the person did not give')
+  assert.deepEqual(failed.map(item => item.id).sort(), ['studio', 'waiting'])
+  const listed = new Map(agents.list().map(entry => [entry.selection?.id, entry]))
+  assert.match(listed.get('waiting')!.reason ?? '', /^Updating it to the app's package failed: This program needs a resource the machine lacks/)
+  assert.match(listed.get('studio')!.reason ?? '', /asks for permissions you have not granted: mail$/)
+  assert.equal(listed.get('studio')!.available, true, 'It keeps running its earlier package')
+  assert.deepEqual((await machine.state!.get('machine.configuration', 'installations.declared')).value,
+    {installations: {mine: first, diary: diary.root}}, 'What the app applied is recorded with the move')
   const revision = machine.revision
-  await agents.renewSelections()
+  assert.equal((await agents.renewSelections()).length, 2, 'A failed attempt keeps its reason without being repeated')
   assert.equal(machine.revision, revision, 'Once on the app\'s package, renewal changes nothing')
 })
 

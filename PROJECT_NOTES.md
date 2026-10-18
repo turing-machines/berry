@@ -2573,7 +2573,12 @@ or recreate removed selections. (Superseded 2026-10-17 by the user for bundled
 agents: a selection of a distribution package follows the installed app's bundled
 package at each opening, keeping its grants; removal stays. Manual desktop-select
 and its whole-machine quiescence gate were deleted. New packages are still not
-added to an existing machine.) The user's OpenRouter secret existed in Berry
+added to an existing machine. Since 2026-10-18 a selection follows only while it
+is on the package the app last applied (`machine.configuration/installations.declared`),
+a component the declaration installed follows the app's revision the same way
+(`components.declared`) unless a still shipped predecessor's Tools were renamed,
+a user-installed agent never gains a grant without the person, and every failed
+renewal keeps its reason with the agent.) The user's OpenRouter secret existed in Berry
 Vault but its component had no selected secret reference; an explicit reviewed
 selection restored that reference without copying or replacing the key.
 The isolated configured-agents Windows witness uses no provider credentials and
@@ -2906,7 +2911,10 @@ host ceiling in versioned State. Distribution permissions initialize only its
 absence. Superseded 2026-10-17 by user decision: the ceiling follows the
 installed app as its bundled agents do. A permission a newer distribution
 declares joins it at opening; one the person removed stays removed
-(`machine.permissions/declared` keeps the declaration last followed). Settings Agent access edits that ceiling with CAS; the next opening
+(`machine.permissions/declared` keeps the declaration last followed). Extended
+2026-10-18 by user decision: one three-way rule (`machine/follow.ts`) for the
+ceiling, host capabilities, declared components and agents; what the app no
+longer declares also leaves, while the person's and host's changes stay. Settings Agent access edits that ceiling with CAS; the next opening
 captures it for new preparation and delegation. Installation grants nothing,
 and revocation does not rewrite accepted grants. Removal leaves original evidence
 and refuses unavailable bindings. The class, independent-provider, second-agent,

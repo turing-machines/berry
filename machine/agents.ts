@@ -13,6 +13,7 @@ import type {ExecutionQuery} from './control/executions.ts'
 import {validateInput} from './control/tool-definition.ts'
 import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
+import type {InstallationType} from './follow.ts'
 
 // How a session was opened, recorded in its primary thread's start receipt:
 // the host's startup, an agent's default conversation, an explicit new session,
@@ -169,9 +170,14 @@ export type Configuration = Readonly<{
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   executionId?: string
 }>
-// The installed app's own package for a selection it ships, and the grants the
-// app gives its agents. Undefined for an agent the person installed.
-export type Distribution = (id: string) => Promise<Readonly<{bytes: Uint8Array; grants: readonly string[]}> | undefined>
+// The installed app's own package for a selection it ships or publishes, who
+// installed that selection, and the grants the app gives its agents. Undefined
+// for a package the app neither ships nor publishes; a package the app cannot
+// supply throws with its reason.
+export type Distribution = (id: string) => Promise<Readonly<{type: InstallationType; bytes: Uint8Array; grants: readonly string[]}> | undefined>
+type Shipped = NonNullable<Awaited<ReturnType<Distribution>>> & Readonly<{root: string}>
+type Renewal = Readonly<{attempt: string; preparation: string; reason?: string}>
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 // Host startup and explicit opening both project the original Home from History.
 // A host that started before setup finished has no captured execution pointer.
@@ -226,9 +232,9 @@ export class Agents {
   #entries: ReadonlyMap<string, ListedEntry> = new Map()
   #startupRevision = -1
   #startupId: string | undefined
-  readonly #renewed = new Set<string>()
+  readonly #renewals = new Map<string, Renewal>()
   readonly #distribution: Distribution | undefined
-  readonly #shipped = new Map<string, Promise<Readonly<{bytes: Uint8Array; root: string; grants: readonly string[]}> | undefined>>()
+  readonly #shipped = new Map<string, Promise<Shipped | undefined>>()
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock, distribution?: Distribution) {
     if (configuration.executionId !== undefined) {
@@ -304,11 +310,13 @@ export class Agents {
 
   list() {
     return [...this.#public()].map(([id, entry]) => {
-      const executionId = this.current(id)
+      const executionId = this.current(id), renewal = entry.selection && this.#renewals.get(entry.selection.id)
+      // A failed renewal is shown with the agent, beside its preparation's own reason.
+      const reason = [entry.reason, renewal?.preparation === entry.selection?.preparation ? renewal?.reason : undefined].filter(Boolean).join('. ')
       return { id, target: entry.target, name: entry.name, title: entry.title, description: entry.description,
         ...(entry.welcome === undefined ? {} : {welcome: entry.welcome}), ...(entry.icons === undefined ? {} : {icons: entry.icons}),
         ...(entry.selection ? {selection: entry.selection} : {}),
-        available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+        available: entry.available, ...(reason ? {reason} : {}),
         ...(entry.preparing ? {preparing: entry.preparing} : {}),
         ...(!entry.conversation ? {acceptsEmptyInput: entry.acceptsEmptyInput} : {}),
         conversation: entry.conversation === true, ...(executionId ? { executionId, sessionId: this.#machine.queries.first(executionId) } : {}) }
@@ -610,46 +618,82 @@ export class Agents {
     // Waiting for a preparation neither pins a selection nor grants its Tools.
   }
 
-  // A selected agent runs what its source supplies now: an agent the app ships
-  // follows the app's own package, as platforms update their bundled apps; any
-  // other is prepared again from its own package when this machine no longer
-  // supplies its preparation, such as after a Tool it uses changed. Grants are
-  // kept, and a shipped package adds only what it requires within the app's
-  // grants. A removal stays. Only an available preparation is selected, so a
-  // move never leaves an agent worse off; each attempt is made once per
-  // supplied set.
-  async renewSelections(): Promise<void> {
-    const machine = this.#machine, supplied = machine.targets.map(target => target.id + '@' + target.version).join('\n')
+  // A selected agent runs what its source supplies now. An agent of a package
+  // the app ships or publishes follows the app's package while it is still on
+  // the one the app last applied; a package the person chose stays theirs. A
+  // system agent takes what the app's package requires within the app's
+  // grants, and a user agent moves only within the grants the person gave it.
+  // Any other agent is prepared again from its own package when this machine
+  // no longer supplies its preparation, such as after a Tool it uses changed.
+  // A removal stays, and only an available preparation is selected, so a move
+  // never leaves an agent worse off. Each attempt is made once per supplied
+  // set; one that fails keeps its reason, shown with the agent and returned.
+  async renewSelections(): Promise<readonly Readonly<{id: string; reason: string}>[]> {
+    const machine = this.#machine, state = machine.state!, supplied = machine.targets.map(target => target.id + '@' + target.version).join('\n')
+    let held = await state.get('machine.configuration', 'installations.declared')
+    const value = held.value as {installations?: unknown} | undefined
+    if (held.version && (!isObject(value) || !isObject(value.installations) || Object.values(value.installations).some(root => typeof root !== 'string')))
+      throw new Error('Invalid retained declared installations')
+    const applied: Record<string, string> = held.version ? {...value!.installations as Record<string, string>} : {}
+    const record = (installations: Record<string, string>) => ({namespace: 'machine.configuration', key: 'installations.declared', version: held.version, value: {installations}})
+    let settled = false
     for (const selection of machine.selections) {
       const prepared = selection.preparation === undefined ? undefined : machine.installations.find(item => item.root === selection.preparation)
       if (!prepared || prepared.preparing) continue
-      const shipped = await this.#package(selection.id)
-      if (prepared.available && (!shipped || shipped.root === selection.root)) continue
-      const attempt = address([selection.preparation!, supplied, shipped?.root ?? null])
-      if (this.#renewed.has(attempt)) continue
-      this.#renewed.add(attempt)
+      let shipped: Shipped | undefined
+      try {shipped = await this.#package(selection.id)}
+      catch (error) {
+        this.#renewals.set(selection.id, {attempt: address([selection.preparation!, 'package']), preparation: selection.preparation!,
+          reason: `The app's package could not be supplied: ${message(error)}`})
+        continue
+      }
+      // The person's own package stays theirs; it renews as any other agent's.
+      const own = shipped && (applied[selection.id] === undefined || applied[selection.id] === selection.root || shipped.root === selection.root) ? shipped : undefined
+      if (own?.root === selection.root && applied[selection.id] !== own.root) {applied[selection.id] = own.root; settled = true}
+      const follows = own !== undefined && own.root !== selection.root
+      if (prepared.available && !follows) {this.#renewals.delete(selection.id); continue}
+      const attempt = address([selection.preparation!, supplied, follows ? own.root : null])
+      if (this.#renewals.get(selection.id)?.attempt === attempt) continue
       try {
         const {installation} = prepared
-        const required = shipped ? (await machine.inspectBundle(shipped.root)).permissions
-          .filter(choice => !choice.optional && shipped.grants.includes(choice.id)).map(choice => choice.id) : []
-        const root = await machine.prepare(shipped?.bytes ?? await machine.export(installation.package?.$ref ?? installation.composition.$ref),
-          [...new Set([...installation.permissions, ...required])], installation.connections)
-        if (root === selection.preparation || !machine.installations.find(item => item.root === root)?.available) continue
-        await machine.selectInstallation(selection.id, selection.version, root)
+        let permissions = installation.permissions
+        if (follows) {
+          const required = (await machine.inspectBundle(own.root)).permissions.filter(choice => !choice.optional).map(choice => choice.id)
+          const asked = required.filter(id => !permissions.includes(id) && (own.type === 'user' || own.grants.includes(id)))
+          if (own.type === 'user' && asked.length) throw new Error('Its newer package asks for permissions you have not granted: ' + asked.join(', '))
+          permissions = [...permissions, ...asked]
+        }
+        const root = await machine.prepare(follows ? own.bytes : await machine.export(installation.package?.$ref ?? installation.composition.$ref),
+          permissions, installation.connections)
+        if (root !== selection.preparation) {
+          const candidate = machine.installations.find(item => item.root === root)
+          if (!candidate?.available) throw new Error(candidate?.reason ?? 'Its new preparation is not available')
+          await machine.selectInstallation(selection.id, selection.version, root, undefined, undefined,
+            follows ? {conditions: [], related: [record({...applied, [selection.id]: own.root})]} : undefined)
+          if (follows) {applied[selection.id] = own.root; held = await state.get('machine.configuration', 'installations.declared')}
+        }
+        this.#renewals.set(selection.id, {attempt, preparation: root})
       } catch (error) {
-        // A concurrent selection wins; an unloadable package keeps its reason.
+        // A concurrent selection wins and is renewed on its own turn.
         if (!machine.available) throw error
+        this.#renewals.set(selection.id, {attempt, preparation: selection.preparation!,
+          reason: `${follows ? "Updating it to the app's package" : 'Preparing it again'} failed: ${message(error)}`})
       }
     }
+    if (settled) await state.setBatch([record(applied)])
+    return machine.selections.flatMap(({id, preparation}) => {
+      const renewal = this.#renewals.get(id)
+      return renewal?.reason !== undefined && renewal.preparation === preparation ? [{id, reason: renewal.reason}] : []
+    })
   }
 
-  // The app's package is built and admitted once per opening; its source does
-  // not change while the app runs. A package it cannot build is not shipped.
-  #package(id: string) {
+  // The app's package is admitted once per opening; its source does not change
+  // while the app runs.
+  #package(id: string): Promise<Shipped | undefined> | undefined {
     if (!this.#distribution) return undefined
     let shipped = this.#shipped.get(id)
     if (!shipped) this.#shipped.set(id, shipped = this.#distribution(id)
-      .then(async item => item && {...item, root: await this.#machine.admit(item.bytes)}).catch(() => undefined))
+      .then(async item => item && {...item, root: await this.#machine.admit(item.bytes)}))
     return shipped
   }
 

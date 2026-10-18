@@ -17,7 +17,7 @@ import {TestComponent} from './fixtures/component.ts'
 
 const sorted = (values: readonly string[]) => [...values].sort()
 
-test('the host ceiling takes what a newer app declares and keeps what the person removed', async () => {
+test('the host ceiling follows the app three ways: what it newly declares joins, what it withdraws leaves, the person\'s and host\'s changes stay', async () => {
   const history = await History.open(new MemoryStore(), () => 'ceiling')
   const state = new State(history), ceiling = new MachinePermissions(state)
   await ceiling.initialize(['read', 'write', 'mail'])
@@ -35,6 +35,11 @@ test('the host ceiling takes what a newer app declares and keeps what the person
   await ceiling.follow('sha256:' + '2'.repeat(64), declared(['read', 'write', 'mail', 'profile', 'export']), ['read'])
   assert.deepEqual(sorted((await ceiling.read()).permissions), ['export', 'profile', 'read', 'write'])
   assert.notEqual((await state.get('machine.permissions', 'declared')).version, followed.version)
+  const granted = await ceiling.read()
+  await ceiling.select(granted.version, [...granted.permissions, 'harness.sessions'])
+  await ceiling.follow('sha256:' + '3'.repeat(64), declared(['read', 'mail', 'profile', 'export']), ['read'])
+  assert.deepEqual(sorted((await ceiling.read()).permissions), ['export', 'harness.sessions', 'profile', 'read'],
+    'A permission the app withdrew leaves; a host-written grant and a removal stay')
   await history.close()
 })
 
@@ -68,7 +73,7 @@ test('a reopened machine follows the permissions its newer distribution declares
     'A permission the newer app declares joins the saved ceiling')
 })
 
-test('a reopened machine follows the host capabilities its newer distribution declares', {timeout: 30000}, async t => {
+test('a reopened machine follows the host capabilities its newer distribution declares and withdraws', {timeout: 30000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-capabilities-follow-')), declaration = join(directory, 'machine.yaml')
   t.after(() => rm(directory, {recursive: true, force: true}))
   const tool = (id: string): Binding => ({id, version: '1', tool: {definition: {name: id, description: 'Controlled ' + id},
@@ -106,4 +111,8 @@ test('a reopened machine follows the host capabilities its newer distribution de
   await close()
   await open()
   assert.deepEqual(await selected(), followed, 'An unchanged distribution changes nothing')
+  await close()
+  await writeFile(declaration, stringify({...initial, capabilities: ['session.read']}))
+  await open()
+  assert.deepEqual((await selected()).capabilities, ['session.read'], 'A capability the newer app withdrew leaves the retained selection')
 })
