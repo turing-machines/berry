@@ -27,7 +27,8 @@ const sameColor = async (page: Page, a: Buffer, b: Buffer) => {
 // edge and shows the thread exactly as the main chat is shown; a thread opened
 // from a thread takes its place with a way back; a narrow window shows the
 // thread over the conversation.
-export async function threadPaneUI(page: Page, expect: typeof Expect, release: () => Promise<void>, screenshot: (name: string) => Promise<unknown>) {
+export async function threadPaneUI(page: Page, expect: typeof Expect, release: () => Promise<void>, screenshot: (name: string) => Promise<unknown>,
+  ended: (title: string) => Promise<void>) {
   const main = page.locator('#workspace-main:visible').first(), dock = page.locator('#workspace-dock:visible').first()
   const composer = main.getByRole('textbox', {name: 'Message', exact: true}), feed = main.getByTestId('conversation-history')
   const box = async (locator: Locator) => (await locator.boundingBox())!
@@ -137,6 +138,22 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   await expect(dock.getByRole('button', {name: 'Back to previous thread', exact: true})).toHaveCount(0)
   await expect(dock.getByText('Received: Add a museum day', {exact: true})).toBeVisible()
 
+  // The thread's menu is the thread's own, not its agent's: closing its panel
+  // leaves it working, and stopping it is named so and asks first. The trip
+  // planner runs as its own session, so stopping it ends that session.
+  await dock.getByRole('button', {name: 'Thread menu', exact: true}).click()
+  const options = page.getByRole('menu', {name: 'Thread options', exact: true})
+  await expect(options.getByRole('menuitemcheckbox', {name: 'Activity', exact: true})).toBeVisible()
+  for (const name of ['Close panel', 'End session…']) await expect(options.getByRole('menuitem', {name, exact: true})).toBeVisible()
+  for (const name of ['New conversation', 'Agent settings', 'Session settings', 'Save agent shortcut', 'Close agent', 'Close thread', 'Close session'])
+    await expect(options.getByRole('menuitem', {name, exact: true})).toHaveCount(0)
+  await options.getByRole('menuitem', {name: 'End session…', exact: true}).click()
+  await expect(page.getByText('Trip planner and every thread of this session stop now.', {exact: false})).toBeVisible()
+  await screenshot('thread-stop.png')
+  await page.getByRole('button', {name: 'Close end this session', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'End session', exact: true})).toHaveCount(0)
+  await expect(pane.getByText('Ready', {exact: true})).toBeVisible()
+
   // The conversation stays usable beside its thread, and closing returns to it alone.
   await composer.fill('Is the thread still open?')
   await composer.press('Enter')
@@ -161,4 +178,24 @@ export async function threadPaneUI(page: Page, expect: typeof Expect, release: (
   await expect(dock).toHaveCount(0)
   await expect(composer).toHaveValue('Unsent while reading the thread')
   await page.setViewportSize({width, height})
+
+  // Stopping, once confirmed, ends the thread; the conversation shows how it
+  // ended by its name, never the machine's account of the cancellation.
+  await chip.click()
+  await dock.getByRole('button', {name: 'Thread menu', exact: true}).click()
+  await page.getByRole('menu', {name: 'Thread options', exact: true}).getByRole('menuitem', {name: 'End session…', exact: true}).click()
+  await page.getByRole('button', {name: 'End session', exact: true}).click()
+  await expect(status).toHaveText('Closed', {timeout: 30000})
+  await dock.getByRole('button', {name: 'Close side panel', exact: true}).click()
+  // Its end is its state, which its card shows: nothing repeats it below, and
+  // the machine's account of the cancellation stays out of the conversation.
+  // A reply sent after the notice shows the notice has reached the client.
+  await ended('Trip planner')
+  await composer.fill('After the planner ended')
+  await composer.press('Enter')
+  await expect(feed.getByText('Received: After the planner ended', {exact: true})).toBeVisible()
+  await expect(status).toHaveText('Closed')
+  await expect(feed.getByTestId('thread-answer')).toHaveCount(0)
+  await expect(feed.getByText(/external effects may remain unresolved|Stopped/)).toHaveCount(0)
+  await screenshot('thread-stopped.png')
 }

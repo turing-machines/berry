@@ -31,6 +31,7 @@ import type {OpenedReference} from '../ui-reference.ts'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
+import {Dialog} from '../platform/dialog.tsx'
 import {executionStatus, offerReference, offerUnavailable, resolveOffer, serviceUnavailable, threadStatus} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {openExternalLink} from '../platform/external-link'
@@ -100,10 +101,11 @@ export function OpenThreadWindow({environment, target, label = 'Open in new wind
 
 // A thread's workspace: the conversation of a session in the main view, and of
 // any thread, or the activity of technical work, beside it in the dock.
-export function AgentWorkspace({api, state, feed, active=true, environment, views, services, componentViews, close, closeThread, newConversation, manage, manageAgent, onReference}: {
+export function AgentWorkspace({api, state, feed, active=true, environment, views, services, componentViews, close, pane, newConversation, manage, manageAgent, onReference}: {
   api: Api; state: Snapshot; feed: Conversation | undefined; active?: boolean; environment: Environment; views: Views; close?: () => void;
-  // Ends the thread itself, beyond closing its view.
-  closeThread?: (() => void) | undefined
+  // A thread beside a conversation: its panel closes, while stopping the
+  // thread itself is a separate action the person confirms.
+  pane?: Readonly<{close(): void; stop(): void}> | undefined
   services: readonly ServiceView[]; componentViews: readonly InstalledComponentView[];
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   onReference?: ((reference: OpenedReference) => void) | undefined
@@ -312,16 +314,27 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
         </View> : viewer : undefined
   // The conversation's own settings live in its menu, not beside the composer.
   const settings = useSyncExternalStore(feed?.subscribe ?? unsubscribed, () => feed?.snapshot().settings)
-  const [sessionSettings, setSessionSettings] = useState(false)
-  const menu: MenuAction[][] = [
+  const [sessionSettings, setSessionSettings] = useState(false), [stopping, setStopping] = useState(false)
+  const activity: MenuAction = {label: 'Activity', icon: 'activity', selected: panel?.type === 'activity', onPress: () => setPanel(panel?.type === 'activity' ? undefined : {type: 'activity'})}
+  const separate: MenuAction[] = target && !environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'external',
+    onPress: () => {void openThreadWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []
+  // A session's first thread ends the session, and every thread in it, when it stops.
+  const ends = thread?.parentThreadId === undefined
+  // A menu offers what can be done with what it opens from. A thread beside a
+  // conversation is not its agent: closing its panel leaves it working, and
+  // stopping it is named as such and confirmed first.
+  const menu: MenuAction[][] = pane ? [
+    [activity, ...separate],
+    [{label: 'Close panel', icon: 'close', onPress: pane.close}],
+    thread && !thread.closed ? [{label: ends ? 'End session…' : 'Stop thread…', icon: 'stop', disabled: state.status !== 'connected', onPress: () => setStopping(true)}] : [],
+  ] : [
     [
       ...(newConversation && !state.work ? [{label: 'New conversation', icon: 'compose' as const,
         disabled: !!state.selecting || !!state.launching || state.status !== 'connected', onPress: newConversation}] : []),
-      {label: 'Activity', icon: 'activity', selected: panel?.type === 'activity', onPress: () => setPanel(panel?.type === 'activity' ? undefined : {type: 'activity'})},
+      activity,
     ],
     target ? [
-      ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'external' as const,
-        onPress: () => {void openThreadWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
+      ...separate,
       ...(environment.presentation.showFiles ? [{label: 'Show files', icon: 'folder-open' as const,
         onPress: () => {void environment.presentation.showFiles!().catch(error => setPresentationError(error instanceof Error ? error.message : 'The files could not be shown'))}}] : []),
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download' as const, onPress: shortcut}] : []),
@@ -329,8 +342,6 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     [
       ...(feed && settings?.options.length ? [{label: 'Session settings', icon: 'options' as const, onPress: () => setSessionSettings(true)}] : []),
       ...(manage && !state.work ? [{label: 'Agent settings', icon: 'settings' as const, onPress: manage}] : []),
-      ...(closeThread && thread && !thread.closed ? [{label: thread.parentThreadId === undefined ? 'Close session' : 'Close thread', icon: 'stop' as const,
-        disabled: state.status !== 'connected', onPress: closeThread}] : []),
       ...(close ? [{label: 'Close agent', icon: 'close' as const, onPress: close}] : []),
     ],
   ]
@@ -340,7 +351,7 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     // An entry names what it opens and appears only while it has something to show.
     actions: conversation ? previewable || code ? <Button label={previewable ? interfaceTitle : code!.title} icon={previewable ? 'interface' : 'code'}
       selected={panel?.type === 'interface'} onPress={toggleProject} /> : undefined : chooser,
-    menu: {label: 'Agent menu', title: 'Agent options', groups: menu}}, active)
+    menu: {label: 'Agent menu', title: pane ? 'Thread options' : 'Agent options', groups: menu}}, active)
   // A comment on something selected here, in the conversation or its dock, is sent to this conversation.
   return <View testID="agent-workspace" {...{dataSet: {threadId}}} style={{flex: 1, minWidth: 0, minHeight: 0}}>
     <SelectionComment conversation={feed} machine={machine} served={served}>
@@ -348,6 +359,11 @@ export function AgentWorkspace({api, state, feed, active=true, environment, view
     <LinkDestinations.Provider value={openSite}>
     <OpenedReferences.Provider value={opened}>
     {sessionSettings && feed && <SessionSettings conversation={feed} close={() => setSessionSettings(false)} />}
+    {stopping && pane && <Dialog title={ends ? 'End this session' : 'Stop this thread'} close={() => setStopping(false)}>
+      <Text style={{color: color.ink}}>{`${agent ? displayName(agent) : 'The agent'} ${ends ? 'and every thread of this session stop' : 'stops working on this thread'} now. Steps already under way may not finish. Its messages and files stay.`}</Text>
+      <Text style={{color: color.secondary}}>To only hide it, close the panel instead.</Text>
+      <Button label={ends ? 'End session' : 'Stop thread'} disabled={state.status !== 'connected'} onPress={() => {setStopping(false); pane.stop()}} />
+    </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{presentationError}</Text>}
     {!!refusal && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{refusal}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:scaled(12)}}>{viewState.error}</Text>}
@@ -378,7 +394,7 @@ const unsubscribed = () => () => {}
 // main view over the exact thread, under a bar that names its agent and
 // state, with its own presentation and draft lifetime. The existing Client
 // verifies the destination; opening and closing the pane only read. Its
-// menu also ends the thread itself.
+// menu is the thread's own, and stopping the thread there is confirmed.
 function ThreadPane({api, environment, destination, services, componentViews, back, close, onReference, active, covers, manageAgent}: {
   api: Api; environment: Environment; destination: Destination; services: readonly ServiceView[];
   componentViews: readonly InstalledComponentView[]; back: BarControl | undefined; close(): void; onReference(reference: OpenedReference): void
@@ -404,7 +420,7 @@ function ThreadPane({api, environment, destination, services, componentViews, ba
       : <ActivityIndicator accessibilityLabel="Opening agent workspace" color={color.accent} />}
   </View> : <AgentWorkspace api={api} state={state} feed={client.conversation} environment={environment} views={views}
     manage={manageAgent && state.agentId && state.agents?.some(agent => agent.id === state.agentId) ? () => manageAgent(state.agentId!) : undefined}
-    closeThread={() => {void client.closeThread()}}
-    services={services} componentViews={componentViews} close={close} onReference={onReference} active={active} />}
+    pane={{close, stop: () => {void client.closeThread()}}}
+    services={services} componentViews={componentViews} onReference={onReference} active={active} />}
   </WindowPane>
 }

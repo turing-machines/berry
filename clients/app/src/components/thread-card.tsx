@@ -5,12 +5,10 @@ import type {ThreadAnswer, ThreadCard} from '../conversation.ts'
 import type {MediaPart} from './attachments.tsx'
 import {useStyle} from '../ui/style.tsx'
 import {ReferenceChip} from '../ui/reference-chip.tsx'
-import {Details} from '../ui/collection.tsx'
 import {threadStatus} from '../presentation.ts'
 import {useOpenedReferences} from '../ui-appearance.ts'
 import {AgentIcon} from './agent-icon.tsx'
 import {Message} from './message.tsx'
-import {Value} from './value.tsx'
 
 // Work this conversation handed over, where it was handed over: the thread or
 // session it went to, the request it carries and that thread's state as the
@@ -28,7 +26,9 @@ export function ThreadCardView({card, thread, open}: {card: ThreadCard; thread: 
 }
 
 // What a thread sent back: its answer, or how it ended. It names the thread it
-// came from, which it opens, and is never the person's own message.
+// came from, which it opens, and is never the person's own message. An ending
+// is the thread's state beside its name; the machine's own account of it
+// stays in the thread's Activity, never in the conversation.
 export function ThreadAnswerView({answer, title, open, onOpen, api}: {answer: ThreadAnswer; title: string
   open?: (() => void) | undefined; onOpen(parts: readonly MediaPart[], index: number): void; api: Api}) {
   const {color, scaled, font} = useStyle()
@@ -40,7 +40,6 @@ export function ThreadAnswerView({answer, title, open, onOpen, api}: {answer: Th
       <Text numberOfLines={1} style={{color: ended?.problem ? color.danger : color.secondary, fontSize: scaled(12), fontWeight: font.weight.semibold}}>
         {ended ? `${title} · ${ended.label}` : title}{open ? ' ›' : ''}</Text>
     </Pressable>
-    {!ended ? <Message value={answer.content} mine={false} onOpen={onOpen} api={api} />
-      : answer.content !== null && <Details label="Result"><Value value={answer.content} /></Details>}
+    {!ended && <Message value={answer.content} mine={false} onOpen={onOpen} api={api} />}
   </View>
 }

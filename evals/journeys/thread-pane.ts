@@ -33,7 +33,7 @@ export default async function run(session: DesktopSession) {
     session.page.on('pageerror', error => errors.push(error.message))
     await threadPaneUI(session.page, session.expect, async () => f.release(), async (name: string) => {
       await session.evidence.save(name, await session.page.screenshot(), 'image/png')
-    })
+    }, f.ended)
     // Home, its thread with Trip planner and that thread's own with Researcher.
     const sessions = (await f.agents.sessions()).items.length
     assert.deepEqual({sessions, errors}, {sessions: 3, errors: []})

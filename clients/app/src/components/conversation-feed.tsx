@@ -72,7 +72,10 @@ export function ConversationFeed({conversation, api, environment, onOpen, onPres
   // disappears while the virtual list measures a newly inserted message.
   const pending = state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
     && !state.messages.some(message => message.id === state.pending!.id) ? state.pending : undefined
-  const messages = [...state.messages,
+  // A thread's end is its state, which its card here already shows; only a
+  // thread without a card in this conversation is named by its end.
+  const carded = new Set(state.messages.flatMap(message => message.role === 'thread' ? [message.content.thread] : []))
+  const messages = [...state.messages.filter(message => message.role !== 'answer' || message.content.status === undefined || !carded.has(message.content.thread)),
     ...state.preview && state.previewEntry ? [{...state.previewEntry, role: 'assistant' as const, content: state.preview,
       provisional: true, ...(state.previewSource ? {source: state.previewSource} : {})}] : [],
     ...pending ? [{id:pending.id,at:pending.at ?? state.messages.at(-1)?.at ?? 0,position:Number.MAX_SAFE_INTEGER,
