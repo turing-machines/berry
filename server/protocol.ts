@@ -1,5 +1,5 @@
 import {jsonCodec, type Json} from '../machine/memory/json.ts'
-import type {Call, Outcome, Target} from '../machine/control/call.ts'
+import type {Call, Outcome, OutcomeReference, Target} from '../machine/control/call.ts'
 import type {ExecutionDetails} from '../machine/control/execution.ts'
 import type {Installation, InstallationSelection, InstallationReview, CompositionDescription, CompositionRequirements} from '../machine/installations.ts'
 import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
@@ -36,6 +36,15 @@ export type PendingInstallation = Readonly<{id: string; version: number; reason:
 export type PendingAgent = PendingInstallation['agents'][number] & Readonly<{pending: true; available: false; installation: string; version: number; reason: string}>
 export type MachineInfo = Readonly<{machineId: string; generation: number; resettable: boolean; initializing?: true;
   revision?: number; entry?: string; home?: Home; agents: readonly Agent[]; pending?: readonly PendingInstallation[]; executionId?: string; resources?: readonly string[]}>
+// The work a live change must account for, and whether shutdown would find
+// the machine idle now. Finished executions, whatever their outcome, are absent.
+export type MachineWork = Readonly<{revision: number; idle: boolean; unresolvedCalls: number;
+  executions: readonly Readonly<{id: string; status: ExecutionState; waitingInput: boolean; unresolved: number}>[];
+  outstandingUsageReceipts: readonly Readonly<{key: string; version: number; connection: string;
+    call: Readonly<{id: string; execution: string; name: string | null; dispatched: boolean; outcome: OutcomeReference | null}> | null}>[]}>
+// The address of the commit ending `revision` identifies the generation's
+// History through it; a later identity at that revision proves it retained.
+export type HistoryIdentity = Readonly<{machineId: string; generation: number; revision: number; head: string}>
 export type MessageRecord = Omit<PortRecord, 'content'> & Readonly<{at: number; content: Json}>
 export type OutputSource = Readonly<{executionId: string; recordId: string}>
 export type Page = Readonly<{records: readonly MessageRecord[]; cursor: number; more: boolean; outcome: Outcome | null}>

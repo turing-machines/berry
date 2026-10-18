@@ -12,7 +12,7 @@ import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import {matchRoute, routes, transferLimits, responseHeaders, type RouteId, type RouteMatch} from './routes.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Clock } from '../machine/control/clock.ts'
-import type {MachineInfo, ExecutionStatus, Thread, HistoryPage, Observation} from './protocol.ts'
+import type {MachineInfo, MachineWork, HistoryIdentity, ExecutionStatus, Thread, HistoryPage, Observation} from './protocol.ts'
 import {serveFile, receiveFile} from './files.ts'
 import {Logger, logError, logRoute} from '../utils/log.ts'
 import {serviceRoute, serveService} from './service-proxy.ts'
@@ -330,8 +330,15 @@ export class Server {
           json(this.#info())
           break
         case 'machine.work':
-          json(await this.#operation(() => this.#machine.work()))
+          json(await this.#operation(() => this.#machine.work()) satisfies MachineWork)
           break
+        case 'machine.history': {
+          const revision = integer(params.revision!, 0)
+          let identity: HistoryIdentity
+          try { identity = this.#machine.history(revision) } catch { throw new HTTPError(404, 'History has no such revision in this generation') }
+          json(identity)
+          break
+        }
         case 'machine.events':
           if (request.headers['last-event-id']) throw new HTTPError(400, 'Machine observations have no replay cursor')
           startEvents(response)

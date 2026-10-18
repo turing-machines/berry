@@ -192,6 +192,7 @@ export class Control {
   get quiescing(): boolean {return this.#quiescing}
   get revision(): number { return this.#history.revision }
   get generation(): number { return this.#history.generation }
+  head(revision?: number): string { return this.#history.head(revision) }
   get executions(): readonly ExecutionView[] { return this.#executions.all() }
   get targets() { return this.#bindings.targets }
   supply(bindings: readonly Binding[]): void {
@@ -782,18 +783,23 @@ export class Control {
     })
   }
 
-  // Inspection and admission exclusion share History's ordered transaction.
   // An idle port is retained unchanged; pending input, computation, descendants
-  // or uncertain effects refuse. Only reopening the host reopens admission.
+  // or uncertain effects are work. Shutdown admission requires none of it.
+  get idle(): boolean {
+    if (this.#inFlight.size || this.#computing.size || this.#unresolved.size) return false
+    for (const id of this.#executions.active) if (executionStatus(this.view(id)) !== 'idle') return false
+    return true
+  }
+
+  // Inspection and admission exclusion share History's ordered transaction.
+  // Only reopening the host reopens admission.
   quiesce(generation: number, releasable: () => boolean = () => true): Promise<boolean> {
     return this.#history.transaction(async () => {
       if (!Number.isSafeInteger(generation) || generation !== this.generation)
         throw new Error('Machine generation changed before shutdown admission')
       if (this.#quiescing) return true
       this.#available()
-      if (this.#inFlight.size || this.#computing.size || this.#unresolved.size) return false
-      for (const id of this.#executions.active) if (executionStatus(this.view(id)) !== 'idle') return false
-      if (!releasable()) return false
+      if (!this.idle || !releasable()) return false
       this.#quiescing = true
       return true
     })

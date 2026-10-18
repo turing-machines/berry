@@ -181,13 +181,14 @@ export class Machine {
   quiesce(generation: number, releasable?: () => boolean): Promise<boolean> {return this.#control.quiesce(generation, releasable)}
   // The work a live change must account for, read from the running machine
   // rather than an exported copy of History, which outgrows any fixed export
-  // allowance: unfinished executions, unresolved calls, and Usage receipts still
-  // awaiting their cost, each with its original call when one is recorded.
+  // allowance: whether shutdown would find it idle, unfinished executions,
+  // unresolved calls, and Usage receipts still awaiting their cost, each with
+  // its original call when one is recorded.
   async work() {
-    const revision = this.revision
+    const revision = this.revision, idle = this.#control.idle
     const calls = new Map(this.executions.flatMap(execution => execution.calls.map(call => [address(call.id), {call, execution: execution.id}] as const)))
     const receipts = this.state ? await outstandingReceipts(this.state) : []
-    return {revision, unresolvedCalls: this.unresolvedCalls.length,
+    return {revision, idle, unresolvedCalls: this.unresolvedCalls.length,
       executions: this.executions.filter(execution => !execution.outcome).map(execution => ({id: execution.id, status: executionStatus(execution),
         waitingInput: execution.waitingInput, unresolved: execution.calls.filter(call => !call.outcome).length})),
       outstandingUsageReceipts: receipts.map(receipt => {
@@ -195,6 +196,11 @@ export class Machine {
         return {...receipt, call: original ? {id: original.call.id, execution: original.execution, name: original.call.target?.definition.name ?? null,
           dispatched: original.call.dispatched, outcome: original.call.outcome ?? null} : null}
       })}
+  }
+  // The identity of this machine's History through `revision`. A later reading
+  // retains an earlier one exactly when it names the same identity.
+  history(revision: number) {
+    return {machineId: this.id, generation: this.generation, revision, head: this.#control.head(revision)}
   }
   #installed(): Installations {
     if (!this.available || !this.#installations) throw new Error('Machine installation is unavailable')

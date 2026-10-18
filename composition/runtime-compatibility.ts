@@ -7,7 +7,7 @@ import {Control} from '../machine/control/control.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Installations} from '../machine/installations.ts'
 import {ComponentManager} from '../machine/components.ts'
-import {address, immutable} from '../machine/memory/value.ts'
+import {immutable} from '../machine/memory/value.ts'
 import {reviewUpdate, type UpdateReview} from '../machine/updates.ts'
 import {distribution} from './distribution.ts'
 
@@ -52,7 +52,7 @@ export class RuntimeCompatibility {
     // The caller binds this value to verified artifact bytes. This reader does
     // not authenticate a publisher or prove which executable invoked it.
     if (!/^sha256:[a-f0-9]{64}$/.test(candidate)) throw new Error('Runtime inspection requires the exact candidate artifact digest')
-    const head = address(this.#history.at(this.#history.revision - 1))
+    const head = this.#history.head()
     if (expectedHead !== undefined && expectedHead !== head) throw new Error('The machine changed after update preparation; inspect its current head again')
     const evidence = {contract: 'runtime-inspection-v1' as const, candidate, head, revision: this.#history.revision,
       verified: ['history', 'state', 'execution-records', 'installation-records', 'component-records', 'configured-component-packages'],

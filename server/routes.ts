@@ -62,6 +62,7 @@ export const routes = Object.freeze([
   route('machine.get', 'GET', '/machine'),
   route('machine.events', 'GET', '/machine/events', {response: 'events'}),
   route('machine.work', 'GET', '/machine/work', {remote: false}),
+  route('machine.history', 'GET', '/machine/history/:revision', {remote: false}),
   route('machine.stop', 'POST', '/machine/stop', {remote: false}),
   route('machine.reset', 'POST', '/reset'),
   route('observations.watch', 'GET', '/observations', {query: ['topics'], response: 'events'}),

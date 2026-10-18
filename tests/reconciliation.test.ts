@@ -139,7 +139,7 @@ test('authenticated owner HTTP can inspect and reconcile an unresolved attempt w
   assert.deepEqual(machine.targets.map(target => target.id), ['main', 'echo'])
 })
 
-test('owner HTTP names the running machine work: unfinished executions, unresolved calls and costless Usage receipts with their calls', async t => {
+test('owner HTTP names the running machine work: idleness, unfinished executions, unresolved calls and costless Usage receipts with their calls', async t => {
   const store = new FaultStore(), bindings = [program(once), tool(() => new Promise(() => {}))]
   const first = await setup(bindings, store)
   const id = await first.control.start('main', undefined, ['echo'], limits)
@@ -157,10 +157,34 @@ test('owner HTTP names the running machine work: unfinished executions, unresolv
   t.after(() => server.close())
   const work = await (await fetch(url + '/machine/work', { headers: { authorization: `Bearer ${token}` } })).json()
   assert.equal(work.revision, machine.revision)
+  assert.equal(work.idle, false, 'An unresolved call is work shutdown must not abandon')
   assert.equal(work.unresolvedCalls, 1)
   assert.deepEqual(work.executions, [], 'A cancelled execution is finished work')
   assert.equal(work.outstandingUsageReceipts.length, 1, 'Totals are not a receipt')
   assert.deepEqual({...work.outstandingUsageReceipts[0], call: {id: work.outstandingUsageReceipts[0].call.id, execution: work.outstandingUsageReceipts[0].call.execution}},
     {key: address(call.id), version: receipt.version, connection: 'model', call: {id: call.id, execution: id}})
   assert.equal((await fetch(url + '/machine/work')).status, 401)
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+  assert.equal((await fetch(`${url}/calls/${encodeURIComponent(call.id)}/reconcile`, { method: 'POST', headers, body: JSON.stringify({ reason }) })).status, 200)
+  const reconciled = await (await fetch(url + '/machine/work', { headers })).json()
+  assert.deepEqual([reconciled.idle, reconciled.unresolvedCalls, reconciled.executions], [true, 0, []])
+})
+
+test('owner HTTP names the History identity through a revision, which later commits retain', async t => {
+  const first = await setup([program(once), tool(() => new Promise(() => {}))])
+  const state = new State(first.history), machine = new Machine(first.control, undefined, state), token = 'owner-token-with-at-least-32-characters'
+  await state.set('user', 'document', 0, { text: 'Retain every word' })
+  const server = new Host(machine, { token, entry: { target: 'main', permissions: ['echo'] },
+    limits: { calls: 20, steps: 20, concurrency: 1, timeout: 10000 } }, first.clock)
+  const url = await server.listen()
+  t.after(() => server.close())
+  const headers = { authorization: `Bearer ${token}` }, read = (path: string) => fetch(url + path, { headers })
+  const revision = machine.revision, identity = await (await read(`/machine/history/${revision}`)).json()
+  assert.deepEqual(identity, { machineId: 'test-machine', generation: 0, revision, head: address(first.history.at(revision - 1)) })
+  await state.set('user', 'document', 1, { text: 'A later commit' })
+  assert.deepEqual(await (await read(`/machine/history/${revision}`)).json(), identity, 'A later commit retains the earlier identity')
+  assert.notEqual((await (await read(`/machine/history/${machine.revision}`)).json()).head, identity.head)
+  for (const missing of ['0', String(machine.revision + 1)]) assert.equal((await read(`/machine/history/${missing}`)).status, 404)
+  for (const invalid of ['-1', 'head', `${revision}?at=1`]) assert.equal((await read(`/machine/history/${invalid}`)).status, 400)
+  assert.equal((await fetch(`${url}/machine/history/${revision}`)).status, 401)
 })

@@ -192,6 +192,12 @@ export class History {
     return this.#commits[sequence - this.#first]!
   }
   get roots(): readonly string[] { return [...this.#roots.keys()] }
+  // The address of the commit that ends `revision`. Commits chain by address,
+  // so it identifies this generation's whole History through that revision.
+  head(revision = this.revision): string {
+    if (!Number.isSafeInteger(revision) || revision <= this.generation || revision > this.revision) throw new Error('Invalid history revision')
+    return this.#hashAt(revision - 1)
+  }
   // The revision of the snapshot History opened from or last saved.
   get snapshotted(): number { return this.#snapshotted }
   get available(): boolean { return !this.#closed && !this.#failed && !this.#resetting }
