@@ -4,11 +4,11 @@ import {mkdtemp, mkdir, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {assemblyConfiguration, buildAssembly, openAssembly, startAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, openAssembly} from '../composition/assembly.ts'
 import {HostComponents} from '../composition/components.ts'
 import {SecretAdministration} from '../composition/secret-resource.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
-import {hostedDeclaration} from '../composition/hosted-assembly.ts'
+import {buildHostedAssembly, hostedDeclaration} from '../composition/hosted-assembly.ts'
 import {readFile} from 'node:fs/promises'
 
 test('the hosted Assistant keeps its authored model connections, which reach Cloud at runtime, and leaves out local devices', async () => {
@@ -25,22 +25,21 @@ test('the hosted Assistant keeps its authored model connections, which reach Clo
   assert.ok(value.permissions.includes('@models.generation.stream'), 'Role references resolve when the hosted assembly is built')
 })
 
-test('the hosted base supplies ordinary persistent custody without starting work or granting a human session', async t => {
+test('a hosted machine keeps ordinary persistent custody across reopening and binds only its own account', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-hosted-base-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const state = join(directory, 'machine.sqlite'), workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const hostedAccount = {contract: 'berry-hosted-account-v1' as const, origin: 'https://hosted.example.test', accountId: randomUUID(), machineId: randomUUID()}
-  const bytes = await buildAssembly('assemblies/hosted/machine.yaml'), signal = new AbortController().signal
+  const bytes = await buildHostedAssembly(), signal = new AbortController().signal
   const open = async () => {
     const host = await new HostComponents({workspace, state, hostedAccount, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}},
       undefined, assemblyConfiguration(bytes)).open()
     try {
-      const opened = await openAssembly(state, bytes, host, {}, async () => {throw new Error('Fresh hosted base must not dispatch')}, host.code, undefined, host.files)
+      const opened = await openAssembly(state, bytes, host, {}, async () => {throw new Error('Opening a hosted machine must not dispatch')}, host.code, undefined, host.files)
       const channels = host.channels(opened.machine), secrets = channels.find(channel => channel.name === 'secrets')
       assert.deepEqual(host.hostedAccount(opened.machine), hostedAccount)
       assert.ok(secrets instanceof SecretAdministration)
-      assert.equal(await startAssembly(opened.machine, opened.assembly, Date.now()), undefined)
       const account = await channels.find(channel => channel.name === 'account')!.read(signal) as {phase: string; accountId: string; access: unknown}
       assert.equal(account.phase, 'signed-out'); assert.equal(account.accountId, hostedAccount.accountId); assert.equal(account.access, null)
       return {...opened, secrets, close: async () => {try {await opened.machine.close()} finally {await host.close()}}}

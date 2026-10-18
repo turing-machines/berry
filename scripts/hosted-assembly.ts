@@ -1,19 +1,6 @@
-import {readFile, writeFile, mkdtemp, rm} from 'node:fs/promises'
-import {join} from 'node:path'
-import {tmpdir} from 'node:os'
-import {hostedDeclaration} from '../composition/hosted-assembly.ts'
-import {buildAssembly} from '../composition/assembly.ts'
+import {writeFile} from 'node:fs/promises'
+import {buildHostedAssembly, readHostedDeclaration} from '../composition/hosted-assembly.ts'
 
 const [output, format, ...extra] = process.argv.slice(2)
 if (!output || extra.length || format !== undefined && format !== '--declaration') throw new Error('Usage: node scripts/hosted-assembly.ts <new-output> [--declaration]')
-const declaration = hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'))
-if (format === '--declaration') {
-  await writeFile(output, declaration + '\n', {flag: 'wx'})
-  process.exit(0)
-}
-const root = await mkdtemp(join(tmpdir(), 'berry-hosted-assembly-'))
-try {
-  const path = join(root, 'machine.yaml')
-  await writeFile(path, declaration)
-  await writeFile(output, await buildAssembly(path), {flag: 'wx'})
-} finally {await rm(root, {recursive: true, force: true})}
+await writeFile(output, format === '--declaration' ? await readHostedDeclaration() + '\n' : await buildHostedAssembly(), {flag: 'wx'})

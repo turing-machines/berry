@@ -8,6 +8,7 @@ import {readManifest} from '../composition/manifest.ts'
 import {buildFile, buildManifest, localBuildInput, workspaceBuildInput} from '../composition/build.ts'
 import {Distribution, distribution} from '../composition/distribution.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {buildHostedAssembly} from '../composition/hosted-assembly.ts'
 import {HostComponents} from '../composition/components.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -26,8 +27,9 @@ const network: typeof fetch = async () => {throw new Error('No external request 
 test('every shipped and example machine builds from package names and current package.yaml sources', async () => {
   const examples = (await readdir('examples/machines', {withFileTypes: true})).filter(item => item.isDirectory())
     .map(item => `examples/machines/${item.name}/machine.yaml`)
-  for (const path of ['assemblies/machine.yaml', 'assemblies/assistant/machine.yaml', 'assemblies/hosted/machine.yaml', ...examples])
+  for (const path of ['assemblies/machine.yaml', 'assemblies/assistant/machine.yaml', ...examples])
     await assert.doesNotReject(buildAssembly(path), path)
+  await assert.doesNotReject(buildHostedAssembly(), 'hosted Assistant')
 })
 
 test('one package reader refuses machine state, ambiguous activation and malformed shipped declarations', () => {

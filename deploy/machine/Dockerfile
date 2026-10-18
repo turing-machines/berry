@@ -46,12 +46,12 @@ RUN npm run ui:build
 COPY deploy/machine/prepare.mjs ./deploy/machine/prepare.mjs
 # Node validates cached modules against its version, options and source bytes.
 # Its namespace also includes the UID, so prepare as the runtime user.
-RUN mkdir /opt/berry/.node-compile-cache && chown 1000:1000 /opt/berry/.node-compile-cache /opt/berry/assemblies/hosted
+RUN mkdir /opt/berry/.node-compile-cache && chown 1000:1000 /opt/berry/.node-compile-cache /opt/berry/assemblies
 USER 1000:1000
 RUN NODE_COMPILE_CACHE=/opt/berry/.node-compile-cache NODE_COMPILE_CACHE_PORTABLE=1 node deploy/machine/prepare.mjs
 USER 0:0
 RUN chown -R 0:0 /opt/berry/.node-compile-cache && chmod -R a+rX,a-w /opt/berry/.node-compile-cache
-RUN chown -R 0:0 /opt/berry/assemblies/hosted && chmod 0444 /opt/berry/assemblies/hosted/machine.bundle
+RUN chown -R 0:0 /opt/berry/assemblies && chmod 0444 /opt/berry/assemblies/hosted/machine.bundle
 RUN rm -rf clients scripts evals deploy .build-cache
 
 FROM sandbox-base AS sandbox

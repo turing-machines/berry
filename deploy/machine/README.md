@@ -20,18 +20,18 @@ between Docker image stores.
 
 The process is the ordinary `node composition/serve.ts`; there is no hosted
 machine implementation or second execution lifecycle. The build compiles the
-reviewed `assemblies/hosted/machine.yaml` into an immutable `machine.bundle`,
-using the same assembly compiler as desktop packaging. The default command reads
+hosted Assistant into an immutable `machine.bundle`, using the same assembly
+compiler as desktop packaging. `composition/hosted-assembly.ts` derives that
+declaration from `assemblies/assistant/machine.yaml`; no second hosted declaration
+is authored. It leaves out devices of the user's own computer, key-only providers
+and the Docker daemon. The default command reads
 that exact bundle and supplies `/data/workspace` explicitly; startup does not
 recompile the shipped packages. The source declaration remains the configuration
-authority, and the image digest binds both source and generated content. This
-repository's base declaration provides an empty Home with the ordinary Vault installation
-for account custody. No agent starts and no model request is admitted by this
-declaration. Model selection, installed behavior and permissions retain their
+authority, and the image digest binds both source and generated content. Model
+selection, installed behavior and permissions retain their
 existing explicit machine owners. The model-free `assemblies/machine.yaml`
 remains available to operator-selected finite fixtures through the existing
-positional arguments. This hosted base does not qualify a complete Assistant
-or every optional package on the confined host.
+positional arguments.
 
 The host provisions one bounded persistent filesystem at `/data`, owned by
 UID/GID 1000, with `state`, `workspace` and `home` directories. SQLite History and
