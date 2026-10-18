@@ -74,6 +74,34 @@ async function adjoins(target: Page, side: 'top' | 'bottom') {
   assert.deepEqual(found.border, found.frame, JSON.stringify(found))
 }
 
+// The frame stays on the marked text as its scroller moves it, and the dialog
+// still adjoins the frame: scrolling neither leaves the frame behind nor
+// detaches the comment from what it is about. The frame and its field are the
+// content's own, inside its scroller, so the app's bars and composer cover them
+// as they cover the text.
+async function follows(target: Page) {
+  const moved = await target.evaluate(async () => {
+    const range = [...CSS.highlights.get('berry-comment')! as unknown as Iterable<Range>][0]!
+    const frame = () => [...document.querySelectorAll('[data-testid="selection-frame"]')].at(-1)!.getBoundingClientRect().top
+    let scroller = range.commonAncestorContainer.parentElement
+    while (scroller && !(scroller.scrollHeight > scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
+    if (!scroller) throw new Error('The marked text has no scroller')
+    const element = [...document.querySelectorAll('[data-testid="selection-frame"]')].at(-1)!, field = document.querySelector('[data-testid="selection-comment"]')!
+    const inContent = scroller.contains(element) && scroller.contains(field) && !element.closest('[data-testid="selection-comment"]')
+    const before = {text: range.getBoundingClientRect().top, frame: frame()}, start = scroller.scrollTop
+    scroller.scrollTop = start - 40
+    if (scroller.scrollTop === start) scroller.scrollTop = start + 40
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return {inContent, before, after: {text: range.getBoundingClientRect().top, frame: frame()}}
+  })
+  assert.ok(moved.inContent, 'The frame and its field lie in the selected content, beneath the app\'s interface')
+  const delta = moved.after.text - moved.before.text
+  assert.ok(Math.abs(delta) >= 20, `The marked text scrolled: ${JSON.stringify(moved)}`)
+  assert.ok(Math.abs(moved.after.frame - moved.before.frame - delta) <= 1, `The frame moved with the text: ${JSON.stringify(moved)}`)
+  const side = await target.getByTestId('selection-comment').getAttribute('data-side')
+  await adjoins(target, side as 'top' | 'bottom')
+}
+
 // Drags across exactly the text of one text node, from its first character to its last.
 async function selectText(target: Page, scope: Locator, text: string) {
   const box = await scope.evaluate((root, text) => {
@@ -300,6 +328,8 @@ export default async function run(session: DesktopSession) {
     // Cancel, Escape and clicking away each clear the selection and send nothing.
     await selectText(window, main, 'Create and install a sample site that shows its name.')
     await presented()
+    await follows(window)
+    await shot('text-scrolled.png')
     await dialog.getByRole('button', {name: 'Cancel', exact: true}).click()
     await expect(dialog).toBeHidden()
     assert.equal(await window.evaluate(() => document.getSelection()?.isCollapsed), true)

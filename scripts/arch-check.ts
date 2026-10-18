@@ -90,6 +90,8 @@ function allowed(from: string, to: string): boolean {
     if (from === 'clients/app/src/platform/mcp-styles.ts') return to === '@modelcontextprotocol/ext-apps/app-bridge'
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
     if (from === 'clients/app/src/platform/code.tsx' && to === 'highlight.js/lib/common') return true
+    // A selection's frame and its comment field render inside the content they comment on.
+    if (from === 'clients/app/src/platform/selection-comment.tsx' && to === 'react-dom') return true
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }

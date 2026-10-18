@@ -143,9 +143,11 @@ export function ConversationList({ref, conversation, state, inset, header, foote
   }, [state.followRequest])
 
   return <div ref={setNode} aria-label="Conversation history" data-testid="conversation-history" tabIndex={0}
-    // The conversation reaches the window's top edge and passes under its bar, fading out beneath it.
+    // The conversation reaches the window's top edge and passes under its bar, fading out beneath it,
+    // and under the composer; its scroll padding states the edges they cover.
     style={{flex: 1, minHeight: 0, marginTop: -under, display: 'flex', flexDirection: 'column-reverse', overflowY: 'auto', overflowX: 'hidden',
-      overflowAnchor: 'auto', overscrollBehavior: 'contain', scrollbarGutter: 'stable', background: color.ground, ...fadeUnderBar(under)}}>
+      overflowAnchor: 'auto', overscrollBehavior: 'contain', scrollbarGutter: 'stable', scrollPaddingTop: under, scrollPaddingBottom: inset,
+      background: color.ground, ...fadeUnderBar(under)}}>
     {/* One chronological column; a short conversation starts at the top. */}
     <div style={{flex: 'none', marginBottom: 'auto'}}>
       <div style={{...column, paddingTop: scaled(12) + under}}>{header}</div>

@@ -193,7 +193,7 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await screenshot('finished.png')
   // The work's own options open from its name in the pane's bar.
   await dock.getByRole('button', {name: 'Thread menu', exact: true}).click()
-  await page.getByRole('menuitem', {name: 'Close agent', exact: true}).click()
+  await page.getByRole('menuitem', {name: 'Close panel', exact: true}).click()
   await page.reload()
   await expect(dock).toHaveCount(0)
   // A retained reading position may reopen above the last reply. Wait for the

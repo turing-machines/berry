@@ -37,6 +37,8 @@ function conversation(id: string, {opening = [], work = [], delegate}: {opening?
       }
       const message = messages[0]
       if (!message) return {state, consume: [], calls: [], wait: true}
+      // A thread's notice of its own end is shown by the client; this conversation takes it silently.
+      if (message.source && 'thread' in message.source) return {state, consume: [], consumeMessages: [message.id], calls: [], wait: true}
       if (delegate && message.content === delegate.request) return {state, consume: [], consumeMessages: [message.id],
         calls: [{target: 'machine.session.open', args: {agent: agentId(delegate.agent, delegate.agent)}}]}
       return {state, consume: [], consumeMessages: [message.id], calls: [], wait: true,
@@ -76,6 +78,12 @@ export async function threadPaneFixture() {
   const limits = {calls: 96, steps: 256, concurrency: 3, timeout: 300000}
   const agents = new Agents(machine, {entrySelection: {id: 'home', agent: 'home'}, limits}, clock)
   const id = await agents.start(agentId('home', 'home'), undefined, 'home')
-  return {machine, agents, clock, communication, ui, home: id, entry, limits, release: () => held.resolve(),
+  // How a subscribed conversation learns that a thread it opened has ended.
+  const ended = async (title: string) => {
+    const thread = (await agents.sessions()).items.find(item => item.title === title)!.id
+    await machine.send(id, {id: `ended:${thread}`, source: {execution: thread, thread, call: 'subscription'}, correlation: 'observe:' + '4'.repeat(64),
+      content: {type: 'thread.completed', thread, execution: thread, status: 'cancelled', value: 'Thread closed; external effects may remain unresolved'}})
+  }
+  return {machine, agents, clock, communication, ui, home: id, entry, limits, ended, release: () => held.resolve(),
     close: async () => {held.resolve(); await ui.close(); await communication.observations.close(); await machine.close()}}
 }

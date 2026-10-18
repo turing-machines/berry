@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id:'selection-comment', version:'10', boundary:'desktop', modelMode:'controlled', timeoutMs:300000, evidenceBytes:134217728,
+export default scenario({id:'selection-comment', version:'11', boundary:'desktop', modelMode:'controlled', timeoutMs:300000, evidenceBytes:134217728,
   description:'Packaged Windows client: an area of the served preview and text of a workspace file are commented on through one dialog and sent as ordinary user messages, or added to the draft; cancelling sends nothing; files dropped from the workspace tree and the system, and text and images dragged out of the preview and a file, are staged in the draft, each part saying where it came from.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials:[]})
