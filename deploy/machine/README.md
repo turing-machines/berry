@@ -8,7 +8,10 @@ docker build --file deploy/machine/Dockerfile --iidfile /path/to/image.id .
 
 The Dockerfile pins official Node 24.21.0 base images and uses the locked public
 dependencies. It compiles the native Linux PTY with two build jobs and builds the
-existing UI resource catalog through the canonical `ui:build` owner. Its build
+existing UI resource catalog through the canonical `ui:build` owner. Like desktop
+delivery, it carries every UI catalog of the image it replaces forward through
+`scripts/ui-catalogs.ts`, so retained generated views keep their renderer; Cloud
+supplies that image as the named build context `predecessor`. Its build
 stage includes the shared client sources, their locked dependencies and the
 build owner's cache/lease inputs; those build-only files are removed before the
 runtime stage. Its explicit context allowlist excludes private
@@ -20,18 +23,18 @@ between Docker image stores.
 
 The process is the ordinary `node composition/serve.ts`; there is no hosted
 machine implementation or second execution lifecycle. The build compiles the
-reviewed `assemblies/hosted/machine.yaml` into an immutable `machine.bundle`,
-using the same assembly compiler as desktop packaging. The default command reads
+hosted Assistant into an immutable `machine.bundle`, using the same assembly
+compiler as desktop packaging. `composition/hosted-assembly.ts` derives that
+declaration from `assemblies/assistant/machine.yaml`; no second hosted declaration
+is authored. It leaves out devices of the user's own computer, key-only providers
+and the Docker daemon. The default command reads
 that exact bundle and supplies `/data/workspace` explicitly; startup does not
 recompile the shipped packages. The source declaration remains the configuration
-authority, and the image digest binds both source and generated content. This
-repository's base declaration provides an empty Home with the ordinary Vault installation
-for account custody. No agent starts and no model request is admitted by this
-declaration. Model selection, installed behavior and permissions retain their
+authority, and the image digest binds both source and generated content. Model
+selection, installed behavior and permissions retain their
 existing explicit machine owners. The model-free `assemblies/machine.yaml`
 remains available to operator-selected finite fixtures through the existing
-positional arguments. This hosted base does not qualify a complete Assistant
-or every optional package on the confined host.
+positional arguments.
 
 The host provisions one bounded persistent filesystem at `/data`, owned by
 UID/GID 1000, with `state`, `workspace` and `home` directories. SQLite History and

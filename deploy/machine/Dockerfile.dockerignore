@@ -16,6 +16,7 @@
 !clients/shared/**
 !scripts/build-cache.ts
 !scripts/workload.ts
+!scripts/ui-catalogs.ts
 !evals/lease.ts
 !evals/evidence.ts
 !evals/timing.ts
@@ -32,7 +33,7 @@
 **/*.exe
 adapters/json-render/dist
 bundles/agent-builder-old
-assemblies/hosted/machine.bundle
+assemblies/hosted
 clients/app/src/generated
 clients/app/public/diagram-runtime-*.js
 clients/app/android

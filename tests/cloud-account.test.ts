@@ -30,8 +30,7 @@ import {MachinePermissions} from '../machine/permissions.ts'
 import {CloudGeneration} from '../components/openrouter/cloud-generation.ts'
 import {plainDialect} from '../adapters/models/dialect.ts'
 import {classificationProfile} from './fixtures/cloud-classification.ts'
-import {hostedDeclaration} from '../composition/hosted-assembly.ts'
-import {buildAssembly} from '../composition/assembly.ts'
+import {buildHostedAssembly} from '../composition/hosted-assembly.ts'
 
 test('Cloud discovery saves the models the account opens and offers them to components for one opening', async t => {
   const f = await fixture(t)
@@ -350,8 +349,7 @@ test('the ordinary hosted process makes every shipped agent available after sign
     {...profile, profile: 'berry-cloud-chat-stream-v1', model: 'x-ai/grok-4.7', outputTokens: 131072, contextTokens: 500000, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
   f.state.models = models; f.state.externalCustody = state + '.secrets'
   await mkdir(workspace)
-  await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8')))
-  await writeFile(bundle, await buildAssembly(join(root, 'hosted.yaml')))
+  await writeFile(bundle, await buildHostedAssembly())
   await writeFile(join(root, 'account.json'), JSON.stringify(f.record.hosted))
   const token = 'isolated-hosted-administration-' + randomUUID()
   const children: {close(): Promise<void>}[] = []
