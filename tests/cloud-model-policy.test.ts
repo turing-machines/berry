@@ -24,7 +24,7 @@ test('Cloud release projects selected roles and reserves the highest supplier ta
   assert.equal(policy.generation.outputTokens, 131072)
   assert.deepEqual(policy.generation.reasoningEfforts, ['low', 'medium', 'high', 'xhigh'])
   assert.equal(policy.classification.model, 'typesafe/jev-1.13')
-  assert.equal(policy.classification.outputTokens, 235929)
+  assert.equal(policy.classification.outputTokens, 131072, 'The public contract bounds a supplier ceiling of 235929')
   assert.equal(policy.classification.inputNanoPerToken, '42')
   assert.ok(!JSON.stringify(policy).includes('credits'))
 })

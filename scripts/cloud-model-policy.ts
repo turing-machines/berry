@@ -13,6 +13,10 @@ import {isObject} from '../utils/object.ts'
 type Endpoint = {model_id: string; name: string; provider_name: string; tag: string; context_length: number;
   max_completion_tokens: number; max_prompt_tokens: number | null;
   pricing: {prompt: string; completion: string; overrides?: {prompt: string; completion: string}[]}}
+// The public Cloud model contract (readModelProfile) bounds every profile's
+// outputs to 128 Ki tokens.
+const outputTokens = 131072
+
 const nano = (dollars: string) => {
   assert.match(dollars, /^\d+(?:\.\d{1,9})?$/)
   const [whole, fraction = ''] = dollars.split('.')
@@ -76,13 +80,12 @@ export function projectCloudModels(roles: ModelRoles, descriptors: readonly Mode
   }
   return {source: {roles, descriptors: [request, stream, classification].map(model => address(model))},
     generation: {model: request.id, responseModel: responseModel(generation), provider: generation.tag, responseProvider: generation.provider_name,
-      // The public finite-generation contract bounds outputs to 128 Ki tokens.
       // A model's default response size is not its supported response ceiling.
-      contextTokens: generation.context_length, outputTokens: Math.min(maximum, 131072), ...prices(request, generation),
+      contextTokens: generation.context_length, outputTokens: Math.min(maximum, outputTokens), ...prices(request, generation),
       ...(reasoningEfforts === undefined ? {} : {reasoningEfforts}),
       ...(request.defaults.effort === undefined ? {} : {reasoningEffort: request.defaults.effort})},
     classification: {model: classification.id, responseModel: responseModel(decision), provider: decision.provider_name,
-      inputTokens: decision.context_length, questionTokens: decision.max_prompt_tokens!, outputTokens: decision.max_completion_tokens,
+      inputTokens: decision.context_length, questionTokens: decision.max_prompt_tokens!, outputTokens: Math.min(decision.max_completion_tokens, outputTokens),
       ...prices(classification, decision)}}
 }
 
