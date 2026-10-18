@@ -8,7 +8,10 @@ docker build --file deploy/machine/Dockerfile --iidfile /path/to/image.id .
 
 The Dockerfile pins official Node 24.21.0 base images and uses the locked public
 dependencies. It compiles the native Linux PTY with two build jobs and builds the
-existing UI resource catalog through the canonical `ui:build` owner. Its build
+existing UI resource catalog through the canonical `ui:build` owner. Like desktop
+delivery, it carries every UI catalog of the image it replaces forward through
+`scripts/ui-catalogs.ts`, so retained generated views keep their renderer; Cloud
+supplies that image as the named build context `predecessor`. Its build
 stage includes the shared client sources, their locked dependencies and the
 build owner's cache/lease inputs; those build-only files are removed before the
 runtime stage. Its explicit context allowlist excludes private

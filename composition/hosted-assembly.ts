@@ -21,7 +21,7 @@ export function hostedDeclaration(assistant: string): string {
 
 /** The one hosted declaration: derived from the desktop Assistant, never authored twice. */
 export async function readHostedDeclaration(): Promise<string> {
-  return hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8'))
+  return hostedDeclaration(await readFile(new URL('../assemblies/assistant/machine.yaml', import.meta.url), 'utf8')) + '\n'
 }
 
 /** Compile the hosted declaration with the same public compiler as desktop packaging. */
