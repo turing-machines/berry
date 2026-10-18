@@ -40,6 +40,13 @@ test('the host ceiling follows the app three ways: what it newly declares joins,
   await ceiling.follow('sha256:' + '3'.repeat(64), declared(['read', 'mail', 'profile', 'export']), ['read'])
   assert.deepEqual(sorted((await ceiling.read()).permissions), ['export', 'harness.sessions', 'profile', 'read'],
     'A permission the app withdrew leaves; a host-written grant and a removal stay')
+  // Accepted host work still holding a withdrawn permission keeps it until that work ends.
+  await ceiling.follow('sha256:' + '4'.repeat(64), declared(['read', 'profile']), ['read'], ['export'])
+  assert.deepEqual(sorted((await ceiling.read()).permissions), ['export', 'harness.sessions', 'profile', 'read'])
+  await ceiling.follow('sha256:' + '4'.repeat(64), declared(['read', 'profile']), ['read'], ['export'])
+  assert.deepEqual(sorted((await ceiling.read()).permissions), ['export', 'harness.sessions', 'profile', 'read'], 'A draining follow is tried again')
+  await ceiling.follow('sha256:' + '4'.repeat(64), declared(['read', 'profile']), ['read'])
+  assert.deepEqual(sorted((await ceiling.read()).permissions), ['harness.sessions', 'profile', 'read'], 'It leaves once nothing holds it')
   await history.close()
 })
 

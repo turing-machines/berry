@@ -14,6 +14,7 @@ import {validateInput} from './control/tool-definition.ts'
 import {validateMessage, type Message} from './ports/port.ts'
 import {AgentPermissions} from './agent-permissions.ts'
 import type {InstallationType} from './follow.ts'
+import type {State, StateWrite} from './history/state.ts'
 
 // How a session was opened, recorded in its primary thread's start receipt:
 // the host's startup, an agent's default conversation, an explicit new session,
@@ -178,6 +179,18 @@ export type Distribution = (id: string) => Promise<Readonly<{type: InstallationT
 type Shipped = NonNullable<Awaited<ReturnType<Distribution>>> & Readonly<{root: string}>
 type Renewal = Readonly<{attempt: string; preparation: string; reason?: string}>
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+// The package the app last applied to each selection of a package it ships or
+// publishes. The host writes it with the selection at a machine's first opening;
+// renewal writes it with each move.
+export async function declaredInstallations(state: State): Promise<Readonly<{version: number; installations: Readonly<Record<string, string>>}>> {
+  const held = await state.get('machine.configuration', 'installations.declared'), value = held.value as {installations?: unknown} | undefined
+  if (held.version && (!isObject(value) || !isObject(value.installations) || Object.values(value.installations).some(root => typeof root !== 'string')))
+    throw new Error('Invalid retained declared installations')
+  return {version: held.version, installations: held.version ? value!.installations as Record<string, string> : {}}
+}
+export const declaredInstallationsWrite = (version: number, installations: Readonly<Record<string, string>>): StateWrite =>
+  ({namespace: 'machine.configuration', key: 'installations.declared', version, value: {installations: {...installations}}})
 
 // Host startup and explicit opening both project the original Home from History.
 // A host that started before setup finished has no captured execution pointer.
@@ -630,12 +643,9 @@ export class Agents {
   // set; one that fails keeps its reason, shown with the agent and returned.
   async renewSelections(): Promise<readonly Readonly<{id: string; reason: string}>[]> {
     const machine = this.#machine, state = machine.state!, supplied = machine.targets.map(target => target.id + '@' + target.version).join('\n')
-    let held = await state.get('machine.configuration', 'installations.declared')
-    const value = held.value as {installations?: unknown} | undefined
-    if (held.version && (!isObject(value) || !isObject(value.installations) || Object.values(value.installations).some(root => typeof root !== 'string')))
-      throw new Error('Invalid retained declared installations')
-    const applied: Record<string, string> = held.version ? {...value!.installations as Record<string, string>} : {}
-    const record = (installations: Record<string, string>) => ({namespace: 'machine.configuration', key: 'installations.declared', version: held.version, value: {installations}})
+    let held = await declaredInstallations(state)
+    const applied: Record<string, string> = {...held.installations}
+    const record = (installations: Record<string, string>) => declaredInstallationsWrite(held.version, installations)
     let settled = false
     for (const selection of machine.selections) {
       const prepared = selection.preparation === undefined ? undefined : machine.installations.find(item => item.root === selection.preparation)
@@ -670,7 +680,7 @@ export class Agents {
           if (!candidate?.available) throw new Error(candidate?.reason ?? 'Its new preparation is not available')
           await machine.selectInstallation(selection.id, selection.version, root, undefined, undefined,
             follows ? {conditions: [], related: [record({...applied, [selection.id]: own.root})]} : undefined)
-          if (follows) {applied[selection.id] = own.root; held = await state.get('machine.configuration', 'installations.declared')}
+          if (follows) {applied[selection.id] = own.root; held = await declaredInstallations(state)}
         }
         this.#renewals.set(selection.id, {attempt, preparation: root})
       } catch (error) {

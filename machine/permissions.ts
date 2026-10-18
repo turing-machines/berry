@@ -77,19 +77,24 @@ export class MachinePermissions {
 
   // The ceiling follows the installed app three ways: a permission the app
   // newly declares joins it, one the app no longer declares leaves it, and the
-  // person's own removals and the host's written grants stay. The declaration
-  // last followed is kept beside the ceiling; a machine without one follows
-  // from the declaration it was initialized from. An unchanged distribution is
-  // not read again.
-  async follow(distribution: string, declared: () => readonly string[], initialized: readonly string[]): Promise<void> {
-    const held = await this.#state.get('machine.permissions', 'declared')
-    if (held.version && (!isObject(held.value) || !hasKeys(held.value, ['distribution', 'permissions']) || typeof held.value.distribution !== 'string'))
+  // person's own removals and the host's written grants stay. A withdrawn
+  // permission that accepted host work still holds leaves only once that work
+  // ends, as a version drains before it is retired; until then the followed
+  // declaration keeps it and names no distribution, so a later opening follows
+  // again. A machine without a followed declaration follows from the one it
+  // was initialized from. An unchanged distribution is not read again.
+  async follow(distribution: string, declared: () => readonly string[], initialized: readonly string[], held: readonly string[] = []): Promise<void> {
+    const record = await this.#state.get('machine.permissions', 'declared')
+    if (record.version && (!isObject(record.value) || !hasKeys(record.value, ['distribution', 'permissions']) || typeof record.value.distribution !== 'string'))
       throw new Error('Invalid retained distribution permissions')
-    if (held.version && (held.value as {distribution: string}).distribution === distribution) return
-    const applied = held.version ? permissions((held.value as {permissions: unknown}).permissions) : permissions(initialized)
-    const current = await this.read(), next = permissions(declared()), followed = followSet(applied, current.permissions, next)
+    if (record.version && (record.value as {distribution: string}).distribution === distribution) return
+    const applied = record.version ? permissions((record.value as {permissions: unknown}).permissions) : permissions(initialized)
+    const current = await this.read(), next = permissions(declared())
+    const draining = current.permissions.filter(id => held.includes(id) && applied.includes(id) && !next.includes(id))
+    const followed = [...followSet(applied, current.permissions, next), ...draining]
     const changed = followed.length !== current.permissions.length || followed.some(id => !current.permissions.includes(id))
-    await this.#state.setBatch([{namespace: 'machine.permissions', key: 'declared', version: held.version, value: {distribution, permissions: [...next]}},
+    await this.#state.setBatch([{namespace: 'machine.permissions', key: 'declared', version: record.version,
+      value: {distribution: draining.length ? '' : distribution, permissions: [...next, ...draining]}},
       ...current.version && changed ? [this.selectionWrite(current.version, followed)] : []])
   }
 }

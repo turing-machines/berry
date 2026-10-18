@@ -231,7 +231,7 @@ test('server startup refuses an explicit ceiling change incompatible with an act
   assert.deepEqual(w.recorded(), before)
 })
 
-test('changed distribution defaults cannot revoke saved authority or prevent an admitted host Step from completing', async t => {
+test('a permission the app withdraws never prevents an admitted host Step holding it from completing', async t => {
   const w = workspace(t), installed = await new HostComponents().open()
   const declaration=join(w.directory,'initial.yaml')
   writeFileSync(declaration,'capabilities: [machine.ui.call, machine.state.read]\nentry: null\npermissions: [machine.state.read]\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')

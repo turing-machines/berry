@@ -13,7 +13,7 @@ import {followSet} from '../machine/follow.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import type { Machine } from '../machine/machine.ts'
-import {startupExecution, type Configuration as AgentConfiguration, type Distribution} from '../machine/agents.ts'
+import {declaredInstallations, declaredInstallationsWrite, startupExecution, type Configuration as AgentConfiguration, type Distribution} from '../machine/agents.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ModelOperationResource} from '../machine/models/resource.ts'
 import { compositionLoader } from './native.ts'
@@ -248,7 +248,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
   let assembly!: Assembly
   const bind = async (machine: Machine, expose: boolean, handoff: () => void,
     staged?: (bindings: readonly Binding[], load: CompositionLoader) => void) => {
-    const started = lifecycle.time()
+    const started = lifecycle.time(), held = new Set<string>()
     if (managed) {
       // Refuse a revoked host execution before component setup or credential
       // imports append State. Installed applications retain their own grants.
@@ -256,8 +256,10 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
       const granted = new Set(saved.version ? saved.permissions : data.permissions)
       for (const execution of activeExecutions(machine)) {
         const root = machine.inspect(execution.rootId)
-        if (!machine.installations.some(item => item.installation.bindings.some(target => target.id === root.target.id && address(target) === address(root.target))))
+        if (!machine.installations.some(item => item.installation.bindings.some(target => target.id === root.target.id && address(target) === address(root.target)))) {
           checkPermissions(execution.permissions, granted)
+          for (const id of execution.permissions) held.add(id)
+        }
       }
       // Pin the initialization source once. Later distributions may advertise
       // other defaults, but cannot add packages or replace pending application
@@ -275,7 +277,7 @@ export async function openAssembly(path: string | Store, source: Uint8Array | As
     } else await machine.admit(await content.bundle(content.root))
     // The host ceiling and capabilities follow the installed app, as its bundled agents do.
     const app = source instanceof AssemblySource ? source.root : bundleRoot(source)
-    if (managed) await new MachinePermissions(machine.state!).follow(app, () => distributed().data.permissions, data.permissions)
+    if (managed) await new MachinePermissions(machine.state!).follow(app, () => distributed().data.permissions, data.permissions, [...held])
     capabilities = managed ? await followCapabilities(machine, app, () => distributed().data.capabilities, content) : data.capabilities
     if ('bind' in installed) installed.validate?.(data.capabilities,
       data.entry === null || applicationEntry(data) ? undefined : data.entry)
@@ -550,16 +552,20 @@ async function initializeAssembly(machine: Machine, assembly: Assembly, source: 
     // initialize absent selections; opening a host never overwrites that choice.
     if (!item.content || machine.selections.some(selection => selection.id === item.id)) continue
     const bundle = await source.bundle(item.content.$ref)
+    // What the app applied is recorded with the selection, so a package the
+    // person later chooses instead stays theirs when the app updates.
+    const declared = await declaredInstallations(machine.state!)
+    const admission = {conditions: [], related: [declaredInstallationsWrite(declared.version, {...declared.installations, [item.id]: item.content.$ref})]}
     try {
       const root = await machine.prepare(bundle, assembly.grants)
-      await machine.selectInstallation(item.id, 0, root)
+      await machine.selectInstallation(item.id, 0, root, undefined, undefined, admission)
     } catch (error) {
       // A missing optional resource must not hide machine administration.
       // Retain explicit selection intent at the same owner as other bundles.
       // Existing selections, including removal tombstones, stay exact.
       if (!managed || !(error instanceof UnavailableResource)) throw error
       const root = await machine.admit(bundle)
-      await machine.selectInstallation(item.id, 0, root, assembly.grants)
+      await machine.selectInstallation(item.id, 0, root, assembly.grants, undefined, admission)
     }
   }
   await machine.prepareRequestedInstallations()
