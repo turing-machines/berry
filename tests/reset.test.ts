@@ -359,7 +359,8 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   const api = new Api({url: address, token}, request)
   const before = await api.info(AbortSignal.timeout(5000)), initial = (await api.sessions(AbortSignal.timeout(5000)))[0]!
   const client = new Client(api,
-    { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }, () => 'input', 'main',
+    { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) },
+      keys: async () => [...values.keys()], remove: async key => { values.delete(key) } }, () => 'input', 'main',
     {kind: 'thread', id: initial.id, machineId: before.machineId, generation: before.generation})
   t.after(async () => { restarting = false; client.close(); await restarted; await server!.close(); rmSync(directory, { recursive: true, force: true }) })
   await client.connect()

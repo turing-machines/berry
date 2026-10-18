@@ -1,31 +1,28 @@
 import type {Storage} from '../../../shared/storage.ts'
-import {useEffect, useState, type ReactNode} from 'react'
+import {useCallback, useEffect, useState, type ReactNode} from 'react'
 import {View} from 'react-native'
 import {Text} from '../ui/text.tsx'
 
 import {Splitter} from '../platform/splitter'
 import {useStyle} from '../ui/style.tsx'
 import {Button} from '../ui/button.tsx'
+import {usePreference} from '../ui/preference.ts'
 import {WindowInset, useBarLift, useWindowInset} from '../ui/window-inset.tsx'
 
 // A pane resized by a Splitter keeps the size it was dragged to. The size is
 // stored once a drag settles, never on every pointer move.
+// A pane's width is the device's choice. A drag shows each width at once and
+// keeps the one it ends on; a width set without a drag is kept at once.
 export function usePaneSize(storage: Storage | undefined, key: string, min: number) {
-  const [size, setSize] = useState<number>()
-  const [resizing, setResizing] = useState(false)
+  const saved = usePreference<number | undefined>(storage, key, 'Pane width', text => Number.isFinite(Number(text)) && Number(text) >= min ? Number(text) : undefined, undefined)
+  const [live, setLive] = useState<number>(), [resizing, setResizing] = useState(false)
+  const {choose} = saved
   useEffect(() => {
-    let active = true
-    void storage?.read(key).then(value => {
-      if (active && value !== null && Number.isFinite(Number(value)) && Number(value) >= min) setSize(Number(value))
-    }).catch(() => {})
-    return () => {active = false}
-  }, [storage, key, min])
-  useEffect(() => {
-    if (size === undefined || resizing) return
-    const timer = setTimeout(() => {void storage?.write(key, String(size)).catch(() => {})}, 250)
-    return () => clearTimeout(timer)
-  }, [size, resizing, storage, key])
-  return {size, setSize, resizing, setResizing}
+    if (resizing || live === undefined) return
+    choose(live); setLive(undefined)
+  }, [resizing, live, choose])
+  const setSize = useCallback((next: number) => {if (resizing) setLive(next); else choose(next)}, [resizing, choose])
+  return {size: live ?? saved.value, setSize, resizing, setResizing}
 }
 
 // The frame owns presentation geometry only. Closing a view, stopping work and

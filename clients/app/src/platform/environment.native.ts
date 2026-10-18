@@ -65,7 +65,8 @@ export const environment: Environment = {
     return () => subscription.remove()
   },
   storage: { read: key => AsyncStorage.getItem(`berry:${key}`), write: (key, value) => AsyncStorage.setItem(`berry:${key}`, value),
-    keys: async () => (await AsyncStorage.getAllKeys()).filter(key => key.startsWith('berry:')).map(key => key.slice(6)) },
+    keys: async () => (await AsyncStorage.getAllKeys()).filter(key => key.startsWith('berry:')).map(key => key.slice(6)),
+    remove: key => AsyncStorage.removeItem(`berry:${key}`) },
   connection: async () => {
     const value = await SecureStore.getItemAsync('berry.connection')
     return value === null ? null : JSON.parse(value) as Connection

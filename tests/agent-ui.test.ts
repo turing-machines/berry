@@ -14,6 +14,7 @@ import {packageBundle} from '../machine/package.ts'
 import {reference} from '../machine/memory/memory.ts'
 import {compose} from '../composition/compose.ts'
 import {Agents, agentId} from '../machine/agents.ts'
+import {viewScope} from '../clients/app/src/views.ts'
 
 const token = 'agent-ui-owner-token-at-least-32-characters'
 const limits = { calls: 16, steps: 64, concurrency: 2, timeout: 60000 }
@@ -193,7 +194,7 @@ test('startup metadata updates launch new work while retaining original work and
     `startup:${fixture.machine.revision}`, origin)
   let server = new Host(fixture.machine, {entry, executionId: startup, token, limits}, new SystemClock())
   const url = await server.listen(), api = new Api({url, token}, fetch), saved = new Map<string, string>()
-  const signal = AbortSignal.timeout(15000), scope = fixture.machine.id, key = `${scope}/threads/${startup}`
+  const signal = AbortSignal.timeout(15000), scope = viewScope(fixture.machine.id, fixture.machine.generation, 'main'), key = `${scope}/threads/${startup}`
   const create = () => new Client(api, {read: async key => saved.get(key) ?? null,
     write: async (key, value) => {saved.set(key, value)}}, () => 'unused')
   let client = create()
@@ -336,63 +337,11 @@ test('an ordinary tutor serves as Home with full conversation history across sto
   assert.equal(fixture.requests.length, 0, 'Reopening Home reads History without model work')
 })
 
-test('a legacy startup draft follows its exact continuation chain without leaking to another session', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'berry-legacy-draft-'))
-  const fixture = await agentFixture(join(directory, 'machine.sqlite'))
-  const selection = fixture.machine.selections.find(item => item.id === 'assistant')!
-  const origin = {preparation: reference(selection.preparation!), agent: 'assistant', selection: selection.id}
-  const entry = {...fixture.entry, origin}
-  const startup = await fixture.machine.start(entry.target, undefined, entry.permissions,
-    {calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, deadline: Date.now() + limits.timeout},
-    `startup:${fixture.machine.revision}`, origin)
-  const server = new Host(fixture.machine, {entry, executionId: startup, token, limits}, new SystemClock())
-  const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(15000)
-  const continuation = (id: string) => fixture.machine.resume(id, {calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, deadline: Date.now() + limits.timeout})
-  await until(() => fixture.machine.inspect(startup).status === 'idle')
-  await fixture.machine.cancel(startup)
-  const middle = await continuation(startup)
-  await until(() => fixture.machine.inspect(middle).status === 'idle')
-  await fixture.machine.cancel(middle)
-  const latest = await continuation(middle)
-  const {sessionId: other} = await api.startAgent(fixture.assistant.id, 'independent-draft', signal)
-  await until(() => [latest, other].every(id => fixture.machine.inspect(id).status === 'idle'))
-  const scope = fixture.machine.id, canonical = `${scope}/threads/${startup}`
-  const legacy = JSON.stringify({executionId: middle, draft: {text: 'Legacy continuation draft', parts: []}})
-  const saved = new Map([[scope, legacy], [`${scope}/selected-agent`, other]])
-  const create = () => new Client(api, {read: async key => saved.get(key) ?? null,
-    write: async (key, value) => {saved.set(key, value)}}, () => 'unused')
-  let client = create()
-  t.after(async () => {client.close(); await server.close(); rmSync(directory, {recursive: true, force: true})})
-  const before = fixture.machine.revision, executions = fixture.machine.executions.length
-  await client.present({kind: 'thread', id: other, machineId: fixture.machine.id, generation: fixture.machine.generation})
-  assert.equal(client.snapshot().threadId, other)
-  assert.equal(client.conversation!.snapshot().draft.text, '', 'A shared public agent or routine does not establish draft ownership')
-  assert.equal(saved.get(scope), legacy, 'An unrelated opening leaves the legacy draft available to its owner')
-  await client.conversation!.edit({text: 'Independent session draft', parts: []})
-  await client.selectSession(startup)
-  assert.equal(client.snapshot().executionId, latest)
-  assert.equal(client.snapshot().threadId, startup)
-  assert.equal(client.conversation!.snapshot().draft.text, 'Legacy continuation draft')
-  assert.deepEqual(JSON.parse(saved.get(canonical)!), {generation: fixture.machine.generation, executionId: latest, draft: {text: 'Legacy continuation draft', parts: []}})
-  assert.deepEqual(JSON.parse(saved.get(scope)!), {generation: fixture.machine.generation, draft: {text: '', parts: []}}, 'Migration clears the source key after saving its canonical owner')
-  client.close()
-  client = create()
-  await client.connect()
-  assert.equal(client.conversation!.snapshot().draft.text, 'Legacy continuation draft')
-  await client.selectSession(other)
-  assert.equal(client.conversation!.snapshot().draft.text, 'Independent session draft')
-  await client.selectSession(startup)
-  assert.equal(client.conversation!.snapshot().draft.text, 'Legacy continuation draft')
-  assert.equal(fixture.machine.revision, before)
-  assert.equal(fixture.machine.executions.length, executions, 'Draft migration dispatches and resumes no work')
-  assert.equal(fixture.requests.length, 0)
-})
-
 test('startup-agent sessions own separate drafts and exact uncertain inputs from the first send onward', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-startup-drafts-'))
   const fixture = await agentFixture(join(dir, 'machine.sqlite'))
   const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
-  const url = await server.listen(), scope = fixture.machine.id, saved = new Map<string, string>()
+  const url = await server.listen(), scope = viewScope(fixture.machine.id, fixture.machine.generation, 'main'), saved = new Map<string, string>()
   let attempts = 0, blocked = true, sequence = 0
   const api = new Api({url, token}, async (input, init) => {
     if (String(input).endsWith('/messages')) {
@@ -452,16 +401,16 @@ test('startup-agent sessions own separate drafts and exact uncertain inputs from
   assert.equal(saved.has(scope), false, 'The machine root is never a new draft owner')
 })
 
-test('a failed thread draft migration preserves its original source and pending identity across reload', async t => {
+test('a failed draft transfer from the launcher preserves its original source and pending identity across reload', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-draft-migration-'))
   const fixture = await agentFixture(join(dir, 'machine.sqlite'))
   const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
   const url = await server.listen(), api = new Api({url, token}, fetch)
   const {sessionId: session} = await api.openAgent(fixture.assistant.id, AbortSignal.timeout(5000))
-  const scope = fixture.machine.id, key = `${scope}/threads/${session}`
+  const scope = viewScope(fixture.machine.id, fixture.machine.generation, 'main'), key = `${scope}/threads/${session}`, launcher = `${scope}/agents/${fixture.assistant.id}`
   const original = JSON.stringify({executionId: session, draft: {text: 'Retained original draft', parts: []},
     pending: {id: 'original-pending', content: 'Original pending input'}})
-  const saved = new Map([[scope, original]])
+  const saved = new Map([[launcher, original]])
   let fail = true
   const create = () => new Client(api, {read: async key => saved.get(key) ?? null,
     write: async (target, value) => {
@@ -474,7 +423,7 @@ test('a failed thread draft migration preserves its original source and pending 
   // The machine connection stays usable; the conversation reports its draft failure.
   assert.equal(client.snapshot().status, 'connected')
   assert.match(client.conversation!.snapshot().error!, /Controlled draft storage failure/)
-  assert.equal(saved.get(scope), original)
+  assert.equal(saved.get(launcher), original)
   assert.equal(saved.has(key), false)
   client.close(); client = create(); await client.connect()
   assert.equal(client.snapshot().status, 'connected')
@@ -482,7 +431,7 @@ test('a failed thread draft migration preserves its original source and pending 
   assert.deepEqual(client.conversation!.snapshot().draft, JSON.parse(original).draft)
   assert.deepEqual(client.conversation!.snapshot().pending, JSON.parse(original).pending)
   assert.equal(JSON.parse(saved.get(key)!).pending.id, 'original-pending')
-  assert.deepEqual(JSON.parse(saved.get(scope)!).draft, {text: '', parts: []})
+  assert.deepEqual(JSON.parse(saved.get(launcher)!).draft, {text: '', parts: []})
   assert.equal(fixture.requests.length, 0)
 })
 
@@ -498,7 +447,7 @@ test('reconnecting the same thread retains an in-memory draft after its storage 
   }}, () => 'unused')
   t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
   await client.connect(); await client.select(fixture.assistant.id)
-  const key = `${fixture.machine.id}/threads/${client.snapshot().threadId}`
+  const key = `${viewScope(fixture.machine.id, fixture.machine.generation, 'main')}/threads/${client.snapshot().threadId}`
   await client.conversation!.edit({text: 'Older durable draft', parts: []})
   fail = true
   const newer = {text: 'Newer unsaved draft', parts: [{mediaType: 'image/png', raw: 'YWJj'}]}
@@ -538,26 +487,7 @@ test('switching work retains a draft owner when its storage write failed', async
   await client.select(fixture.assistant.id)
   assert.equal(client.snapshot().status, 'connected')
   assert.equal(client.conversation, original)
-  assert.equal(JSON.parse(saved.get(`${fixture.machine.id}/threads/${session}`)!).draft.text, 'Retain this unsaved draft')
-  assert.equal(fixture.requests.length, 0)
-})
-
-test('an unopened legacy startup draft transfers to its launcher without opening a session', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'berry-unopened-legacy-draft-'))
-  const fixture = await agentFixture(join(directory, 'machine.sqlite'))
-  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
-  const url = await server.listen(), api = new Api({url, token}, fetch), scope = fixture.machine.id
-  const draft = {text: 'Unsent legacy input', parts: [{mediaType: 'image/png', raw: 'YWJj'}]}
-  const saved = new Map([[scope, JSON.stringify({draft})]])
-  const client = new Client(api, {read: async key => saved.get(key) ?? null,
-    write: async (key, value) => {saved.set(key, value)}}, () => 'unused')
-  t.after(async () => {client.close(); await server.close(); rmSync(directory, {recursive: true, force: true})})
-  await client.connect()
-  assert.deepEqual(client.conversation!.snapshot().draft, draft)
-  assert.equal(client.snapshot().threadId, undefined)
-  assert.deepEqual(JSON.parse(saved.get(`${scope}/agents/${fixture.assistant.id}`)!), {draft, generation: fixture.machine.generation})
-  assert.deepEqual(JSON.parse(saved.get(scope)!), {draft: {text: '', parts: []}, generation: fixture.machine.generation})
-  assert.equal(fixture.machine.executions.length, 0)
+  assert.equal(JSON.parse(saved.get(`${viewScope(fixture.machine.id, fixture.machine.generation, 'main')}/threads/${session}`)!).draft.text, 'Retain this unsaved draft')
   assert.equal(fixture.requests.length, 0)
 })
 
@@ -600,7 +530,7 @@ test('unavailable installed agent remains discoverable without preventing health
   assert.equal(fixture.requests.length, 0)
   const {executionId: id} = await api.openAgent(fixture.tutor.id, signal)
   assert.equal(fixture.machine.inspect(id).target.id, fixture.tutor.target)
-  const scope = fixture.machine.id
+  const scope = viewScope(fixture.machine.id, fixture.machine.generation, 'main')
   const saved = new Map([[`${scope}/selected-agent`, unavailable.id],
     [`${scope}/agents/${unavailable.id}`, JSON.stringify({ draft: { text: 'Preserve unavailable draft', parts: [] } })]])
   const client = new Client(api, { read: async key => saved.get(key) ?? null, write: async (key, value) => { saved.set(key, value) } }, () => 'unused')
@@ -713,7 +643,7 @@ test('a delayed selection write cannot replace a newer agent selection after rel
   await delay(0)
   pending.resolve()
   await Promise.all([earlier, later])
-  assert.equal(values.get(`${fixture.machine.id}/selected-agent`), assistant)
+  assert.equal(values.get(`${viewScope(fixture.machine.id, fixture.machine.generation, 'main')}/selected-agent`), assistant)
   assert.equal(client.snapshot().agentId, fixture.assistant.id)
   assert.equal(client.conversation!.snapshot().draft.text, 'Original draft')
   assert.equal(fixture.requests.length, 0)

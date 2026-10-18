@@ -114,6 +114,16 @@ export async function builderWorkbenchUI(page: Page, expect: typeof Expect, scre
   await expect(files).toHaveCount(0)
   await expect.poll(async () => (await code.boundingBox())!.width).toBeGreaterThan(shown + 100)
   await screenshot('collapsed.png')
+  // What the person left in the pane comes back when its dock opens again:
+  // the folded tree, the open files and the one in front.
+  await project.click()
+  await expect(panel).toHaveCount(0)
+  await project.click()
+  await expect.poll(names(tabs)).toEqual(['Sample site', 'index.html', 'apple.jpg', 'clip.mp4'])
+  await expect(tabs.getByRole('tab', {name:'index.html',exact:true})).toHaveAttribute('aria-selected', 'true')
+  await expect(code).toContainText('<h1>Sample site</h1>')
+  await expect(files).toHaveCount(0)
+  await screenshot('reopened.png')
   await panel.getByRole('button', {name:'Files',exact:true}).click()
   await expect(files.getByRole('button', {name:'index.html',exact:true})).toBeVisible()
 

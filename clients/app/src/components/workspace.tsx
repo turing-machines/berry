@@ -13,7 +13,7 @@ import { useResource } from '../resource.ts'
 import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
 import {readServices, servicePresentation} from '../../../../server/presentation.ts'
 import { ServicePane } from './service.tsx'
-import { Views, seenRevisions, serviceHasView, serviceJoins, sessionJoins, unseenAttention } from '../views.ts'
+import { Views, seenRevisions, serviceHasView, serviceJoins, sessionJoins, unseenAttention, viewScope } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
 import {AgentWorkspace, OfferView} from './thread-view.tsx'
 import {RetainedWork} from './retained-work.tsx'
@@ -95,7 +95,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     : <View key={JSON.stringify(offerReference(offer))}><Button label={`Open graphical interface: ${offer.title}`} icon="globe"
       disabled={!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) || !surfaces.connected || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
       {!!offerUnavailable(offer,formats,(api?.sameHost ?? false)) && <Text style={{color:color.secondary}}>{offerUnavailable(offer,formats,(api?.sameHost ?? false))}</Text>}</View>
-  const views = useMemo(() => new Views(environment.storage, `${state.machineId}/${state.generation}/${environment.presentation.viewId}/closed-views`, api?.url), [api, environment, state.machineId, state.generation])
+  const views = useMemo(() => new Views(environment.storage, viewScope(state.machineId ?? '', state.generation ?? 0, environment.presentation.viewId)), [environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
   useEffect(() => { if (state.machineId) void views.load() }, [views, state.machineId])
   const showService = (id: string) => { void views.open(id); setServiceId(id); setPlace('service') }
@@ -209,7 +209,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     : place === 'service' && serviceId ? {id: serviceId, render: () => <ServicePane service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
       close={() => closeService(serviceId)} />}
     : place === 'component' && selectedComponent ? {id: `component:${selectedComponent.owner}/${selectedComponent.id}`, render: () => componentView
-      ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} environment={environment} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
+      ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} environment={environment} presentation={views} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
       : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:scaled(20),color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>}
     : place === 'surface' && (surface || selectedOffer) ? {id: 'surface:' + (surface?.surface ?? JSON.stringify(selectedOffer)), render: () => <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
       close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>

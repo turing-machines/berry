@@ -21,6 +21,7 @@ import type { Binding } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 import type {Navigation} from '../machine/ui/navigation.ts'
+import {viewScope} from '../clients/app/src/views.ts'
 
 const token = 'client-test-token-at-least-32-characters'
 const portEvents = (url: unknown) => /\/ports\/[^/]+\/events$/.test(new URL(String(url)).pathname)
@@ -282,7 +283,7 @@ test('conversation captures its destination before waiting for storage', async t
   const f = await fixture(t), api = new Api({url: f.url, token}, fetch)
   const info = await api.info(AbortSignal.timeout(5000))
   const agent = {...info.agents[0]!}
-  const context = {machineId: info.machineId, generation: info.generation, agent, opened: false, startup: false}
+  const context = {machineId: info.machineId, generation: info.generation, agent, opened: false}
   const values = new Map<string, string>()
   const storage: Storage = {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}}
   const conversation = new Conversation(api, storage, () => 'captured-message', 'main', async () => undefined)
@@ -293,7 +294,7 @@ test('conversation captures its destination before waiting for storage', async t
   await conversation.edit({text: 'Keep the original destination', parts: []})
   assert.equal(conversation.snapshot().machineId, info.machineId)
   assert.equal(conversation.snapshot().agentId, info.agents[0]!.id)
-  assert.equal(JSON.parse(values.get(`${info.machineId}/agents/${info.agents[0]!.id}`)!).draft.text, 'Keep the original destination')
+  assert.equal(JSON.parse(values.get(`${viewScope(info.machineId, info.generation, 'main')}/agents/${info.agents[0]!.id}`)!).draft.text, 'Keep the original destination')
   assert.ok([...values.keys()].every(key => !key.includes('different-')))
 })
 
@@ -526,7 +527,7 @@ test('retrying a lost input receipt after completion does not resume or repeat t
 test('terminal replay returns an unaccepted message to the draft and next send continues the same history', async t => {
   const f = await fixture(t)
   await f.machine.cancel(f.id)
-  f.values.set(`${f.url}/${f.machine.id}`, JSON.stringify({ executionId: f.id, draft: { text: 'New draft', parts: [] },
+  f.values.set(`${viewScope(f.machine.id, f.machine.generation, 'main')}/threads/${f.id}`, JSON.stringify({ executionId: f.id, draft: { text: 'New draft', parts: [] },
     pending: { id: 'never-accepted', content: 'Unsent message' } }))
   const client = f.create()
   await client.connect()
@@ -716,7 +717,7 @@ for (const accepted of [false,true]) test(`explicit native restart survives ${ac
 test('an unaccepted setting change is not restored as draft text or replayed into a continuation', async t => {
   const f = await fixture(t)
   await f.machine.cancel(f.id)
-  f.values.set(`${f.url}/${f.machine.id}`, JSON.stringify({executionId: f.id, draft: {text: 'Original draft', parts: []},
+  f.values.set(`${viewScope(f.machine.id, f.machine.generation, 'main')}/threads/${f.id}`, JSON.stringify({executionId: f.id, draft: {text: 'Original draft', parts: []},
     pending: {id: 'unaccepted-setting', content: {type: 'conversation.configure', revision: 'old', id: 'mode', value: 'different'}}}))
   const client = f.create(); await client.connect()
   await until(() => client.conversation!.snapshot().pending === undefined)

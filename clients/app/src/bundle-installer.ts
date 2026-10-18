@@ -1,7 +1,6 @@
 import {Api, ApiError} from '../../shared/api.ts'
 import {ObservableState, snapshot} from '../../shared/state.ts'
 import type {Environment} from './platform/contracts.ts'
-import {readClientState} from './client-storage.ts'
 
 type Inspection = Awaited<ReturnType<Api['inspectBundle']>>
 type Review = Awaited<ReturnType<Api['reviewInstallation']>>
@@ -42,7 +41,7 @@ export class BundleInstaller extends ObservableState<Snapshot> {
   }
   async load() {
     await this.#run(async signal => {
-      const value = await readClientState(this.#environment.storage, this.#key, this.#api.url)
+      const value = await this.#environment.storage.read(this.#key)
       const saved: Proposal | null = value ? JSON.parse(value) : null
       if (!saved) return
       if (typeof saved.id !== 'string' || typeof saved.name !== 'string' || typeof saved.root !== 'string'

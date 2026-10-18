@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id:'agent-builder-workbench', version:'2', boundary:'desktop', modelMode:'controlled', timeoutMs:240000, evidenceBytes:134217728,
+export default scenario({id:'agent-builder-workbench', version:'3', boundary:'desktop', modelMode:'controlled', timeoutMs:240000, evidenceBytes:134217728,
   description:'Packaged Windows Builder side panel: one compact tab workspace for the served result and the workspace files, which follow the disk, with resizable and foldable files, frontmatter and media.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials:[]})
