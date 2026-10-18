@@ -5,6 +5,7 @@ import {Transform} from 'node:stream'
 import {pipeline} from 'node:stream/promises'
 import {ServiceRefusal, type ServiceEndpointUse} from '../machine/services.ts'
 import {HTTPError} from './request.ts'
+import {transferLimits} from './routes.ts'
 
 export type ServiceRoute = Readonly<{id: string; incarnation: number; path: string}>
 
@@ -20,12 +21,12 @@ export function serviceRoute(path: string): ServiceRoute | undefined {
 }
 
 // The authenticated transport chooses a service and exact incarnation, never
-// an upstream URL. Services owns acquisition; this function owns one HTTP use.
-// It neither starts the service nor retries an ambiguous application request.
+// an upstream URL. Services owns acquisition; this function owns one HTTP use
+// of a published services method (server/routes.ts). It neither starts the
+// service nor retries an ambiguous application request.
 export async function serveService(request: IncomingMessage, response: ServerResponse, route: ServiceRoute,
   acquire: (id: string, signal: AbortSignal) => Promise<ServiceEndpointUse>, lifetime: AbortSignal): Promise<void> {
-  if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(request.method ?? '')
-    || request.headers.upgrade || request.headers.expect || request.headers['content-encoding']) throw new HTTPError(400, 'Unsupported application request')
+  if (request.headers.upgrade || request.headers.expect || request.headers['content-encoding']) throw new HTTPError(400, 'Unsupported application request')
   let use: ServiceEndpointUse
   try {use = await acquire(route.id, lifetime)}
   catch (error) {if (error instanceof ServiceRefusal) throw new HTTPError(409, error.message); throw error}
@@ -69,7 +70,7 @@ export async function serveService(request: IncomingMessage, response: ServerRes
   }
   try {
     const received = once(upstream, 'response', {signal}) as Promise<[IncomingMessage]>
-    const sending = pipeline(request, bound(['GET', 'HEAD', 'OPTIONS'].includes(request.method!) ? 0 : 8_388_608), upstream, {signal})
+    const sending = pipeline(request, bound(['GET', 'HEAD', 'OPTIONS'].includes(request.method!) ? 0 : transferLimits.application), upstream, {signal})
     void sending.catch(() => cancel.abort())
     const [result] = await received
     signal.throwIfAborted()
@@ -86,6 +87,6 @@ export async function serveService(request: IncomingMessage, response: ServerRes
         ? '/' + location.pathname.slice(base.length) + location.search + location.hash : location.href
     }
     response.writeHead(result.statusCode ?? 502, outgoing)
-    await Promise.all([sending, pipeline(result, bound(67_108_864), response, {signal})])
+    await Promise.all([sending, pipeline(result, bound(transferLimits.applicationResponse), response, {signal})])
   } finally {signal.removeEventListener('abort', abort); upstream.destroy()}
 }

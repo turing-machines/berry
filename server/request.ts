@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import { isObject } from '../utils/object.ts'
 import {MediaType} from '../utils/media-type.ts'
 import type { Json } from '../machine/memory/value.ts'
+import {transferLimits} from './routes.ts'
 
 export class HTTPError extends Error {
   readonly status: number
@@ -13,7 +14,7 @@ export function object(value: unknown, keys: readonly string[]): Record<string, 
   return value as Record<string, Json>
 }
 
-export async function bodyBytes(request: IncomingMessage, maximum = 8_388_608): Promise<Uint8Array> {
+export async function bodyBytes(request: IncomingMessage, maximum: number = transferLimits.json): Promise<Uint8Array> {
   try {
     if (new MediaType(request.headers['content-type']).essence !== 'application/json'
       || request.headers['content-encoding'] !== undefined) throw new Error('Unsupported representation')

@@ -1,6 +1,7 @@
 import {timingSafeEqual} from 'node:crypto'
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {HTTPError} from './request.ts'
+import {requestHeaders} from './routes.ts'
 
 export function checkHost(request: IncomingMessage, port: number): void {
   if (![ `127.0.0.1:${port}`, `localhost:${port}` ].includes(request.headers.host ?? ''))
@@ -23,10 +24,10 @@ export function checkOrigin(request: IncomingMessage, response: ServerResponse, 
   if (request.method !== 'OPTIONS' || path.startsWith('/services/')) return false
   const headers = (request.headers['access-control-request-headers'] ?? '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
   if (!origin || !['GET', 'HEAD', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
-    || headers.some(h => !['authorization', 'content-type', 'last-event-id', 'range', 'if-range', 'x-berry-filename'].includes(h)))
+    || headers.some(h => h !== 'authorization' && !requestHeaders.includes(h)))
     throw new HTTPError(403, 'Preflight is not allowed')
   response.setHeader('access-control-allow-methods', 'GET, HEAD, POST')
-  response.setHeader('access-control-allow-headers', 'Authorization, Content-Type, Last-Event-ID, Range, If-Range, X-Berry-Filename')
+  response.setHeader('access-control-allow-headers', ['authorization', ...requestHeaders].join(', '))
   response.writeHead(204).end()
   return true
 }
