@@ -1,0 +1,17 @@
+{
+  "description": "Logging, public clients, diagnostics and provider costs.",
+  "tests": [
+    "berry-ui/tests/logging.test.ts",
+    "berry-ui/tests/utility-boundaries.test.ts",
+    "tests/utility-boundaries.test.ts",
+    "adapters/models/cost.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/logging.ts"
+    },
+    {
+      "scenario": "evals/scenarios/public-clients.ts"
+    }
+  ]
+}

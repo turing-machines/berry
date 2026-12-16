@@ -1,0 +1,7 @@
+{
+  "name": "berry.authoring",
+  "description": "Choose a suitable design pattern for an agent workflow.",
+  "entries": {
+    "choose_pattern": "choose_pattern.mjs#choose_pattern"
+  }
+}

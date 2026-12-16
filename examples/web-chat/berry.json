@@ -1,0 +1,10 @@
+{
+  "name": "example.web-chat",
+  "description": "A web chat with generated forms, file attachments and web research tools.",
+  "main": "MAIN.mjs#main",
+  "ui": "web",
+  "dependencies": {
+    "berry.ui": "../../packages/ui",
+    "berry.mcp": "../../packages/mcp"
+  }
+}

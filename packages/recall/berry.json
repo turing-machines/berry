@@ -1,0 +1,6 @@
+{
+  "name": "berry.recall",
+  "entries": {
+    "recall": "recall.mjs#recall"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "berry.planning",
+  "description": "Plan, compare alternatives, revise shared work and report progress from evidence in a workspace.",
+  "main": "planner.md",
+  "entries": {
+    "plan_read": "plans.mjs#plan_read",
+    "plan_edit": "plans.mjs#plan_edit",
+    "plan_method": "methods.mjs#plan_method"
+  }
+}

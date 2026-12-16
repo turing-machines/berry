@@ -1,0 +1,7 @@
+{
+  "name": "example.recall-evaluation",
+  "main": "MAIN.mjs#exercise",
+  "entries": {
+    "grade": "grade.mjs#grade"
+  }
+}

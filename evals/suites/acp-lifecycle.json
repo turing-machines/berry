@@ -1,0 +1,15 @@
+{
+  "description": "ACP conversations, attachments, transport deadlines, bridge releases and Computer resources.",
+  "tests": [
+    "tests/acp.test.ts",
+    "tests/acp-attachments.test.ts",
+    "tests/acp-deadline.test.ts",
+    "tests/acp-transport.test.ts",
+    "tests/acp-bridge-release.test.ts",
+    "tests/computer.test.ts",
+    "tests/computer-resource.test.ts",
+    "tests/host-computer.test.ts",
+    "tests/content-attachments.test.ts"
+  ],
+  "cases": []
+}

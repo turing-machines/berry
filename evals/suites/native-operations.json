@@ -1,0 +1,9 @@
+{
+  "description": "Native calls, control, I/O and runner execution.",
+  "tests": [
+    "runtime/runtime.test.ts",
+    "runtime/control/client.test.ts",
+    "adapters/runners/runners.test.ts"
+  ],
+  "cases": []
+}

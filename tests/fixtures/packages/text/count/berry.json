@@ -1,0 +1,4 @@
+{
+  "name": "berry.word-count",
+  "main": "word-count.mjs#word_count"
+}

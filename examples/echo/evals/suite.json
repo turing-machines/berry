@@ -1,0 +1,25 @@
+{
+  "description": "Verify the greeting delivered by the agent.",
+  "cases": {
+    "greeting": {
+      "input": {
+        "name": "Ada"
+      },
+      "run": "greet",
+      "graders": [
+        {
+          "id": "greeting",
+          "version": "1",
+          "required": true,
+          "assess": "grade",
+          "reads": [
+            "greeting"
+          ]
+        }
+      ],
+      "modelMode": "none",
+      "timeoutMs": 15000,
+      "evidenceBytes": 2097152
+    }
+  }
+}

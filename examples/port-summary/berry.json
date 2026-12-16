@@ -1,0 +1,4 @@
+{
+  "name": "example.port-summary",
+  "main": "MAIN.mjs#main"
+}

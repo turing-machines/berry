@@ -1,0 +1,12 @@
+{
+  "description": "History retention and lexical retrieval over synthetic conversations.",
+  "tests": [
+    "tests/longmemeval-retrieval.test.ts",
+    "runtime/history/history.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/life-history-retrieval.ts"
+    }
+  ]
+}

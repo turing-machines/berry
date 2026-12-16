@@ -1,0 +1,7 @@
+{
+  "name": "echo.evaluator",
+  "main": "MAIN.mjs#greet",
+  "entries": {
+    "grade": "grade.mjs#grade"
+  }
+}

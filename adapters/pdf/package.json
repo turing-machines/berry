@@ -1,0 +1,12 @@
+{
+  "name": "berry-pdf",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
+    "pdfjs-dist": "6.4.299"
+  },
+  "devDependencies": {
+    "@types/emscripten": "1.41.6"
+  }
+}

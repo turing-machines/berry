@@ -1,0 +1,8 @@
+{
+  "name": "pipe-agent",
+  "entries": {
+    "main": "main.mjs#main",
+    "view": "view.mjs#view",
+    "parent": "parent.mjs#parent"
+  }
+}

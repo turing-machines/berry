@@ -1,0 +1,5 @@
+{
+  "name": "eval.metered-chat",
+  "description": "Exactly one model invocation per accepted line for replay and billing checks.",
+  "main": "main.mjs#main"
+}

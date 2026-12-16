@@ -1,0 +1,5 @@
+{
+  "name": "eval.resident",
+  "description": "Retain an independent sum while awaiting port input.",
+  "main": "resident.mjs#counter"
+}

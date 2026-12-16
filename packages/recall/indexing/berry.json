@@ -1,0 +1,6 @@
+{
+  "name": "berry.index-semantic",
+  "entries": {
+    "index_semantic": "index_semantic.mjs#index_semantic"
+  }
+}

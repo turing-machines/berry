@@ -1,0 +1,5 @@
+{
+  "name": "example.product-recall",
+  "description": "Identify a recalled product and follow one remedy through service confirmation.",
+  "main": "MAIN.mjs#intake"
+}

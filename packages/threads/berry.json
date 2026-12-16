@@ -1,0 +1,6 @@
+{
+  "name": "berry.threads",
+  "entries": {
+    "route": "route.mjs#route"
+  }
+}

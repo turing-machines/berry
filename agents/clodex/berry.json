@@ -1,0 +1,10 @@
+{
+  "name": "berry.clodex",
+  "description": "A terminal coding agent that inspects, edits, verifies and reviews code in the selected workspace.",
+  "main": "session.mjs#main",
+  "ui": "ui",
+  "entries": {
+    "clodex": "clodex.md",
+    "review": "review.md"
+  }
+}

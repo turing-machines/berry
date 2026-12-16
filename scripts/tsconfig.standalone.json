@@ -1,0 +1,22 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "../runtime/**/*.ts",
+    "../host/**/*.ts",
+    "../server/**/*.ts",
+    "../utils/**/*.ts",
+    "../adapters/**/*.ts",
+    "../adapters/**/*.mjs",
+    "../sdk/**/*.ts",
+    "../cli/**/*.ts",
+    "../evals/package.ts",
+    "../evals/worker.ts"
+  ],
+  "exclude": [
+    "../**/*.test.ts"
+  ]
+}

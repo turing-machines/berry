@@ -1,0 +1,5 @@
+{
+  "name": "example.freight-audit",
+  "description": "Reprice container invoice lines against dated tariff revisions and collect missing dispute evidence.",
+  "main": "MAIN.mjs#audit"
+}

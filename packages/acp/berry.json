@@ -1,0 +1,7 @@
+{
+  "name": "berry.acp",
+  "entries": {
+    "conversation": "agent/conversation.mjs#open",
+    "delegate": "agent/conversation.mjs#delegate"
+  }
+}

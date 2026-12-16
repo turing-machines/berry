@@ -1,0 +1,8 @@
+{
+  "name": "example.flask-acronym",
+  "main": "server/form.mjs#form",
+  "ui": "server",
+  "entries": {
+    "work": "MAIN.md"
+  }
+}

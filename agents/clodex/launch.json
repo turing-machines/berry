@@ -1,0 +1,6 @@
+{
+  "command": [
+    "node",
+    "terminal.mjs"
+  ]
+}

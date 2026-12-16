@@ -1,0 +1,5 @@
+{
+  "name": "example.payment-trace",
+  "description": "Investigate a remittance against a selected workspace ledger.",
+  "main": "MAIN.mjs#trace_payment"
+}

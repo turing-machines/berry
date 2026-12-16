@@ -1,0 +1,8 @@
+{
+  "description": "Shared archive readers and retained agent edits.",
+  "tests": [
+    "tests/archive-previews.test.ts",
+    "tests/archive-content.test.ts"
+  ],
+  "cases": []
+}

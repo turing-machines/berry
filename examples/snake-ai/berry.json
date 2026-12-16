@@ -1,0 +1,11 @@
+{
+  "name": "snake.classifier",
+  "description": "Terminal snake whose rival snake is driven by a classification model.",
+  "main": "MAIN.mjs#main",
+  "ui": ".",
+  "entries": {
+    "move": "move.md",
+    "selftest": "selftest.mjs#run",
+    "bench": "bench.mjs#run"
+  }
+}

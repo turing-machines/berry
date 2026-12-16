@@ -1,0 +1,64 @@
+name: Documentation publication
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  BERRY_PUBLIC_ENVIRONMENT: deploy/public/production.json
+  BERRY_REGISTRY: ${{ vars.BERRY_REGISTRY }}
+  BERRY_REGISTRY_USER: ${{ vars.BERRY_REGISTRY_USER }}
+jobs:
+  documentation:
+    if: gitea.ref == 'refs/heads/main'
+    runs-on: berry-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - uses: ./.gitea/actions/components
+        with: {ui-token: "${{ secrets.BERRY_UI_SOURCE_TOKEN }}"}
+      - uses: ./.gitea/actions/toolchain
+      - uses: ./.gitea/actions/ci-cache
+      - run: npm run dependencies:install -- docs berry-ui/shared berry-ui/renderers
+      - name: Verify documentation contracts
+        run: node scripts/ci-stage.ts documentation-contracts --source tests/documentation.test.ts --source tests/cli-quickstart.test.ts --source tests/sdk-embedding.test.ts --input docs/content/sdk.md --input docs/content/recovery.md --input docs/python-reference.py --input sdk/python -- npm run check -- tests/documentation.test.ts tests/cli-quickstart.test.ts tests/sdk-embedding.test.ts
+      - run: npm run docs:build
+      - name: Verify the packaged documentation
+        run: node scripts/ci-stage.ts documentation-publication --source docs/check.ts --input docs/.next/standalone --input "$BERRY_PUBLIC_ENVIRONMENT" -- npm run docs:check -- --revision "$GITHUB_SHA"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with: {driver: docker}
+      - name: Publish the verified documentation
+        env: {REGISTRY_TOKEN: '${{ secrets.BERRY_DOCUMENTATION_PUBLISH_TOKEN }}'}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login "${BERRY_REGISTRY%%/*}" -u "$BERRY_REGISTRY_USER" --password-stdin
+          base=$(node --input-type=module -e "import {nodeImage} from './adapters/computer/node-distribution.ts'; console.log(nodeImage('bookworm-slim'))")
+          node scripts/workload.ts -- docker buildx build --push --platform linux/amd64 --provenance=true --sbom=true \
+            --build-arg BASE="$base" --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --tag "$BERRY_REGISTRY/berry-documentation:sha-$GITHUB_SHA" \
+            --metadata-file documentation-image.json -f docs/Dockerfile docs/.next/standalone
+          node --input-type=module <<'JS'
+          import {readFileSync, writeFileSync} from 'node:fs'
+          const digest = JSON.parse(readFileSync('documentation-image.json', 'utf8'))['containerimage.digest']
+          if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('Documentation image digest is missing')
+          writeFileSync('documentation-release.json', JSON.stringify({run: process.env.GITHUB_RUN_ID,
+            attempt: process.env.GITHUB_RUN_ATTEMPT, source: process.env.GITHUB_SHA,
+            documentationOrigin: JSON.parse(readFileSync(process.env.BERRY_PUBLIC_ENVIRONMENT, 'utf8')).documentationOrigin,
+            image: process.env.BERRY_REGISTRY + '/berry-documentation@' + digest}) + '\n')
+          JS
+      - name: Retain the documentation release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: documentation-release-${{ gitea.run_attempt }}
+          path: documentation-release.json
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: documentation-evidence
+          path: |
+            documentation-*.json
+            ci-evidence/documentation-*/
+          if-no-files-found: warn
+          retention-days: 30

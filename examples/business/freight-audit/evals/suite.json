@@ -1,0 +1,19 @@
+{
+  "description": "Request the missing gate record and apply the tariff effective on the service date.",
+  "cases": {
+    "missing-gate-record": {
+      "input": {
+        "invoice": "INV-6", "shipment": "BL-8", "currency": "USD", "serviceDate": "2026-10-01",
+        "containers": ["BOX-9"], "equipment": [],
+        "tariffs": [
+          {"ref": "R1", "charge": "storage", "from": "2026-09-01", "until": "2026-10-01", "terms": "Charge USD 75 per container per calendar day after free time."},
+          {"ref": "R2", "charge": "storage", "from": "2026-10-01", "until": "2026-11-01", "terms": "Upon expiry of free time, each box accrues USD 60 for each calendar day up to and including its return."}
+        ],
+        "lines": [{"id": "L1", "container": "BOX-9", "charge": "storage", "billedCents": 18000}]
+      },
+      "run": "collect",
+      "graders": [{"id": "dated-rate", "version": "1", "required": true, "assess": "grade", "reads": ["request", "invoice"]}],
+      "modelMode": "live", "timeoutMs": 60000, "evidenceBytes": 4194304
+    }
+  }
+}

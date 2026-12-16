@@ -1,0 +1,10 @@
+{
+  "name": "berry.deep-researcher.evaluator",
+  "main": "MAIN.mjs#observe",
+  "entries": {
+    "judge": "judge.md",
+    "search": "search.mjs#search",
+    "download": "download.mjs#download",
+    "offline-computer": "offline-computer.mjs#offline_computer"
+  }
+}

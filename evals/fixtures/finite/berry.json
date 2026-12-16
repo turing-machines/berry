@@ -1,0 +1,5 @@
+{
+  "name": "eval.finite",
+  "description": "Calculate two independent results through child routines.",
+  "main": "finite.mjs#calculate"
+}

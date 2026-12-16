@@ -1,0 +1,12 @@
+{
+  "description": "Runtime host startup, provider access and client channels.",
+  "tests": [
+    "runtime/control/client.test.ts",
+    "tests/host-opening.test.ts",
+    "host/models.test.ts",
+    "tests/provider-login.test.ts",
+    "tests/openai-provider.test.ts",
+    "adapters/models/openrouter/client.test.ts"
+  ],
+  "cases": []
+}

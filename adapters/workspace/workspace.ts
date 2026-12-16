@@ -1,0 +1,909 @@
+import {fileByteLimit} from '../../runtime/memory/file.ts'
+import {valuePageBytes} from '../../runtime/memory/value.ts'
+import {interrupted} from '../../utils/promise.ts'
+import { compare } from '../../utils/string.ts'
+import {createUtf8Decoder, decodeUtf8} from '../../utils/utf8.ts'
+import { constants, realpathSync, statSync, watch } from 'node:fs'
+import { lstat, open, opendir, readdir, mkdtemp, mkdir, link, rename, rm, unlink, rmdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {Content} from '../../runtime/memory/content.ts'
+import {Resource} from '../resource.ts'
+import {directoryName} from '../../utils/directory-name.ts'
+import type {FileReader} from '../../utils/file-reader.ts'
+import {fileVersion} from './file-version.ts'
+
+import {WorkspaceDisk} from './disk.ts'
+import {syncDirectory} from '../files/directory-sync.ts'
+import {FileBusy, replaceFile} from '../files/replace.ts'
+import {fileIdentity, fileReadFailure, openFile} from '../files/reader.ts'
+import {Refusal} from '../refusal.ts'
+
+export const workspacePath = {type: 'string', description: 'Path relative to the workspace root, or an absolute path inside it. Use "." for the root. A relative name such as "workspace" names a child directory, not the root.'} as const
+
+const ignoredDirs = new Set([
+  '.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv',
+  '.build-cache', '.node-compile-cache', '.tmp', '.cache', '.next', '.nuxt', '.turbo', '.parcel-cache', '.pytest_cache', '.mypy_cache', '.ruff_cache',
+])
+
+export class WorkspaceBoundary extends Refusal {}
+
+async function readVersioned(file: FileReader, signal: AbortSignal) {
+  const content = Buffer.alloc(file.size)
+  let offset = 0
+  const version = await fileVersion(file, signal, chunk => {
+    content.set(chunk, offset)
+    offset += chunk.length
+  })
+  return {content, version}
+}
+
+function workspaceText(...input: [Uint8Array] | [Uint8Array | undefined, TextDecoder]): string {
+  if (input[0]?.includes(0)) throw new Refusal('Binary files are not supported')
+  try {return input.length === 1 ? decodeUtf8(input[0]) : input[1].decode(input[0], {stream: input[0] !== undefined})}
+  catch {throw new Refusal('File is not valid UTF-8')}
+}
+
+// Keep the mutation receipt bounded even when replaceAll rewrites an entire volume.
+export const editLocationLimit = 64
+type Indent = {spaces: number; tabs: number}
+type EditLocation = {old: number; next: number; oldIndent: Indent; nextIndent: Indent}
+type EditResult = {matches: number; locations: EditLocation[]}
+
+// Only the prefix before the matched text belongs in its first display line.
+class EditPosition {
+  line = 1
+  spaces = 0
+  tabs = 0
+  #leading = true
+
+  get indent(): Indent {return {spaces: this.spaces, tabs: this.tabs}}
+
+  advance(bytes: Buffer) {
+    let start = 0
+    for (let at = bytes.indexOf(10); at >= 0; at = bytes.indexOf(10, start)) {
+      this.line++
+      start = at + 1
+    }
+    if (start) {this.spaces = this.tabs = 0; this.#leading = true}
+    if (!this.#leading) return
+    for (let i = start; i < bytes.length; i++) {
+      if (bytes[i] === 32) this.spaces++
+      else if (bytes[i] === 9) this.tabs++
+      else {this.#leading = false; break}
+    }
+  }
+}
+
+export type Edit = Readonly<{oldText: string; newText: string; replaceAll?: boolean}>
+// Filesystem capture and publication retain the same contract when a Computer
+// carries them across a host boundary. The transport cannot replace this
+// receipt with a pathname and make its callers reconstruct publication facts.
+export interface WorkspaceFiles {
+  readonly version: string
+  file(path: string, signal: AbortSignal): Promise<FileReader>
+  restoreFile(path: string, source: AsyncIterable<Uint8Array>, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal,
+    version?: string): Promise<Readonly<{path: string; bytes: number; version: string}>>
+}
+export type SessionWorkspace = (session: string, signal: AbortSignal) => Promise<Workspace>
+
+export type TreeEntry = Readonly<{stamp: string; mode: number; size: number | null}>
+
+type Observed = Readonly<{version: string; bytes: number; mode: number}>
+
+// A file's size refuses no operation here: a call bounds only what it carries,
+// the window it returns or the text it is given. Files stream. A version is the
+// digest of the bytes as they pass, a window holds only its own lines, an edit
+// is a streamed pass per replacement, and a replacement is staged and renamed.
+export class Workspace extends Resource implements WorkspaceFiles {
+  static readonly interface = Object.freeze({name: 'berry.workspace', version: 1})
+  readonly interfaces = Object.freeze([Workspace.interface])
+  static readonly transfers = Object.freeze({upload: 'uploads', download: 'downloads'})
+
+  // A selected destination is authoritative. Only an omitted destination uses
+  // a transfer folder; untrusted display metadata must remain one portable name.
+  static destination(kind: keyof typeof Workspace.transfers, filename: string, path?: string, version?: string): string {
+    if (path !== undefined) return path
+    if (version !== undefined) throw new Refusal('Replacing a file requires an explicit destination path')
+    try {directoryName(filename)}
+    catch {throw new Refusal('This filename needs an explicit destination with a valid file name')}
+    return Workspace.transfers[kind] + '/' + filename
+  }
+
+  readonly root: string
+  readonly version: string
+  readonly maxBytes = valuePageBytes
+  readonly #inode: string
+  readonly #location: string
+  #scopeRoot: string | undefined
+  #scopePath = ''
+  readonly #disk: WorkspaceDisk | undefined
+  readonly #writes: {pending: Promise<void>; active: Set<Promise<unknown>>; staging: Map<string, {dev: number; ino: number}>}
+
+  constructor(root: string, capacityMB?: number, identity?: string, owner?: Workspace) {
+    if (identity !== undefined && (identity.length !== 71 || !/^sha256:[a-f0-9]{64}$/.test(identity))) throw new Error('Workspace identity must be an explicit host scope digest')
+    const location = resolve(root)
+    let directory: string, stat
+    try {directory = realpathSync(root); stat = statSync(directory)} catch (error) {fileReadFailure(error)}
+    if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
+    if (owner) owner.#resolve(directory)
+    const inode = `${stat.dev}:${stat.ino}`
+    const selected = identity === undefined ? {root: directory, identity: inode} : {scope: identity}
+    super({package: 'workspace', id: 'files', identity: identity ?? new Content(selected, 32768).ref})
+    this.#location = location
+    this.root = directory
+    this.#inode = inode
+    this.#scopeRoot = identity
+    // Selecting a folder changes addressing, not publication or volume
+    // ownership. Agent writes and a UI's selected folder must serialize at
+    // the same owner, including the final version check and rename.
+    this.#writes = owner ? owner.#writes : {pending: Promise.resolve(), active: new Set(), staging: new Map()}
+    this.#disk = owner ? owner.#disk : capacityMB === undefined ? undefined : new WorkspaceDisk(this.root, capacityMB)
+    // A supplied volume scope owns capability identity. Its current mount and
+    // inode only fence local access; moving that volume does not change grants.
+    this.version = new Content({implementation: identity === undefined ? 1 : 2, ...selected, maxBytes: this.maxBytes,
+      paths: ['relative', 'absolute'], ...(this.#disk ? {capacityBytes: this.#disk.bytes} : {})}, 32768).ref
+  }
+
+  #resolve(path: string): string {
+    if (typeof path !== 'string' || !path) throw new Refusal('Expected a nonempty workspace path; use "." for the workspace root')
+    if (path.includes('\0')) throw new Refusal('Workspace path must not contain NUL bytes')
+    // macOS exposes /var and /tmp through system links. Accept absolute paths
+    // under the configured root spelling while retaining the physical boundary.
+    // Links inside the workspace still go through the ordinary lstat refusal.
+    const supplied = isAbsolute(path) ? relative(this.#location, path) : undefined
+    const within = supplied !== undefined && supplied !== '..' && !supplied.startsWith(`..${sep}`) && !isAbsolute(supplied)
+    const target = resolve(this.root, within ? supplied! : path), rel = relative(this.root, target)
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new WorkspaceBoundary(`Path leaves the workspace: ${this.root}`)
+    return target
+  }
+
+  async path(path: string, absent = false): Promise<string> {
+    this.#disk?.observe()
+    const target = this.#resolve(path), rel = relative(this.root, target)
+    for (const staging of this.#writes.staging.keys()) if (target === staging || target.startsWith(staging + sep))
+      throw new Refusal('Path belongs to an unfinished workspace publication')
+    const root = await lstat(this.root)
+    if (!root.isDirectory() || `${root.dev}:${root.ino}` !== this.#inode) throw new Refusal('Workspace root has changed')
+    const parts = rel ? rel.split(sep) : []
+    let current = this.root
+    for (const [index, part] of parts.entries()) {
+      current = join(current, part)
+      const stat = await lstat(current).catch(error => {
+        if (absent && index === parts.length - 1 && error.code === 'ENOENT') return undefined
+        if (error.code === 'ENOENT') throw new Refusal(`Path does not exist: ${JSON.stringify(relative(this.root, current))}. Paths are relative to workspace root ${JSON.stringify(this.root)}; use "." to access that root.`)
+        throw error
+      })
+      if (stat && (stat.isSymbolicLink() || !(stat.isDirectory() || stat.isFile()))) throw new Refusal('Links and special files are not supported')
+      if (stat && this.#disk && stat.dev !== root.dev) throw new Refusal('Path leaves the bounded workspace filesystem')
+      if (stat && index < parts.length - 1 && !stat.isDirectory()) throw new Refusal('Parent is not a directory')
+    }
+    return target
+  }
+
+  async directory(path = '.'): Promise<string> {
+    const target = await this.path(path === '' ? '.' : path)
+    if (!(await lstat(target)).isDirectory()) throw new Refusal('Expected a directory')
+    return target
+  }
+
+  async select(path: string): Promise<Workspace> {
+    const directory = await this.directory(path)
+    const child = relative(this.root, directory).split(sep).join('/')
+    if (!child) return this
+    const pathInScope = this.#scopePath ? this.#scopePath + '/' + child : child
+    const scope = this.#scopeRoot === undefined ? undefined : new Content({workspace: this.#scopeRoot, directory: pathInScope}, 32768).ref
+    const selected = new Workspace(directory, undefined, scope, this)
+    selected.#scopeRoot = this.#scopeRoot; selected.#scopePath = pathInScope
+    if (selected.root !== directory || await this.directory(path) !== directory) throw new Refusal('Project directory changed during selection')
+    return selected
+  }
+
+  // An opaque application name selects a directory inside this volume. The
+  // volume keeps its publication queue and quota; names neither copy files nor
+  // grant access to their siblings. Provisioning is idempotent across restarts.
+  async namespace(name: string, signal: AbortSignal): Promise<Workspace> {
+    if (!name) throw new Refusal('A workspace namespace requires a name')
+    const path = '.namespaces/' + new Content(name, 32768).ref.slice(7)
+    await this.createDirectory(path, signal)
+    signal.throwIfAborted()
+    return this.select(path)
+  }
+
+  async *#entries(directory: string, signal: AbortSignal) {
+    for await (const entry of await opendir(directory).catch(fileReadFailure)) {
+      signal.throwIfAborted()
+      if (this.#writes.staging.size && await this.#staged(join(directory, entry.name))) continue
+      yield entry
+    }
+  }
+
+  async list(path: string, limit: number, signal: AbortSignal, offset = 0, withFileSizes = false) {
+    if (path === '') path = '.'
+    const directory = await this.directory(path)
+    const entries: {name: string; type: string; bytes?: number}[] = []
+    let seen = 0, next: number | null = null
+    for await (const entry of this.#entries(directory, signal)) {
+      if (seen++ < offset) continue
+      if (entries.length === limit) {
+        next = seen - 1
+        break
+      }
+      const info = withFileSizes && entry.isFile() ? await lstat(join(directory, entry.name)).catch(error => {
+        if (error.code === 'ENOENT') return
+        if (error.code === 'EACCES' || error.code === 'EPERM') return entry
+        throw error
+      }) : entry
+      if (!info) continue
+      const type = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : info.isSymbolicLink() ? 'symlink' : 'special'
+      entries.push({name: entry.name, type, ...(type === 'file' && 'size' in info && {bytes: info.size})})
+    }
+    entries.sort((a, b) => compare(a.name, b.name))
+    return { path, entries, next, ...(this.#disk ? {disk: this.#disk.observe()} : {}) }
+  }
+
+  // Visit the requested folder before any subtree can exhaust the page.
+  async *#searchEntries(folder: string, signal: AbortSignal) {
+    const directories = []
+    for await (const entry of this.#entries(await this.directory(folder), signal)) {
+      if (!entry.isDirectory() && !entry.isFile()) continue
+      const child = folder ? folder + '/' + entry.name : entry.name
+      if (entry.isDirectory() && !ignoredDirs.has(entry.name)) directories.push(child)
+      yield {child, descend: false, file: entry.isFile()}
+    }
+    for (const child of directories) yield {child, descend: true, file: false}
+  }
+
+  async search(path: string, query: string, mode: 'path' | 'content', limit: number, signal: AbortSignal, cursor: readonly number[] = []) {
+    const matches: {path: string; line?: number; text?: string}[] = []
+    let remaining = 10000, bytes = 32 * this.maxBytes, skipped = 0
+    let version: string | undefined
+    const searchFile = async (child: string, offset = 0) => {
+      const file = await this.file(child, signal)
+      try {
+        if (file.size > this.maxBytes) {skipped++; return null}
+        if (file.size > bytes) return [offset]
+        bytes -= file.size
+        const observed = child === root ? await readVersioned(file, signal) : undefined
+        const content = observed?.content ?? Buffer.concat(await Array.fromAsync(file.read(0, file.size, signal)))
+        let text: string
+        try {text = workspaceText(content)} catch {skipped++; return null}
+        version = observed?.version
+        if (!text.includes(query)) return null
+        let line = 0
+        for (const value of text.split('\n')) {
+          if (line++ < offset) continue
+          const at = value.indexOf(query)
+          if (at < 0) continue
+          if (matches.length === limit) return [line - 1]
+          matches.push({path: child, line, text: value.slice(Math.max(0, at - 80), at + query.length + 80)})
+        }
+        return null
+      } finally {await file.close()}
+    }
+
+    // One entry offset per open directory, then the next line inside a file.
+    // Resume ancestors cost no page budget. Never accept a path from the cursor.
+    const visit = async (folder: string, resume: readonly number[]): Promise<number[] | null> => {
+      const offset = resume[0] ?? 0
+      let index = 0
+      for await (const {child, descend, file} of this.#searchEntries(folder, signal)) {
+        const at = index++
+        if (at < offset) continue
+        const inside = at === offset && resume.length > 1
+        if (!inside) {
+          if (!remaining || matches.length === limit) return [at]
+          remaining--
+        }
+        if (!descend && mode === 'path' && child.includes(query)) matches.push({path: child})
+        try {
+          let next = null
+          if (descend) next = await visit(child, inside ? resume.slice(1) : [])
+          else if (mode === 'content' && file) next = await searchFile(child, inside ? resume[1] : 0)
+          if (next) return [at, ...next]
+        } catch (error) {
+          signal.throwIfAborted()
+          if (!(error instanceof Refusal)) throw error
+          skipped++
+        }
+      }
+      return null
+    }
+    const target = await this.path(path || '.')
+    const root = relative(this.root, target).split(sep).join('/')
+    let next = null
+    if ((await lstat(target)).isDirectory()) next = await visit(root, cursor)
+    else if (mode === 'content') next = await searchFile(root, cursor[0])
+    else if (root.includes(query)) matches.push({path: root})
+    return {matches, skipped, next, ...(version && {version})}
+  }
+
+  // Observations carry paths, not copies of file state. A slow reader gets one
+  // root invalidation; cancellation releases the native watcher immediately.
+  async *changes(signal: AbortSignal, recursive: boolean): AsyncIterable<readonly string[]> {
+    signal.throwIfAborted()
+    await this.directory('.')
+    signal.throwIfAborted()
+    let pending = new Set(['.']), failure: unknown, wake: (() => void) | undefined
+    const watcher = watch(this.root, {recursive, persistent: false}, (_event, file) => {
+      if (!file || pending.size >= 256) pending = new Set(['.'])
+      else if (!pending.has('.')) pending.add(file.split(sep).join('/'))
+      wake?.()
+    })
+    watcher.on('error', error => {failure = error; wake?.()})
+    const abort = () => wake?.()
+    signal.addEventListener('abort', abort, {once: true})
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        if (failure) throw failure
+        if (!pending.size) {await new Promise<void>(resolve => {wake = resolve}); continue}
+        const changes = [...pending]
+        pending = new Set()
+        yield changes
+      }
+    } finally {watcher.close(); signal.removeEventListener('abort', abort)}
+  }
+
+  async bytes(path: string, signal: AbortSignal, maxBytes = this.maxBytes) {
+    const file = await this.file(path, signal)
+    try {
+      if (file.size > maxBytes) throw new Refusal(`Expected a regular file of at most ${maxBytes / 1048576} MiB (${maxBytes} bytes)`)
+      return {...await readVersioned(file, signal), bytes: file.size, mode: file.mode}
+    } finally {await file.close()}
+  }
+
+  // Metadata never reads the body. Each use holds one opened file and fences
+  // changes/replacement before publishing another part of its representation.
+  async file(path: string, signal: AbortSignal) {
+    return openFile(await this.path(path), signal)
+  }
+
+  async read(path: string, signal: AbortSignal) {
+    const value = await this.bytes(path, signal)
+    return {...value, content: workspaceText(value.content)}
+  }
+
+  // Whole-file algorithms borrow the same opened reader as range consumers;
+  // bounds and automatic closing do not introduce another filesystem reader.
+  async *stream(path: string, maxBytes: number, signal: AbortSignal): AsyncIterableIterator<Uint8Array> {
+    const file = await this.file(path, signal)
+    try {
+      if (file.size > maxBytes) throw new Refusal(`Expected a regular file of at most ${maxBytes} bytes`)
+      yield* file.read(0, file.size, signal)
+    } finally {await file.close()}
+  }
+
+  restoreFile(path: string, source: AsyncIterable<Uint8Array>, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal, version?: string) {
+    expected = {bytes: expected.bytes, sha256: expected.sha256}
+    return this.#track((async () => {
+      const {target, mode, staging} = await this.#serialize(() => this.#stageFile(path, version, signal), signal)
+      try {
+        const staged = join(staging, 'content'), hash = createHash('sha256')
+        const handle = await open(staged, 'wx', mode)
+        let bytes = 0
+        try {
+          for await (const chunk of source) {
+            signal.throwIfAborted()
+            bytes += chunk.length
+            if (bytes > expected.bytes) throw new Refusal('Retained file exceeds its declared size')
+            this.#disk?.observe()
+            hash.update(chunk)
+            await handle.writeFile(chunk)
+          }
+          if (bytes !== expected.bytes || `sha256:${hash.digest('hex')}` !== expected.sha256) throw new Refusal('Retained file digest or size mismatch')
+          await handle.sync()
+        } finally {await handle.close()}
+        await this.#serialize(() => this.#publishFile(path, staged, target, version, signal), signal)
+        return {path, bytes, version: expected.sha256}
+      } finally {await this.#serialize(() => this.#discardStage(staging))}
+    })())
+  }
+
+  async copy(source: string, path: string, signal: AbortSignal): Promise<void> {
+    const observed = await this.#observe(source, signal)
+    await this.restoreFile(path, this.stream(source, fileByteLimit, signal), {bytes: observed.bytes, sha256: observed.version}, signal)
+  }
+
+  move(source: string, path: string, signal: AbortSignal): Promise<void> {
+    return this.#serialize(async () => {
+      signal.throwIfAborted()
+      const from = await this.path(source), to = await this.path(path, true)
+      this.#assertUnstaged(from)
+      const inside = relative(from, to)
+      if (from === this.root || !inside || inside !== '..' && !inside.startsWith('..' + sep) && !isAbsolute(inside))
+        throw new Refusal('A folder cannot be moved into itself or one of its children')
+      const before = await lstat(from)
+      if (await lstat(to).then(() => true, error => {if (error.code === 'ENOENT') return false; throw error})) throw new Refusal('Destination already exists')
+      signal.throwIfAborted()
+      if (before.isFile()) {
+        // link is exclusive even when another writer creates the destination.
+        // Never fall back to copy/delete on another volume or uncertain failure.
+        try {await link(from, to)} catch (error) {
+          if (['EEXIST', 'EXDEV'].includes((error as NodeJS.ErrnoException).code ?? '')) throw new Refusal('The destination exists or is on another volume')
+          throw error
+        }
+        // Keep a durable name for the inode before removing the old one.
+        await syncDirectory(dirname(to))
+        const current = await lstat(from)
+        if (current.dev !== before.dev || current.ino !== before.ino) throw new Error('The source changed during movement. Both paths were kept; inspect them before trying again.')
+        await unlink(from)
+      } else {
+        // Windows refuses replacing directories. POSIX needs an exclusively
+        // created empty destination; rename cannot replace it if it gains data.
+        let reservation: {dev: number; ino: number} | undefined
+        if (process.platform !== 'win32') {
+          try {await mkdir(to)} catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Refusal('Destination already exists')
+            throw error
+          }
+          reservation = await lstat(to)
+        }
+        try {await rename(from, to)} catch (error) {
+          if (reservation) {
+            const current = await lstat(to).catch(() => undefined)
+            if (current?.dev === reservation.dev && current.ino === reservation.ino) await rmdir(to).catch(() => {})
+          }
+          if ((error as NodeJS.ErrnoException).code === 'EBUSY')
+            throw new Refusal('This folder is in use. Stop the site or process using it before moving it.')
+          throw error
+        }
+        if (dirname(from) !== dirname(to)) await syncDirectory(dirname(to))
+      }
+      await syncDirectory(dirname(from))
+    }, signal)
+  }
+
+  createDirectory(path: string, signal: AbortSignal) {
+    return this.#serialize(() => this.#createDirectory(path, signal), signal)
+  }
+
+  async #createDirectory(path: string, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const rel = relative(this.root, this.#resolve(path))
+    await this.directory('.')
+    let current = '.'
+    for (const part of rel ? rel.split(sep) : []) {
+      current = join(current, part)
+      const target = await this.path(current, true)
+      signal.throwIfAborted()
+      try {
+        await mkdir(target, {mode: 0o700})
+        await syncDirectory(dirname(target))
+      }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      await this.directory(current)
+    }
+    return { path }
+  }
+
+  // File versions are the same content digest used for writing and retaining.
+  // A tree version also covers the names, kinds and versions of its descendants,
+  // bounded so inspecting a large repository root never stalls the workspace.
+  inspect(path: string, signal: AbortSignal) {
+    return this.snapshot(async (_, confirmTree) => {
+      const observed = await this.#inspect(path, signal)
+      if (observed.kind === 'directory') confirmTree()
+      return observed
+    }, signal)
+  }
+
+  async #inspect(path: string, signal: AbortSignal, budget = {entries: 2000, bytes: 32 * this.maxBytes}): Promise<{path: string; kind: 'directory' | 'file'; version: string; bytes: number; entries: number}> {
+    signal.throwIfAborted()
+    const target = await this.path(path), before = await lstat(target, {bigint: true})
+    if (before.isFile()) {
+      const size = Number(before.size)
+      if (size > budget.bytes) throw new Refusal('Directory tree exceeds inspection limit. Use files_list for browsing or inspect a specific file.')
+      budget.bytes -= size
+      const {version, bytes} = await this.#observe(path, signal)
+      return {path, kind: 'file', version, bytes, entries: 0}
+    }
+    if (!before.isDirectory()) throw new Refusal('Only regular files and directories can be inspected')
+    this.#assertUnstaged(target)
+    const names: string[] = []
+    for await (const entry of await opendir(target)) {
+      signal.throwIfAborted()
+      if (--budget.entries < 0) throw new Refusal('Directory tree exceeds inspection limit. Use files_list for browsing or inspect a smaller path.')
+      names.push(entry.name)
+    }
+    const hash = createHash('sha256').update('directory\n')
+    let bytes = 0, entries = 0
+    for (const name of names.sort(compare)) {
+      const child = await this.#inspect(join(path, name), signal, budget)
+      hash.update(JSON.stringify([name, child.kind, child.version]) + '\n')
+      bytes += child.bytes
+      entries += 1 + child.entries
+    }
+    const after = await lstat(await this.path(path), {bigint: true})
+    if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs)
+      throw new Refusal('Directory changed during inspection')
+    return {path, kind: 'directory', version: 'sha256:' + hash.digest('hex'), bytes, entries}
+  }
+
+  // Compare under the same writer as replacements. Missing or changed bytes
+  // never authorize deleting a replacement file or a different directory tree.
+  deletePath(path: string, version: string, signal: AbortSignal) {
+    return this.#serialize(async () => {
+      const target = await this.path(path)
+      if (target === this.root) throw new Refusal('The workspace root cannot be deleted')
+      this.#assertUnstaged(target)
+      this.#validateVersion(version)
+      const current = await this.#inspect(path, signal)
+      if (version !== current.version) throw new Refusal('The workspace entry changed. Inspect it before deleting.')
+      signal.throwIfAborted()
+      await rm(target, {recursive: current.kind === 'directory', force: false})
+      await syncDirectory(dirname(target))
+      return {path, kind: current.kind, ...(current.kind === 'directory' && {entries: current.entries})}
+    }, signal)
+  }
+
+  // A page must advance by at least one whole line. A reader's explicit
+  // transport limit is hard even for the first line.
+  async window(path: string, offset: number, limit: number, signal: AbortSignal, maxBytes?: number) {
+    const decoder = createUtf8Decoder(), taken: string[] = []
+    const budget = maxBytes ?? this.maxBytes
+    let index = 0, line = '', size = 0, partial = false
+    const finish = () => {
+      if (line && size <= budget) taken.push(line)
+      index++; line = ''
+    }
+    const observed = await this.#observe(path, signal, chunk => {
+      const text = workspaceText(chunk, decoder)
+      for (let from = 0; from < text.length;) {
+        const at = text.indexOf('\n', from)
+        partial = at < 0
+        if (index === offset + taken.length && taken.length < limit && size <= budget) {
+          const piece = text.slice(from, partial ? text.length : at + 1)
+          size += Buffer.byteLength(piece)
+          if (size <= budget) line += piece
+          else if (!taken.length) {
+            throw new Refusal(`Text line ${offset} exceeds the ${budget} byte read limit. Process large data with code and return selected fields.`)
+          }
+        }
+        if (partial) return
+        finish(); from = at + 1
+      }
+    })
+    workspaceText(undefined, decoder)
+    if (partial) finish()
+    const end = offset + taken.length
+    return {path, content: taken.join(''), version: observed.version, bytes: observed.bytes, total_lines: index, offset,
+      ...(end < index ? {next: end} : {})}
+  }
+
+  write(path: string, content: string, version: string | undefined, signal: AbortSignal) {
+    return this.#serialize(async () => {
+      signal.throwIfAborted()
+      if (!content.isWellFormed() || content.includes('\0')) throw new Refusal('Expected UTF-8 text')
+      const bytes = Buffer.from(content, 'utf8')
+      const {target, mode, staging} = await this.#stageFile(path, version, signal)
+      try {
+        const staged = join(staging, 'content'), handle = await open(staged, 'wx', mode)
+        try {
+          await handle.writeFile(bytes)
+          await handle.sync()
+        } finally {await handle.close()}
+        await this.#publishFile(path, staged, target, version, signal)
+        return {path, version: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, bytes: bytes.length}
+      } finally {await this.#discardStage(staging)}
+    }, signal)
+  }
+
+  edit(path: string, version: string, oldText: string, newText: string, signal: AbortSignal) {
+    return this.editMany(path, version, [{oldText, newText}], signal)
+  }
+
+  editMany(path: string, version: string, edits: readonly Edit[], signal: AbortSignal) {
+    edits = edits.map(edit => ({...edit}))
+    return this.#serialize(async () => {
+      signal.throwIfAborted()
+      this.#validateVersion(version)
+      if (!edits.length || edits.length > 64) throw new Refusal('Supply 1–64 edits for one atomic file change')
+      for (const {oldText, newText} of edits) for (const value of [oldText, newText])
+        if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0')) throw new Refusal('Expected UTF-8 text')
+      const target = await this.path(path)
+      const prior = await this.#observe(path, signal)
+      this.#checkVersion(version, prior.version)
+      const staging = await this.#stage(target, 'edit')
+      try {
+        // Each edit is one streamed pass over the previous result, so edits
+        // apply in order and nothing is written unless every edit applies.
+        const applied: EditResult[] = []
+        let source = target, result = {bytes: prior.bytes, version: prior.version}
+        for (const [index, edit] of edits.entries()) {
+          const output = join(staging, String(index))
+          const change = await this.#replace(source, output, edit, index, path, prior.mode, index === 0, signal)
+          applied.push(change.applied)
+          result = change
+          source = output
+        }
+        await this.#publishFile(path, source, target, version, signal)
+        return {path, version: result.version, bytes: result.bytes, applied}
+      } finally {await this.#discardStage(staging)}
+    }, signal)
+  }
+
+  // One edit over a streamed file. Its occurrences are counted overlapping, as
+  // indexOf finds them, and replaced non-overlapping, as split and join do; a
+  // valid UTF-8 needle matches its bytes only on character boundaries.
+  async #replace(source: string, output: string, {oldText, newText, replaceAll}: Edit, index: number, path: string, mode: number,
+    text: boolean, signal: AbortSignal) {
+    const needle = Buffer.from(oldText), replacement = Buffer.from(newText), decoder = text ? createUtf8Decoder() : undefined
+    const refuse = (reason: string) => new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${reason}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
+    if (!oldText) throw refuse('it is empty')
+    const read = async function* () {
+      const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW)
+      try {
+        const buffer = Buffer.alloc(1_048_576)
+        for (;;) {
+          signal.throwIfAborted()
+          const {bytesRead} = await handle.read(buffer, 0, buffer.length, null)
+          if (!bytesRead) return
+          yield buffer.subarray(0, bytesRead)
+        }
+      } finally { await handle.close() }
+    }
+    // A match can span two reads: keep the bytes that could still begin one.
+    const tail = needle.length - 1
+    const handle = await open(output, 'wx', mode), hash = createHash('sha256'), pending: Uint8Array[] = []
+    let bytes = 0, queued = 0
+    // Output leaves in whole chunks, however many replacements it holds.
+    const flush = async () => {
+      if (!queued) return
+      this.#disk?.observe()
+      await handle.writeFile(Buffer.concat(pending, queued))
+      pending.length = 0; queued = 0
+    }
+    const write = async (part: Uint8Array) => {
+      if (!part.length) return
+      hash.update(part); bytes += part.length
+      pending.push(part); queued += part.length
+      if (queued >= 1_048_576) await flush()
+    }
+    const applied: EditResult = {matches: 0, locations: []}
+    const old = new EditPosition(), next = replaceAll ? new EditPosition() : old
+    const copy = (part: Buffer) => {
+      if (applied.locations.length < editLocationLimit && (!applied.matches || replaceAll)) {
+        old.advance(part)
+        if (replaceAll) next.advance(part)
+      }
+      return write(part)
+    }
+    try {
+      let rest = Buffer.alloc(0), emitted = 0
+      for await (const chunk of read()) {
+        if (decoder) workspaceText(chunk, decoder)
+        const window = Buffer.concat([rest, chunk])
+        let from = emitted
+        for (let at = window.indexOf(needle); at >= 0; at = window.indexOf(needle, replaceAll ? from : at + 1)) {
+          if (applied.matches && !replaceAll) throw refuse('multiple matches were found; include enough surrounding text to identify one occurrence, or set replaceAll to replace every one')
+          await copy(window.subarray(from, at))
+          if (applied.locations.length < editLocationLimit) {
+            applied.locations.push({old: old.line, next: next.line, oldIndent: old.indent, nextIndent: next.indent})
+            if (replaceAll) {old.advance(needle); next.advance(replacement)}
+          }
+          applied.matches++
+          await write(replacement)
+          from = at + needle.length
+        }
+        // Unique edits must also reject an overlapping match across the next read.
+        const keep = Math.max(replaceAll ? from : 0, window.length - tail)
+        if (keep > from) await copy(window.subarray(from, keep))
+        emitted = Math.max(0, from - keep)
+        rest = Buffer.from(window.subarray(keep))
+      }
+      if (decoder) workspaceText(undefined, decoder)
+      if (!applied.matches) throw refuse('no match was found')
+      await write(rest.subarray(emitted))
+      await flush()
+      await handle.sync()
+    } finally { await handle.close() }
+    return {bytes, version: `sha256:${hash.digest('hex')}`, applied}
+  }
+
+  // Reads join earlier writes. A single file is fenced by its open descriptor.
+  // A traversal also needs a stable publication across all of its entries.
+  snapshot<T>(read: (staged: (path: string) => Promise<boolean>, confirmTree: () => void) => Promise<T>, signal: AbortSignal): Promise<T> {
+    return this.#track((async () => {
+      const publication = this.#writes.pending
+      await interrupted(publication, signal)
+      const value = await read(path => this.#staged(path), () => {
+        if (this.#writes.pending !== publication) throw new Refusal('Workspace changed during capture')
+      })
+      signal.throwIfAborted()
+      return value
+    })())
+  }
+
+  // Archives and journal checkpoints observe the same set of files. A
+  // second pass fences external writers as well as serialized publications.
+  async tree(path: string, staged: (path: string) => Promise<boolean>, signal: AbortSignal) {
+    const source = await this.directory(path)
+    const entries = new Map<string, TreeEntry>()
+    const walk = async (directory: string) => {
+      signal.throwIfAborted()
+      const before = await lstat(directory, {bigint: true})
+      if (!before.isDirectory()) throw new Refusal('Expected a directory')
+      for (const name of (await readdir(directory)).sort(compare)) {
+        signal.throwIfAborted()
+        const full = join(directory, name)
+        if (await staged(full)) continue
+        if (!name || name.includes('\\') || name.includes('\uFFFD')) throw new Refusal('Unsupported workspace name')
+        const info = await lstat(full, {bigint: true})
+        if (!info.isFile() && !info.isDirectory()) throw new Refusal('Workspace snapshots require regular files and directories')
+        const rel = relative(source, full).split(sep).join('/')
+        entries.set(rel, {mode: Number(info.mode) & 0o777, size: info.isFile() ? Number(info.size) : null, stamp: fileIdentity(info)})
+        if (info.isDirectory()) await walk(full)
+      }
+      if (fileIdentity(before) !== fileIdentity(await lstat(directory, {bigint: true}))) throw new Refusal('Directory changed during capture')
+    }
+    await walk(source)
+    return entries
+  }
+
+  // The writer may only populate its private staging directory. Check the
+  // destination again under the volume's writer before publishing the tree.
+  publishDirectory<T>(path: string, write: (stage: string, check: () => void) => Promise<T>, signal: AbortSignal): Promise<T> {
+    signal.throwIfAborted()
+    return this.#track((async () => {
+      const absent = async () => {
+        const target = await this.path(path, true)
+        const exists = await lstat(target).then(() => true, error => {
+          if (error.code === 'ENOENT') return false
+          throw error
+        })
+        if (exists) throw new Refusal('Directory export requires an absent destination')
+        return target
+      }
+      signal.throwIfAborted()
+      const {target, staging} = await this.#serialize(async () => {
+        const target = await absent()
+        return {target, staging: await this.#stage(target, 'directory')}
+      }, signal)
+      try {
+        const value = await write(staging, () => {signal.throwIfAborted(); this.#disk?.observe()})
+        await this.#serialize(async () => {
+          await absent()
+          signal.throwIfAborted()
+          await rename(staging, target)
+        }, signal)
+        return value
+      } finally {await this.#serialize(() => this.#discardStage(staging))}
+    })())
+  }
+
+  // Called inside publication admission so a capture cannot observe an
+  // unregistered staging directory. Only these exact owned paths are hidden.
+  async #stage(target: string, kind: string): Promise<string> {
+    const staging = await mkdtemp(join(dirname(target), `.berry-${kind}-`))
+    const {dev, ino} = await lstat(staging)
+    this.#writes.staging.set(staging, {dev, ino})
+    return staging
+  }
+
+  async #staged(path: string): Promise<boolean> {
+    const owned = this.#writes.staging.get(path)
+    if (!owned) return false
+    const current = await lstat(path).catch(error => {if (error.code === 'ENOENT') return undefined; throw error})
+    return current?.dev === owned.dev && current?.ino === owned.ino
+  }
+
+  #assertUnstaged(path: string): void {
+    for (const staging of this.#writes.staging.keys()) if (staging.startsWith(path + sep))
+      throw new Refusal('Folder contains an unfinished workspace publication')
+  }
+
+  async #discardStage(staging: string): Promise<void> {
+    // Like creation, cleanup runs inside publication admission. It cannot
+    // remove a replacement installed by an external writer.
+    if (await this.#staged(staging)) await rm(staging, {recursive: true, force: true})
+    this.#writes.staging.delete(staging)
+    // Persist the published name and the removal of its sibling staging entry together.
+    await syncDirectory(dirname(staging))
+  }
+
+  #serialize<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const previous = this.#writes.pending
+    const result = interrupted(previous, signal).then(() => {signal?.throwIfAborted(); return work()})
+    // A cancelled waiter returns promptly but cannot let later writes overtake
+    // its predecessor. Keep completion alone, never a chain of settled payloads.
+    // Cleanup itself remains joined and cannot be cancelled.
+    this.#writes.pending = Promise.allSettled([previous, result]).then(() => {})
+    return this.#track(result)
+  }
+
+  #track<T>(result: Promise<T>): Promise<T> {
+    this.#writes.active.add(result)
+    const finished = () => {this.#writes.active.delete(result)}
+    void result.then(finished, finished)
+    return result
+  }
+
+  async close(): Promise<void> {await Promise.allSettled([...this.#writes.active, this.#writes.pending])}
+
+  // The requested lines whole, or a refusal before anything is sent: a reply
+  // that would not fit what the reader can carry asks for fewer lines.
+  async lines(path: string, line: number, limit: number | undefined, maxBytes: number, signal: AbortSignal) {
+    if (!Number.isSafeInteger(line) || line < 1 || limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)
+      || !Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Refusal('Invalid workspace text read')
+    const file = await this.window(path, line - 1, limit ?? Number.MAX_SAFE_INTEGER, signal, maxBytes)
+    if (file.next !== undefined && (limit === undefined || file.next < line - 1 + limit))
+      throw new Refusal('The requested lines do not fit in one reply; request fewer lines')
+    return {content: file.content, version: file.version}
+  }
+
+  // The opened reader owns the length and change checks. Text and version
+  // observations cover those same bytes, including the check after the final block.
+  async #observe(path: string, signal: AbortSignal, visit?: (chunk: Uint8Array) => void): Promise<Observed> {
+    const file = await this.file(path, signal)
+    try {
+      return {version: await fileVersion(file, signal, visit), bytes: file.size, mode: file.mode}
+    } finally {await file.close()}
+  }
+
+  // Publication compares content: two external writes can share one metadata
+  // stamp. Replacements hash the destination once, after staging is complete.
+  async #confirm(path: string, version: string, signal: AbortSignal): Promise<void> {
+    this.#checkVersion(version, (await this.#observe(path, signal)).version)
+  }
+
+  // A hard link publishes a creation only while the destination is absent.
+  // Replacement rechecks the observed version after every wait for a file lock.
+  async #publishFile(path: string, staged: string, target: string, version: string | undefined, signal: AbortSignal): Promise<void> {
+    if (version === undefined) {
+      await this.path(path, true)
+      signal.throwIfAborted()
+      try {await link(staged, target)} catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw this.#occupied(path)
+        throw error
+      }
+      return
+    }
+    try {
+      await replaceFile(staged, target, signal, async () => {
+        await this.path(path)
+        await this.#confirm(path, version, signal)
+        signal.throwIfAborted()
+      })
+    } catch (error) {
+      if (error instanceof FileBusy) throw new Refusal(error.message + '. No changes were published. Release the file or check its permissions before trying again.', {cause: error})
+      throw error
+    }
+  }
+
+  #checkVersion(expected: string, actual: string): void {
+    if (expected !== actual) throw new Refusal(`Version conflict; expected=${expected}, current=${actual}. The requested write or edit was not applied. Read the current file, reconcile your intended change with its actual contents, and pass that read version unchanged, including the "sha256:" prefix. The current hash alone is not a substitute for rereading changed content. Do not delete and recreate the file to bypass this check.`)
+  }
+
+  #validateVersion(version: string): void {
+    if (!/^sha256:[a-f0-9]{64}$/.test(version)) {
+      throw new Refusal('Invalid file version: expected sha256: followed by exactly 64 lowercase hexadecimal characters. Copy the complete version from the latest file observation unchanged; do not reconstruct it. Omit version to create a new file only.')
+    }
+  }
+
+  #occupied(path: string): Refusal {
+    return new Refusal(`Creating ${JSON.stringify(path)} requires an absent destination. To replace the file, pass the complete version from its latest file observation. Read the current file if you no longer have that version. Use the text editor for a small correction. Do not delete and recreate the file to bypass version checks.`)
+  }
+
+  // Staging runs under the workspace writer. Retained transfers release the
+  // writer while reading their source. A text write keeps its queue position.
+  async #stageFile(path: string, version: string | undefined, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (version !== undefined) this.#validateVersion(version)
+    else {
+      const resolved = this.#resolve(path)
+      if (resolved !== this.root) await this.#createDirectory(dirname(resolved), signal)
+    }
+    const target = await this.path(path, true)
+    let mode = 0o600
+    if (version === undefined) {
+      const current = await lstat(target).catch(error => {if (error.code !== 'ENOENT') throw error})
+      if (current) throw this.#occupied(path)
+    } else {
+      const prior = await this.file(path, signal)
+      mode = prior.mode
+      await prior.close()
+    }
+    return {target, mode, staging: await this.#stage(target, 'file')}
+  }
+}

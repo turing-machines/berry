@@ -1,0 +1,13 @@
+{
+  "title": "Berry",
+  "pages": [
+    "---Start here---", "overview", "quickstart", "shell", "use-cases", "why-a-runtime",
+    "---Build an agent---", "routines", "packages", "models",
+    "---Sessions and execution---", "sessions", "threads", "calls", "ports", "recovery",
+    "---Integrate---", "sdk",
+    "---Deploy and operate---", "hosting", "configuration", "sandboxes", "troubleshooting", "performance",
+    "---Evaluate---", "evaluations",
+    "---Reference---", "reference", "tools", "external-tools",
+    "---For coding agents---", "agents"
+  ]
+}

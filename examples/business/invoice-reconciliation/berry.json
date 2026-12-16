@@ -1,0 +1,5 @@
+{
+  "name": "example.invoice-reconciliation",
+  "description": "Match billed lines against receipt and order evidence and route discrepancies to a reviewer.",
+  "main": "MAIN.mjs#reconcile"
+}

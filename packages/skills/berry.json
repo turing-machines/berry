@@ -1,0 +1,10 @@
+{
+  "name": "berry.skills",
+  "description": "Platform-agnostic Agent Skills (SKILL.md) discovery, validation, authoring, and built-in skills.",
+  "entries": {
+    "skill_list": "skills.ts#skill_list",
+    "skill_read": "skills.ts#skill_read",
+    "skill_check": "skills.ts#skill_check",
+    "skill_author": "skills.ts#skill_author"
+  }
+}

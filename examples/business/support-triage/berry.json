@@ -1,0 +1,5 @@
+{
+  "name": "example.support-triage",
+  "description": "Prioritize a multi-client support queue and group related incidents.",
+  "main": "prioritize.mjs#prioritize"
+}

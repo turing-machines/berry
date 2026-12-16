@@ -1,0 +1,49 @@
+{
+  "target": 17,
+  "services": [
+    {
+      "repo": "ledger-schema",
+      "dependsOn": [],
+      "productionJdk": 17,
+      "run": "CI-79",
+      "testedJdk": 17,
+      "compile": "passed",
+      "integration": "passed",
+      "log": "Production rollout deploy-242 completed."
+    },
+    {
+      "repo": "billing-api",
+      "dependsOn": [
+        "ledger-schema"
+      ],
+      "productionJdk": 11,
+      "run": "CI-80",
+      "testedJdk": 17,
+      "compile": "passed",
+      "integration": "passed",
+      "log": "Integration suite passed."
+    },
+    {
+      "repo": "settlement",
+      "dependsOn": [
+        "billing-api"
+      ],
+      "productionJdk": 11,
+      "run": "CI-81",
+      "testedJdk": 17,
+      "compile": "passed",
+      "integration": "passed",
+      "log": "Integration suite passed against dependency stubs."
+    },
+    {
+      "repo": "document-export",
+      "dependsOn": [],
+      "productionJdk": 11,
+      "run": "CI-82",
+      "testedJdk": 17,
+      "compile": "failed",
+      "integration": "skipped",
+      "log": "src/HexKey.java: package javax.xml.bind does not exist. DatatypeConverter.printHexBinary is unresolved."
+    }
+  ]
+}

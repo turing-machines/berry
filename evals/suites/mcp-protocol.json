@@ -1,0 +1,15 @@
+{
+  "description": "MCP lifecycle, resources, provider transport, schemas and web access.",
+  "tests": [
+    "adapters/models/generation-contract.test.ts",
+    "adapters/models/openrouter/client.test.ts",
+    "tests/generation-transport.test.ts",
+    "tests/native-mcp-discovery.test.ts",
+    "tests/mcp-lifecycle.test.ts",
+    "tests/mcp-protocol.test.ts",
+    "tests/schema-document.test.ts",
+    "tests/web.test.ts",
+    "tests/web-download.test.ts"
+  ],
+  "cases": []
+}

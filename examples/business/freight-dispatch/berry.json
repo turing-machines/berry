@@ -1,0 +1,5 @@
+{
+  "name": "example.freight-dispatch",
+  "description": "Prepare a carrier tender or flag a load for the dispatcher.",
+  "main": "MAIN.mjs#dispatch"
+}

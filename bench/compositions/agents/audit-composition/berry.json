@@ -1,0 +1,9 @@
+{
+  "name": "bench.audit-composition",
+  "main": "orchestrator.mjs#audit",
+  "entries": {
+    "inspect": "inspect.md",
+    "synthesize": "synthesize.md",
+    "verify": "verify.md"
+  }
+}

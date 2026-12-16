@@ -1,0 +1,9 @@
+- ./packages/acp/berry.json
+- ./packages/threads/berry.json
+- ./packages/recall/berry.json
+- ./packages/recall/semantic/berry.json
+- ./packages/recall/indexing/berry.json
+- ./packages/recall/publication/berry.json
+- ./packages/recall/files/berry.json
+- ./packages/gemini-media/berry.json
+- ./packages/audio-session/berry.json

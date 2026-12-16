@@ -1,0 +1,5 @@
+{
+  "name": "berry.resources",
+  "description": "Calculate a report from the immutable table packaged with this agent.",
+  "main": "main.mjs#resource_report"
+}

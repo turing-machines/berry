@@ -1,0 +1,172 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {Content} from '../../runtime/memory/content.ts'
+import {Contract} from '../../runtime/linking/contract.ts'
+import {InvalidCallInput} from '../../runtime/linking/invalid-call-input.ts'
+import {Logger, type LogRecord} from '../../utils/log.ts'
+import {readFileSync} from 'node:fs'
+import {parseYaml} from '../../utils/yaml.ts'
+import {orderEffortLevels} from '../../runtime/models/effort.ts'
+import {ModelFunctions} from './model-functions.ts'
+import {GenerationPrefix} from './generation-prefix.ts'
+import {GenerationContract} from './generation-contract.ts'
+import {AnthropicGeneration} from './anthropic/generation.ts'
+import {create as gemini} from './gemini/provider.ts'
+import {create as openrouter} from './openrouter/provider.ts'
+import {Model, defaultOutputTokens} from './model.ts'
+
+test('a supplied generator validates its defaults while leaving caller settings to the call', async t => {
+  const anthropic = (configuration: Content, access: {identity: string; key: () => Promise<string>}, send: typeof fetch) => {
+    const {id, ...selected} = configuration.value as Record<string, unknown>
+    const executor = new AnthropicGeneration(selected as ConstructorParameters<typeof AnthropicGeneration>[0], access, send)
+    return new Model('anthropic', String(selected.model), 'generation', executor.binding(String(id)))
+  }
+  for (const [name, create] of Object.entries({anthropic, gemini, openrouter})) await t.test(name, () => {
+    const bind = (maxTokens: number, settings: object, temperature?: number) => create(new Content({
+      id: 'generate', model: 'fixture', responseModel: 'fixture', inputModalities: ['text'],
+      requestBytes: 8192, responseBytes: 8192, maxOutputTokens: 32, ...(name === 'openrouter' && {routing: {}, structuredOutput: true}),
+      settings: {type: 'object', additionalProperties: false,
+        properties: {temperature: {type: 'number', maximum: 0.5}, max_output_tokens: {type: 'integer'}}, ...settings},
+      defaults: {max_output_tokens: maxTokens, ...(temperature !== undefined && {temperature})},
+    }, 8192), {identity: 'fixture', async key() {throw new Error('Opening a binding must not read its credential')}}, fetch)
+    assert.throws(() => bind(33, {required: ['temperature']}), InvalidCallInput)
+    assert.throws(() => bind(32, {}, 0.75), InvalidCallInput)
+    const binding = bind(32, {required: ['temperature'], minProperties: 2}).binding
+    const validate = Contract.inputValidator(binding.input!)
+    const call = {instructions: 'Answer', input: 'Hello', turns: [], notifications: [], tools: [], output: {}}
+    assert.throws(() => validate({...call, config: {max_output_tokens: 16}}), InvalidCallInput)
+    validate({...call, config: {max_output_tokens: 16, temperature: 0.5}})
+  })
+})
+
+test('GenerationContract.refused surfaces sanitized schema diagnostics and logs InvalidCallInput', () => {
+  const records: LogRecord[] = []
+  const log = new Logger({sink: {write(r) {records.push(r)}}, level: 'warn', timestamp: () => '2026-12-05T00:00:00.000Z', monotonic: () => 0})
+  const contract = new GenerationContract({
+    model: 'google/gemini-4-neon', responseModel: 'google/gemini-4-neon', access: 'fixture',
+    inputModalities: ['text'], maxOutputTokens: 65536, requestBytes: 8192, responseBytes: 8192,
+    settings: {type: 'object', properties: {max_output_tokens: {}}, additionalProperties: false},
+    defaults: {max_output_tokens: 4096},
+  }, {effort: {enum: ['low', 'high']}}, 8192)
+  let caught: unknown
+  try {
+    contract.request({instructions: 'Answer', input: 'Hello', turns: [], notifications: [], tools: [], output: {}, config: {effort: 'low'}})
+  } catch (error) {caught = error}
+  assert.ok(caught instanceof InvalidCallInput)
+  const refused = GenerationContract.refused(caught, log)
+  assert.equal(refused.status, 'failed')
+  assert.match(refused.value.error, /Invalid call input: data\/config must NOT have additional properties \(allowed: "max_output_tokens"\)/)
+  assert.equal(records.length, 1)
+  assert.equal(records[0]!.name, 'generation.refused')
+  assert.equal(records[0]!.attributes.reason, 'invalid_input')
+  assert.equal(records[0]!.attributes.errorType, 'InvalidCallInput')
+})
+
+test('orderEffortLevels establishes canonical ascending order including ultra and preserves future provider levels', () => {
+  assert.deepEqual(
+    orderEffortLevels(['ultra', 'max', 'xhigh', 'high', 'medium', 'low', 'minimal', 'none', 'max']),
+    ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  )
+  assert.deepEqual(
+    orderEffortLevels(['extreme', 'ultra', 'low']),
+    ['low', 'ultra', 'extreme'],
+  )
+})
+
+test('catalog model effort enums follow canonical effort order without drift', () => {
+  for (const file of ['./openrouter/models.yaml', './gemini/models.yaml']) {
+    const catalog = parseYaml(readFileSync(new URL(file, import.meta.url), 'utf8'), 'Invalid model catalog') as {models: {key: string; settings?: {properties?: {effort?: {enum?: string[]}}}}[]}
+    for (const model of catalog.models) {
+      const levels = model.settings?.properties?.effort?.enum
+      if (!levels) continue
+      assert.deepEqual(levels, orderEffortLevels(levels), `${file} ${model.key} effort enum must follow canonical order`)
+    }
+  }
+})
+
+test('ModelFunctions compacts validator-only schema boilerplate while preserving semantic constraints', () => {
+  const functions = new ModelFunctions([{
+    id: 'sample_op',
+    description: 'Run sample operation.',
+    input: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'SampleInput',
+      type: 'object',
+      additionalProperties: false,
+      required: ['path', 'title'],
+      properties: {
+        title: {type: 'string'},
+        tag: {const: {title: 'public', additionalProperties: false}},
+        path: {type: 'string', minLength: 1, pattern: '^[^\\u0000]+$'},
+        limit: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
+      },
+    },
+    output: {type: 'object'},
+  }])
+  const calls = ['call_p0_1', 'bad+id'].map(id => ({id, binding: 'sample_op', input: {}}))
+  const {wireCalls} = functions.portable({calls, content: ''}, 0)
+  assert.deepEqual(wireCalls?.map(call => call.id), ['call_p0_0', 'call_p0_1'])
+  const decl = functions.declarations.get('sample_op')!
+  assert.deepEqual(decl.parameters, {
+    type: 'object',
+    required: ['path', 'title'],
+    properties: {
+      title: {type: 'string'},
+      tag: {const: {title: 'public', additionalProperties: false}},
+      path: {type: 'string', minLength: 1},
+      limit: {type: 'integer', minimum: 1},
+    },
+  })
+})
+
+test('signed generation prefixes bind every message, configuration and ordered tool declaration', () => {
+  const baseTool = {id: 'base_op', description: 'Base', input: {type: 'object'}, output: {type: 'object'}}
+  const extraTool = {id: 'extra_op', description: 'Extra', input: {type: 'object'}, output: {type: 'object'}}
+  const editedBase = {id: 'base_op', description: 'Mutated', input: {type: 'object'}, output: {type: 'object'}}
+  const input = {instructions: 'sys', input: 'hi', turns: [], tools: [baseTool], notifications: [], output: {type: 'string'}, config: {}}
+  const functions = new ModelFunctions(input.tools)
+  const messages = ['🌲', {text: '"quoted"', data: {'10': 10, '2': 2}}]
+  const canonical = (count: number) => new Content({config: input.config, instructions: input.instructions,
+    messages: messages.slice(0, count), output: input.output, tools: [...functions.declarations]}, 65536)
+  const full = canonical(messages.length)
+  const replay = new GenerationPrefix(input, functions, full.bytes, input.instructions)
+  for (const [index, message] of messages.entries()) {
+    const state = {binding: 'b1', prefix: canonical(index).ref, content: ['ok']}
+    assert.deepEqual(replay.verify(state, 'b1', 'content'), ['ok'])
+    replay.push(message)
+    assert.throws(() => replay.verify(state, 'b1', 'content'), /Foreign or edited provider state/)
+  }
+  assert.equal(replay.finish().prefix, full.ref)
+  const state = {binding: 'b1', prefix: full.ref, content: ['ok']}
+  for (const tools of [[baseTool, extraTool], [editedBase], [extraTool, baseTool], []]) {
+    const changed = new GenerationPrefix(input, new ModelFunctions(tools), 65536, input.instructions)
+    changed.push(...messages)
+    assert.throws(() => changed.verify(state, 'b1', 'content'), /Foreign or edited provider state/)
+  }
+  const short = new GenerationPrefix(input, functions, full.bytes - 1, input.instructions)
+  assert.throws(() => {
+    short.push(...messages)
+    short.finish()
+  }, error => {
+    const {value} = GenerationContract.refused(error)
+    assert.partialDeepStrictEqual(value, {error: 'request_bytes_exceeded', limitBytes: full.bytes - 1, fixedBytes: full.bytes})
+    return true
+  })
+  assert.throws(() => new GenerationPrefix(input, functions, 64, input.instructions), error => {
+    const {value} = GenerationContract.refused(error)
+    assert.ok('fixedBytes' in value && value.fixedBytes! > 64)
+    return true
+  })
+  const history = new GenerationPrefix(input, functions, full.bytes - 1, input.instructions)
+  history.push(messages[0]!)
+  assert.throws(() => history.push(messages[1]!), error => !('fixedBytes' in GenerationContract.refused(error).value))
+  assert.notEqual(GenerationContract.refused(new RangeError()).value.error, 'request_bytes_exceeded')
+})
+
+test('defaultOutputTokens gives reasoning models 32K headroom while respecting model ceilings and smaller windows', () => {
+  assert.equal(defaultOutputTokens(128000, 1050000), 32768)
+  assert.equal(defaultOutputTokens(64000, 200000), 32768)
+  assert.equal(defaultOutputTokens(16384, 128000), 16384)
+  assert.equal(defaultOutputTokens(32768, 32768), 8192)
+  assert.equal(defaultOutputTokens(65536), 32768)
+})

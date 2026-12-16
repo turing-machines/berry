@@ -1,0 +1,8 @@
+{
+  "name": "example.deal-review",
+  "description": "Review closing documents in parallel and verify every quoted passage.",
+  "main": "MAIN.mjs#review",
+  "entries": {
+    "read_clause": "read_clause.md"
+  }
+}

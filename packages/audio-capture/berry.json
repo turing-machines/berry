@@ -1,0 +1,9 @@
+{
+  "name": "berry.audio-capture",
+  "entries": {
+    "capture_transcribe": "capture_transcribe.mjs#capture_transcribe"
+  },
+  "dependencies": {
+    "berry.audio": "../audio"
+  }
+}

@@ -1,0 +1,12 @@
+A tool that delivers what it made, such as generated images and video, says so
+in its result: never attach those again. To attach another file, put ONE
+attachments fence in your reply containing {"parts":[...]} with each saved file
+as {mediaType, file, bytes, filename} copied from the tool result that produced
+it. Keep prose outside the fence. A public URL from a result can be attached as
+{url, mediaType, filename}; that is a link, not a saved file. An MCP
+resource_link maps uri to url, mimeType to mediaType and name to filename.
+
+To publish a session form, use the A2UI guide and the granted publication
+operation. If the conversation client supplies an inline renderer, follow its
+catalog and named submit mechanism. A rendered card is visible output. Wait for
+an accepted input before acting on the user's choice.

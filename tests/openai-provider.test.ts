@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {get} from 'node:http'
+import {createHash, randomUUID} from 'node:crypto'
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {generateKeyPair, exportJWK, SignJWT} from 'jose'
+import {openai} from '../adapters/models/openai/provider.ts'
+import {chatGPTLogin} from '../adapters/models/openai/sign-in.ts'
+import {LocalModels} from '../host/local-models.ts'
+import {RuntimeHost} from '../host/runtime-host.ts'
+import {storageDirectory} from './fixtures/storage-directory.ts'
+import {modelRequirement} from '../runtime/models/requirement.ts'
+import {OperatorCredentials} from '../host/operator-credentials.ts'
+import {readModelSettingsSpec} from '../runtime/control/call/telemetry.ts'
+import type {InvocationContext} from '../runtime/control/executor.ts'
+
+test('OpenAI discovers each account and dispatches the selected model using that same credential', async t => {
+  let token = 'api-key', dispatched = 0
+  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + token)
+    assert.equal(init.redirect, 'error')
+    if (String(url) === 'https://api.openai.com/v1/models') return Response.json(token === 'api-key'
+      ? {data: [{id: 'ft:gpt-6.2-sol:lab:demo:1'}, {id: 'text-embedding-3-small'}, {id: 'gpt-image-demo'}]}
+      : {models: [{slug: 'account-only', display_name: 'Plan model', visibility: 'list',
+        supported_reasoning_levels: [{effort: 'ultra'}, {effort: 'max'}, {effort: 'low'}]}, {slug: 'hidden', visibility: 'hide'}]})
+    assert.equal(String(url), 'https://api.openai.com/v1/responses')
+    const body = JSON.parse(String(init.body))
+    assert.equal(body.model, 'account-only')
+    assert.equal(body.store, false)
+    assert.equal(body.stream, true)
+    assert.equal(body.reasoning?.effort, 'ultra')
+    assert.equal(body.max_output_tokens, 32768)
+    dispatched++
+    const event = {type: 'response.completed', response: {status: 'completed', model: body.model, output: [
+      {type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Hello'}]}]}}
+    return new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n', {headers: {'content-type': 'text/event-stream'}})
+  })
+  const models = new LocalModels(undefined, undefined, undefined, {OPENAI_API_KEY: ' \tapi-\r\nkey '})
+  const {offers: keyCatalog} = await models.catalog(t.signal)
+  assert.deepEqual(keyCatalog.map(row => row.kind), ['generation', 'embedding'])
+  assert.equal(keyCatalog[0]!.contextTokens, 1050000)
+  assert.deepEqual(readModelSettingsSpec(keyCatalog[0]!.configSchema)?.effort, ['low', 'medium', 'high', 'xhigh', 'max'])
+  t.after(() => models.close())
+  const [prior] = await Promise.all(keyCatalog.map(row => models.open(models.select(modelRequirement(row.kind, row))!, t.signal)))
+  token = 'plan-access-token'
+  await models.refresh({OPENAI_API_KEY: token})
+  const {offers: planCatalog} = await models.catalog(t.signal)
+  assert.deepEqual(planCatalog.map(row => row.model), ['account-only'])
+  assert.deepEqual(readModelSettingsSpec(planCatalog[0]!.configSchema)?.effort, ['low', 'max', 'ultra'])
+  const id = models.select(modelRequirement('generation', planCatalog[0]!))!
+  const plan = await models.open(id, t.signal)
+  assert.ok(plan)
+  await models.refresh({OPENAI_API_KEY: token, GEMINI_API_KEY: 'unrelated'})
+  assert.equal(await models.open(id, t.signal), plan)
+  const ctx = {signal: t.signal, input: {instructions: 'Say hello', input: 'Hi',
+    turns: [], notifications: [], tools: [], output: {type: 'string'}, config: {effort: 'ultra'}}} as unknown as InvocationContext
+  const stale = await prior!.executor.execute(ctx)
+  assert.equal('status' in stale && stale.status, 'failed')
+  const result = await plan.executor.execute(ctx)
+  assert.equal('status' in result && result.status, 'completed', JSON.stringify(result))
+  assert.equal('value' in result && (result.value as {content: string}).content, 'Hello')
+  assert.equal(dispatched, 1)
+})
+
+test('ChatGPT loopback validates identity, refreshes a rotating token once and revokes the saved account', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-chatgpt-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const custody = new OperatorCredentials(root, {})
+  const issuer = 'https://auth.openai.com', client = 'issued-client'
+  const {publicKey, privateKey} = await generateKeyPair('RS256')
+  let url: URL, rejectIdentity = false, refreshes = 0, revocations = 0
+  t.mock.method(globalThis, 'fetch', async (target: string | URL, init?: RequestInit) => {
+    const endpoint = String(target)
+    if (endpoint === issuer + '/.well-known/jwks.json') return Response.json({keys: [{...await exportJWK(publicKey), kid: 'fixture', alg: 'RS256'}]})
+    const body = new URLSearchParams(init?.body as string)
+    if (endpoint.endsWith('/oauth/revoke')) {
+      const primary = body.get('client_id') === client
+      assert.equal(body.get('token'), primary ? 'rotated-refresh' : 'other-refresh')
+      return new Response(null, {status: [403, 503][revocations++] ?? 200})
+    }
+    assert.equal(body.get('client_id'), client)
+    assert.equal(endpoint, issuer + '/api/accounts/oauth/token')
+    if (body.get('grant_type') === 'refresh_token') {
+      assert.equal(body.get('refresh_token'), 'initial-refresh'); refreshes++
+      return Response.json({access_token: 'renewed-access', refresh_token: 'rotated-refresh', token_type: 'Bearer', expires_in: 3600})
+    }
+    assert.equal(body.get('redirect_uri'), url.searchParams.get('redirect_uri'))
+    assert.equal(createHash('sha256').update(body.get('code_verifier')!).digest('base64url'), url.searchParams.get('code_challenge'))
+    const id_token = await new SignJWT({nonce: rejectIdentity ? 'wrong' : url.searchParams.get('nonce'), email: 'test@example.com'})
+      .setProtectedHeader({alg: 'RS256', kid: 'fixture'}).setAudience(client).setIssuer(issuer).setSubject('account').setExpirationTime('1h').sign(privateKey)
+    return Response.json({id_token, access_token: 'first-access', refresh_token: 'initial-refresh', expires_in: 1, token_type: 'Bearer', scope: 'openid offline_access chatgpt.tokens.use.direct'})
+  })
+  await custody.connections(openai.key, 'model:openai', t.signal, async manager => {
+    const login = async (id?: string) => {
+      const attempt = await chatGPTLogin(manager.vault.storeIdentity, id ? await manager.account(id) : undefined)
+      t.after(() => attempt.close())
+      url = new URL(attempt.url)
+      assert.equal(url.searchParams.get('client_id'), id ? client : 'dynamic_agent_client')
+      const redirect = new URL(url.searchParams.get('redirect_uri')!)
+      redirect.search = new URLSearchParams({state: url.searchParams.get('state')!, code: 'test-code', client_id: client}).toString()
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        get(redirect, {signal: t.signal, headers: {'sec-fetch-mode': 'navigate'}}, response => {
+          response.resume(); response.on('end', () => resolve(response.statusCode))
+        }).on('error', reject)
+      })
+      assert.equal(status, rejectIdentity ? 409 : 200)
+      return attempt.authenticated
+    }
+    rejectIdentity = true
+    await assert.rejects(login(), /could not be confirmed/)
+    rejectIdentity = false
+    const save = async (account: Awaited<ReturnType<typeof login>>) =>
+      manager.change({action: 'add', label: account.label}, (await manager.list()).revision, account)
+    const account = await login()
+    await save(account)
+    const {id} = (await manager.list()).items[0]!
+    assert.deepEqual(Object.keys(await custody.environment(t.signal)), [])
+    assert.deepEqual((await custody.list(t.signal)).entries, [])
+    const access = (await custody.open(t.signal))[openai.key]
+    assert.ok(typeof access === 'object')
+    await manager.change({action: 'rename', id, label: 'Work'}, (await manager.list()).revision)
+    await save({...account, client: 'other-client', subject: 'other-workspace', refresh: 'other-refresh'})
+    const other = (await manager.list()).items[0]!.id
+    assert.notEqual(other, id)
+    await save(await login(id))
+    assert.deepEqual((await manager.list()).items.map(item => [item.label, item.active]), [['Work', true], [account.label, false]])
+    await assert.rejects(access.read('model:other', t.signal))
+    assert.deepEqual(await Promise.all([access.read('model:openai', t.signal), access.read('model:openai', t.signal)]), ['renewed-access', 'renewed-access'])
+    assert.equal(refreshes, 1)
+    const remove = async (id: string) => manager.change({action: 'remove', id}, (await manager.list()).revision)
+    await assert.rejects(remove(other), /Connection kept/)
+    assert.equal((await manager.list()).items.length, 2)
+    await remove(other)
+    await assert.rejects(manager.account(other))
+    await remove(id)
+    assert.equal(revocations, 4)
+    assert.deepEqual((await manager.vault.inspect()).entries, [])
+    await assert.rejects(access.read('model:openai', t.signal))
+  })
+})
+
+test('a lost generation connection resumes after the accepted tool result without repeating its effect', {timeout: 15000}, async t => {
+  const {path, after} = await storageDirectory(t, 'berry-inference-')
+  const pkg = join(path, 'agent')
+  await mkdir(pkg)
+  await writeFile(join(pkg, 'agent.md'), '---\ntools: [record]\n---\nRecord the change and confirm it.')
+  const requests: string[] = []
+  let effects = 0
+  const {models} = await openai.discover({identity: 'test', key: async () => 'test'}, t.signal, undefined, async (url, init) => {
+    if (String(url).endsWith('/models')) return Response.json({data: [{id: 'gpt-6.2-astra'}]})
+    requests.push(String(init?.body))
+    if (requests.length === 2) return new Response(new ReadableStream({
+      start(controller) {controller.enqueue(new TextEncoder().encode('data: {"type":"response.output_text.delta","delta":"draft"}\n\n'))},
+      pull(controller) {controller.error(Object.assign(new Error('socket closed'), {code: 'UND_ERR_SOCKET'}))},
+    }), {headers: {'content-type': 'text/event-stream'}})
+    if (requests.length > 2 && requests.length <= 5) {
+      const code = requests.length === 5 ? 'ERR_HTTP2_STREAM_ERROR' : 'ECONNRESET'
+      throw new TypeError('fetch failed', {cause: Object.assign(new Error('private transport detail'), {code})})
+    }
+    const output = requests.length === 1 ? [{type: 'function_call', name: 'record', call_id: 'write', arguments: '{}'}]
+      : [{type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Recorded'}]}]
+    return new Response('data: ' + JSON.stringify({type: 'response.completed', response: {status: 'completed', output}}) + '\n\n',
+      {headers: {'content-type': 'text/event-stream'}})
+  })
+  const host = await RuntimeHost.open({id: 'retry', stateDir: path, database: join(path, 'history.sqlite'),
+    generation: models[0]!.binding, bindings: [{id: 'record', input: {type: 'object'}, output: {}, body: null,
+      executor: {async execute() {effects++; return {status: 'completed', value: 'write receipt'}}}}]}, t.signal)
+  after(() => host.close())
+  const run = await host.startPackageSession({kind: 'dir', path: pkg}, 'Record', {signal: t.signal})
+  assert.deepEqual(await run.wait(), {status: 'completed', value: 'Recorded'})
+  assert.equal(effects, 1)
+  assert.equal(requests.length, 6)
+  assert.match(requests[1]!, /write receipt/)
+  assert.equal(new Set(requests.slice(1)).size, 1)
+})
+
+test('a full media request keeps the latest image and resumes without another tool or summary call', async t => {
+  const {OpenAIGeneration} = await import('../adapters/models/openai/generation.ts')
+  const {assembleControl} = await import('../runtime/runtime.ts')
+  const {createGenerationExecutor} = await import('../runtime/routines/generation.ts')
+  const {SystemClock} = await import('../adapters/clock/system.ts')
+  const requests: string[] = []
+  const model = new OpenAIGeneration({model: 'test', responseModel: 'test', settings: {type: 'object'},
+    inputModalities: ['text', 'image'], maxOutputTokens: 128, requestBytes: 8192, responseBytes: 8192},
+  {identity: 'fixture', async key() {return 'key'}}, async (_, init) => {
+    const n = requests.push(String(init?.body))
+    const output = n <= 3 ? {type: 'function_call', call_id: 'p' + n, name: 'inspect', arguments: '{}'}
+      : {type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'done'}]}
+    const event = {type: 'response.completed', response: {status: 'completed', model: 'test', output: [output]}}
+    return new Response('data: ' + JSON.stringify(event) + '\n\n', {headers: {'content-type': 'text/event-stream'}})
+  })
+  const image = (n: number) => Buffer.alloc(3400, n).toString('base64')
+  let effects = 0
+  const runtime = assembleControl({id: 'media', identify: randomUUID, clock: new SystemClock(),
+    limits: {receipts: 16, sessions: 1, calls: 16, dispatches: 2, cleanupMs: 100, valueBytes: 65536, io: {messages: 4, bytes: 4096}},
+    bindings: [model.binding('model'),
+      {id: 'work', body: {tools: ['inspect']}, imports: {inspect: 'inspect', __model__: 'model'},
+        executor: createGenerationExecutor({instructions: 'Inspect', interactive: false, stream: false})},
+      {id: 'inspect', body: null, input: {type: 'object'}, executor: {async execute() {
+        const part = {raw: image(++effects), mediaType: 'image/png'}
+        return {status: 'completed', value: effects === 2 ? 'landmark' : {parts: [part, part]}}
+      }}},
+    ]})
+  t.after(() => runtime.close())
+  const session = await runtime.start('work', 'start', {permissions: ['work', 'inspect', 'model'], deadline: Date.now() + 30000})
+  assert.deepEqual((await session.attachment!.done).thread.call.outcome, {status: 'completed', value: 'done'})
+  assert.equal(effects, 3)
+  assert.equal(requests.length, 4)
+  assert.equal(requests[1]!.split(image(1)).length, 2)
+  const last = requests.at(-1)!
+  assert.ok(last.includes('landmark') && last.includes('pruned') && !last.includes(image(1)) && last.includes(image(3)))
+})
+
+test('OpenAI honors the first terminal stream event across SDK error and response envelopes', async t => {
+  const event = (value: unknown) => 'data: ' + JSON.stringify(value) + '\n\n'
+  const failure = (code: string | null) => ({code, message: 'private provider detail'})
+  const exhausted = {...failure('credit_balance_exhausted'), type: 'insufficient_quota'}
+  const scenarios = [
+    {wire: Response.json({error: failure(null)}, {status: 413}), error: 'request_bytes_exceeded'},
+    {wire: Response.json({error: failure('context_length_exceeded')}, {status: 413}), error: 'context_length_exceeded'},
+    {wire: Response.json({error: exhausted}, {status: 429, headers: {'retry-after': '5'}}), error: 'credit_balance_exhausted'},
+    {wire: 'event: error\n' + event({type: 'error', error: exhausted}), error: 'credit_balance_exhausted'},
+    {wire: event({type: 'response.failed', response: {error: {...failure('untrusted_provider_detail'), type: 'insufficient_quota'}}}), error: 'insufficient_quota'},
+    {wire: event({type: 'response.incomplete', response: {incomplete_details: {reason: 'max_output_tokens'}, usage: {input_tokens: 10, total_tokens: 52}}}), error: 'output_length_exceeded'},
+    {wire: event({type: 'response.incomplete', response: {incomplete_details: {reason: 'content_filter'}}}), error: 'generation_refused'},
+    {wire: event({type: 'response.failed', response: {error: failure('service_unavailable')}}), error: 'service_unavailable', retry: true},
+    {wire: event({type: 'response.failed', response: {error: failure('context_length_exceeded')}}), error: 'context_length_exceeded'},
+    {wire: 'event: error\n' + event({type: 'error', ...failure('server_error')}), error: 'server_error', retry: true},
+    {wire: event({error: failure('rate_limit_exceeded')}), error: 'rate_limit_exceeded', retry: true},
+    {wire: 'event: error\n' + event({type: 'error', ...failure(null)}), error: 'provider_unavailable', retry: true},
+    {wire: event({type: 'error', ...failure('context_length_exceeded')}), error: 'context_length_exceeded'},
+    {wire: event({error: failure('invalid_prompt')}), error: 'provider_failed'},
+    {wire: event({type: 'error', ...failure('untrusted_provider_detail')}), error: 'provider_failed'},
+  ]
+
+  let wire: string | Response
+  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL) => {
+    if (String(url) === 'https://api.openai.com/v1/models') return Response.json({data: [{id: 'gpt-6.2-astra'}]})
+    return wire instanceof Response ? wire : new Response(wire, {headers: {'content-type': 'text/event-stream', 'retry-after': '5'}})
+  })
+  const models = new LocalModels(undefined, undefined, undefined, {OPENAI_API_KEY: 'api-key'})
+  const {offers} = await models.catalog(t.signal)
+  assert.equal(offers[0]!.contextTokens, 1050000)
+  assert.equal(readModelSettingsSpec(offers[0]!.configSchema)?.maxOutputTokens, 128000)
+  t.after(() => models.close())
+  const binding = await models.open(models.select(modelRequirement('generation', offers[0]!))!, t.signal)
+  assert.ok(binding)
+  const {executor} = binding
+
+  const execute = () => executor.execute({signal: t.signal, input: {
+    instructions: 'Answer', input: 'Hi', turns: [], notifications: [], tools: [], output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  for (const scenario of scenarios) {
+    wire = scenario.wire
+    const before = Date.now()
+    const result = await execute()
+    assert.doesNotMatch(JSON.stringify(result), /private provider detail|untrusted_provider_detail/)
+    if (scenario.retry) {
+      assert.ok('retryAt' in result && result.retryAt >= before + 5000 && result.retryMode === 'temporary', scenario.error)
+      assert.equal((result.failure as {error: string}).error, scenario.error)
+    } else {
+      assert.ok('status' in result && result.status === 'failed', scenario.error)
+      assert.equal((result.value as {error: string}).error, scenario.error)
+      if (scenario.error === 'output_length_exceeded') assert.deepEqual((result.value as {usage: unknown}).usage, {inputTokens: 10, totalTokens: 52})
+    }
+  }
+
+  // Stream framing and repeated metadata are not part of the decoded answer.
+  wire = event({type: 'response.in_progress', padding: 'x'.repeat(65536)}).repeat(128)
+    + event({type: 'response.completed', response: {status: 'completed', output: [
+      {type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Complete'}]}]}})
+    + 'event: error\n' + event(failure('server_error'))
+  const result = await execute()
+  assert.ok('status' in result && result.status === 'completed')
+  assert.equal((result.value as {content: string}).content, 'Complete')
+})

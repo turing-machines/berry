@@ -1,0 +1,11 @@
+{
+  "name": "snake-ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Terminal snake where you play against an AI snake",
+  "scripts": {
+    "start": "node snake.js",
+    "test": "node --test match.test.mjs"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "command": [
+    "uv",
+    "run",
+    "--no-project",
+    "--with",
+    "flask==3.1.2",
+    "python",
+    "app.py"
+  ]
+}

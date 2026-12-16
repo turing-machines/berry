@@ -1,0 +1,158 @@
+preference: [flash, hydrogen, neon, carbon, argon, flash-3.8]
+models:
+  - key: flash
+    version: '1'
+    id: gemini-3.5-flash
+    response_model: gemini-3.6-flash
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 65536}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        effort: {enum: [minimal, low, medium, high]}
+      additionalProperties: false
+    defaults: {max_output_tokens: 32768}
+    source: https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash
+    observed_at: '2026-12-08'
+  - key: hydrogen
+    version: '1'
+    id: gemini-4-hydrogen
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 65536}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        effort: {enum: [low, medium, high, xhigh]}
+      additionalProperties: false
+    defaults: {max_output_tokens: 32768}
+    source: https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen
+    observed_at: '2026-12-08'
+  - key: neon
+    version: '1'
+    id: gemini-4-neon
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 65536}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        effort: {enum: [low, medium, high, xhigh]}
+      additionalProperties: false
+    defaults: {max_output_tokens: 32768}
+    source: https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon
+    observed_at: '2026-12-08'
+  - key: carbon
+    version: '1'
+    id: gemini-4-carbon
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 32768
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 32768}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        effort: {enum: [low, medium, high]}
+      additionalProperties: false
+    defaults: {max_output_tokens: 32768}
+    source: https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon
+    observed_at: '2026-12-08'
+  - key: argon
+    version: '1'
+    id: gemini-4-argon
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 32768
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 32768}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        effort: {enum: [low, medium, high]}
+      additionalProperties: false
+    defaults: {max_output_tokens: 32768}
+    source: https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon
+    observed_at: '2026-12-08'
+  - key: flash-3.8
+    version: '1'
+    id: gemini-3.8-flash
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 65536}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        effort: {enum: [low, medium, high]}
+      additionalProperties: false
+    defaults: {max_output_tokens: 32768}
+    source: https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash
+    observed_at: '2026-12-08'
+  - key: image
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    observed_at: '2026-11-20'
+    id: gemini-3.1-flash-image
+    operation: image-generation
+    context_length: 131072
+    max_output_tokens: 8192
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: "0.50"}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: "3"}
+      - {quantity: output_image_tokens, unit: million_tokens, currency: USD, amount: "60"}
+  - key: clip
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    observed_at: '2026-11-20'
+    id: gemini-omni-1.2-flash
+    operation: video-generation
+    context_length: 131072
+    max_output_tokens: 65536
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: "1.50"}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: "9"}
+      - {quantity: output_video_tokens, unit: million_tokens, currency: USD, amount: "12"}
+  - key: music
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    observed_at: '2026-11-20'
+    id: lyria-3.5
+    operation: music-generation
+    pricing:
+      - {quantity: songs, unit: song, currency: USD, amount: "0.08"}

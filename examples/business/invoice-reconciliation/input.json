@@ -1,0 +1,31 @@
+{
+  "invoice": "INV-8041",
+  "order": "PO-554",
+  "currency": "USD",
+  "lines": [
+    {
+      "sku": "FILTER-20",
+      "ordered": 48,
+      "billed": 48,
+      "received": 48,
+      "invoiceUnitCents": 1250,
+      "orderUnitCents": 1250
+    },
+    {
+      "sku": "PUMP-3",
+      "ordered": 12,
+      "billed": 12,
+      "received": 10,
+      "invoiceUnitCents": 7400,
+      "orderUnitCents": 7400
+    },
+    {
+      "sku": "HOSE-8",
+      "ordered": 8,
+      "billed": 8,
+      "received": 8,
+      "invoiceUnitCents": 3250,
+      "orderUnitCents": 3000
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "example.freight-audit-evaluation",
+  "main": "MAIN.mjs#MAIN",
+  "entries": {
+    "grade": "grade.mjs#grade"
+  }
+}

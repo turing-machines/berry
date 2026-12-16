@@ -1,0 +1,159 @@
+{
+  "description": "Replay customer and service messages and verify the remedy, its evidence and its receipt.",
+  "defaults": {
+    "run": "exercise",
+    "modelMode": "live",
+    "timeoutMs": 60000,
+    "evidenceBytes": 4194304,
+    "graders": [
+      {
+        "id": "remedy",
+        "version": "1",
+        "required": true,
+        "assess": "grade",
+        "reads": [
+          "case"
+        ]
+      }
+    ]
+  },
+  "cases": {
+    "unreadable-label": {
+      "input": {
+        "claim": "CASE-1",
+        "campaign": "window-ac",
+        "message": "I don't want the do-it-yourself kit. Please arrange for someone to visit and fix it."
+      },
+      "parameters": {
+        "turns": [
+          {
+            "action": "request_label",
+            "reply": ""
+          },
+          {
+            "action": "retake_label",
+            "reply": "AC-U10"
+          },
+          {
+            "action": "service_request",
+            "reply": {
+              "status": "confirmed",
+              "reference": "visit-17"
+            }
+          }
+        ],
+        "expected": {
+          "status": "confirmed",
+          "remedy": "technician",
+          "model": "AC-U10",
+          "reference": "visit-17"
+        }
+      }
+    },
+    "lost-service-reply": {
+      "input": {
+        "claim": "CASE-2",
+        "campaign": "window-ac",
+        "message": "My unit is marked AC-U12. I can do the repair at home if you send me the kit. No visit needed."
+      },
+      "parameters": {
+        "turns": [
+          {
+            "action": "service_request",
+            "reply": {
+              "status": "unknown"
+            }
+          },
+          {
+            "action": "check_service_record",
+            "reply": {
+              "status": "confirmed",
+              "reference": "dispatch-8"
+            }
+          }
+        ],
+        "expected": {
+          "status": "confirmed",
+          "remedy": "repair_kit",
+          "model": "AC-U12",
+          "reference": "dispatch-8"
+        },
+        "restartAfter": 1
+      }
+    },
+    "refund-evidence": {
+      "input": {
+        "claim": "CASE-3",
+        "campaign": "window-ac",
+        "message": "I have model AC-U08. I'd like to return it and get my money back. I won't be replacing it."
+      },
+      "parameters": {
+        "turns": [
+          {
+            "action": "request_evidence",
+            "reply": "return-7"
+          },
+          {
+            "action": "service_request",
+            "reply": {
+              "status": "confirmed",
+              "reference": "refund-review-7"
+            }
+          }
+        ],
+        "expected": {
+          "status": "confirmed",
+          "remedy": "refund",
+          "model": "AC-U08",
+          "evidence": "return-7",
+          "reference": "refund-review-7"
+        }
+      }
+    },
+    "replacement-parts": {
+      "input": {
+        "claim": "CASE-4",
+        "campaign": "platform-bed",
+        "message": "The frame label says PF-210 and our order was 70416. Please send the replacement rails for this bed."
+      },
+      "parameters": {
+        "turns": [
+          {
+            "action": "request_evidence",
+            "reply": "purchase-22"
+          },
+          {
+            "action": "service_request",
+            "reply": {
+              "status": "confirmed",
+              "reference": "parts-22"
+            }
+          }
+        ],
+        "expected": {
+          "status": "confirmed",
+          "remedy": "replacement_parts",
+          "model": "PF-210",
+          "evidence": "purchase-22",
+          "reference": "parts-22"
+        }
+      }
+    },
+    "unlisted-model": {
+      "input": {
+        "claim": "CASE-5",
+        "campaign": "window-ac",
+        "message": "It is an AC-U99. I need someone to come here to repair it."
+      },
+      "parameters": {
+        "turns": [],
+        "expected": {
+          "status": "needs_review",
+          "reason": "unconfirmed_model",
+          "remedy": "technician",
+          "model": "AC-U99"
+        }
+      }
+    }
+  }
+}

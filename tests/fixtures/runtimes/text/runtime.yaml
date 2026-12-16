@@ -1,0 +1,11 @@
+permissions: []
+limits:
+  calls: 8
+  steps: 16
+  concurrency: 4
+  timeout: 60000
+capabilities: []
+packages:
+  example.text-report:
+    version: "1"
+    source: ../../packages/text-report/berry.json

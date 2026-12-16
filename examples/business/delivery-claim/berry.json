@@ -1,0 +1,5 @@
+{
+  "name": "example.delivery-claim",
+  "description": "Find a receiving record in a shipment packet and return the source page for a shortage claim.",
+  "main": "MAIN.mjs#review_delivery"
+}

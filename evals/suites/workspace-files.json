@@ -1,0 +1,13 @@
+{
+  "description": "Workspace file access, versioned writes, file previews and sandboxed Computer access.",
+  "tests": [
+    "berry-ui/tests/file-preview.test.ts",
+    "tests/workspace-files.test.ts",
+    "tests/sandbox-computer.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/autoresearch.ts"
+    }
+  ]
+}

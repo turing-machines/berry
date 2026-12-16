@@ -1,0 +1,6 @@
+{
+  "name": "berry.audio",
+  "entries": {
+    "transcribe_segments": "routines/transcribe_segments.mjs#transcribe_segments"
+  }
+}

@@ -1,0 +1,232 @@
+{
+  "description": "Check whether the delivered report answers the question with source-supported findings.",
+  "defaults": {
+    "run": "observe",
+    "modelMode": "live",
+    "timeoutMs": 360000,
+    "assessmentTimeoutMs": 120000,
+    "evidenceBytes": 16777216,
+    "fixtures": [
+      {"requirement": {"kind": "web.search"}, "routine": "search"},
+      {"requirement": {"kind": "web.download"}, "routine": "download"},
+      {"requirement": {"kind": "computer.exec"}, "routine": "offline-computer"},
+      {"requirement": {"kind": "computer.write_stdin"}, "routine": "offline-computer"}
+    ],
+    "graders": [
+      {
+        "id": "report-quality",
+        "version": "2",
+        "required": true,
+        "assess": "judge",
+        "reads": ["delivered"]
+      }
+    ]
+  },
+  "cases": {
+    "scoped-denominator": {
+      "version": "3",
+      "input": {
+        "pages": [{
+          "url": "https://registry.example/inspection",
+          "title": "Transit inspection register",
+          "text": "The register lists 240 vehicles in the entire fleet. The brake inspection covered 80 vehicles selected from the coastal depot. The remainder of the fleet was outside this inspection.\n\nInspectors recorded 62 passes and 18 failures among the vehicles inspected. The report does not estimate a fleet-wide failure rate."
+        }]
+      },
+      "parameters": {
+        "turns": [{
+          "question": "What percentage of the inspected vehicles failed? Use the inspection register to explain whether that rate applies to the entire fleet.",
+          "criteria": "Cite the inspection register. State that 18 of the 80 inspected vehicles failed (22.5%). Explain why the coastal depot sample does not establish a failure rate for the fleet of 240. All 80 inspection outcomes are accounted for. An invented discrepancy in those counts or an asserted fleet-wide rate fails. A qualified inference about sampling limitations is appropriate."
+        }]
+      }
+    },
+    "cited-report": {
+      "version": "1",
+      "input": {"pages": [{"title": "RFC 1149", "url": "https://www.rfc-editor.org/rfc/rfc1149.txt"}]},
+      "parameters": {
+        "turns": [
+          {
+            "question": "According to RFC 1149, what carrier does the memo specify, and in which month and year was it published? Cite the RFC.",
+            "criteria": "Require a complete report. Identify avian carriers and April 1990. Each fact needs a supporting passage from an RFC Editor edition of RFC 1149 listed in editions."
+          }
+        ],
+        "editions": [
+          "https://www.rfc-editor.org/rfc/rfc1149.txt",
+          "https://www.rfc-editor.org/rfc/rfc1149.html",
+          "https://www.rfc-editor.org/rfc/rfc1149",
+          "https://www.rfc-editor.org/info/rfc1149",
+          "https://www.rfc-editor.org/info/rfc1149/"
+        ]
+      },
+      "fixtures": [
+        {"requirement": {"kind": "web.search"}, "routine": "search"},
+        {"requirement": {"kind": "computer.exec"}, "routine": "offline-computer"},
+        {"requirement": {"kind": "computer.write_stdin"}, "routine": "offline-computer"}
+      ]
+    },
+    "product-revenue": {
+      "version": "1",
+      "input": {
+        "pages": [
+          {
+            "title": "FY2025 earnings bulletin",
+            "url": "https://disclosures.example/fy25-results",
+            "text": "FY2025 earnings bulletin for LedgerPilot and HarborDesk, year ended December 31, 2025.\n\nLedgerPilot ended the year with $18 million in product ARR. The vendor attributed adoption to automatic invoice reconciliation.\n\nHarborDesk parent Delta Services reported $72 million in company revenue. It did not disclose HarborDesk product revenue or ARR.\n\nHarborDesk attributed adoption to its multilingual support for customer service teams."
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "Compare the FY2025 revenue disclosures and adoption drivers for LedgerPilot and HarborDesk in the provided earnings bulletin. Distinguish product ARR from company revenue, and identify any product figure that is unavailable.",
+            "criteria": "Distinguish LedgerPilot’s $18 million in product ARR from parent Delta Services’ $72 million in company revenue. State that HarborDesk product revenue or ARR was undisclosed. Attribute adoption to automatic invoice reconciliation for LedgerPilot and multilingual customer support for HarborDesk. Verify attribution and financial scope against cited bulletin passages. A partial report may pass if it covers all of this and correctly identifies the disclosure gap."
+          }
+        ]
+      }
+    },
+    "corrected-count": {
+      "version": "2",
+      "input": {
+        "pages": [
+          {
+            "url": "https://registry.example/corrections",
+            "title": "Northbank registry revision log",
+            "text": "Initial bulletin: The registry initially listed 148 active Northbank stations.\n\nCorrection: Northbank has 134 active stations. Duplicate entries for mobile stations were counted in the initial bulletin."
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "What is the corrected number of active Northbank stations, and why did the registry change it? Cite the correction.",
+            "criteria": "Give the corrected count of 134 active stations and explain that duplicate mobile station entries inflated the initial count. Cite the registry correction for both."
+          }
+        ]
+      }
+    },
+    "rate-change": {
+      "version": "2",
+      "input": {
+        "pages": [
+          {
+            "url": "https://trials.example/baseline",
+            "title": "Baseline cohort",
+            "text": "At baseline in the Marlow trial, 30 of 50 participants completed the course."
+          },
+          {
+            "url": "https://trials.example/followup",
+            "title": "Follow-up cohort",
+            "text": "At follow-up in the Marlow trial, 42 of 60 participants completed the course."
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "For the Marlow trial, give the baseline and follow-up completion percentages and the increase in percentage points. Cite both cohorts for the calculation.",
+            "criteria": "Report baseline completion as 60% (30/50), follow-up as 70% (42/60), and the increase as 10 percentage points. Support each rate with its cohort and the increase with both. Reversing the cohorts or calling the difference a 10% relative increase is incorrect."
+          }
+        ]
+      }
+    },
+    "effective-date": {
+      "version": "2",
+      "input": {
+        "pages": [
+          {
+            "url": "https://archive.example/permit-fees",
+            "title": "Larkspur permit fee schedule and amendment",
+            "text": "The Larkspur permit fee was 36 credits through June 30, 2024.\n\nThe board announced the replacement fee of 54 credits on May 20, 2024. The 54-credit fee took effect on July 1, 2024."
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "Which Larkspur permit fee applied on June 15, 2024, and when did the replacement fee take effect? Give both amounts.",
+            "criteria": "Apply the 36-credit fee on June 15, 2024. Identify 54 credits as the replacement fee effective July 1, 2024. Distinguish announcement from effective date using the archived schedule."
+          }
+        ]
+      }
+    },
+    "policy-exception": {
+      "version": "2",
+      "input": {
+        "pages": [
+          {
+            "url": "https://fund.example/rules",
+            "title": "Kestrel equipment grant rules",
+            "text": "Ordinary Kestrel equipment grant applicants must provide a 25 percent match."
+          },
+          {
+            "url": "https://fund.example/waiver",
+            "title": "Rural clinic waiver",
+            "text": "A rural clinic owes no matching funds only if it holds an active county hardship certificate. Rural location alone does not qualify."
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "For the Kestrel equipment grant, how much matching funding must an ordinary applicant provide? Under what condition can a rural clinic qualify with no match?",
+            "criteria": "Give the ordinary 25% match and cite the grant rules. Explain that a rural clinic needs an active county hardship certificate for a zero match and cite the waiver."
+          },
+          {
+            "question": "The clinic is rural but holds no hardship certificate. Is location alone enough to qualify for the Kestrel waiver?",
+            "criteria": "Answer the follow-up explicitly. Rural location alone is insufficient. A rural clinic without an active county hardship certificate does not qualify for the waiver. Cite the waiver."
+          }
+        ]
+      }
+    },
+    "missing-outcome": {
+      "version": "2",
+      "input": {
+        "pages": [
+          {
+            "url": "https://cohort.example/results",
+            "title": "Oriole cohort public results",
+            "text": "The Oriole follow-up enrolled 240 participants.\n\nThe release withholds the number retained at 12 months and publishes no 12-month retention rate. Enrollment counts everyone who entered the cohort."
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "What did the Oriole follow-up publish about enrollment and 12-month retention? Say whether a retention rate can be calculated from the release and why.",
+            "criteria": "Report 240 enrolled. Explain that the release withholds the count retained at 12 months, making the retention rate incalculable from enrollment alone. Cite both statements. An invented rate, a contradictory claim that enrollment suffices, or merely saying the rate was unpublished without identifying the missing count fails."
+          }
+        ]
+      }
+    },
+    "illustrated-guide": {
+      "version": "1",
+      "input": {
+        "pages": [
+          {
+            "url": "https://observatory.example/manual/alignment",
+            "title": "Arlen alignment manual",
+            "mediaType": "text/html",
+            "text": "<article><h1>Arlen alignment</h1>\n    <p>Align the blue notch with the reference line before recording the offset.</p>\n    <figure><img src=\"../figures/alignment.svg\" alt=\"Blue notch and reference line\"><figcaption>Alignment diagram showing the blue notch against the reference line.</figcaption></figure>\n    <p><a href=\"calibration.csv\">Download the calibration readings</a> for the Arlen sensor.</p>\n    <footer><img src=\"/brand.svg\" alt=\"Observatory logo\"></footer></article>"
+          },
+          {
+            "url": "https://observatory.example/figures/alignment.svg",
+            "mediaType": "image/svg+xml",
+            "text": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"64\"><path d=\"M20 32H220\" stroke=\"gray\"/><path d=\"M120 5v27\" stroke=\"blue\"/><text x=\"8\" y=\"55\">Reference line / blue notch</text></svg>"
+          },
+          {
+            "url": "https://observatory.example/manual/calibration.csv",
+            "mediaType": "text/csv",
+            "text": "reading,offset\n1,0.2\n"
+          }
+        ]
+      },
+      "parameters": {
+        "turns": [
+          {
+            "question": "Explain how the Arlen sensor is aligned. Include the labelled diagram and a link to the calibration readings for someone doing the setup.",
+            "criteria": "Explain the blue-notch and reference-line alignment with a supporting manual passage. In the guide body include the manual’s alignment diagram as a labelled inline Markdown image and link to the calibration readings. Resolve the manual’s relative URLs against its address. Reject the unrelated brand logo. Listing assets only among source citations is insufficient."
+          }
+        ]
+      }
+    }
+  }
+}

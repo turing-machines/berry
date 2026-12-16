@@ -1,0 +1,8 @@
+{
+  "name": "example.erb-sort",
+  "main": "web/form.mjs#form",
+  "ui": "web",
+  "entries": {
+    "work": "MAIN.md"
+  }
+}

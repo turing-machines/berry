@@ -1,0 +1,6 @@
+{
+  "command": [
+    "ruby",
+    "app.rb"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "example.java-length",
+  "main": "server/form.mjs#form",
+  "ui": "server",
+  "entries": {
+    "work": "MAIN.mjs#work"
+  }
+}

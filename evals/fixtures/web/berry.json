@@ -1,0 +1,5 @@
+{
+  "name": "eval.web",
+  "description": "Exercise a granted web operation through ordinary native execution.",
+  "main": "web.mjs#web"
+}

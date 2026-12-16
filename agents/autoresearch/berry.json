@@ -1,0 +1,8 @@
+{
+  "name": "berry.autoresearch",
+  "description": "Optimize one tracked text file against a fixed benchmark and retain verified improvements on a session branch.",
+  "main": "experiment.mjs#main",
+  "entries": {
+    "propose": "propose.md"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "revision": "document-export-r42",
+  "path": "src/HexKey.java",
+  "issue": "CI-82 fails on JDK 17 because javax.xml.bind is absent. Replace the removed JAXB hex encoder with the JDK 17 standard library. Preserve the public method, uppercase output and behavior for empty input. Keep the dependency list empty.",
+  "source": "import javax.xml.bind.DatatypeConverter;\n\npublic final class HexKey {\n    public static String encode(byte[] id) {\n        return DatatypeConverter.printHexBinary(id);\n    }\n}\n"
+}

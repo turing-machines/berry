@@ -1,0 +1,6 @@
+{
+  "command": [
+    "java",
+    "App.java"
+  ]
+}

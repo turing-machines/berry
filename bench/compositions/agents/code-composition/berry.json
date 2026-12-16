@@ -1,0 +1,8 @@
+{
+  "name": "bench.code-composition",
+  "main": "main.mjs#solve",
+  "entries": {
+    "implement": "implement.md",
+    "review": "review.md"
+  }
+}

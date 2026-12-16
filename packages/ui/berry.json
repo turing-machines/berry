@@ -1,0 +1,7 @@
+{
+  "name": "berry.ui",
+  "entries": {
+    "gen_ui": "gen_ui.mjs#gen_ui",
+    "ui.ground": "ground.mjs#ground"
+  }
+}

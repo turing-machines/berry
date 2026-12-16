@@ -1,0 +1,247 @@
+{
+  "transport": {
+    "sessionPortHeader": "x-berry-port-token",
+    "defaultResponseBytes": 8388608
+  },
+  "admission": [
+    "sessionId",
+    "receipt"
+  ],
+  "receipt": {
+    "fields": [
+      "request",
+      "revision",
+      "input"
+    ],
+    "minRevision": 1
+  },
+  "call": {
+    "fields": [
+      "id",
+      "createdAt"
+    ]
+  },
+  "search": {
+    "fields": [
+      "matches",
+      "coverage"
+    ],
+    "match": [
+      "session",
+      "position",
+      "excerpt"
+    ],
+    "coverage": [
+      "session",
+      "revision",
+      "indexedThrough"
+    ],
+    "excerptLength": 512,
+    "defaultLimit": 10
+  },
+  "session": {
+    "fields": [
+      "id",
+      "status",
+      "revision",
+      "generation",
+      "persist",
+      "createdAt",
+      "updatedAt"
+    ],
+    "pageFields": [
+      "items",
+      "next"
+    ],
+    "statuses": [
+      "ready",
+      "running",
+      "waiting",
+      "waiting-for-input",
+      "completed",
+      "failed",
+      "cancelled",
+      "deadline",
+      "unknown"
+    ],
+    "minRevision": 1,
+    "minGeneration": 0,
+    "minTimestamp": 0,
+    "maxInteger": 9007199254740991,
+    "limit": 100,
+    "cursorLength": 1024
+  },
+  "outcome": {
+    "fields": [
+      "status",
+      "value"
+    ],
+    "statuses": [
+      "completed",
+      "failed",
+      "cancelled",
+      "deadline",
+      "unknown"
+    ]
+  },
+  "retry": {
+    "minAttempt": 2,
+    "minTimestamp": 0,
+    "reasonLength": 1024,
+    "control": "[\\x00-\\x1f\\x7f-\\x9f]"
+  },
+  "progress": {
+    "phases": [
+      "connecting",
+      "reasoning",
+      "tool_args",
+      "generating",
+      "running"
+    ],
+    "detailLength": 128,
+    "control": "[\\x00-\\x1f\\x7f-\\x9f]"
+  },
+  "activity": {
+    "phases": [
+      "started",
+      "finished"
+    ],
+    "control": "[\\x00-\\x1f\\x7f-\\x9f]"
+  },
+  "problem": {
+    "codes": [
+      "invalid",
+      "absent",
+      "conflict",
+      "capacity",
+      "authority",
+      "state",
+      "internal",
+      "unavailable"
+    ],
+    "reason": "^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$",
+    "domain": "^[a-z][a-z0-9.-]{0,127}$",
+    "control": "[\\u0000-\\u001f\\u007f]",
+    "messageLength": 1024,
+    "responseBytes": 4096
+  },
+  "history": {
+    "fields": [
+      "session",
+      "revision",
+      "entries",
+      "next"
+    ],
+    "minRevision": 1,
+    "limit": 100,
+    "cursorLength": 4194,
+    "records": {
+      "message": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "role",
+        "content"
+      ],
+      "model.request": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "instructions",
+        "input",
+        "tools",
+        "turns",
+        "notifications"
+      ],
+      "model.proposal": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "proposals"
+      ],
+      "tool.call": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "binding",
+        "input"
+      ],
+      "call.input": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "binding",
+        "input"
+      ],
+      "tool.result": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "outcome"
+      ],
+      "call.outcome": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "outcome"
+      ],
+      "call.evidence": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "outcome"
+      ],
+      "io.input": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "content"
+      ],
+      "io.output": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "content"
+      ],
+      "thread.published": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "expose",
+        "status"
+      ],
+      "thread.finished": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "status"
+      ],
+      "tool.started": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "binding"
+      ],
+      "tool.finished": [
+        "position",
+        "thread",
+        "call",
+        "type",
+        "status"
+      ]
+    }
+  }
+}

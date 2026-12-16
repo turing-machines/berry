@@ -1,0 +1,6 @@
+{
+  "name": "berry.recall-semantic",
+  "entries": {
+    "recall_semantic": "recall_semantic.mjs#recall_semantic"
+  }
+}

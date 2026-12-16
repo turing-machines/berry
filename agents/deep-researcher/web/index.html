@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Deep Researcher · Berry</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: var(--berry-ground, Canvas); color: var(--berry-foreground, CanvasText); font: var(--berry-type-bodyMedium-size, 1rem)/var(--berry-type-bodyMedium-line, 1.5) var(--berry-font-sans, system-ui) }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1rem, 4vw, 3rem) }
+header h1 { font-size: var(--berry-type-titleLarge-size, 1.375rem); margin: 0 }
+.appearance, .files { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem }
+.workspace { width: min(48rem, calc(100% - 2rem)); margin: 2rem auto 4rem }
+.workspace:not(:has(article)) { margin-top: clamp(3rem, 20vh, 12rem) }
+.workspace > h2 { font-size: var(--berry-type-headlineMedium-size, 1.75rem); line-height: 1.15; text-align: center; margin: 0 0 1.5rem }
+.workspace:has(article) > h2 { display: none }
+article { margin-bottom: 2.5rem; min-width: 0 }
+.question { font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap }
+.activity, .busy, [role=status] { color: var(--berry-muted-foreground) }
+.activity { padding-inline-start: 1.25rem; overflow-wrap: anywhere }
+.activity li { padding-block: .2rem; white-space: pre-wrap }
+.busy { display: flex; align-items: center; gap: .5rem; margin-block: .75rem }
+.compose p { text-align: center; margin: .5rem }
+.report { overflow-wrap: anywhere; overflow-x: auto; margin: 1.5rem 0; font-size: var(--berry-type-bodyLarge-size); line-height: var(--berry-type-bodyLarge-line) }
+.report img { max-width: 100%; height: auto }
+.report pre { overflow: auto }
+.report a { color: inherit; text-underline-offset: .18em }
+.report h1, .report h2 { line-height: 1.2 }
+.report table { border-collapse: collapse }
+.report td, .report th { border: 1px solid var(--berry-border); padding: .4rem .65rem; text-align: start }
+.report blockquote { margin-inline: 0; border-inline-start: 2px solid var(--berry-border); padding-inline-start: 1rem }
+.report { padding-block: 1rem; line-height: 1.65 }
+.report h2 { margin-block-start: 2.2rem; border-block-end: 1px solid var(--berry-border); padding-block-end: .4rem }
+.report h1 { font-size: clamp(1.4rem, 3vw, 2.1rem); text-wrap: balance }
+.report h1 + blockquote { font-size: .9em; line-height: 1.45; margin-block: .75rem 1.25rem }
+.report h1 + blockquote > p:first-child { font: 600 .8em/1.4 var(--berry-font-sans, system-ui); margin: 0 0 .25rem }
+.report a { color: var(--berry-primary) }
+.report :target { scroll-margin-top: 1rem; outline: 2px solid var(--berry-primary); outline-offset: 3px }
+.report .footnote-ref { line-height: 0; font-size: .72em }
+.report .footnotes { font-size: .9em }
+.report .footnote-item { margin-block: .8em }
+.report pre, .report section:has(> eqn), .report table { display: block; max-width: 100%; overflow-x: auto }
+.report blockquote { color: var(--berry-muted-foreground) }
+.report details, article > details { margin-block: 1rem }
+summary { cursor: pointer }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Deep Researcher</h1><div id="appearance"></div></header>
+  <div class="workspace">
+    <h2>What would you like to investigate?</h2>
+    <div id="root"></div>
+  </div>
+</main>
+<script type="module" src="browser.js"></script>
+</body>
+</html>

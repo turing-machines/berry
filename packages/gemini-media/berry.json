@@ -1,0 +1,8 @@
+{
+  "name": "berry.gemini-media",
+  "description": "Generate and collect images, video and music with the operator's Gemini credential.",
+  "entries": {
+    "generate": "generate.mjs#generate",
+    "collect": "collect.mjs#collect"
+  }
+}

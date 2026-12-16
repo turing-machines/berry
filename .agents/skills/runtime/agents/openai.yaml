@@ -1,0 +1,4 @@
+interface:
+  display_name: "Berry Runtime"
+  short_description: "Build Berry agents, author eval scenarios, and compare results"
+  default_prompt: "Use $runtime to build my Berry agent, write a scenario for its expected behavior, run the evaluation, and inspect the evidence."

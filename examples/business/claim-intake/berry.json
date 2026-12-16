@@ -1,0 +1,5 @@
+{
+  "name": "example.claim-intake",
+  "description": "Route a first notice of loss with an evidence checklist for the handler.",
+  "main": "MAIN.mjs#intake"
+}

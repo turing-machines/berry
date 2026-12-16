@@ -1,0 +1,9 @@
+{
+  "name": "berry.mcp",
+  "description": "MCP client package (stdio and Streamable HTTP, MCP 2025/2026) built purely over Berry host process and HTTP primitives.",
+  "entries": {
+    "mcp_list": "mcp.mjs#mcp_list",
+    "mcp_call": "mcp.mjs#mcp_call",
+    "mcp_close": "mcp.mjs#mcp_close"
+  }
+}

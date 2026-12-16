@@ -1,0 +1,8 @@
+{
+  "name": "bench.oolong-composition",
+  "main": "orchestrator.mjs#solve",
+  "entries": {
+    "classify": "classify.md",
+    "verify": "verify.md"
+  }
+}

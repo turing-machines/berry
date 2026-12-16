@@ -1,0 +1,5 @@
+{
+  "name": "example.java-migration",
+  "description": "Build a Java 17 migration wave from dependency and CI evidence.",
+  "main": "MAIN.mjs#plan"
+}

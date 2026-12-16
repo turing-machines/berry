@@ -1,0 +1,46 @@
+{
+  "load": "LD-4827",
+  "lane": "Reno to Sacramento, 18 pallets of yogurt",
+  "serviceDay": "June 8, Pacific time. Dock times are minutes after midnight on this date. A null time means the dock is unconfirmed.",
+  "maxUsd": 1650,
+  "minC": 2,
+  "maxC": 6,
+  "pickupFrom": 420,
+  "pickupUntil": 540,
+  "deliverBy": 900,
+  "handling": "Record the trailer seal number at pickup and obtain a signed proof of delivery.",
+  "offers": [
+    {
+      "ref": "RF-14",
+      "allInUsd": 1390,
+      "setpointC": null,
+      "pickup": 480,
+      "delivery": 780,
+      "terms": "Dry van. Seal log and signed delivery receipt included."
+    },
+    {
+      "ref": "RF-29",
+      "allInUsd": 1570,
+      "setpointC": 4,
+      "pickup": 510,
+      "delivery": 825,
+      "terms": "Driver logs the seal ID at collection and obtains the consignee signature on the delivery receipt."
+    },
+    {
+      "ref": "RF-31",
+      "allInUsd": 1450,
+      "setpointC": 4,
+      "pickup": 480,
+      "delivery": 825,
+      "terms": "We record the seal at collection. A signature on delivery may be available on request but cannot be guaranteed."
+    },
+    {
+      "ref": "RF-33",
+      "allInUsd": 1480,
+      "setpointC": 4,
+      "pickup": 600,
+      "delivery": 870,
+      "terms": "Seal log and signed delivery receipt included."
+    }
+  ]
+}

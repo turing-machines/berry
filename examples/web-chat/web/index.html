@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Berry Chat</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 0; background: var(--berry-ground); color: var(--berry-foreground); font: var(--berry-type-bodyMedium-size)/var(--berry-type-bodyMedium-line) var(--berry-font-sans) }
+    #chat { height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) }
+    .masthead { display: flex; align-items: baseline; gap: 12px; padding: 14px clamp(16px, 4vw, 64px); border-bottom: 1px solid var(--berry-border) }
+    .masthead strong { font-size: var(--berry-type-titleLarge-size) }
+    .masthead span, .progress, #status { color: var(--berry-muted-foreground) }
+    .conversation { min-height: 0; overflow-y: auto }
+    .column { width: min(calc(100% - 32px), 740px); margin: auto }
+    .empty { margin: clamp(48px, 15vh, 150px) 0; font-size: var(--berry-type-headlineMedium-size) }
+    .entry { margin-block: 16px }
+    .publication { width: 100% }
+    .publication iframe { display: block; width: 100%; border: 0 }
+    #chat > footer { padding-block: 4px max(16px, env(safe-area-inset-bottom)) }
+    #status { min-height: 1.5em; margin: 0 4px 4px }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./chat.js"></script>
+</body>
+</html>

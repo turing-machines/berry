@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""npm's shell hook; unrelated projects retain their ordinary shell."""
+import os
+from pathlib import Path
+import sys
+
+event = os.environ.get('npm_lifecycle_event', '')
+package = os.environ.get('npm_package_name', '')
+guarded = package.startswith(('berry-', '@berry/')) and any(part in event for part in ('test', 'eval', 'check', 'build', 'export', 'arch'))
+if event == 'eval:nightly' and any(('eval-nightly.ts ' + operation) in ' '.join(sys.argv[1:]) for operation in ('status', 'stop')):
+    guarded = False
+command = ['/bin/sh', *sys.argv[1:]]
+if guarded:
+    from client import run
+    sys.exit(run(command))
+os.execv('/bin/sh', command)

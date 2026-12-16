@@ -1,0 +1,5 @@
+{
+  "name": "example.echo",
+  "description": "Return a named message without model inference.",
+  "main": "MAIN.mjs#echo"
+}

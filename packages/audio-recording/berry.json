@@ -1,0 +1,9 @@
+{
+  "name": "berry.audio-recording",
+  "entries": {
+    "record_transcribe": "record_transcribe.mjs#record_transcribe"
+  },
+  "dependencies": {
+    "berry.audio": "../audio"
+  }
+}

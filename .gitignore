@@ -1,0 +1,37 @@
+node_modules
+**/dist/*.bundle
+adapters/computer/runtime/
+adapters/acp/bridges/dist/
+adapters/audio/runtime/
+__pycache__/
+.berry/
+workspace/
+!/adapters/workspace/
+!/packages/workspace/
+!/examples/runtimes/workspace/
+.env
+.expo/
+/.playwright-mcp/
+/compilers/langgraph/*.bundle
+/examples/langgraph/*.bundle.json
+/berry-cloud/
+berry-ui/shared/generated/
+berry-ui/host/json-render/dist/
+berry-ui/host/dist/
+/ci-output/
+/ci-evidence/
+
+# Internal research stays local; public documentation is tracked in docs/.
+research/
+/docs-internal/
+/berry/docs/
+# a short persistent temporary root for trials that must stay beneath the checkout
+/.tmp/
+# a second runtime's directory (a federation peer on this host) is runtime-lived state too
+.berry-b/
+
+# Disposable verified build receipts (shared by local sessions).
+.build-cache
+.node-compile-cache/
+# Retained local Cloud development state is not runtime source.
+/cloud/

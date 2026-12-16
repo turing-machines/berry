@@ -1,0 +1,120 @@
+name: Berry CLI
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: CLI update repository
+        type: choice
+        options: [stage, development]
+        default: stage
+      platforms:
+        description: Native CLI release platforms
+        type: choice
+        options: [all, linux-windows, linux, macos]
+        default: all
+permissions:
+  contents: read
+  actions: read
+env:
+  CLI_CHANNEL: ${{ inputs.channel }}
+  BERRY_DEVELOPMENT_REPOSITORY: ${{ vars.BERRY_DEVELOPMENT_REPOSITORY }}
+  BERRY_STAGE_REPOSITORY_ROOT: ${{ vars.BERRY_STAGE_REPOSITORY_ROOT }}
+jobs:
+  platforms:
+    if: gitea.ref == 'refs/heads/main'
+    runs-on: berry-linux
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+    steps:
+      - id: select
+        env:
+          TARGETS: ${{ inputs.platforms == 'all' && '["linux-x64","win32-x64","darwin-arm64"]' || inputs.platforms == 'macos' && '["darwin-arm64"]' || inputs.platforms == 'linux' && '["linux-x64"]' || '["linux-x64","win32-x64"]' }}
+        run: echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
+  qualify:
+    needs: platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.platforms.outputs.targets) }}
+    concurrency:
+      group: cli-${{ matrix.target }}
+      cancel-in-progress: false
+    if: gitea.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.target == 'linux-x64' && 'berry-linux' || matrix.target == 'win32-x64' && 'berry-windows' || 'berry-macos-arm64' }}
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: ./.gitea/actions/toolchain
+      - uses: ./.gitea/actions/ci-cache
+        with: {browser: 'true'}
+      - name: Install CLI dependencies
+        run: npm run dependencies:install
+      - name: Verify the updater
+        run: node scripts/ci-stage.ts cli-updater --source tests/cli-installation.test.ts --source scripts/native-dependencies.ts --source scripts/test.ts --source scripts/dependency-check.ts -- npm test -- tests/cli-installation.test.ts
+      - name: Build the native CLI package
+        id: build
+        shell: bash
+        run: npm run cli:build -- "$CLI_CHANNEL" ci-output/cli
+      - uses: ./.gitea/actions/components
+        with: {ui-token: "${{ secrets.BERRY_UI_SOURCE_TOKEN }}"}
+      - name: Verify installation and CLI commands
+        run: node scripts/ci-stage.ts cli --input scripts/cli-qualify.ts --input ci-output/cli/release.json --input ci-output/cli/${{ steps.build.outputs.target }}/files --output ci-output/cli/qualified.json -- npm run cli:qualify -- ci-output/cli
+      - name: Preserve qualified files and their native receipt
+        run: tar --exclude=${{ matrix.target }}/files/runtime -cf ci-output/package.tar -C ci-output/cli release.json qualified.json ${{ matrix.target }}/files
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cli-package-${{ matrix.target }}
+          path: ci-output/package.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: berry-cli-${{ matrix.target }}-${{ gitea.sha }}
+          path: |
+            ci-output/cli/release.json
+            ci-output/cli/qualified.json
+            ci-evidence/cli/
+            ci-evidence/cli-updater/
+          if-no-files-found: warn
+          retention-days: 14
+  publish:
+    needs: [platforms, qualify]
+    runs-on: berry-linux
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: ./.gitea/actions/toolchain
+      - uses: ./.gitea/actions/ci-cache
+      - run: npm run dependencies:install -- --only .
+      - name: Publish all qualified targets in one release
+        env:
+          TARGETS: ${{ needs.platforms.outputs.targets }}
+          GITEA_TOKEN: ${{ gitea.token }}
+          BERRY_DEVELOPMENT_PUBLISH_TOKEN: ${{ inputs.channel == 'development' && secrets.BERRY_DEVELOPMENT_PUBLISH_TOKEN || '' }}
+          BERRY_STAGE_PUBLISH_TOKEN: ${{ inputs.channel == 'stage' && secrets.BERRY_STAGE_PUBLISH_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          outputs=()
+          pids=()
+          for target in $(jq -r '.[]' <<< "$TARGETS"); do
+            directory="$PWD/ci-input/$target"
+            mkdir -p "$directory"
+            outputs+=("$directory")
+            (
+              node --input-type=module -e '
+                import {downloadReleaseArtifact} from "./scripts/release-transport.ts"
+                await downloadReleaseArtifact(process.env.GITHUB_RUN_ID, "cli-package-" + process.argv[1], process.argv[2])
+              ' "$target" "$directory/artifact.zip"
+              unzip -p "$directory/artifact.zip" package.tar | tar -xf - -C "$directory" release.json qualified.json "$target/files"
+              files="$directory/$target/files"
+              mkdir "$files/runtime"
+              (command -v pigz >/dev/null && pigz -dc "$files/berry.tar.gz" || gzip -dc "$files/berry.tar.gz") | tar -xf - -C "$files/runtime"
+            ) &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          npm run cli:release -- "$CLI_CHANNEL" "${outputs[@]}"

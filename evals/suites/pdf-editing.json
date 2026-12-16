@@ -1,0 +1,9 @@
+{
+  "description": "Retained PDF text, form and page operations through the shared PDF package and Files publication.",
+  "tests": [
+    "tests/pdf-package.test.ts",
+    "tests/pdf-structure.test.ts",
+    "tests/workspace-files.test.ts"
+  ],
+  "cases": []
+}

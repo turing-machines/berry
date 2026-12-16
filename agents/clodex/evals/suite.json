@@ -1,0 +1,45 @@
+{
+  "description": "Verify the terminal coding agent inspects, edits, verifies and reviews workspace code.",
+  "cases": {
+    "fix-bug": {
+      "input": {
+        "prompt": "Create math.mjs with add(a, b), fix any bug, run node test.mjs and review the change."
+      },
+      "run": "observe",
+      "fixtures": [
+        {
+          "requirement": {
+            "kind": "generation"
+          },
+          "routine": "model"
+        },
+        {
+          "requirement": {
+            "kind": "computer.exec"
+          },
+          "routine": "exec"
+        },
+        {
+          "requirement": {
+            "kind": "computer.write_stdin"
+          },
+          "routine": "write_stdin"
+        }
+      ],
+      "graders": [
+        {
+          "id": "fix-bug",
+          "version": "1",
+          "required": true,
+          "assess": "grade",
+          "reads": [
+            "reply"
+          ]
+        }
+      ],
+      "modelMode": "controlled",
+      "timeoutMs": 30000,
+      "evidenceBytes": 2097152
+    }
+  }
+}

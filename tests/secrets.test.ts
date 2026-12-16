@@ -1,0 +1,75 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {existsSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {secretVault} from './fixtures/secrets.ts'
+import {SecretGuard, validateEnvironment} from '../adapters/secrets/environment.ts'
+import {LocalComputerResource} from '../adapters/computer/resource.ts'
+import {Processes} from '../adapters/computer/processes.ts'
+import {Workspace} from '../adapters/workspace/workspace.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+
+const secret = 'fixture-credential-do-not-record'
+const call = {id: 'secret-test', signal: new AbortController().signal}
+
+test('custody encrypts values, authorizes exact destinations, sees rotation and refuses corrupted ciphertext', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-secrets-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const vault = (await secretVault(join(directory, 'custody')))
+  await vault.set('CREDENTIAL', secret, ['process'], 'Fixture credential')
+  assert.equal((await readFile(join(vault.directory, 'vault'))).includes(Buffer.from(secret)), false)
+  assert.deepEqual(await vault.list(), [{name: 'CREDENTIAL', uses: ['process'], hint: 'Fixture credential'}])
+  await assert.rejects(vault.use('CREDENTIAL', 'mcp:https://example.com/mcp', null), /unavailable/)
+  const reopened = (await secretVault(vault.directory))
+  assert.equal((await reopened.use('CREDENTIAL', 'process', null)).value, secret)
+  await vault.set('CREDENTIAL', secret + '-rotated', ['process'])
+  assert.equal((await reopened.use('CREDENTIAL', 'process', null)).value, secret + '-rotated')
+  await vault.remove('CREDENTIAL')
+  await assert.rejects(reopened.use('CREDENTIAL', 'process', null), /unavailable/)
+  await vault.set('CREDENTIAL', secret, ['process'])
+  const sealed = await readFile(join(vault.directory, 'vault')); sealed[sealed.length - 1]! ^= 1
+  // Replace the file, as every custody write does: an in-place rewrite of the
+  // same size within one timestamp tick keeps the version custody authenticated.
+  await writeFile(join(vault.directory, 'tampered'), sealed, {mode: 0o600})
+  await rename(join(vault.directory, 'tampered'), join(vault.directory, 'vault'))
+  await assert.rejects(vault.list(), /authenticated/)
+  await assert.rejects(vault.set('SECOND', 'new-value', ['process']), /authenticated/)
+})
+
+test('exact-value filtering spans all chunk boundaries without changing unrelated text', () => {
+  for (let split = 0; split <= secret.length + 4; split++) {
+    const guard = new SecretGuard([secret]), stream = guard.stream(), input = 'pre:' + secret + ':post'
+    assert.equal(stream.write(input.slice(0, split)) + stream.write(input.slice(split)) + stream.end(), 'pre:[secret withheld]:post')
+    assert.equal(guard.text('ordinary output'), 'ordinary output')
+  }
+  const stream = new SecretGuard(['abc', 'abcdef']).stream()
+  assert.equal(stream.write('a') + stream.write('bcdef:ab') + stream.write('c!') + stream.end(), '[secret withheld]:[secret withheld]!')
+})
+
+test('commands and services share credential injection and filtered output; denied use has no process effect', async t => {
+  assert.throws(() => validateEnvironment([{value: 'literal'} as never]), /Each environment/)
+  assert.throws(() => validateEnvironment([{name: 'TOKEN', value: 'literal', extra: true} as never]), /Each environment/)
+  const directory = await mkdtemp(join(tmpdir(), 'berry-secret-process-')), workspacePath = join(directory, 'workspace')
+  await mkdir(workspacePath)
+  const workspace = new Workspace(workspacePath), vault = (await secretVault(join(directory, 'custody'))), clock = new SystemClock()
+  await vault.set('CREDENTIAL', secret, ['process'])
+  await vault.set('DENIED', secret + '-denied', ['mcp:https://example.com/mcp'])
+  const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock, vault)
+  const processes = new Processes(workspace, clock, computer)
+  t.after(async () => {await processes.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  const fragments: unknown[] = []
+  const result = await processes.exec({command: process.execPath, args: ['-e', 'const value=process.env.TOKEN;process.stdout.write(value.slice(0,5));setTimeout(()=>process.stdout.write(value.slice(5)+":ok"),10)'],
+    environment: [{name: 'TOKEN', secret: 'CREDENTIAL'}]}, {...call, port: {
+    emit: async fragment => {fragments.push(fragment)},
+  }})
+  assert.equal(result.isError, false)
+  assert.equal((result.content as {stdout: string}).stdout, '[secret withheld]:ok')
+  assert.equal(JSON.stringify(fragments).includes(secret), false)
+  const denied = await processes.exec({command: process.execPath, args: ['-e', 'require("fs").writeFileSync("marker","dispatched")'],
+    environment: [{name: 'TOKEN', secret: 'DENIED'}]}, call)
+  assert.equal(denied.isError, true)
+  assert.equal(existsSync(join(workspacePath, 'marker')), false)
+
+})

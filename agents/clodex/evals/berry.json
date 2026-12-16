@@ -1,0 +1,10 @@
+{
+  "name": "berry.clodex.evaluator",
+  "main": "MAIN.mjs#observe",
+  "entries": {
+    "grade": "MAIN.mjs#grade",
+    "model": "MAIN.mjs#model",
+    "exec": "MAIN.mjs#exec",
+    "write_stdin": "MAIN.mjs#write_stdin"
+  }
+}

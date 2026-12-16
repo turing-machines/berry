@@ -1,0 +1,8 @@
+{
+  "name": "berry.publish-recall",
+  "description": "Explicitly publish or remove bounded source documents in a selected retrieval corpus. No automatic source reading or inference.",
+  "entries": {
+    "publish_document": "publish_document.mjs#publish_document",
+    "forget_document": "forget_document.mjs#forget_document"
+  }
+}

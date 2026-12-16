@@ -1,0 +1,31 @@
+name: Pinned client sources
+description: Check out the client repositories selected by the Berry commit
+inputs:
+  directory:
+    description: Berry source checkout
+    default: .
+  ui-token:
+    description: Optional read-only token for mirrors requiring authentication
+runs:
+  using: composite
+  steps:
+    - name: Check out pinned client repositories
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        BERRY_UI_SOURCE_TOKEN: ${{ inputs.ui-token }}
+      run: |
+        node --input-type=module <<'JS'
+        import {spawnSync} from 'node:child_process'
+        const {BERRY_UI_SOURCE_TOKEN: token, ...environment} = process.env
+        const origin = environment.GITHUB_SERVER_URL
+        if (!origin) throw new Error('Expected the source forge origin')
+        const path = 'berry-ui'
+        const result = spawnSync('git', ['submodule', 'update', '--init', '--checkout', '--depth', '1', '--', path], {
+          stdio: 'inherit', timeout: 120000, env: {...environment,
+            ...token && {GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.' + origin.replace(/\/$/, '') + '/.extraheader',
+            GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64')},
+            GIT_TERMINAL_PROMPT: '0'},
+        })
+        if (result.error || result.status !== 0) throw new Error('Pinned source checkout failed: ' + path)
+        JS

@@ -1,0 +1,6 @@
+{
+  "name": "berry.deep-researcher",
+  "description": "Investigate a question on the public web and check each finding against quoted source text.",
+  "main": "js/session.mjs#receive",
+  "ui": "web"
+}

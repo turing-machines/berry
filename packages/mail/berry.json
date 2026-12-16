@@ -1,0 +1,6 @@
+{
+  "name": "berry.mail",
+  "entries": {
+    "mail.receive": "routines/receive.mjs#receive"
+  }
+}

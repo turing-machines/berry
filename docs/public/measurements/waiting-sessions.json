@@ -1,0 +1,57 @@
+{
+  "count": 100000,
+  "concurrency": 100000,
+  "admissions": 64,
+  "admissionMs": 55107.330877,
+  "servingMs": 1088476.396803,
+  "completed": 100000,
+  "failed": 0,
+  "turns": 200000,
+  "verifiedToolPairs": 100000,
+  "peakUnfinished": 100000,
+  "peakProvider": 173,
+  "perSecond": 91.87153740192558,
+  "latencyMs": {
+    "p50": 955587.178879,
+    "p95": 1086060.630511,
+    "p99": 1087466.189948,
+    "max": 1087824.310404
+  },
+  "eventLoopMs": {
+    "p99": 169.607167,
+    "max": 20652.752895
+  },
+  "gc": {
+    "count": 8894,
+    "ms": 303602.2809750112,
+    "maxMs": 6296.92833000049
+  },
+  "base": {
+    "rss": 124178432,
+    "heapTotal": 35840000,
+    "heapUsed": 20467520,
+    "external": 6788505,
+    "arrayBuffers": 320983,
+    "maxRssKiB": 121268
+  },
+  "plateau": {
+    "rss": 4447932416,
+    "heapTotal": 4223672320,
+    "heapUsed": 4170619880,
+    "external": 6657361,
+    "arrayBuffers": 189799,
+    "maxRssKiB": 4343684
+  },
+  "final": {
+    "rss": 17253638144,
+    "heapTotal": 16036900864,
+    "heapUsed": 4222890016,
+    "external": 6683838,
+    "arrayBuffers": 189902,
+    "maxRssKiB": 17878216
+  },
+  "cpu": {
+    "user": 2822619622,
+    "system": 439287421
+  }
+}

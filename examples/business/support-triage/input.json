@@ -1,0 +1,29 @@
+{
+  "routing": "Verified checkout outages go to commerce on-call. Unconfirmed degradation goes to site reliability. Planned copy edits go to content operations.",
+  "tickets": [
+    {
+      "id": "T-711",
+      "site": "Storefront 01",
+      "report": "Three buyers could not pay after 09:40 UTC. Processor shows error PX-17."
+    },
+    {
+      "id": "T-712",
+      "site": "Storefront 02",
+      "report": "Please change the footer opening hours next Monday."
+    },
+    {
+      "id": "T-713",
+      "site": "Storefront 03",
+      "report": "Checkout returns PX-17 since 09:42 UTC."
+    },
+    {
+      "id": "T-714",
+      "site": "Storefront 04",
+      "report": "One reader says the gallery loads slowly on mobile."
+    }
+  ],
+  "monitoring": [
+    "AL-51 at 09:41 UTC: Storefront 01 and Storefront 03 checkout probes fail on processor PX-17.",
+    "Storefront 04 gallery has no synthetic probe."
+  ]
+}

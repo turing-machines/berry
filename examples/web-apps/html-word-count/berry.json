@@ -1,0 +1,8 @@
+{
+  "name": "example.html-word-count",
+  "main": "web/form.mjs#form",
+  "ui": "web",
+  "entries": {
+    "work": "MAIN.mjs#work"
+  }
+}

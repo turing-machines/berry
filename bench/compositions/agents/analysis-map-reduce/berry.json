@@ -1,0 +1,7 @@
+{
+  "name": "bench.analysis-map-reduce",
+  "main": "lead.md",
+  "entries": {
+    "worker": "worker.md"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "example.text-report",
+  "description": "Count the supplied words with an ordinary authored library.",
+  "main": "report.mjs#text_report",
+  "dependencies": {
+    "berry.word-count": "../text/count"
+  }
+}

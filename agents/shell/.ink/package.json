@@ -1,0 +1,19 @@
+{
+  "name": "berry-shell-presentation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@byteland/ink-scroll-bar": "1.0.0",
+    "@kud/ink-ui": "0.47.0",
+    "anser": "2.3.6",
+    "ink": "8.0.0",
+    "lowlight": "3.3.0",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

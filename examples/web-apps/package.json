@@ -1,0 +1,14 @@
+{
+  "name": "berry-web-examples",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "2.1.13",
+    "esbuild": "0.28.2",
+    "express": "5.2.1",
+    "hono": "4.13.27",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "vue": "3.5.47"
+  }
+}

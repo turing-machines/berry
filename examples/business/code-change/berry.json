@@ -1,0 +1,9 @@
+{
+  "name": "example.code-change",
+  "description": "Generate a reviewable Git patch against a supplied source revision.",
+  "main": "MAIN.mjs#patch",
+  "entries": {
+    "draft": "draft.mjs#draft",
+    "change_scope": "change_scope.md"
+  }
+}

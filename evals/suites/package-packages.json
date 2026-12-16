@@ -1,0 +1,8 @@
+{
+  "description": "Package archives, dependency resolution, deployment, rollback and garbage collection.",
+  "tests": [
+    "host/package-foundation.test.ts",
+    "host/runtime-host.test.ts"
+  ],
+  "cases": []
+}

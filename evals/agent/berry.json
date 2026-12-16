@@ -1,0 +1,7 @@
+{
+  "name": "berry.evaluator",
+  "main": "MAIN.mjs#evaluate",
+  "entries": {
+    "review": "review.mjs#review"
+  }
+}

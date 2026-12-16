@@ -1,0 +1,17 @@
+{
+  "question": "Which consents or notices must counsel obtain before closing the acquisition on July 15?",
+  "documents": [
+    {
+      "id": "LEASE-7 §12",
+      "text": "A change of control is deemed an assignment. Prior written consent of the landlord is required for any assignment."
+    },
+    {
+      "id": "CREDIT-2 §8",
+      "text": "The borrower shall notify the lender at least ten business days before a change of control. The lender has no approval right under this section."
+    },
+    {
+      "id": "NDA-4 §3",
+      "text": "Confidential information must be returned on request. This provision survives termination for two years."
+    }
+  ]
+}

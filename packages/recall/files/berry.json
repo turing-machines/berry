@@ -1,0 +1,10 @@
+{
+  "name": "berry.recall-file",
+  "description": "Publish an explicitly selected whole workspace text file through the granted reader, with its original version.",
+  "entries": {
+    "publish_file": "publish_file.mjs#publish_file"
+  },
+  "dependencies": {
+    "berry.publish-recall": "../publication"
+  }
+}

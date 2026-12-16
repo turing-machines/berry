@@ -1,0 +1,3 @@
+[submodule "berry-ui"]
+	path = berry-ui
+	url = ../berry-ui.git

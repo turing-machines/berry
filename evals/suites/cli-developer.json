@@ -1,0 +1,21 @@
+{
+  "description": "CLI installation, concurrent sessions with a controlled model, Shell interruption and client access.",
+  "tests": [
+    "tests/cli-installation.test.ts",
+    "tests/cli-source.test.ts",
+    "tests/cli-quickstart.test.ts",
+    "tests/cli-session-lifecycle.test.ts",
+    "tests/runtime-wire.test.ts",
+    "runtime/control/client.test.ts",
+    "tests/sdk.test.ts",
+    "tests/sdk-embedding.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/shell-interrupted-context.ts"
+    },
+    {
+      "scenario": "evals/scenarios/cli-model-sessions.ts"
+    }
+  ]
+}

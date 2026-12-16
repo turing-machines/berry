@@ -1,0 +1,6 @@
+{
+  "name": "berry.environment",
+  "dependencies": {
+    "berry.ui": "../ui"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": [
+      "ES2024",
+      "DOM",
+      "ESNext.Array"
+    ],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noEmit": true,
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "runtime/**/*.ts",
+    "server/**/*.ts",
+    "adapters/**/*.ts",
+    "packages/**/*.ts",
+    "host/**/*.ts",
+    "utils/**/*.ts",
+    "cli/**/*.ts",
+    "sdk/**/*.ts",
+    "examples/**/*.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts"
+  ]
+}

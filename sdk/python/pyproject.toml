@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "berry-sdk"
+version = "1.0.0"
+description = "Run deployed agents on a Berry runtime from Python."
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["berry"]
+
+[tool.setuptools.package-data]
+berry = ["routes.json", "observations.json"]

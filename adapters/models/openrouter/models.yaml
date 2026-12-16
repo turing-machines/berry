@@ -1,0 +1,2686 @@
+# Configured generation, classification and transcription models; rates are dated list prices.
+# Credentials are supplied by the host. A listed model does not establish account access.
+preference:
+  - deepseek-v4.1-flash-1017-stream
+  - deepseek-v4.1-flash-1017
+  - deepseek-v4.1-flash-stream
+  - deepseek-v4.1-flash
+  - glm-5.3-flash
+  - hy4-flash
+  - opus-5.5-stream
+  - opus-5.5
+  - gpt-6-luna-routed-stream
+  - gpt-6-luna-routed
+  - gpt-6-luna-stream
+  - gpt-6-luna
+  - kimi-k3.1-pro
+  - gemini-4-neon
+  - glm-5.3
+  - nemotron-3-ultra-550b-a55b-free
+  - jev
+  - nemotron-3.5-super-vl-free
+  - ernie-5.5-flash-preview-free
+  - gpt-5.6-luna
+  - jev-1.13
+  - deepseek-v4-flash-0731
+  - gpt-6.2-sol
+  - gpt-6.1-sol-stream
+  - gpt-6.1-sol
+  - deepseek-flash
+  - deepseek-flash-stream
+  - deepseek-flash-non-thinking
+  - gemini-3.8-flash
+  - muse-ember
+  - claude-fable-5.2
+  - gpt-6.1-terra
+  - inkling-2-small
+  - deepseek-v4-pro-0813
+  - gpt-6.2-astra
+  - mimo-v2.6-pro-stream
+  - mimo-v2.6-pro
+  - kimi-k3
+  - d1-ultra
+  - gemini-4-hydrogen
+  - gpt-6-luna-pro
+  - gemini-4-carbon
+  - gemini-3-flash-preview
+  - gemini-3.1-flash-lite
+  - sonnet
+  - minimax-m3
+  - minimax-m3-stream
+  - hy4-preview
+  - nemotron-3.5-lightning-free
+  - gemini-4-argon
+  - gemma-4-26b-a4b-it
+  - grok-4.7-stream
+  - grok-4.7
+  - gpt-6-sol-stream
+  - gpt-6-sol
+  - haiku
+  - haiku-stream
+  - gemini
+  - minimax-m3.1-flash-free-stream
+  - minimax-m3.1-flash-free
+  - gpt-image-2.5-sunburst
+  - gpt-image-2.5-flare
+  - nano-banana-2.1
+  - gpt-image-2
+  - nano-banana-pro
+  - nano-banana-2
+  - flux-2-pro
+  - seedance-2.5
+  - text-embedding-3-small
+models:
+  - key: text-embedding-3-small
+    version: '1'
+    id: openai/text-embedding-3-small
+    metadata: {response_model: text-embedding-3-small, upstream: OpenAI}
+    operation: embedding
+    input_modalities: [text]
+    output_modalities: [vector]
+    interaction: request
+    # OpenAI's /embeddings limit summed across all inputs in one request.
+    max_input_tokens: 300000
+    embedding: {space: openai/text-embedding-3-small/256, dimensions: 256, normalization: l2, purposes: [document, query], max_inputs: 16, max_input_bytes: 8192}
+    settings: {type: object, properties: {}, additionalProperties: false}
+    defaults: {}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.02'}
+    source: https://openrouter.ai/openai/text-embedding-3-small
+    observed_at: '2026-11-19'
+  - key: grok-4.7
+    version: '1'
+    id: x-ai/grok-4.7
+    operation: generation
+    input_modalities: [text, image, file]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 500000
+    max_output_tokens: 450000
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 450000}
+        effort: {enum: [low, medium, high, xhigh]}
+      required: [max_output_tokens]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          only: [xai/zdr]
+          allow_fallbacks: false
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '6'}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.5'}
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '4', min_prompt_tokens: 200000}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '12', min_prompt_tokens: 200000}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '1', min_prompt_tokens: 200000}
+    source: https://openrouter.ai/api/v1/models/x-ai/grok-4.7/endpoints
+    observed_at: '2026-10-12'
+  - key: grok-4.7-stream
+    version: '1'
+    id: x-ai/grok-4.7
+    operation: generation
+    input_modalities: [text, image, file]
+    output_modalities: [text]
+    interaction: stream
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 500000
+    max_output_tokens: 450000
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 450000}
+        effort: {enum: [low, medium, high, xhigh]}
+      required: [max_output_tokens]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          only: [xai/zdr]
+          allow_fallbacks: false
+      stream_timeout: {first_data_ms: 120000, idle_ms: 120000}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '6'}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.5'}
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '4', min_prompt_tokens: 200000}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '12', min_prompt_tokens: 200000}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '1', min_prompt_tokens: 200000}
+    source: https://openrouter.ai/api/v1/models/x-ai/grok-4.7/endpoints
+    observed_at: '2026-10-12'
+  - key: gpt-6-luna-routed
+    version: '1'
+    id: openai/gpt-6-luna
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: request
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.1'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.5'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.01'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.125'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.75'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.02'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.25'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+    observed_at: '2026-10-01'
+  - key: gpt-6-luna-routed-stream
+    version: '1'
+    id: openai/gpt-6-luna
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: stream
+    portLimits:
+        messages: 8192
+        bytes: 8388608
+        pending: 1
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 120000
+        idle_ms: 120000
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.1'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.5'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.01'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.125'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.75'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.02'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.25'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+    observed_at: '2026-10-01'
+  - key: gpt-6-sol
+    version: '1'
+    id: openai/gpt-6-sol
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: request
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '2'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '10'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '2.5'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '4'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '15'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.4'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '5'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-sol/endpoints
+    observed_at: '2026-10-02'
+  - key: gpt-6-sol-stream
+    version: '1'
+    id: openai/gpt-6-sol
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: stream
+    portLimits:
+        messages: 8192
+        bytes: 8388608
+        pending: 1
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 120000
+        idle_ms: 120000
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '2'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '10'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '2.5'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '4'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '15'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.4'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '5'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-sol/endpoints
+    observed_at: '2026-10-02'
+  - key: gpt-6.1-sol-stream
+    version: '1'
+    id: openai/gpt-6.1-sol
+    operation: generation
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    tool_choice: [ auto, none ]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 128000 }
+        effort: { type: string, enum: [ low, medium, high, xhigh, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    # Standard OpenAI-tier endpoints only: fast, ultrafast and flex differ in price and queueing.
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          ignore: [ openai/fast, openai/ultrafast, openai/flex ]
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 120000
+        idle_ms: 120000
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '10' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.1' }
+      - { quantity: input_cache_write, unit: million_tokens, currency: USD, amount: '2.5' }
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '4', min_prompt_tokens: 272000 }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '15', min_prompt_tokens: 272000 }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.2', min_prompt_tokens: 272000 }
+      - { quantity: input_cache_write, unit: million_tokens, currency: USD, amount: '5', min_prompt_tokens: 272000 }
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6.1-sol/endpoints
+    observed_at: '2026-10-19'
+  - key: gpt-6.1-sol
+    version: '1'
+    id: openai/gpt-6.1-sol
+    operation: generation
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    tool_choice: [ auto, none ]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 128000 }
+        effort: { type: string, enum: [ low, medium, high, xhigh, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    # Standard OpenAI-tier endpoints only: fast, ultrafast and flex differ in price and queueing.
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          ignore: [ openai/fast, openai/ultrafast, openai/flex ]
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '10' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.1' }
+      - { quantity: input_cache_write, unit: million_tokens, currency: USD, amount: '2.5' }
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '4', min_prompt_tokens: 272000 }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '15', min_prompt_tokens: 272000 }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.2', min_prompt_tokens: 272000 }
+      - { quantity: input_cache_write, unit: million_tokens, currency: USD, amount: '5', min_prompt_tokens: 272000 }
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6.1-sol/endpoints
+    observed_at: '2026-10-19'
+  - key: opus-5.5
+    version: '1'
+    id: anthropic/claude-opus-5.5
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: request
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1000000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          type: string
+          enum:
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: high
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '4'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '20'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '5'
+    source: https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints
+    observed_at: '2026-10-01'
+  - key: opus-5.5-stream
+    version: '1'
+    id: anthropic/claude-opus-5.5
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: stream
+    portLimits:
+        messages: 8192
+        bytes: 8388608
+        pending: 1
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1000000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          type: string
+          enum:
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: high
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '4'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '20'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '5'
+    source: https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints
+    observed_at: '2026-10-01'
+  - key: gpt-6-luna
+    version: '1'
+    id: openai/gpt-6-luna
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: request
+    tools: true
+    tool_choice:
+      - auto
+      - none
+      - allowed_tools
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+        extra_body:
+          type: object
+          properties:
+            provider:
+              type: object
+              properties:
+                only:
+                  const:
+                    - openai
+                allow_fallbacks:
+                  const: false
+              required:
+                - only
+                - allow_fallbacks
+              additionalProperties: false
+          required:
+            - provider
+          additionalProperties: false
+      required:
+        - max_output_tokens
+        - extra_body
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          only:
+            - openai
+          allow_fallbacks: false
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.1'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.5'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.01'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.125'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.75'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.02'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.25'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+    observed_at: '2026-09-30'
+  - key: gpt-6-luna-stream
+    version: '1'
+    id: openai/gpt-6-luna
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: stream
+    portLimits:
+        messages: 8192
+        bytes: 8388608
+        pending: 1
+    tools: true
+    tool_choice:
+      - auto
+      - none
+      - allowed_tools
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+        extra_body:
+          type: object
+          properties:
+            provider:
+              type: object
+              properties:
+                only:
+                  const:
+                    - openai
+                allow_fallbacks:
+                  const: false
+              required:
+                - only
+                - allow_fallbacks
+              additionalProperties: false
+          required:
+            - provider
+          additionalProperties: false
+      required:
+        - max_output_tokens
+        - extra_body
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          only:
+            - openai
+          allow_fallbacks: false
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.1'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.5'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.01'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.125'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.75'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.02'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.25'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+    observed_at: '2026-09-30'
+  - key: minimax-m3
+    version: '1'
+    id: minimax/minimax-m3
+    operation: generation
+    input_modalities: [ text, image, video ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 524288
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 524288 }
+        extra_body:
+          type: object
+          properties:
+            provider:
+              type: object
+              properties:
+                only: { type: array, items: { type: string, enum: [ parasail/fast ] } }
+              required: [ only ]
+              additionalProperties: false
+          required: [ provider ]
+          additionalProperties: false
+      required: [ max_output_tokens, extra_body ]
+      additionalProperties: false
+    defaults: { max_output_tokens: 16384, extra_body: { provider: { only: [ parasail/fast ] } } }
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.45'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '1.8'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09'
+        }
+    source: https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints
+    observed_at: '2026-11-19'
+  - key: minimax-m3-stream
+    version: '1'
+    id: minimax/minimax-m3
+    operation: generation
+    input_modalities: [ text, image, video ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 524288
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 524288 }
+        extra_body:
+          type: object
+          properties:
+            provider:
+              type: object
+              properties:
+                only: { type: array, items: { type: string, enum: [ parasail/fast ] } }
+              required: [ only ]
+              additionalProperties: false
+          required: [ provider ]
+          additionalProperties: false
+      required: [ max_output_tokens, extra_body ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      extra_body:
+        provider:
+          only: [ parasail/fast ]
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.45'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '1.8'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09'
+        }
+    source: https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints
+    observed_at: '2026-11-19'
+  # Separate model identity: the original V4 Flash slug remains text-only.
+  - key: minimax-m3.1-flash-free-stream
+    version: '1'
+    id: minimax/minimax-m3.1-flash:free
+    operation: generation
+    input_modalities: [ text, image, video ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    tool_choice: [ auto, none ]
+    # OpenRouter's only endpoint supports response_format but not structured_outputs.
+    structured_output: false
+    context_length: 1000000
+    max_output_tokens: 524288
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 524288 }
+        effort: { type: string, enum: [ low, medium, high, xhigh, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    # The free variant: 20 requests per minute; reasoning is mandatory and
+    # OpenRouter's default effort is max, sharing max_output_tokens with text.
+    defaults:
+      max_output_tokens: 65536
+      effort: max
+      stream_timeout:
+        first_data_ms: 120000
+        idle_ms: 120000
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
+      # OpenRouter prices every prompt token of this variant at 0, cached ones
+      # included, and reports cost 0 for responses that read its cache.
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0' }
+    source: https://openrouter.ai/api/v1/models/minimax/minimax-m3.1-flash:free/endpoints
+    observed_at: '2026-10-19'
+  - key: minimax-m3.1-flash-free
+    version: '1'
+    id: minimax/minimax-m3.1-flash:free
+    operation: generation
+    input_modalities: [ text, image, video ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    tool_choice: [ auto, none ]
+    # OpenRouter's only endpoint supports response_format but not structured_outputs.
+    structured_output: false
+    context_length: 1000000
+    max_output_tokens: 524288
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 524288 }
+        effort: { type: string, enum: [ low, medium, high, xhigh, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    # The free variant: 20 requests per minute; reasoning is mandatory and
+    # OpenRouter's default effort is max, sharing max_output_tokens with text.
+    defaults:
+      max_output_tokens: 65536
+      effort: max
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
+      # OpenRouter prices every prompt token of this variant at 0, cached ones
+      # included, and reports cost 0 for responses that read its cache.
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0' }
+    source: https://openrouter.ai/api/v1/models/minimax/minimax-m3.1-flash:free/endpoints
+    observed_at: '2026-10-19'
+  - key: deepseek-v4.1-flash-stream
+    version: '1'
+    id: deepseek/deepseek-v4.1-flash
+    operation: generation
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943718 }
+        effort: { type: string, enum: [ none, low, high, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    # DeepSeek's thinking default is 64K; reasoning and visible text share it.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 120000
+        idle_ms: 120000
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.3'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '1.2'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.006'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-10-16'
+  - key: deepseek-v4.1-flash
+    version: '1'
+    id: deepseek/deepseek-v4.1-flash
+    operation: generation
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943718 }
+        effort: { type: string, enum: [ none, low, high, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    # DeepSeek's thinking default is 64K; reasoning and visible text share it.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.035'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.29'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.001'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-10-16'
+  - key: deepseek-v4.1-flash-1017-stream
+    version: '1'
+    id: deepseek/deepseek-v4.1-flash-1017
+    operation: generation
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    tool_choice: [ auto, none ]
+    # Structured outputs stay undeclared until qualified on this route; the
+    # runtime validates final values locally.
+    structured_output: false
+    context_length: 1048576
+    max_output_tokens: 393216
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 393216 }
+        effort: { type: string, enum: [ none, low, high, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          data_collection: deny
+          preferred_max_latency: { p90: 10 }
+          max_price: { prompt: 0.3, completion: 1.2 }
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006' }
+    source: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints
+    observed_at: '2026-10-19'
+  - key: deepseek-v4.1-flash-1017
+    version: '1'
+    id: deepseek/deepseek-v4.1-flash-1017
+    operation: generation
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    tool_choice: [ auto, none ]
+    # Structured outputs stay undeclared until qualified on this route; the
+    # runtime validates final values locally.
+    structured_output: false
+    context_length: 1048576
+    max_output_tokens: 393216
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 393216 }
+        effort: { type: string, enum: [ none, low, high, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          data_collection: deny
+          preferred_max_latency: { p90: 10 }
+          max_price: { prompt: 0.3, completion: 1.2 }
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006' }
+    source: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints
+    observed_at: '2026-10-19'
+  - key: mimo-v2.6-pro-stream
+    version: '1'
+    id: xiaomi/mimo-v2.6-pro
+    operation: generation
+    input_modalities: [ text, image, video, audio ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    tool_choice: [ auto, none ]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 131072
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      extra_body:
+        provider:
+          order: [ xiaomi ]
+          allow_fallbacks: true
+      stream_timeout:
+        first_data_ms: 120000
+        idle_ms: 120000
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.435' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.87' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.0036' }
+    source: https://openrouter.ai/api/v1/models/xiaomi/mimo-v2.6-pro/endpoints
+    observed_at: '2026-10-19'
+  - key: mimo-v2.6-pro
+    version: '1'
+    id: xiaomi/mimo-v2.6-pro
+    operation: generation
+    input_modalities: [ text, image, video, audio ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    tool_choice: [ auto, none ]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 131072
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      extra_body:
+        provider:
+          order: [ xiaomi ]
+          allow_fallbacks: true
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.435' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.87' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.0036' }
+    source: https://openrouter.ai/api/v1/models/xiaomi/mimo-v2.6-pro/endpoints
+    observed_at: '2026-10-19'
+  - key: deepseek-flash
+    version: '1'
+    id: deepseek/deepseek-v4-flash
+    operation: generation
+    input_modalities: [ text ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048575
+    max_output_tokens: 943717
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943717 }
+        effort: { type: string, enum: [ none, high, xhigh ] }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 8192
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.04704'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09408'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.009408'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-10-16'
+  - key: deepseek-flash-stream
+    version: '1'
+    id: deepseek/deepseek-v4-flash
+    operation: generation
+    input_modalities: [ text ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    structured_output: true
+    context_length: 1048575
+    max_output_tokens: 943717
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943717 }
+        effort: { type: string, enum: [ none, high, xhigh ] }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 8192
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.04704'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09408'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.009408'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-10-16'
+  # Preserve accepted request/stream descriptors; this is another configured mode.
+  - key: deepseek-flash-non-thinking
+    version: '1'
+    id: deepseek/deepseek-v4-flash
+    operation: generation
+    input_modalities: [ text ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048575
+    max_output_tokens: 943717
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 943717 }
+        effort: { type: string, enum: [ none ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 8192
+      effort: none
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.04704'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09408'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.009408'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-10-16'
+  - key: haiku-stream
+    version: '1'
+    id: anthropic/claude-haiku-4.5
+    operation: generation
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    structured_output: true
+    context_length: 200000
+    max_output_tokens: 64000
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 64000 }
+        temperature: { type: number, minimum: 0, maximum: 1 }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5' }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-25'
+  - key: jev
+    version: '1'
+    id: typesafe/jev-1.14
+    operation: classification
+    input_modalities: [ text, image ]
+    output_modalities: [ decisions ]
+    interaction: request
+    context_length: 262144
+    max_input_tokens: 262144
+    settings: { type: object, additionalProperties: false }
+    defaults: {}
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.042'
+        }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
+    source: https://openrouter.ai/api/v1/models?output_modalities=all
+    observed_at: '2026-11-04'
+  - key: haiku
+    version: '1'
+    id: anthropic/claude-haiku-4.5
+    operation: generation
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 200000
+    max_output_tokens: 64000
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 64000 }
+        temperature: { type: number, minimum: 0, maximum: 1 }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5' }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-25'
+  - key: sonnet
+    version: '1'
+    id: anthropic/claude-sonnet-5
+    operation: generation
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1000000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 128000 }
+        effort: { type: string, enum: [ none, low, medium, high, xhigh, max ] }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2' }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '10'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-25'
+  - key: gemini
+    version: '1'
+    id: google/gemini-2.5-flash-lite
+    operation: generation
+    input_modalities: [ text, image, file, audio, video ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65535
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 65535 }
+        temperature: { type: number, minimum: 0, maximum: 2 }
+      required: [ max_output_tokens ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.1'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.4'
+        }
+      - {
+          quantity: input_audio_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.3'
+        }
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-25'
+  # Finite speech recognition through the same audio-capable model. Routing
+  # is pinned to the standard Google endpoints, whose list prices these are.
+  - key: transcribe
+    version: '1'
+    id: google/gemini-2.5-flash-lite
+    operation: transcription
+    input_modalities: [ audio ]
+    output_modalities: [ text ]
+    interaction: request
+    audio: { encoding: pcm_s16le, sample_rate: 16000, channels: 1, max_samples: 240000 }
+    settings:
+      type: object
+      properties:
+        extra_body:
+          type: object
+          properties:
+            provider:
+              type: object
+              properties:
+                only: { const: [ google-vertex, google-ai-studio ] }
+                allow_fallbacks: { const: false }
+              required: [ only, allow_fallbacks ]
+              additionalProperties: false
+          required: [ provider ]
+          additionalProperties: false
+      additionalProperties: false
+    defaults:
+      extra_body:
+        provider:
+          only: [ google-vertex, google-ai-studio ]
+          allow_fallbacks: false
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.1' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.4' }
+      - { quantity: input_audio_tokens, unit: million_tokens, currency: USD, amount: '0.3' }
+    source: https://openrouter.ai/api/v1/models/google/gemini-2.5-flash-lite/endpoints
+    observed_at: '2026-10-18'
+  - key: gpt-image-2.5-sunburst
+    version: '1'
+    id: openai/gpt-image-2.5-sunburst
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 3:2
+            - 2:3
+            - 4:3
+            - 3:4
+            - 16:9
+            - 9:16
+            - 21:9
+            - auto
+        quality:
+          type: string
+          enum:
+            - auto
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+        background:
+          type: string
+          enum:
+            - auto
+            - transparent
+            - opaque
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+      quality: high
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/openai/gpt-image-2.5-sunburst/endpoints
+    observed_at: 2026-10-09
+  - key: gpt-image-2.5-flare
+    version: '1'
+    id: openai/gpt-image-2.5-flare
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 3:2
+            - 2:3
+            - 4:3
+            - 3:4
+            - 16:9
+            - 9:16
+            - 21:9
+            - auto
+        quality:
+          type: string
+          enum:
+            - auto
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+        background:
+          type: string
+          enum:
+            - auto
+            - transparent
+            - opaque
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+      quality: high
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/openai/gpt-image-2.5-flare/endpoints
+    observed_at: 2026-10-09
+  - key: nano-banana-2.1
+    version: '1'
+    id: google/gemini-nano-banana-2.1
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 1:4
+            - 1:8
+            - 2:3
+            - 3:2
+            - 3:4
+            - 4:1
+            - 4:3
+            - 4:5
+            - 5:4
+            - 8:1
+            - 9:16
+            - 16:9
+            - 21:9
+        resolution:
+          type: string
+          enum:
+            - 1K
+            - 2K
+            - 4K
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+      resolution: 2K
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/google/gemini-nano-banana-2.1/endpoints
+    observed_at: 2026-10-09
+  - key: gpt-image-2
+    version: '1'
+    id: openai/gpt-image-2
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 3:2
+            - 2:3
+            - 4:3
+            - 3:4
+            - 16:9
+            - 9:16
+            - 21:9
+            - auto
+        quality:
+          type: string
+          enum:
+            - auto
+            - low
+            - medium
+            - high
+        background:
+          type: string
+          enum:
+            - auto
+            - opaque
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+      quality: high
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/openai/gpt-image-2/endpoints
+    observed_at: 2026-10-09
+  - key: nano-banana-pro
+    version: '1'
+    id: google/gemini-3-pro-image
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 2:3
+            - 3:2
+            - 3:4
+            - 4:3
+            - 4:5
+            - 5:4
+            - 9:16
+            - 16:9
+            - 21:9
+        resolution:
+          type: string
+          enum:
+            - 1K
+            - 2K
+            - 4K
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+      resolution: 2K
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/google/gemini-3-pro-image/endpoints
+    observed_at: 2026-10-09
+  - key: nano-banana-2
+    version: '1'
+    id: google/gemini-3.1-flash-image
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 1:4
+            - 1:8
+            - 2:3
+            - 3:2
+            - 3:4
+            - 4:1
+            - 4:3
+            - 4:5
+            - 5:4
+            - 8:1
+            - 9:16
+            - 16:9
+            - 21:9
+        resolution:
+          type: string
+          enum:
+            - "512"
+            - 1K
+            - 2K
+            - 4K
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+      resolution: 2K
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/google/gemini-3.1-flash-image/endpoints
+    observed_at: 2026-10-09
+  - key: flux-2-pro
+    version: '1'
+    id: black-forest-labs/flux.2-pro
+    operation: image-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - image
+    interaction: request
+    settings:
+      type: object
+      properties:
+        aspect_ratio:
+          type: string
+          enum:
+            - 1:1
+            - 4:3
+            - 3:4
+            - 3:2
+            - 2:3
+            - 16:9
+            - 9:16
+            - 21:9
+            - auto
+        output_format:
+          type: string
+          enum:
+            - png
+            - jpeg
+        seed:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        n:
+          type: integer
+          enum:
+            - 1
+      additionalProperties: false
+    defaults:
+      aspect_ratio: 16:9
+      n: 1
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/images/models/black-forest-labs/flux.2-pro/endpoints
+    observed_at: 2026-10-09
+  - key: seedance-2.5
+    version: '1'
+    id: bytedance/seedance-2.5
+    operation: video-generation
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - video
+      - audio
+    interaction: request
+    settings:
+      type: object
+      properties:
+        duration:
+          type: integer
+          enum:
+            - 4
+            - 5
+            - 6
+            - 7
+            - 8
+            - 9
+            - 10
+            - 11
+            - 12
+            - 13
+            - 14
+            - 15
+            - 16
+            - 17
+            - 18
+            - 19
+            - 20
+            - 21
+            - 22
+            - 23
+            - 24
+            - 25
+            - 26
+            - 27
+            - 28
+            - 29
+            - 30
+        resolution:
+          type: string
+          enum:
+            - 480p
+            - 720p
+        aspect_ratio:
+          type: string
+          enum:
+            - 16:9
+            - 4:3
+            - 1:1
+            - 3:4
+            - 9:16
+            - 21:9
+        generate_audio:
+          type: boolean
+        seed:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+      additionalProperties: false
+    defaults:
+      duration: 5
+      resolution: 720p
+      aspect_ratio: 16:9
+      generate_audio: true
+    pricing:
+      - quantity: reported_usd
+        unit: USD
+        currency: USD
+        amount: "1"
+    source: https://openrouter.ai/api/v1/videos/models
+    observed_at: 2026-10-09
+  # Routed text profiles have no fixed tariff across paid endpoints.
+  - key: glm-5.3-flash
+    version: '1'
+    id: z-ai/glm-5.3-flash
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/z-ai/glm-5.3-flash
+    observed_at: '2026-12-04'
+  - key: hy4-flash
+    version: '1'
+    id: tencent/hy4-flash
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings: {type: object, properties: {max_output_tokens: {}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/tencent/hy4-flash
+    observed_at: '2026-12-04'
+  - key: kimi-k3.1-pro
+    version: '1'
+    id: moonshotai/kimi-k3.1-pro
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/moonshotai/kimi-k3.1-pro
+    observed_at: '2026-12-04'
+  - key: gemini-4-neon
+    version: '1'
+    id: google/gemini-4-neon
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high, xhigh]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-4-neon
+    observed_at: '2026-12-04'
+  - key: glm-5.3
+    version: '1'
+    id: z-ai/glm-5.3
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/z-ai/glm-5.3
+    observed_at: '2026-12-04'
+  - key: nemotron-3-ultra-550b-a55b-free
+    version: '1'
+    id: nvidia/nemotron-3-ultra-550b-a55b:free
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: false
+    context_length: 1000000
+    max_output_tokens: 65536
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, medium, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+    source: https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free
+    observed_at: '2026-12-04'
+  - key: nemotron-3.5-super-vl-free
+    version: '1'
+    id: nvidia/nemotron-3.5-super-vl:free
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1000000
+    max_output_tokens: 131072
+    settings: {type: object, properties: {max_output_tokens: {}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+    source: https://openrouter.ai/nvidia/nemotron-3.5-super-vl:free
+    observed_at: '2026-12-04'
+  - key: ernie-5.5-flash-preview-free
+    version: '1'
+    id: baidu/ernie-5.5-flash-preview:free
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1024000
+    max_output_tokens: 921600
+    settings: {type: object, properties: {max_output_tokens: {}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+    source: https://openrouter.ai/baidu/ernie-5.5-flash-preview:free
+    observed_at: '2026-12-04'
+  - key: gpt-5.6-luna
+    version: '1'
+    id: openai/gpt-5.6-luna
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/openai/gpt-5.6-luna
+    observed_at: '2026-12-04'
+  - key: jev-1.13
+    version: '1'
+    id: typesafe/jev-1.13
+    operation: classification
+    input_modalities: [text]
+    output_modalities: [decisions]
+    interaction: request
+    context_length: 262144
+    max_input_tokens: 262144
+    settings: {type: object, additionalProperties: false}
+    defaults: {}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.042'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+    source: https://openrouter.ai/typesafe/jev-1.13
+    observed_at: '2026-12-04'
+  - key: deepseek-v4-flash-0731
+    version: '1'
+    id: deepseek/deepseek-v4-flash-0731
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/deepseek/deepseek-v4-flash-0731
+    observed_at: '2026-12-04'
+  - key: gpt-6.2-sol
+    version: '1'
+    id: openai/gpt-6.2-sol
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/openai/gpt-6.2-sol
+    observed_at: '2026-12-04'
+  - key: gemini-3.8-flash
+    version: '1'
+    id: google/gemini-3.8-flash
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-3.8-flash
+    observed_at: '2026-12-04'
+  - key: muse-ember
+    version: '1'
+    id: meta/muse-ember
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 524288
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [minimal, low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/meta/muse-ember
+    observed_at: '2026-12-04'
+  - key: claude-fable-5.2
+    version: '1'
+    id: anthropic/claude-fable-5.2
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1000000
+    max_output_tokens: 128000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/anthropic/claude-fable-5.2
+    observed_at: '2026-12-04'
+  - key: gpt-6.1-terra
+    version: '1'
+    id: openai/gpt-6.1-terra
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/openai/gpt-6.1-terra
+    observed_at: '2026-12-04'
+  - key: inkling-2-small
+    version: '1'
+    id: thinkingmachines/inkling-2-small
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [minimal, low, medium, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/thinkingmachines/inkling-2-small
+    observed_at: '2026-12-04'
+  - key: deepseek-v4-pro-0813
+    version: '1'
+    id: deepseek/deepseek-v4-pro-0813
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 393216
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/deepseek/deepseek-v4-pro-0813
+    observed_at: '2026-12-04'
+  - key: gpt-6.2-astra
+    version: '1'
+    id: openai/gpt-6.2-astra
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/openai/gpt-6.2-astra
+    observed_at: '2026-12-04'
+  - key: kimi-k3
+    version: '1'
+    id: moonshotai/kimi-k3
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, high, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/moonshotai/kimi-k3
+    observed_at: '2026-12-04'
+  - key: d1-ultra
+    version: '1'
+    id: liquid/d1-ultra
+    operation: classification
+    input_modalities: [text]
+    output_modalities: [decisions]
+    interaction: request
+    max_input_tokens: 32768
+    settings: {type: object, additionalProperties: false}
+    defaults: {}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.042'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.042'}
+    source: https://openrouter.ai/liquid/d1-ultra
+    observed_at: '2026-12-04'
+  - key: gemini-4-hydrogen
+    version: '1'
+    id: google/gemini-4-hydrogen
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high, xhigh]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-4-hydrogen
+    observed_at: '2026-12-04'
+  - key: gpt-6-luna-pro
+    version: '1'
+    id: openai/gpt-6-luna-pro
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, medium, high, xhigh, max]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/openai/gpt-6-luna-pro
+    observed_at: '2026-12-04'
+  - key: gemini-4-carbon
+    version: '1'
+    id: google/gemini-4-carbon
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-4-carbon
+    observed_at: '2026-12-04'
+  - key: gemini-3-flash-preview
+    version: '1'
+    id: google/gemini-3-flash-preview
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, minimal, low, medium, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-3-flash-preview
+    observed_at: '2026-12-04'
+  - key: gemini-3.1-flash-lite
+    version: '1'
+    id: google/gemini-3.1-flash-lite
+    operation: generation
+    input_modalities: [text, image]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65536
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, minimal, low, medium, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-3.1-flash-lite
+    observed_at: '2026-12-04'
+  - key: hy4-preview
+    version: '1'
+    id: tencent/hy4-preview
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 64000
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [none, low, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/tencent/hy4-preview
+    observed_at: '2026-12-04'
+  - key: nemotron-3.5-lightning-free
+    version: '1'
+    id: nvidia/nemotron-3.5-lightning:free
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: false
+    context_length: 1000000
+    max_output_tokens: 65536
+    settings: {type: object, properties: {max_output_tokens: {}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+    source: https://openrouter.ai/nvidia/nemotron-3.5-lightning:free
+    observed_at: '2026-12-04'
+  - key: gemini-4-argon
+    version: '1'
+    id: google/gemini-4-argon
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 943718
+    settings: {type: object, properties: {max_output_tokens: {}, effort: {enum: [low, medium, high]}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemini-4-argon
+    observed_at: '2026-12-04'
+  - key: gemma-4-26b-a4b-it
+    version: '1'
+    id: google/gemma-4-26b-a4b-it
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: stream
+    portLimits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    tool_choice: [auto, none]
+    structured_output: true
+    context_length: 262144
+    max_output_tokens: 235929
+    settings: {type: object, properties: {max_output_tokens: {}}, additionalProperties: false}
+    defaults: {max_output_tokens: 32768, stream_timeout: {first_data_ms: 120000, idle_ms: 120000}}
+    source: https://openrouter.ai/google/gemma-4-26b-a4b-it
+    observed_at: '2026-12-04'

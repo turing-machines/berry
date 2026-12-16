@@ -1,0 +1,6 @@
+{
+  "name": "berry.ui-reply",
+  "entries": {
+    "ui.reply": "main.mjs#reply"
+  }
+}

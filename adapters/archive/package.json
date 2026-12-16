@@ -1,0 +1,10 @@
+{
+  "name": "berry-archive",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@berry/libarchive": "file:vendor/berry-libarchive-3.8.10.tgz",
+    "@zip.js/zip.js": "2.24.0",
+    "tar-stream": "3.2.2"
+  }
+}

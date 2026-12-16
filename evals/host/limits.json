@@ -1,0 +1,101 @@
+{
+  "revision": 19,
+  "cpu": {
+    "initial": 2,
+    "maximum": 8,
+    "growthStep": 0.5,
+    "growthSeconds": 10,
+    "ordinaryFloor": 1,
+    "critical": 0.25,
+    "reductionFactor": 0.5,
+    "resourceReductionSeconds": 4,
+    "resourceFloor": 0.25,
+    "maximumWorkers": 4
+  },
+  "temperature": {
+    "minimumC": 10,
+    "maximumC": 125,
+    "freshSeconds": 6,
+    "backoffAboveC": 105,
+    "recoverySeconds": 30
+  },
+  "pressure": {
+    "minimumAvailableBytes": 4294967296,
+    "memoryPsiPercent": 1,
+    "cpuPsiPercent": 20,
+    "cpuBusyFraction": 0.75,
+    "ioPsiPercent": 10
+  },
+  "linux": {
+    "memoryBytes": 12884901888,
+    "swapBytes": 1073741824,
+    "jobMemoryBytes": 6442450944,
+    "tasks": 2048,
+    "jobTasks": 1024,
+    "controlCpuWeight": 10000,
+    "jobOomScore": 500
+  },
+  "windows": {
+    "maximumCpus": 1,
+    "criticalShare": 0.25,
+    "collectorLifetimeSeconds": 43200
+  },
+  "lifecycle": {
+    "sampleSeconds": 2,
+    "heartbeatSeconds": 15,
+    "idleSeconds": 30,
+    "sensorStartupSeconds": 30,
+    "queueSeconds": 14400,
+    "queueMaximum": 128,
+    "cancelGraceSeconds": 5,
+    "commandSeconds": 20,
+    "connectSeconds": 20,
+    "requestSeconds": 10,
+    "requestBytes": 1048576,
+    "serviceStopSeconds": 30,
+    "containerStopSeconds": 2,
+    "cleanupQuerySeconds": 10,
+    "cleanupStopSeconds": 15
+  },
+  "journal": {
+    "days": 7,
+    "directoryBytes": 67108864,
+    "reserveBytes": 8388608,
+    "fileBytes": 8388608,
+    "retentionSeconds": 30,
+    "topProcesses": 8,
+    "maximumFanRpm": 15000,
+    "pendingSamples": 16
+  },
+  "storage": {
+    "maintenanceSeconds": 300,
+    "maximumRunSeconds": 1800,
+    "cpuPercent": 25,
+    "memoryBytes": 536870912,
+    "windowsCacheDays": 0.125,
+    "windowsCacheMinimumHours": 0.25,
+    "windowsCacheBatch": 8,
+    "windowsCacheSeconds": 30,
+    "worktreeQuietHours": 3,
+    "worktreeSeconds": 300,
+    "trialDays": 2,
+    "dockerDanglingHours": 0.25,
+    "dockerBuildCacheBytes": 34359738368,
+    "trimMinimumFreeBytes": 16106127360,
+    "dockerImageDays": 0.010416666666666666,
+    "dockerImagesKeep": 2,
+    "reportDays": 7,
+    "reportBytes": 8388608,
+    "reportFileBytes": 1048576,
+    "lockPollMilliseconds": 250
+  },
+  "widget": {
+    "windowSeconds": 1800,
+    "maximumSamples": 1800,
+    "historyFiles": 8,
+    "refreshSeconds": 1,
+    "saveSeconds": 30,
+    "collectorRetrySeconds": 30,
+    "collectorStartSeconds": 5
+  }
+}

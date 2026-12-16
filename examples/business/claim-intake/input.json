@@ -1,0 +1,9 @@
+{
+  "claim": "CL-1703",
+  "report": "A pipe leaked overnight in our unit. The downstairs tenant says water also damaged their ceiling. We shut off the water at 07:15.",
+  "evidence": [
+    "IMG-11: photo of water on the kitchen floor in the insured unit.",
+    "BILL-9: emergency plumber invoice. Cause field is blank."
+  ],
+  "intakeRules": "Send any report of damage to another unit to the liability specialist. On water claims request the plumber cause report and an itemized loss inventory if absent. Otherwise send complete files to standard intake."
+}

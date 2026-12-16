@@ -1,0 +1,161 @@
+#!/usr/bin/python3
+"""Reserve image builds for CI and contain admitted infrastructure containers."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from settings import ModeSelection
+
+
+def install(config, link=Path('/usr/local/bin/docker')):
+    target = Path(__file__).resolve().with_name('daemon.json')
+    executable = target.with_name('docker')
+    if (link.exists() or link.is_symlink()) and (not link.is_symlink() or link.resolve() != executable.resolve()):
+        raise ValueError('Refusing to replace another Docker CLI owner')
+    temporary = target.with_suffix('.new')
+    temporary.write_text(json.dumps({name: config[name] for name in ('dockerHost', 'windowsDirectory')}) + '\n')
+    temporary.chmod(0o644)
+    temporary.replace(target)
+    if not link.is_symlink():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(executable)
+
+
+def image_build(arguments):
+    # Docker and its bundled packages parse options before the command. Stop at
+    # that command: a container's own argv must not become a Docker operation.
+    def command(args, values):
+        index = 0
+        while index < len(args) and args[index].startswith('-'):
+            option = args[index]
+            index += 2 if option in values else 1
+        return args[index:]
+    args = command(arguments, ('--config', '--context', '-c', '--host', '-H', '--log-level', '-l',
+                               '--tlscacert', '--tlscert', '--tlskey'))
+    if not args: return False
+    owner, args = args[0], args[1:]
+    if owner in ('build', 'commit'): return True
+    if owner == 'container': return bool(args) and args[0] == 'commit'
+    if owner in ('image', 'builder'): return bool(args) and args[0] == 'build'
+    if owner == 'buildx':
+        args = command(args, ('--builder',))
+        return bool(args) and (args[0] in ('build', 'bake', 'create', 'replay', 'dap') or args[0] == 'inspect' and '--bootstrap' in args)
+    if owner == 'compose':
+        args = command(args, ('--file', '-f', '--project-name', '-p', '--profile', '--env-file',
+                              '--project-directory', '--parallel', '--progress', '--ansi'))
+        # Compose can build missing images even without --build. Local source
+        # development uses direct prebuilt dependencies, never this implicit path.
+        return bool(args) and args[0] in ('build', 'up', 'create', 'run', 'watch')
+    return False
+
+
+def guarded(arguments, environment, unrestricted=False):
+    # Gitea's installed admission hook owns trusted workflow selection. The
+    # workload service preserves its environment across process reparenting.
+    # CI=true alone is not a Docker build admission; local callers must never
+    # impersonate Gitea or bypass this CLI through the underlying executable.
+    if image_build(arguments) and environment.get('GITEA_ACTIONS') != 'true':
+        raise ValueError('Docker image builds and implicit Compose builds are CI-only; use local source execution or prebuilt dependencies')
+    identifier = environment.get('BERRY_WORKLOAD_ID')
+    endpoint = environment.get('BERRY_WORKLOAD_DOCKER_HOST')
+    if unrestricted:
+        args = list(arguments)
+        # Keep ordinary local containers in the live parent even when its
+        # limits are removed. Returning to Guarded then reaches the SAME work,
+        # and cancellation retains its exact ownership. Explicit remote/context
+        # or parent selections remain outside this local budget.
+        if not identifier or environment.get('DOCKER_CONTEXT') or environment.get('DOCKER_HOST', endpoint) != endpoint:
+            return args
+        position = 0
+        while position < len(args) and args[position].startswith('-'):
+            option = args[position]
+            if option in ('--host', '-H') and position+1 < len(args) and args[position+1] == endpoint: position += 2
+            elif option == '--host=' + str(endpoint): position += 1
+            else: return args
+        if position < len(args) and args[position] == 'container': position += 1
+        if position < len(args) and args[position] in ('run', 'create'):
+            position += 1
+            if any(arg.split('=')[0] == '--cgroup-parent' or 'berry.workload' in arg for arg in args[position:]): return args
+            args[position:position] = ['--cgroup-parent=berry-workloads.slice', '--label=berry.workload=' + identifier]
+        return args
+    if not identifier:
+        raise ValueError('Docker workload has no admission identity')
+    if environment.get('DOCKER_CONTEXT'):
+        raise ValueError('An ambient Docker context cannot override the admitted endpoint')
+    actual = environment.get('DOCKER_HOST', endpoint)
+    if not endpoint or actual != endpoint:
+        raise ValueError('Docker endpoint differs from the admitted local daemon')
+    args = list(arguments)
+    index = 0
+    while index < len(args) and args[index].startswith('-'):
+        option = args[index]
+        if option in ('--host', '-H'):
+            if index + 1 >= len(args) or args[index+1] != endpoint: raise ValueError('Unadmitted Docker host')
+            index += 2
+        elif option.startswith('--host=') and option[7:] == endpoint: index += 1
+        else: raise ValueError('Unsupported Docker global option under the workload guard: ' + option)
+    if index == len(args): return args
+    command = args[index]; position = index + 1
+    if command == 'container' and position < len(args): command = args[position]; position += 1
+    if command == 'image' and position < len(args): command = args[position]; position += 1
+    if command in ('run', 'create'):
+        # GPU/privileged/nested-daemon workloads require separate qualification;
+        # the ordinary CPU parent is not evidence of GPU containment.
+        # The sandbox already pins the first create option. Apply this guard's
+        # identical policy once and still reject any subsequent override.
+        if args[position:position + 1] == ['--pull=never']:
+            del args[position]
+        forbidden = ('--cgroup-parent', '--gpus', '--privileged', '--device', '--runtime', '--restart', '--pull')
+        if any(arg.split('=')[0] in forbidden for arg in args[position:]):
+            raise ValueError('Container requests an unqualified device or cgroup override')
+        if any('berry.workload' in arg for arg in args[position:]): raise ValueError('Reserved container ownership label')
+        args[position:position] = ['--cgroup-parent=berry-workloads.slice', '--label=berry.workload=' + identifier, '--pull=never']
+    elif command in ('start', 'exec', 'restart', 'unpause', 'update', 'compose', 'build', 'buildx', 'pull', 'load', 'import', 'service', 'swarm'):
+        if command not in ('exec', 'start'):
+            raise ValueError('Docker ' + command + ' requires explicit host-budget qualification')
+        # exec options that take values must not be mistaken for a container.
+        j = position
+        while j < len(args) and args[j].startswith('-'):
+            option = args[j].split('=')[0]
+            if option in ('--privileged',): raise ValueError('Privileged exec is not qualified')
+            j += 2 if '=' not in args[j] and option in ('-e','--env','--env-file','-u','--user','-w','--workdir','--detach-keys') else 1
+        if j == len(args): raise ValueError('Missing container')
+        for container in args[j:j+1] if command == 'exec' else args[j:]:
+            info = json.loads(subprocess.check_output(['/usr/bin/docker', '--host', endpoint, 'inspect', container], text=True))[0]
+            if info['HostConfig'].get('CgroupParent') != 'berry-workloads.slice' or info['Config'].get('Labels', {}).get('berry.workload') != identifier:
+                raise ValueError('Cannot execute inside a container owned by another workload')
+    return args
+
+
+if __name__ == '__main__':
+    try:
+        group = Path('/proc/self/cgroup').read_text()
+        match = re.search(r'/berry-workloads.service/work/([a-f0-9]{32})(?:/|\s|$)', group)
+        if not match:
+            # The same installed CLI covers ordinary terminals. Their existing
+            # Docker operations remain outside workload capacity admission.
+            environment = {key: value for key, value in os.environ.items() if not key.startswith('BERRY_WORKLOAD_')}
+            args = guarded(sys.argv[1:], environment, True)
+            os.execve('/usr/bin/docker', ['docker', *args], environment)
+            sys.exit(0)
+        identifier = match[1]
+        if os.environ.get('BERRY_WORKLOAD_ID', identifier) != identifier: raise ValueError('Workload identity differs from its cgroup')
+        # Package environments intentionally omit unrelated host variables.
+        # Recover metadata from the actual group and the installed host,
+        # rather than adding ephemeral IDs to captured product implementations.
+        config = json.loads(Path(__file__).resolve().with_name('daemon.json').read_text())
+        endpoint = config['dockerHost']
+        environment = dict(os.environ, BERRY_WORKLOAD_ID=identifier, BERRY_WORKLOAD_DOCKER_HOST=endpoint)
+        mode = ModeSelection(config['windowsDirectory'])
+        args = guarded(sys.argv[1:], environment, mode.read() == 'unrestricted')
+        # Unrestricted also respects an explicitly selected Docker endpoint.
+        # With no selection, retain the configured local daemon in both modes.
+        if not environment.get('DOCKER_CONTEXT'):
+            environment.setdefault('DOCKER_HOST', endpoint)
+        os.execve('/usr/bin/docker', ['docker', *args], environment)
+    except Exception as error:
+        print('Workload Docker guard: ' + str(error), file=sys.stderr)
+        sys.exit(125)

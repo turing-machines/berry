@@ -1,0 +1,9 @@
+{
+  "name": "berry.mail-composer",
+  "entries": {
+    "compose_email": "compose_email.mjs#compose_email",
+    "deliver_email": "deliver_email.mjs#deliver_email",
+    "observe_email": "observe_email.mjs#observe_email",
+    "send_email": "send_email.mjs#send_email"
+  }
+}

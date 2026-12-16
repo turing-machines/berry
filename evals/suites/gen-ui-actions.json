@@ -1,0 +1,12 @@
+{
+  "description": "Agent UI protocols, renderer data, outgoing actions and permission inspection.",
+  "tests": [
+    "berry-ui/tests/a2ui.test.ts",
+    "adapters/a2ui/protocol.test.ts",
+    "tests/ag-ui.test.ts",
+    "tests/permission-inspection.test.ts",
+    "berry-ui/tests/ui-data.test.ts",
+    "berry-ui/tests/ui-outbox.test.ts"
+  ],
+  "cases": []
+}

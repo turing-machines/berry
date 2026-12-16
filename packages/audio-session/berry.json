@@ -1,0 +1,8 @@
+{
+  "name": "berry.audio-session",
+  "entries": {
+    "audio_call": "audio_call.mjs#audio_call",
+    "voice": "voice.mjs#voice",
+    "dictation": "dictation.mjs#dictation"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "example.vue-slug",
+  "main": "web/form.mjs#form",
+  "ui": "web",
+  "entries": {
+    "work": "MAIN.md"
+  }
+}

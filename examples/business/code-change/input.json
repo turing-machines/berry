@@ -1,0 +1,6 @@
+{
+  "issue": "Fulfillment invoices are charging one extra carton when the order exactly fills the last carton. Return the minimum number of cartons needed. Preserve existing validation and exports.",
+  "revision": "warehouse-r18",
+  "path": "src/cartons.mjs",
+  "source": "export function cartons(units, capacity) {\n  if (!Number.isInteger(units) || units < 0 || !Number.isInteger(capacity) || capacity < 1) {\n    throw new RangeError(\"Expected nonnegative units and positive capacity\")\n  }\n  return Math.floor(units / capacity) + 1\n}\n"
+}

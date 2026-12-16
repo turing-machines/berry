@@ -1,0 +1,16 @@
+{
+  "description": "Native calls and session recovery through the runtime, AG-UI, CLI and Node client.",
+  "tests": [
+    "runtime/control/client.test.ts",
+    "runtime/recovery.test.ts",
+    "host/runtime-host.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/finite.ts"
+    },
+    {
+      "scenario": "evals/scenarios/public-clients.ts"
+    }
+  ]
+}

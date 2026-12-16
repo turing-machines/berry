@@ -1,0 +1,5 @@
+{
+  "name": "example.background-reflection",
+  "description": "Review newly supplied notes and explicitly decide whether to notify.",
+  "main": "reflect.mjs#reflect"
+}

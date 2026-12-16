@@ -1,0 +1,5 @@
+{
+  "name": "berry.support",
+  "description": "Classify a support request and prepare an appropriate response.",
+  "main": "main.md"
+}

@@ -1,0 +1,25 @@
+{
+  "gitea": {
+    "version": "28.2.0",
+    "url": "https://github.com/go-gitea/gitea/releases/download/v28.2.0/gitea-28.2.0-linux-amd64",
+    "sha256": "15681fc615d56611c274f52803fef4d6d5316b620f93b677dd4b831a74e50b9f"
+  },
+  "runner": {
+    "version": "5.2.4",
+    "linux": {
+      "url": "https://gitea.com/gitea/runner/releases/download/v5.2.4/gitea-runner-5.2.4-linux-amd64",
+      "sha256": "674145e627e5c879d72c293a08991458cf73c81124e54afdd40cf6995098a01b"
+    },
+    "windows": {
+      "url": "https://gitea.com/gitea/runner/releases/download/v5.2.4/gitea-runner-5.2.4-windows-amd64.exe",
+      "sha256": "ec4df88c593289e24e7f93dea244f5867ebe9fabe8e542edc8b5e78c7d0b4166"
+    }
+  },
+  "windows": {
+    "powershell": {
+      "version": "7.6.8",
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.6.8/PowerShell-7.6.8-win-x64.zip",
+      "sha256": "b9f074f923c499b51ec99d313da8e9ae90d17a9f3adf00c73d6189f34d908528"
+    }
+  }
+}

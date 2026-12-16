@@ -1,0 +1,60 @@
+name: Locked development toolchain
+description: Install the same checksum-verified tools as a local checkout
+inputs:
+  directory:
+    description: Directory containing mise.toml and mise.lock
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Isolate toolchain state and retain verified downloads
+      id: toolchain
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: |
+        node --input-type=module <<'JS'
+        import {appendFileSync} from 'node:fs'
+        import {join} from 'node:path'
+        import {downloadDistribution, extractArchive} from './adapters/distribution/download.ts'
+        const temporary = process.env.RUNNER_TEMP, cache = process.env.BERRY_CI_CACHE_ROOT, tools = process.env.RUNNER_TOOL_CACHE
+        if (!temporary || !cache || !tools) throw new Error('CI requires its private temporary directory and persistent caches')
+        // Archive and binary digests from this release's verified Sigstore packslip.
+        const version = '2026.10.23', distributions = {
+          'linux-x64': {asset: 688111262,
+            archive: '4be3403954d8e8cdeba93bddd10212ae8ecb69ce549833041805a027b803d996',
+            binary: 'a6ac620e73fb58cefbdfef8fb154856fbd8ae08d75ae88103e4b81daef3a836e'},
+          'win32-x64': {asset: 688111825,
+            archive: '6e18e69bd870e2d33fab27d65c5c44e8db657507bd44796dd0755ebeda503725',
+            binary: '820e6399261eea81d4d167cfeb5b77aa4db4094033a3f6ed0bdf1a4b1b094e8c'},
+          'darwin-x64': {asset: 688111539,
+            archive: '38f56451213155378580a205ffb39ffd516e1ae60a748631a000ada7cc0a9e49',
+            binary: '9c439d85efca0a3529994fabe89de0098a6caae3b4f24e1492e51abc055873e6'},
+          'darwin-arm64': {asset: 688111395,
+            archive: 'b9146f565a02c18dc117e63a9e59ec1cb5189d1602e2cc68b27c0322c2a5908d',
+            binary: '666b62cf0951b0a8ffccbfa832bfad8e19420d2bd5137b0458ce181f4225e835'},
+        }
+        const distribution = distributions[process.platform + '-' + process.arch]
+        if (!distribution) throw new Error('CI requires a verified mise distribution for this platform')
+        const signal = AbortSignal.timeout(5 * 60 * 1000)
+        const archive = join(cache, 'mise-bootstrap', distribution.archive + (process.platform === 'win32' ? '.zip' : '.tar.gz'))
+        await downloadDistribution(`https://api.github.com/repos/jdx/mise/releases/assets/${distribution.asset}`, distribution.archive, archive,
+          {signal, request: (url, options) => fetch(url, {...options, headers: {...options.headers, Accept: 'application/octet-stream'}})})
+        // mise-action verifies this binary in MISE_DATA_DIR before using it.
+        await extractArchive(archive, tools, signal)
+        appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nsha256=${distribution.binary}\n`)
+        appendFileSync(process.env.GITHUB_ENV, [
+          'MISE_DATA_DIR=' + join(tools, 'mise'),
+          'MISE_CONFIG_DIR=' + join(temporary, 'mise-config'),
+          'MISE_STATE_DIR=' + join(temporary, 'mise-state'),
+          'MISE_CACHE_DIR=' + join(cache, 'mise'), '',
+        ].join('\n'))
+        JS
+    - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5
+      with:
+        version: ${{ steps.toolchain.outputs.version }}
+        sha256: ${{ steps.toolchain.outputs.sha256 }}
+        github_token: ''
+        working_directory: ${{ inputs.directory }}
+        install_args: --locked
+        add_shims_to_path: false
+        cache: false

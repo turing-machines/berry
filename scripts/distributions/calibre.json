@@ -1,0 +1,49 @@
+{
+  "catalog": {
+    "name": "Calibre",
+    "description": "Read and edit electronic books while keeping the originals. Downloads calibre when needed.",
+    "publisher": "Berry"
+  },
+  "artifacts": [
+    {
+      "platforms": ["win32-x64"],
+      "source": "https://github.com/kovidgoyal/calibre/releases/download/v9.17.0/calibre-64bit-9.17.0.msi",
+      "sha256": "a91ea9b26af6cd057d8b193b86edb66d1535f7c5cb0a106965fa74f8168a6bd5",
+      "bytes": 240201728,
+      "format": "msi",
+      "command": "PFiles64/Calibre2/calibre-debug.exe"
+    },
+    {
+      "platforms": [
+        "linux-x64"
+      ],
+      "source": "https://github.com/kovidgoyal/calibre/releases/download/v9.17.0/calibre-9.17.0-x86_64.txz",
+      "sha256": "953e4512a6482848cd803c88b6d942e6afca65dc3b67c7d1353ae048d616de53",
+      "bytes": 201590724,
+      "format": "archive",
+      "command": "calibre-debug"
+    },
+    {
+      "platforms": [
+        "linux-arm64"
+      ],
+      "source": "https://github.com/kovidgoyal/calibre/releases/download/v9.17.0/calibre-9.17.0-arm64.txz",
+      "sha256": "3c72bb26196f8339cfb0914224d824ccbaccbb635f0df9c3a55540ae316199bd",
+      "bytes": 188047576,
+      "format": "archive",
+      "command": "calibre-debug"
+    },
+    {
+      "platforms": [
+        "darwin-x64",
+        "darwin-arm64"
+      ],
+      "source": "https://github.com/kovidgoyal/calibre/releases/download/v9.17.0/calibre-9.17.0.dmg",
+      "sha256": "fdab4bd1400996c381845b7a95026f96bd9f68bfec68cf3d49afd458b4717842",
+      "bytes": 357816630,
+      "format": "dmg",
+      "command": "calibre.app/Contents/MacOS/calibre-debug",
+      "directory": "calibre.app"
+    }
+  ]
+}

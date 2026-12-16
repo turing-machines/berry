@@ -1,0 +1,6 @@
+{
+  "name": "example.tui-chat",
+  "description": "A conversational agent with a fullscreen terminal interface.",
+  "main": "MAIN.mjs#main",
+  "ui": "ui"
+}

@@ -1,0 +1,54 @@
+{
+  "invoice": "FRT-482",
+  "shipment": "BL-19",
+  "currency": "USD",
+  "containers": [
+    "CN-A",
+    "CN-B"
+  ],
+  "serviceDate": "2026-09-12",
+  "tariffs": [
+    {
+      "ref": "T-1 §4",
+      "charge": "handling",
+      "from": "2026-01-01",
+      "until": "2026-09-01",
+      "terms": "Assess USD 80.00 for each container unloaded."
+    },
+    {
+      "ref": "T-2 §4",
+      "charge": "handling",
+      "from": "2026-09-01",
+      "until": "2027-01-01",
+      "terms": "The former USD 80.00 equipment charge is withdrawn. Collect USD 90.00 once against the bill of lading, however many boxes it covers."
+    },
+    {
+      "ref": "T-2 §8",
+      "charge": "detention",
+      "from": "2026-09-01",
+      "until": "2027-01-01",
+      "terms": "After the last free day, assess USD 60.00 on each box for every calendar day through its return."
+    }
+  ],
+  "lines": [
+    {
+      "id": "LN-1",
+      "charge": "handling",
+      "billedCents": 18000
+    },
+    {
+      "id": "LN-2",
+      "charge": "detention",
+      "container": "CN-A",
+      "billedCents": 18000
+    }
+  ],
+  "equipment": [
+    {
+      "container": "CN-A",
+      "freeThrough": "2026-09-10",
+      "returned": "2026-09-12",
+      "source": "terminal/gate-338"
+    }
+  ]
+}

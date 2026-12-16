@@ -1,0 +1,6 @@
+{
+  "command": [
+    "node",
+    "ui/game.mjs"
+  ]
+}

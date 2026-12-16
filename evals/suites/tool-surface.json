@@ -1,0 +1,25 @@
+{
+  "description": "Standard agent tools through Berry source, host placement, execution, scoped discovery and durable recovery.",
+  "tests": [
+    "tests/workspace-files.test.ts",
+    "tests/web.test.ts",
+    "tests/web-download.test.ts",
+    "tests/native-mcp-discovery.test.ts",
+    "tests/acp.test.ts",
+    "tests/archive-content.test.ts",
+    "tests/pdf-package.test.ts",
+    "adapters/models/cost.test.ts",
+    "runtime/scheduler/scheduler.test.ts",
+    "runtime/control/client.test.ts",
+    "tests/computer.test.ts",
+    "tests/plumbing-and-mcp-package.test.ts",
+    "tests/workspace-scopes.test.ts",
+    "host/package-foundation.test.ts",
+    "host/runtime-host.test.ts"
+  ],
+  "cases": [
+    {
+      "scenario": "evals/scenarios/mail-admission.ts"
+    }
+  ]
+}
