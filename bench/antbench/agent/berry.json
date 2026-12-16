@@ -1,0 +1,8 @@
+{
+  "name": "berry.bench.antbench",
+  "description": "One seat of an AntBench team: a shell agent that controls one ant.",
+  "main": "seat.mjs#seat",
+  "entries": {
+    "ant": "ant.md"
+  }
+}

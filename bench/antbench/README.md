@@ -1,0 +1,73 @@
+# AntBench team games
+
+[AntBench](https://huggingface.co/datasets/HuggingFaceSwarms/antbench) puts one agent in each ant
+of a team that must carry a load together. Each agent senses only its own surroundings, and the
+world runs in real time. `run.sh` plays one team game with one Berry session per ant and writes
+the evidence and a verdict on whether that evidence supports the score.
+
+```sh
+git clone https://huggingface.co/datasets/HuggingFaceSwarms/antbench
+git -C antbench checkout 30470cdcb11dac66aed753525c6741af561082c6
+OPENROUTER_API_KEY=... bench/antbench/run.sh --dataset antbench \
+  --model deepseek/deepseek-v4.1-flash-1214 --agent-env OPENROUTER_API_KEY
+```
+
+The launcher needs Linux x86-64, Docker, Git, `iptables` and root. `--task` selects the task
+(default `antbench-ant-paper-gates`), `--agents` the number of ants (default 10), `--config` the
+model settings, `--revision` the Berry commit the seats run. `--agent-env NAME` passes a variable
+of the launcher to the seats; `--agent-env NAME=value` sets one.
+
+## What a game consists of
+
+- **World.** The dataset's own `world/entrypoint.sh`, unmodified, in a container on a network of
+  its own with one CPU reserved. The dataset checkout must be clean and at the pinned commit, and
+  the task instruction must match the dataset's recorded prompt version.
+- **Seats.** One container per ant from an image built out of the selected Berry commit
+  (`git archive`, the Node release pinned in `mise.lock`, lockfile dependencies) and the dataset's
+  `antbench` command. Each seat holds only its own ant's credential.
+- **Isolation.** The seat network has no route to the internet, to the world or to other seats.
+  A seat reaches two launcher ports: a relay to the world that serves only the four agent routes
+  (`observe`, `ready`, `action`, `advertise`), and a tunnel to the model provider's hosts. Before
+  play, a probe inside a seat scans every port of its gateway, public addresses and a neighbour
+  seat; the game is abandoned if anything else answers. The task's own channel setting
+  (`ANT_COMMS=none` in every published task) is left as the dataset has it.
+- **Agent.** [agent/ant.md](agent/ant.md) is the whole standing prompt: the sandbox, and the three
+  tool descriptions from the dataset authors' launcher with example commands. It holds no advice
+  about the game. Tools are a shell and file tools.
+- **Messages.** The first message is the authors' one-line seat description followed by the task's
+  `instruction.md`. Whenever a turn ends, the seat receives the authors' loop prompt, for at most 8
+  turns and while the 105-minute loop window is open.
+- **Score.** The world's `result.json`. A separate container without a network replays the saved
+  transcript with the dataset's verifier and derives the config the task settings must produce.
+
+## Evidence and verdict
+
+Each game writes `results/<id>-<task>/`: `manifest.json` (every pin and setting), `isolation.json`,
+`timeline.jsonl` (world clock every 10 s), `filter.json` (relayed, tunnelled and refused requests),
+the world's log, result and transcript, each seat's Berry database, logs, files and round summary,
+`replay.json`, and `report.md`.
+
+The report marks a game **invalid** when the world saved no finished game or the replay, run id,
+ant count or config disagree; such a game has no score. It marks a game **degraded** when the
+world readied a seat at the deadline, a seat applied no command, a session ended before the game
+did while its loop window was open, or the world clock fell below 0.98 of real time. A degraded
+game keeps its score, and the report lists what the harness failed to deliver. Report every game
+played, including invalid and degraded ones.
+
+## Differences from the authors' published setup
+
+The authors' launcher configuration (`experiments/antbench/team.yaml` in `huggingface/legion`) is
+the reference. These differences remain and belong next to any number quoted from this launcher:
+
+| | Reference | Here |
+| --- | --- | --- |
+| Harness | Pi | Berry |
+| Dataset revision | `7e9c910` | `30470cd`, the first to contain the paper tasks |
+| Tool call | `legion-tool world.observe --json '{…}'` from the shell | `/opt/bin/antbench observe '{…}'` from the shell |
+| Turn limit | 300 model turns per loop round | 600 runtime calls per loop round |
+| Reasoning effort | `medium` | the model catalog's default; the catalog offers no `medium` for some models |
+| Seat network | cloud sandbox | no internet; world relay and model tunnel only |
+| Seat machine | one cloud sandbox per ant | containers sharing the host CPUs that the world does not use |
+
+The dataset publishes no leaderboard and the conditions of its figure are not published, so a
+score from here compares only with other games from this launcher at the same pins.
