@@ -3,6 +3,8 @@
 preference:
   - deepseek-v4.1-flash-1017-stream
   - deepseek-v4.1-flash-1017
+  - deepseek-v4.1-flash-1214-stream
+  - deepseek-v4.1-flash-1214
   - deepseek-v4.1-flash-stream
   - deepseek-v4.1-flash
   - glm-5.3-flash
@@ -1301,6 +1303,80 @@ models:
       - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006' }
     source: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints
     observed_at: '2026-10-19'
+  - key: deepseek-v4.1-flash-1214-stream
+    version: '1'
+    id: deepseek/deepseek-v4.1-flash-1214
+    operation: generation
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
+    interaction: stream
+    portLimits: { messages: 8192, bytes: 8388608, pending: 1 }
+    tools: true
+    tool_choice: [ auto, none ]
+    # Structured outputs stay undeclared until qualified on this route; the
+    # runtime validates final values locally.
+    structured_output: false
+    context_length: 1048576
+    max_output_tokens: 393216
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 393216 }
+        effort: { type: string, enum: [ none, low, high, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          data_collection: deny
+          preferred_max_latency: { p90: 10 }
+          max_price: { prompt: 0.3, completion: 1.2 }
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006' }
+    source: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1214/endpoints
+    observed_at: '2026-12-16'
+  - key: deepseek-v4.1-flash-1214
+    version: '1'
+    id: deepseek/deepseek-v4.1-flash-1214
+    operation: generation
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
+    interaction: request
+    tools: true
+    tool_choice: [ auto, none ]
+    # Structured outputs stay undeclared until qualified on this route; the
+    # runtime validates final values locally.
+    structured_output: false
+    context_length: 1048576
+    max_output_tokens: 393216
+    settings:
+      type: object
+      properties:
+        max_output_tokens: { type: integer, minimum: 1, maximum: 393216 }
+        effort: { type: string, enum: [ none, low, high, max ] }
+      required: [ max_output_tokens, effort ]
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          data_collection: deny
+          preferred_max_latency: { p90: 10 }
+          max_price: { prompt: 0.3, completion: 1.2 }
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2' }
+      - { quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006' }
+    source: https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1214/endpoints
+    observed_at: '2026-12-16'
   - key: mimo-v2.6-pro-stream
     version: '1'
     id: xiaomi/mimo-v2.6-pro
