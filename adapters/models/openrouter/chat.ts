@@ -18,6 +18,27 @@ import {envelopeSchema} from '../../../utils/json-schema.ts'
 
 type ChatLimits = Readonly<{requestBytes: number; responseBytes: number; maxOutputTokens: number; contextTokens?: number; structuredOutput: boolean}>
 
+// DeepSeek's chat template writes tool calls as DSML markup. A supplier that
+// cannot parse a call returns the markup as assistant text and finishes with
+// "stop", which would otherwise end the routine with the markup as its answer.
+const textCallMarker = /<｜DSML｜\s*(?:function_calls|calls|invoke)\b/
+const textCall = /<｜DSML｜\s*invoke name="([^"]*)">([\s\S]*?)<\/｜DSML｜\s*invoke>/g
+const textCallParameter = /<｜DSML｜\s*parameter name="([^"]*)" string="(true|false)">([\s\S]*?)<\/｜DSML｜\s*parameter>/g
+
+// Restore the native message shape. Arguments stay as the model wrote them,
+// including repeated members, so the proposal reader reports them for correction.
+export function restoreTextCalls(message: Value, turn: number): Value {
+  if (!isObject(message) || typeof message.content !== 'string' || message.tool_calls !== undefined) return message
+  const start = message.content.search(textCallMarker)
+  if (start < 0) return message
+  const tool_calls = Array.from(message.content.slice(start).matchAll(textCall), ([, name, body], index) => ({
+    id: `call_t${turn}_${index}`, type: 'function', function: {name: name!, arguments: '{' + Array.from(body!.matchAll(textCallParameter),
+      ([, member, text, value]) => JSON.stringify(member) + ':' + (text === 'true' ? JSON.stringify(value) : value!.trim())).join(',') + '}'},
+  }))
+  if (!tool_calls.length) throw new GenerationResponseError('incomplete_tool_call')
+  return {...message, content: message.content.slice(0, start).trim(), tool_calls}
+}
+
 // One provider exchange. Its request and retained answer share the same tool
 // names, output schema and prefix, whether the operator or Cloud funds it.
 export class Chat {
@@ -28,10 +49,12 @@ export class Chat {
   readonly #output: Contract
   readonly #structured: boolean
   readonly #initialPrefix: string
+  readonly #turn: number
 
   constructor(input: GenerationInput, binding: string, limits: ChatLimits, content: Value, media: ReadonlyMap<ToolResult, Value> = new Map()) {
     this.#functions = new ModelFunctions(input.tools)
     this.#binding = binding
+    this.#turn = input.turns.length
     this.#limits = limits
     this.#output = new Contract({output: input.output}, limits.responseBytes)
     this.#structured = structuredOutput(input.output)
@@ -59,6 +82,7 @@ export class Chat {
   }
 
   result(message: Value, usage: TokenUsage | null): GenerationResult {
+    if (this.request.tools) message = restoreTextCalls(message, this.#turn)
     return {...this.#project(message), ...inputCapacity(this.#limits.contextTokens, Number(this.request.max_tokens)), usage, state: {binding: this.#binding, prefix: this.#initialPrefix, message}}
   }
 
