@@ -122,12 +122,14 @@ tar xzf /tmp/berry-node.tar.gz -C "$HOME/.berry-bench/node" --strip-components=1
         metadata.update({
             "session_id": summary["sessionId"],
             "outcome": summary["outcome"]["status"], "elapsed_ms": summary["elapsed_ms"],
-            "dispatched_models": summary["dispatched_models"], "calls": summary["calls"],
         })
         if "error" in summary:
             metadata["error"] = summary["error"]
+        # The task driver reports usage only when it measured dispatches.
+        if not {"dispatched_models", "calls", "usage"} <= summary.keys():
+            return
         usage = summary["usage"]
-        metadata["usage"] = usage
+        metadata.update({"dispatched_models": summary["dispatched_models"], "calls": summary["calls"], "usage": usage})
         if 0 < usage["measuredRequests"] == len(summary["dispatched_models"]):
             context.n_input_tokens = usage["inputTokens"]
             context.n_output_tokens = usage["outputTokens"]
