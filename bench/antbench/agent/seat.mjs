@@ -1,12 +1,15 @@
 // The reference launcher's loop: one prompt at every turn end, for a bounded
 // number of rounds, while the run's loop window is open.
+import {culture} from './culture.mjs'
 import {reflex} from './reflex.mjs'
+export * from './culture.mjs'
 export * from './reflex.mjs'
 
 export const loopPrompt = 'Keep controlling your ant until observe says done. If it already says done, reply with one line and stop.'
 
 /** Play one seat: the task text first, then the loop prompt after every turn. */
 export function seat(input) {
+  if (input.culture) return culture(input)
   if (input.reflex) return reflex(input)
   return next({...input, round: 0, completed: 0, previous: null, rounds: [], checks: []})
 }
@@ -22,6 +25,9 @@ seat.input = {
     roundCalls: {type: 'integer', minimum: 3},
     roundTimeoutMs: {type: 'integer', minimum: 1},
     config: {type: 'object'},
+    // With culture, the ant's model writes rules for its reflexes, and rules spread between neighbours.
+    culture: {type: 'object', additionalProperties: false, required: ['windowMs', 'sliceMs', 'reviseMs', 'margin'], properties: {
+      windowMs: {type: 'integer', minimum: 1000}, sliceMs: {type: 'integer', minimum: 1000}, reviseMs: {type: 'integer', minimum: 1000}, margin: {type: 'number', minimum: 0}}},
     // With reflex, a decision model chooses every move and the seat learns from what each earned.
     reflex: {type: 'object', additionalProperties: false, required: ['periodMoves', 'rewriteMs'], properties: {
       periodMoves: {type: 'integer', minimum: 1}, rewriteMs: {type: 'integer', minimum: 1000}}},

@@ -67,6 +67,14 @@ the condition, and the manifest and report name them. Compare games only within 
   earns less per move than the bar set by the lessons before it is undone. With signals, an ant advertises one
   line of its lessons. Nothing is learned before the game or carried between games, and the seat
   reads only what `observe` returns to its own ant.
+- `--culture` gives every seat the same model and no shell. The model writes rules for the ant's
+  reflexes in a small rule language ([agent/revise.md](agent/revise.md)); an interpreter applies
+  them twice a second to the ant's own senses ([agent/culture.mjs](agent/culture.mjs)). Every
+  90 s the seat measures the new ground the load gained while the ant held it. An ant shows its
+  rules and their score in its signal and takes over a neighbour's rules when they score clearly
+  better; when the load gains no ground the model revises the rules, and a revision that earns
+  less than the rules before it is undone. An ant begins without rules and nothing is carried
+  between games. Needs `--comms text`.
 - `--game-seconds N` ends the game after N seconds of game time through the dataset's own cap,
   `ANT_STOP_AFTER_S`. A capped game is a shorter trial, not the benchmark's one-hour game.
 

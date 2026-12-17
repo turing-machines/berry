@@ -141,7 +141,7 @@ async function main() {
   const {values} = parseArgs({options: {
     dataset: {type: 'string'}, task: {type: 'string', default: 'antbench-ant-paper-gates'}, agents: {type: 'string', default: '10'},
     model: {type: 'string'}, provider: {type: 'string', default: 'openrouter'}, config: {type: 'string', default: '{}'},
-    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, comms: {type: 'string', default: 'none'}, watch: {type: 'boolean', default: false}, reflex: {type: 'boolean', default: false}, 'run-seconds': {type: 'string', default: '7800'}, 'game-seconds': {type: 'string'},
+    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, comms: {type: 'string', default: 'none'}, watch: {type: 'boolean', default: false}, reflex: {type: 'boolean', default: false}, culture: {type: 'boolean', default: false}, 'run-seconds': {type: 'string', default: '7800'}, 'game-seconds': {type: 'string'},
     'agent-env': {type: 'string', multiple: true, default: []}, 'model-host': {type: 'string', multiple: true}, 'agent-ca': {type: 'string'}, revision: {type: 'string', default: 'HEAD'},
   }})
   if (!values.dataset || !values.model) throw new Error('Usage: run.sh --dataset <antbench checkout> --model <provider model id> [--task <task>] [--config <json>]')
@@ -177,7 +177,10 @@ async function main() {
   if (values.watch && values.reflex) throw new Error('--watch and --reflex are separate conditions')
   // A learning seat rewrites its lessons every 150 moves, about every four minutes.
   const reflex = values.reflex ? {periodMoves: 150, rewriteMs: 120_000} : undefined
-  const input = {routine, task: first, until: loopUntil, ...rounds, config, ...(watch && {watch}), ...(reflex && {reflex})}
+  if (values.culture && (values.watch || values.reflex)) throw new Error('--culture is a condition of its own')
+  // Rules are measured in windows of 90 s; the interpreter runs in slices of four minutes.
+  const culture = values.culture ? {windowMs: 90_000, sliceMs: 240_000, reviseMs: 180_000, margin: 0.05} : undefined
+  const input = {routine, task: first, until: loopUntil, ...rounds, config, ...(watch && {watch}), ...(reflex && {reflex}), ...(culture && {culture})}
   const egressHosts = values['model-host'] ?? modelHosts[values.provider]
   if (!egressHosts?.length) throw new Error('Name the model hosts of this provider with --model-host')
   const via = process.env.HTTPS_PROXY ?? process.env.https_proxy
@@ -185,7 +188,8 @@ async function main() {
   const manifest = {
     id, task, seats, launchedUtc: new Date(launched).toISOString(), berryCommit: commit, datasetCommit, promptVersion: prompts.version,
     instructionSha256: sha256(instruction), firstMessageSha256: sha256(first), loopPrompt,
-    comms: values.comms, watch: watch ?? null, reflex: reflex ?? null, gameSeconds,
+    comms: values.comms, watch: watch ?? null, reflex: reflex ?? null, culture: culture ?? null, gameSeconds,
+    ...(culture && {culturePromptSha256: Object.fromEntries(await Promise.all(['revise.md', 'culture.mjs'].map(async file => [file, sha256(await run('git', ['-C', root, 'show', `${commit}:bench/antbench/agent/${file}`]))])))}),
     ...(reflex && {reflexPromptSha256: Object.fromEntries(await Promise.all(['move.md', 'lessons.md', 'reflex.mjs'].map(async file => [file, sha256(await run('git', ['-C', root, 'show', `${commit}:bench/antbench/agent/${file}`]))])))}),
     ...(watch && {watchPromptSha256: sha256(await run('git', ['-C', root, 'show', commit + ':bench/antbench/agent/progress.md']))}), agentPromptSha256: sha256(await run('git', ['-C', root, 'show', `${commit}:bench/antbench/agent/${routine}.md`])),
     worldEnv, provider: values.provider, model: values.model, config, loop: {untilUtc: new Date(loopUntil).toISOString(), ...rounds},

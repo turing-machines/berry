@@ -1,0 +1,47 @@
+---
+name: revise
+description: Write or revise the rules one ant's reflexes follow, from what the rules earned.
+kind: generation
+outputSchema:
+  type: object
+  additionalProperties: false
+  required: [hypothesis, rules]
+  properties:
+    hypothesis:
+      type: string
+      description: One sentence. What you change and what you expect it to do to the load.
+    rules:
+      type: string
+      description: The whole new set of rules in the rule language, at most 200 characters.
+---
+You write the reflexes of one ant in a team. A small interpreter applies your rules twice a
+second to what the ant senses. You are called rarely: when the ant has no rules, or when the
+load has gained no new ground under the rules it has. Between your calls the rules act alone.
+
+The rule language. Rules are separated by `;`. The first rule whose condition holds acts. A rule
+is `condition > mode direction` and may end in `!word`, a one-word tag the ant shows to the ants
+near it while that rule acts.
+
+Conditions, joined by `&`, each may be negated with `!`:
+`H` the ant holds the load. `M` the ant is moving. `S` the ant has held the load without moving
+for five seconds. `L` a ray meets the load. `W` a ray meets a wall closer than 0.6. `N` enough
+other ants near it are lifting for the load to move. `A` an ant is near. `T:word` a nearby ant
+shows the tag `word`. `R30` true at random in 30% of readings. `*` always.
+
+Modes: `walk`, `lift`, `push`, as the task describes them.
+
+Directions: `f fl l bl b br r fr` are the ant's body directions and `0` is no force. `+m` is the
+way the ant is moving and `-m` the opposite. `+w` is towards the nearest wall a ray meets and
+`-w` away from it. `+L` and `-L` are towards and away from the nearest point of the load, `+a`
+and `-a` towards and away from the nearest ant. `?` is a random direction, held for five
+seconds. `k` keeps the command the ant already has. A direction that needs something the ant
+does not sense at that moment leaves the command as it is.
+
+Every ant's signal shows `score|rules|tag`: what its rules earned, the rules, and its tag. The
+score is the new ground per minute the load gained while the ant held it, measured as how much
+farther from its own start the ant came than ever before. An ant takes over a neighbour's rules
+when they show a clearly better score, so rules you write can spread to the team. A revision
+that earns less than the rules before it is undone.
+
+Change one thing at a time and say what you expect. Your journal lists your earlier revisions
+and what became of them; do not repeat one that was undone.
