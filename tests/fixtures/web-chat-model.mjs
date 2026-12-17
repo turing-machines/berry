@@ -2,6 +2,7 @@ import {appendFileSync, existsSync, watch} from 'node:fs'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
+import {toolReceipt} from './openrouter-server.ts'
 
 const echoRelease = Promise.withResolvers()
 const stop = content => ({finish: 'stop', delta: {content}})
@@ -22,7 +23,7 @@ async function webAnswer(input, messages, last, signal) {
       : task === 'Make a checklist' ? 'Preparing checklist' : current?.parts ? 'Inspecting attachments' : null
     return progress ? call('io_write', {value: {progress}}) : stop([...input.conversation.flatMap(turn => turn.messages), ...input.messages].join(' / '))
   }
-  const {status, value} = JSON.parse(last.content)
+  const {status, value} = toolReceipt(last.content)
   if (status !== 'completed') throw new Error('Failed ' + last.tool_call_id + ': ' + JSON.stringify(value))
   if (last.tool_call_id === 'io_write') {
     if (task.startsWith('Prepare a report')) {
@@ -151,7 +152,7 @@ globalThis.fetch = async (resource, init) => {
     }
     const turnTools = [...portableTools, ...messages.slice(turnStart).filter(m => m.role === 'tool')]
     const turnLast = turnTools.at(-1)
-    const result = turnLast && JSON.parse(turnLast.content)
+    const result = turnLast && toolReceipt(turnLast.content)
     const sawNote = messages.some(m => typeof m.content === 'string' && m.content.includes('Read my note'))
     if (message === 'Get the Oslo weather from the MCP example server') {
       const server = {command: process.execPath, args: [fileURLToPath(import.meta.resolve('@modelcontextprotocol/sdk/examples/server/mcpServerOutputSchema.js'))]}
@@ -163,7 +164,7 @@ globalThis.fetch = async (resource, init) => {
       } else if (turnLast.tool_call_id === 'mcp_call') response = toolCall('mcp_close', {server})
       else if (result.value.closed) {
         const reply = turnTools.find(turn => turn.tool_call_id === 'mcp_call')
-        const {temperature, conditions} = JSON.parse(reply.content).value.structuredContent
+        const {temperature, conditions} = toolReceipt(reply.content).value.structuredContent
         response = stop('MCP weather: ' + temperature.celsius + ' C, ' + conditions)
       } else response = stop('MCP connection was not closed.')
     } else if (message === 'Save the second PDF page') {

@@ -13,13 +13,26 @@ export function completion(response: ServerResponse, model: string, delta: objec
 
 type ChatMessage = {role: string; content: string; tool_call_id?: string}
 
+// A native tool message has one metadata line. Its content, when present,
+// runs to the end of that message and may itself contain arbitrary lines.
+export function toolReceipt(text: string) {
+  const end = text.indexOf('\n')
+  if (end < 0) return JSON.parse(text)
+  const receipt = JSON.parse(text.slice(0, end))
+  const separator = '\ncontent\n'
+  assert.equal(receipt.status, 'completed')
+  assert.ok(text.startsWith(separator, end))
+  receipt.value.content = text.slice(end + separator.length)
+  return receipt
+}
+
 // The provider sees a receipt when a tool starts and a later notification
 // carrying the outcome. Correlate the two before the scripted model replies.
 export function deliveredMessages(messages: ChatMessage[]): ChatMessage[] {
   const accepted = new Map<string, string>()
   return messages.flatMap(message => {
     if (message.role === 'tool') {
-      const receipt = JSON.parse(message.content)
+      const receipt = toolReceipt(message.content)
       if (receipt.status === 'accepted' && message.tool_call_id) {
         accepted.set(receipt.callId, message.tool_call_id)
         return {...message, tool_call_id: 'accepted-' + message.tool_call_id}
@@ -40,7 +53,7 @@ export function deliveredMessages(messages: ChatMessage[]): ChatMessage[] {
 export function chatCompletion(messages: ChatMessage[], answer?: string) {
   const results = messages.filter(message => message.role === 'tool')
   if (results.at(-1)?.tool_call_id?.startsWith('accepted-')) return {delta: {content: ''}, finish: 'stop'}
-  const reads = results.filter(result => result.tool_call_id?.startsWith('read-')).map(result => JSON.parse(result.content).value)
+  const reads = results.filter(result => result.tool_call_id?.startsWith('read-')).map(result => toolReceipt(result.content).value)
   const message = reads.at(-1)
   if (message?.done) return {delta: {content: 'Finished.'}, finish: 'stop'}
   const last = results.at(-1)?.tool_call_id
