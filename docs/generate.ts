@@ -29,13 +29,19 @@ function codeExample(source: string, path: string) {
   return fence('js', source, path)
 }
 
-function installGuide(repository: string) {
+function installCommands(repository: string) {
   return [
-    '## Install Berry',
     '**macOS (Apple Silicon) and Linux / WSL (x64)**',
     '```sh\ncurl -fsSL ' + repository + '/install.sh | sh\n```',
     '**Windows (x64) · PowerShell**',
     '```powershell\nirm ' + repository + '/install.ps1 | iex\n```',
+  ].join('\n\n')
+}
+
+function installGuide(repository: string) {
+  return [
+    '## Install Berry',
+    installCommands(repository),
     'Open a new terminal in your project and start Berry Shell.',
     '```sh\nberry\n```',
   ].join('\n\n') + '\n\n'
@@ -64,7 +70,8 @@ export async function generateDocumentation(directory: string, origins: Publicat
   const skill = join(directory, 'public', runtimeSkillFile)
   await mkdir(dirname(skill), {recursive: true})
   const skillSource = await readFile(join(root, '.agents', runtimeSkillFile), 'utf8')
-  await writeFile(skill, skillSource.replaceAll('](/', '](' + origins.documentationOrigin + '/'))
+  await writeFile(skill, skillSource.replaceAll('](/', '](' + origins.documentationOrigin + '/')
+    .replace('<!-- installation -->', installCommands(origins.repositoryOrigin)))
   for (const [source, destination] of Object.entries(publicAssets)) {
     const target = join(directory, 'public', destination)
     await rm(target, {recursive: true, force: true})
@@ -87,7 +94,7 @@ export async function generateDocumentation(directory: string, origins: Publicat
   await writeFile(join(directory, 'content/quickstart.mdx'),
     `---\n${quickstart.yaml}\n---\n\n`
     + installGuide(origins.repositoryOrigin)
-    + quickstart.body.trimStart().replace('../.agents/' + runtimeSkillFile, origins.documentationOrigin + '/' + runtimeSkillFile))
+    + quickstart.body.trimStart().replaceAll('../.agents/' + runtimeSkillFile, origins.documentationOrigin + '/' + runtimeSkillFile))
   await copyFile(join(root, 'docs/sandboxes.md'), join(directory, 'content/sandboxes.md'))
   // Use the same Minimalism tokens as the Console for both color schemes.
   await writeFile(join(directory, 'minimalism.css'), styleSheet('minimalism') + '\n' + await readFile(join(root, documentationTheme), 'utf8'))

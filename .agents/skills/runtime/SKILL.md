@@ -9,7 +9,11 @@ Build the agent around the user's input, the decision it must make and the obser
 
 ## Set up access
 
-Follow the [source setup](/quickstart#run-from-source) to prepare the CLI. Use `git rev-parse HEAD` in the checkout to identify the source. From an agent project, use the [source command](/quickstart#use-berry-in-your-own-project) or substitute `node /absolute/path/to/berry/cli/main.ts` for `berry`.
+Run `berry --version` to check for an existing installation. If Berry is missing, run the [installer](/quickstart#install-berry) for the current platform. Open a new terminal if needed, then verify the installation with `berry --version` and `berry runtime current` in the project.
+
+<!-- installation -->
+
+For development from a Berry checkout, follow the [source setup](/quickstart#run-from-source). Use `git rev-parse HEAD` in the checkout to identify the source. From an agent project, use the [source command](/quickstart#use-berry-in-your-own-project) or substitute `node /absolute/path/to/berry/cli/main.ts` for `berry`.
 
 Use `berry COMMAND --help` for available options. Find a page in the [documentation index](/llms.txt) or search through the [MCP endpoint](/api/mcp). Read the page as Markdown and check its [source revision](/publication.json) when comparing it with a checkout. [Read Berry docs from an agent](/markdown/agents)
 

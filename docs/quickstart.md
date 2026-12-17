@@ -29,7 +29,11 @@ Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli
 
 ## Set up with your coding agent
 
-To teach another coding agent how to build Berry routines, give it the [runtime skill](../.agents/skills/runtime/SKILL.md). The same file is in `.agents/skills/runtime/SKILL.md` in the checkout.
+Paste this prompt into your coding agent’s chat in your project to install the [runtime skill](../.agents/skills/runtime/SKILL.md) and Berry.
+
+```text title="Copy for agent"
+Install the Berry skill from ../.agents/skills/runtime/SKILL.md in this project and install the Berry runtime.
+```
 
 ## Use Berry in your own project
 

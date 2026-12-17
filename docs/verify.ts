@@ -120,12 +120,15 @@ export async function verifyPublication(origin: string, revision?: string, local
     assert.ok(JSON.stringify(page.content).includes(publication.runtime))
     const quickstart = pages.get('/quickstart')!
     const skillURL = publication.documentationOrigin + '/skills/runtime/SKILL.md'
-    assert.ok(quickstart.includes(skillURL) && JSON.stringify(page.content).includes(skillURL), 'Quickstart must link to the runtime skill')
+    const prompt = /^```text title="Copy for agent"\n([^\n]+)\n```$/m.exec(quickstart)?.[1]
+    assert.ok(prompt?.includes(skillURL) && JSON.stringify(page.content).includes(skillURL), 'The agent setup prompt must link to the runtime skill')
     const skill = await read(new URL(skillURL).pathname)
     assert.match(skill, /^---\r?\nname: runtime\r?\n/)
     assert.ok(skill.includes('## Set up access'))
-    assert.ok(quickstart.includes('curl -fsSL ' + publication.repositoryOrigin + '/install.sh | sh'))
-    assert.ok(quickstart.includes('irm ' + publication.repositoryOrigin + '/install.ps1 | iex'))
+    for (const guide of [quickstart, skill]) {
+      assert.ok(guide.includes('curl -fsSL ' + publication.repositoryOrigin + '/install.sh | sh'))
+      assert.ok(guide.includes('irm ' + publication.repositoryOrigin + '/install.ps1 | iex'))
+    }
     assert.match(quickstart, /^```sh\nberry\n```$/m)
     for (const match of skill.matchAll(/\]\(([^)\s]+)\)/g)) {
       const href = match[1]!
