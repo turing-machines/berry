@@ -444,7 +444,7 @@ export class Session {
         if (graph.content.ref !== active.content.ref) {
           active = await restoreGraph(graph)
         }
-        const binding = active.resolve(record.binding)
+        const binding = active.get(record.binding)!
         const wait = record.parent && calls.get(record.parent)?.record.suspension?.wait
         const call = session.#construct(thread, parent, binding, input, permissions, budget, tokenBudget, stateCapability, deadline, access, state.background,
           !!(wait && wait.operation === 'call' && wait.id === record.id && wait.io?.input),
@@ -940,7 +940,7 @@ export class Session {
     deadline: number, access: ChildAccess, background: boolean, lendInput: boolean, linkage: Linkage, state?: CallState,
     inputPort?: Port, outputPort?: Port, timerSequence?: number, sequenceOffset = 0): Call {
     const id = callId(this.id, this.#calls.size + 1 + sequenceOffset)
-    if (binding.executor.releaseRetained) this.#uses()
+    if (binding.releaseRetained) this.#uses()
     return new Call({id, ...(this.access.scope && {scope: this.access.scope}), threadId, parent,
       ...(!parent && {onInput: (value: Value, change: Transition<void>) => {
         // A new turn can adopt the operator's current connection. Retained

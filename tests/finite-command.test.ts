@@ -66,7 +66,7 @@ test('a finite command runs in the selected local workspace and recovers its ori
 })
 
 
-test('deleting a parked chat releases its admitted process after the workspace binding changes', {timeout: 30000}, async t => {
+test('a chat resumes after a workspace change and releases only its admitted process', {timeout: 30000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-delete-process-'))
   const owners = join(root, 'owners')
   const workspace = join(root, 'workspace'), nextWorkspace = join(root, 'next')
@@ -76,6 +76,13 @@ test('deleting a parked chat releases its admitted process after the workspace b
   const command = original.facilities[0]![1]
   let childId = ''
   const chat: Executor = {async execute(ctx) {
+    if (ctx.resumption?.operation === 'io.read') {
+      if (ctx.resumption.message.done) return {status: 'completed', value: null}
+      assert.deepEqual(ctx.operation.list(), [])
+      assert.throws(() => ctx.operation.list([command.id]), /unavailable/)
+      await ctx.io.write(ctx.resumption.message.value)
+      return {continuation: ctx.continuation!, wait: {operation: 'io.read'}}
+    }
     const child = await ctx.call(command.id, {command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], yield_time_ms: 10})
     childId = child.id
     const outcome = await child.wait()
@@ -83,7 +90,7 @@ test('deleting a parked chat releases its admitted process after the workspace b
     return {continuation: {position: 'waiting', state: null}, wait: {operation: 'io.read'}}
   }}
   const store = await SQLiteStore.open(join(root, 'runtime.sqlite'), {entries: 64, valueBytes: 2097152, pending: 16, timeoutMs: 5000})
-  const config = {id: 'local', history: new History('local', store, store.limits), identify: randomUUID, clock: new SystemClock(),
+  const config = {id: 'local', custody: 'supervisor', history: new History('local', store, store.limits), identify: randomUUID, clock: new SystemClock(),
     limits: {sessions: 4, calls: 8, dispatches: 4, receipts: 16, cleanupMs: 5000, valueBytes: 262144, io: {messages: 4, bytes: 4096}}}
   let runtime: ReturnType<typeof assembleControl>
   t.after(async () => {
@@ -92,18 +99,30 @@ test('deleting a parked chat releases its admitted process after the workspace b
     await store.close()
     await rm(root, {recursive: true, force: true})
   })
-  runtime = assembleControl({...config, bindings: [command, {id: 'chat', body: null, imports: {[command.id]: command.id}, executor: chat}]})
+  const entry = {id: 'chat', body: null, imports: {[command.id]: command.id}, executor: chat,
+    packageOrigin: {name: 'chat', root: 'sha256:' + 'a'.repeat(64)}}
+  runtime = assembleControl({...config, bindings: [command, entry]})
   const grant = {scope: 'operator', permissions: ['chat', command.id], deadline: Date.now() + 30000}
   const {sessionId} = await runtime.start('chat', null, {...grant, persist: true, id: 'saved-chat'})
   assert.equal((await runtime.waitSession(grant.scope, sessionId, undefined, t.signal, 'settled')).status, 'waiting-for-input')
-  await runtime.suspend(sessionId)
+  await runtime.resident(sessionId).detach()
   await runtime.close()
   assert.equal(await original.computer.processes.resident(childId, sessionId), true)
   const replacement = next.facilities[0]![1]
   assert.notDeepEqual(replacement.body, command.body)
-  runtime = assembleControl({...config, bindings: [replacement]})
+  runtime = assembleControl({...config, bindings: [replacement, entry]})
   const client = runtime.connect({...grant, entries: [], deleteSessions: true})
   try {
+    await runtime.recoverOwned(t.signal)
+    const request = {value: 'continue', requestId: 'message'}
+    const accepted = await client.writeSessionInput(sessionId, request, t.signal)
+    const session = await runtime.attach(sessionId)
+    assert.deepEqual(await session.read(t.signal), {done: false, value: request.value})
+    assert.equal(session.readCall(childId).outcome?.status, 'completed')
+    assert.equal((await runtime.waitSession(grant.scope, sessionId, undefined, t.signal, 'settled')).status, 'waiting-for-input')
+    await runtime.suspend(sessionId)
+    assert.deepEqual(await client.writeSessionInput(sessionId, request, t.signal), accepted)
+    assert.equal(runtime.active, 0)
     const [owner] = (await readdir(owners, {withFileTypes: true})).filter(entry => entry.isDirectory())
     const identity = join(owners, owner!.name, 'owner.json')
     const receipt = await readFile(identity, 'utf8')

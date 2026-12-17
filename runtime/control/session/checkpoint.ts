@@ -113,6 +113,10 @@ export function sessionMetadata(value: unknown): Saved {
   return value as Saved
 }
 
+function needsRelease(call: CallCustody) {
+  return call.phase !== 'ready' && call.retainsResource
+}
+
 // Only dispatched resource owners need their original operands for teardown.
 // Neither the agent nor a saved continuation participates in this lookup.
 export async function readRetainedUses(id: string, metadata: Content, frames: readonly Frame[], history: History,
@@ -124,7 +128,7 @@ export async function readRetainedUses(id: string, metadata: Content, frames: re
   const refs: string[] = []
   for (const frame of frames) {
     const call = readCallCustody(frame.id, frame.content)
-    if (call.phase === 'ready' || call.retainsResource === false) continue
+    if (!needsRelease(call)) continue
     const graphId = call.linkage ?? root
     if (typeof graphId !== 'string') throw new Error('Missing admitted resource linkage')
     let graph = graphs.get(graphId)
@@ -135,14 +139,12 @@ export async function readRetainedUses(id: string, metadata: Content, frames: re
     }
     const original = graph.bindings.get(call.binding)
     if (!original) throw new Error('Missing admitted binding: ' + call.binding)
-    const release = linker.retainedRelease(original, call.retainsResource)
-    if (release === null) throw new SessionRefused('The original resource owner for ' + call.binding
+    const release = linker.retainedRelease(original)
+    if (!release) throw new SessionRefused('The original resource owner for ' + call.binding
       + ' is unavailable. Saved history is retained until release can be confirmed.', 'SESSION_RELEASE_UNCONFIRMED')
-    if (release) {
-      uses.push({call, release})
-      refs.push(call.input)
-      if (call.outcome) refs.push(call.outcome.value)
-    }
+    uses.push({call, release})
+    refs.push(call.input)
+    if (call.outcome) refs.push(call.outcome.value)
   }
   if (!uses.length) return []
   const values = await history.contentByRef(journal, refs, signal)
@@ -311,14 +313,18 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
   // Only an admitted model exchange owns compact input references. Other arguments are opaque.
   const sources = new Map<string, {graph: RetainedLinkage; contract: Contract; imports: Readonly<Record<string, string>>
     exchange: boolean; input: Content; outcome: Outcome | null}>()
-  const usage = new Map<Binding['definition'], 'settled' | 'pending'>()
+  const pending = new Set<Binding['definition']>()
+  const resources = new Set<Binding['definition']>()
   const dependencies = new Set<string>()
   for (const record of records) {
     const parent = record.parent === null ? undefined : sources.get(record.parent)
     const graph = record.linkage ? graphs.get(record.linkage)! : parent?.graph ?? retained
     const binding = graph.bindings.get(record.binding), input = content.get(record.input)
     if (!binding || !input) throw new Error('Exact retained binding or input is unavailable')
-    if (!record.outcome || !usage.has(binding)) usage.set(binding, record.outcome ? 'settled' : 'pending')
+    // Fork reconstruction invokes the original selector even for a settled call.
+    // Resource custody can outlive execution independently.
+    if (!record.outcome || record.release !== 'released' || record.fork) pending.add(binding)
+    if (needsRelease(record)) resources.add(binding)
     const contract = contracts.get(binding.contract.$ref)!
     const exchange = isModelExchangeCall({contract: contract.definition, parentImports: parent?.imports, bindingId: binding.id,
       isTool: !!record.tool, isInternal: !!record.internal})
@@ -466,5 +472,5 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
   const program = saved.program ? content.get(saved.program)! : undefined
   return {limits, retained, activeGraph, program, lineage, recording: saved.recording, title: saved.title, origin: saved.origin,
     ...(saved.slotConfigs && {slotConfigs: saved.slotConfigs}),
-    graphs, contents: {contracts, read, usage}, authority, rootBudget, calls, threads, ports}
+    graphs, contents: {contracts, read, pending, resources}, authority, rootBudget, calls, threads, ports}
 }

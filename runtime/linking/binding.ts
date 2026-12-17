@@ -12,12 +12,14 @@ export type BindingDefinition = ContractDefinition & Readonly<{id: string; body:
 export type BindingSource = Omit<BindingDefinition, 'executor' | 'execution' | 'body' | 'authorize' | 'resource'> & Readonly<{execution: string | null; pending: boolean; body: Content}>
 
 // A retained descriptor is evidence of the selected graph, never an executor.
-type Descriptor = Omit<BindingDefinition, 'executor'> & {executor: null; metadata: Pick<Executor, 'implementation' | 'readsCaller' | 'proposalsOnly' | 'stateScope'>}
+type Descriptor = Omit<BindingDefinition, 'executor'> & {executor: null; metadata: Pick<Executor, 'implementation' | 'readsCaller' | 'proposalsOnly' | 'stateScope'>
+  releaseRetained?: Executor['releaseRetained']}
 
 export class Binding {
   readonly definition
   readonly body: Content
   readonly #executor: Executor | undefined
+  readonly releaseRetained: Executor['releaseRetained']
   readonly resource: SessionResource | undefined
   readonly contract: Contract
   // A native placement can withdraw an effect while its input is streaming.
@@ -80,6 +82,7 @@ export class Binding {
       ...(definition.executor.restoreRelease && {restoreRelease: definition.executor.restoreRelease.bind(definition.executor)}),
       ...(definition.executor.releaseRetained && {releaseRetained: definition.executor.releaseRetained.bind(definition.executor)}),
       ...(definition.executor.release && {release: definition.executor.release.bind(definition.executor)})})
+    this.releaseRetained = definition.executor ? this.#executor!.releaseRetained : definition.releaseRetained
     const metadata = definition.executor ? this.#executor! : definition.metadata
     const origin = definition.packageOrigin
     if (origin !== undefined) checkPackageOrigin(origin)

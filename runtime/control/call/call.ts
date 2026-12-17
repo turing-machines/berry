@@ -232,7 +232,7 @@ export class Call implements RetainedUse {
     // A supplier can throw before returning its receipt. The session must
     // still request release from every other admitted owner.
     try {
-      return this.#binding.executor.releaseRetained?.({id: this.id, sessionId: this.#journal.sessionId, threadId: this.#threadId,
+      return this.#binding.releaseRetained?.({id: this.id, sessionId: this.#journal.sessionId, threadId: this.#threadId,
         input: this.input.value, outcome: this.#state.outcome, sessionEnded, ...(threadEnded && {threadEnded})}, signal)
     } catch (error) {return Promise.reject(error)}
   }
@@ -1612,7 +1612,7 @@ export class Call implements RetainedUse {
 
   reconcile(): Promise<void> | undefined {
     if (!this.#restored || !this.#effects || !Call.uncertain(this.#state) || sameValue(this.#state.evidence, receiptUnavailable)) return
-    if (this.#binding.executor.lookup) return this.#lookup(this.#binding.executor.lookup)
+    if (this.#binding.available && this.#binding.executor.lookup) return this.#lookup(this.#binding.executor.lookup)
   }
 
   async #lookup(lookup: NonNullable<Executor['lookup']>): Promise<void> {
@@ -1784,7 +1784,7 @@ export class Call implements RetainedUse {
     const timer = wait?.operation === 'timer.delay' ? wait.timer : null
     return {frames: [retain => {
       content?.forEach(retain)
-      return encodeCallFrame(state, {thread: this.#threadId, deadline: this.deadline, retainsResource: this.#effects && !!this.#binding.executor.releaseRetained,
+      return encodeCallFrame(state, {thread: this.#threadId, deadline: this.deadline, retainsResource: this.#effects && !!this.#binding.releaseRetained,
         imports: this.#binding.imports, parentImports: this.#parent ? this.#parent.#binding.imports : undefined,
         access: this.#access, timerSequence: timer?.id ?? this.#timerSequence}, retain, this.#limits.valueBytes, this.#callOutcome)
     }], apply: () => {

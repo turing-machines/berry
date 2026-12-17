@@ -67,23 +67,16 @@ export class Linker {
 
   // Only the physical owner can relinquish an admitted external use.
   // Looking up this hook never loads the executable or its dependencies.
-  retainedRelease(original: Binding['definition'], required: boolean | undefined) {
+  retainedRelease(original: Binding['definition']) {
     const id = original.id, body = original.body.$ref
     const owner = this.#bindings.get(id)
-    // Executable source can disappear. An opaque native call without a
-    // custody receipt still needs its supplier to attest whether it held a use.
-    if (!required && original.execution !== null && !owner?.executor.releaseRetained) return
-    if (owner && owner.body.ref !== body && owner.executor.restoreRelease) {
-      const release = owner.executor.restoreRelease(body)
-      if (release) return release
-    }
-    if (owner?.body.ref !== body || required && !owner.executor.releaseRetained) return null
-    return owner.executor.releaseRetained
+    return owner?.body.ref === body ? owner.releaseRetained : owner?.executor.restoreRelease?.(body)
   }
 
   async restore(graph: RetainedLinkage, contents: {
     contracts: ReadonlyMap<string, Contract>
-    usage: ReadonlyMap<Binding['definition'], 'settled' | 'pending'>
+    pending: ReadonlySet<Binding['definition']>
+    resources: ReadonlySet<Binding['definition']>
     read(refs: Iterable<string>): Promise<ReadonlyMap<string, Content>>
   }, signal: AbortSignal, adopt: (close: NonNullable<Loaded['close']>) => void, updates: Map<string, Binding> | undefined, loadedBindings: Map<string, Binding>): Promise<Linkage> {
     signal.throwIfAborted()
@@ -91,9 +84,9 @@ export class Linker {
     const bindings = new Map<string, Binding>()
     const missing: {item: Binding['definition']; changed: boolean}[] = []
     const match = (item: Binding['definition'], current: Binding) => {
-      const pending = contents.usage.get(item) === 'pending'
+      const pending = contents.pending.has(item)
       const binding = current.retained(item, contents.contracts, this.#byteLimit, pending)
-      if (!binding) return false
+      if (!binding || contents.resources.has(item) && !binding.releaseRetained) return false
       bindings.set(item.id, binding)
       if (!pending && binding !== current) updates?.set(item.id, current)
       return true
@@ -110,7 +103,7 @@ export class Linker {
     signal.throwIfAborted()
     if (missing.length) {
       const sources = missing.map(({item}) => Object.freeze({
-        id: item.id, execution: item.execution, pending: contents.usage.get(item) === 'pending',
+        id: item.id, execution: item.execution, pending: contents.pending.has(item),
         ...contents.contracts.get(item.contract.$ref)!.definition,
         ...(item.packageOrigin && {packageOrigin: item.packageOrigin}), body: bodies.get(item.body.$ref)!, imports: item.imports,
       }))
@@ -132,11 +125,15 @@ export class Linker {
           loadedBindings.set(item.id, current)
           continue
         }
-        // Keep an uncalled, withdrawn native import in the graph hash only.
-        // Never replace an admitted call, a package or a changed implementation.
-        if (!current && !changed && item.execution === null && !item.packageOrigin && item.id !== graph.root && !contents.usage.has(item)) {
+        // A package can lose a host tool when placement changes. Keep the
+        // original graph and receipts without granting the replacement.
+        const optional = !current && (!changed || graph.bindings.get(graph.root)!.packageOrigin)
+          && item.execution === null && !item.packageOrigin && item.id !== graph.root && !contents.pending.has(item)
+        const resource = contents.resources.has(item)
+        const releaseRetained = optional && resource ? this.retainedRelease(item) : undefined
+        if (optional && (!resource || releaseRetained)) {
           const binding = new Binding({id: item.id, body: bodies.get(item.body.$ref)!.value, imports: item.imports,
-            ...contents.contracts.get(item.contract.$ref)!.definition, executor: null, metadata: item}, this.#byteLimit)
+            ...contents.contracts.get(item.contract.$ref)!.definition, executor: null, metadata: item, releaseRetained}, this.#byteLimit)
           bindings.set(item.id, binding)
           this.#log?.emit('info', 'linkage.unavailable', {targetId: item.id, valueId: content.ref, phase: 'restore', outcome: 'skipped'})
           continue
