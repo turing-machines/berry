@@ -92,7 +92,7 @@ if (args[0] === 'runtime' || args[0] === '--serve-local') {
       {windowsHide: true, signal: t.signal, env})
     return result.stdout.trim()
   }
-  const interact = async (answer: string | undefined, args = ['session', 'read', 'test-session'], environment = env) => {
+  const interact = async (answer: string | readonly [string, string] | undefined, args = ['session', 'read', 'test-session'], environment = env) => {
     // cmd /c reparses a quoted executable when later arguments also contain
     // quotes. Resolve the installed launcher from cwd, as an interactive shell does.
     const file = windows ? 'berry.cmd' : join(bin, 'berry')
@@ -100,14 +100,18 @@ if (args[0] === 'runtime' || args[0] === '--serve-local') {
       {cwd: bin, env: {...environment, TERM: 'xterm'}, cols: 100, rows: 30, useConptyDll: true})
     const cancel = () => child.kill()
     t.signal.addEventListener('abort', cancel, {once: true})
-    let output = '', answered = false
+    let output = '', consumed = 0
+    const answers = typeof answer === 'string' ? [answer] : [...answer ?? []]
     child.onData(chunk => {
       output += chunk
-      if (!answered && answer !== undefined && /update now\? \[y\/N\]/i.test(output)) {answered = true; child.write(answer)}
+      if (answers.length && /update now\? \[y\/N\]/i.test(output.slice(consumed))) {
+        consumed = output.length
+        child.write(answers.shift()!)
+      }
     })
     try {
       const code = await new Promise<number>(resolve => child.onExit(result => resolve(result.exitCode)))
-      return {code, output, answered}
+      return {code, output, answered: consumed > 0}
     } finally {
       t.signal.removeEventListener('abort', cancel)
       // ConPTY's output worker outlives the shell unless its owner releases it.
@@ -264,6 +268,10 @@ if (args[0] === 'runtime' || args[0] === '--serve-local') {
     assert.equal(deferred.code, 0, deferred.output)
     assert.match(deferred.output, /build 1 → 2\.[\s\S]*Interrupt it and update now\?/)
     assert.match(deferred.output, /"pending":\{"build":2/)
+    const queued = await interact('n\r', [])
+    assert.equal(queued.code, 0, queued.output)
+    assert.match(queued.output, /Interrupt it and update now\?/)
+    assert.match(queued.output, /Running Berry build 1/)
     assert.equal(await launch('berry', ['--version']), 'berry build 1 (111111111111)')
     assert.equal((await LocalEndpoint.read()).url, host.url)
     assert.deepEqual(JSON.parse(await launch('berry', ['update', '--json'])), {pending: {build: 2, revision: revision(2)}})
@@ -282,11 +290,11 @@ if (args[0] === 'runtime' || args[0] === '--serve-local') {
     assert.doesNotMatch(unchanged.output, /update available|interrupt|\[y\/N\]/i)
     assert.equal((await resumed.readSession(active.sessionId, t.signal)).id, active.sessionId)
     await selectFirstFixture()
-    const immediate = await interact('yes\r', ['update'])
+    const immediate = await interact(['y\r', 'yes\r'], [])
     assert.ok(immediate.answered, immediate.output)
     assert.equal(immediate.code, 0, immediate.output)
     assert.match(immediate.output, /build 1 → 2\.[\s\S]*Interrupt it and update now\?/)
-    assert.match(immediate.output, /"installed":\{"build":2/)
+    assert.match(immediate.output, /Using Berry build 2/)
     assert.equal(await launch('berry', ['--version']), 'berry build 2 (222222222222)')
     // The already shipped launcher probes download/--help with piped stdio.
     // Its failure must leave the old selection live and hand off the update.

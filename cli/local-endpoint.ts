@@ -14,6 +14,7 @@ export type LocalCredentials = Pick<LocalAccess, 'token' | 'managementToken'>
 // The supervisor owns discovery across coordinator replacements. Its child
 // holds physical custody until exit, including if the supervisor dies first.
 export class LocalEndpoint {
+  static readonly restartTimeout = 60000
   static readonly workspaceHeader = 'x-berry-workspace'
   static readonly terminalPath = '/local/terminal'
   static readonly stopPath = '/local/stop'
@@ -77,7 +78,7 @@ export class LocalEndpoint {
       })
     } finally {
       if (restarting) {
-        const opening = AbortSignal.timeout(60000)
+        const opening = AbortSignal.timeout(this.restartTimeout)
         while (!await this.current()) await wait(100, undefined, {signal: opening})
       }
     }

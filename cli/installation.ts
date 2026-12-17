@@ -24,6 +24,7 @@ export const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 const installationTimeout = 10 * 60 * 1000
 const execute = promisify(execFile)
 const commandCheckInterval = 60 * 60 * 1000
+const interruptQuestion = 'Some local work cannot resume after a restart. Interrupt it and update now? [y/N] (Enter keeps the update queued)'
 const binary = process.platform === 'win32' ? 'node.exe' : 'node'
 const bootstrapDirectory = 'download'
 type Update = Readonly<{installed: Build} | {pending: Build}>
@@ -71,12 +72,13 @@ export async function localHostRestart() {
   const running = resolve(dirname(await realpath(manifest)), '../../..')
   if (!await installedBuild(running) || await berryEntry(running) !== entry) return
   return async () => {
-    const signal = AbortSignal.timeout(60000)
-    await LocalEndpoint.withProfile(signal, async access => {
+    // The updater holds the profile through store inspection. The replacement's
+    // startup budget starts only after the selected build is available.
+    await LocalEndpoint.withProfile(AbortSignal.timeout(installationTimeout), async access => {
       if (access) return
       const current = await selected(dirname(running))
       await startLocalProcess({entry: await berryEntry(current), binary: join(current, binary), args: process.argv.slice(2),
-        log: LocalEndpoint.log}, signal)
+        log: LocalEndpoint.log}, AbortSignal.timeout(LocalEndpoint.restartTimeout))
     })
   }
 }
@@ -135,7 +137,7 @@ async function pendingUpdate(base: string): Promise<Pending | undefined> {
 
 // Both foreground activation and deferred activation hold the installation
 // lease. The profile lease fences local startup through inspection and selection.
-async function activate(base: string, pending: Pending, signal: AbortSignal, interrupt?: ConfirmUpdate): Promise<Update> {
+async function activate(base: string, pending: Pending, signal: AbortSignal, interrupt?: ConfirmUpdate, progress?: Progress): Promise<Update> {
   const directory = join(base, pending.directory)
   const candidate = await installedBuild(directory)
   if (!candidate) throw new Error('The prepared CLI has no build identity')
@@ -146,7 +148,9 @@ async function activate(base: string, pending: Pending, signal: AbortSignal, int
   if (resolve(LocalEndpoint.directory) !== pending.profile) throw new Error('This update is waiting for the local runtime in ' + pending.profile)
   const applied = await LocalEndpoint.whileStopped(signal, async store => {
     // Decode saved work with the candidate's own reader before publishing it.
+    progress?.start('Checking saved sessions with Berry build ' + candidate.build + '…')
     await execute(join(directory, binary), [await berryEntry(directory), '--inspect-store', store], {windowsHide: true, signal})
+    progress?.start('Activating Berry build ' + candidate.build + '…')
     await save(join(base, 'current'), pending.directory + '\n', signal)
   }, interrupt && (() => interrupt(installed, candidate)))
   return applied ? {installed: candidate} : {pending: candidate}
@@ -177,9 +181,9 @@ async function startUpdateWorker(base: string, signal: AbortSignal, prepare = fa
   } finally {await log.close()}
 }
 
-async function finishPending(base: string, pending: Pending, signal: AbortSignal, interrupt?: ConfirmUpdate) {
+async function finishPending(base: string, pending: Pending, signal: AbortSignal, interrupt?: ConfirmUpdate, progress?: Progress) {
   let result: Update
-  try {result = await activate(base, pending, signal, interrupt)}
+  try {result = await activate(base, pending, signal, interrupt, progress)}
   catch (error) {
     // A rejected candidate must not prevent a later corrected release. An
     // interrupted attempt retains the prepared bytes and its durable intent.
@@ -194,10 +198,14 @@ async function finishPending(base: string, pending: Pending, signal: AbortSignal
 export async function updateCLI(base: string, signal: AbortSignal,
   offer?: {check: 'always' | 'hourly'; confirm: ConfirmUpdate}, progress?: Progress, interrupt?: ConfirmUpdate): Promise<Update> {
   progress?.start('Waiting for CLI update lock…')
-  const release = await databaseLease(join(base, 'update.lock'), AbortSignal.any([signal, AbortSignal.timeout(offer ? 2000 : installationTimeout)]))
+  // Shell joins an activation already in progress before choosing which build
+  // to run. Only the opportunistic check on other commands can leave early.
+  const lockTimeout = offer?.check === 'hourly' ? 2000 : installationTimeout
+  const release = await databaseLease(join(base, 'update.lock'), AbortSignal.any([signal, AbortSignal.timeout(lockTimeout)]))
   try {
     const pending = await pendingUpdate(base)
-    if (pending && !offer) return await finishPending(base, pending, signal, interrupt)
+    if (pending && (!offer || offer.check === 'always' && pending.profile === resolve(LocalEndpoint.directory)))
+      return await finishPending(base, pending, signal, interrupt, progress)
     const current = await selected(base), build = await installedBuild(current)
     if (!build) throw new Error('The selected CLI package has no build identity')
     if (pending) return {installed: build}
@@ -244,7 +252,7 @@ export async function updateCLI(base: string, signal: AbortSignal,
     await syncDirectory(base)
     const prepared = {directory: name, profile: resolve(LocalEndpoint.directory)}
     await save(join(base, 'pending'), JSON.stringify(prepared), signal)
-    return await finishPending(base, prepared, signal, interrupt)
+    return await finishPending(base, prepared, signal, interrupt, progress)
   } finally {release()}
 }
 
@@ -336,19 +344,21 @@ async function offerCLIUpdate(args: readonly string[], invocation: Invocation, d
   let updating = false
   try {
     const signal = abort.signal
-    const confirm: ConfirmUpdate = async (current, candidate) => {
+    const ask = async (current: Build, candidate: Build, question: string) => {
       progress.stop()
       try {
-        updating = await confirmUpdate(current, candidate, 'Update now? [y/N] (Enter to skip and run build ' + current.build + ')',
-          AbortSignal.any([signal, AbortSignal.timeout(installationTimeout)]))
+        updating = await confirmUpdate(current, candidate, question, AbortSignal.any([signal, AbortSignal.timeout(installationTimeout)]))
+        return updating
       }
       catch (error) {abort.abort(error); throw error}
-      return updating
     }
-    const result = await updateCLI(base, signal, {check: args.length ? 'hourly' : 'always', confirm}, progress)
+    const confirm: ConfirmUpdate = (current, candidate) =>
+      ask(current, candidate, 'Update now? [y/N] (Enter to skip and run build ' + current.build + ')')
+    const result = await updateCLI(base, signal, {check: args.length ? 'hourly' : 'always', confirm}, progress,
+      (current, candidate) => ask(current, candidate, interruptQuestion))
     progress.stop()
     if ('pending' in result) {
-      console.error('Berry build ' + result.pending.build + ' will install automatically when local work can stop safely.')
+      console.error('Running Berry build ' + build.build + '. Build ' + result.pending.build + ' is queued until local work can stop safely.')
       return false
     }
     const {installed} = result
@@ -387,8 +397,7 @@ export async function updateInstalledCLI(root: string, signal: AbortSignal, prog
   try {
     return await updateCLI(dirname(directory), signal, undefined, progress, interactive ? (current, candidate) => {
       progress?.stop()
-      return confirmUpdate(current, candidate,
-        'Some local work cannot resume after a restart. Interrupt it and update now? [y/N] (Enter keeps the update queued)', signal)
+      return confirmUpdate(current, candidate, interruptQuestion, signal)
     } : undefined)
   } catch (error) {
     if (signal.reason?.name === 'TimeoutError')
