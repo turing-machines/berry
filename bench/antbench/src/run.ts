@@ -118,7 +118,7 @@ async function main() {
   const {values} = parseArgs({options: {
     dataset: {type: 'string'}, task: {type: 'string', default: 'antbench-ant-paper-gates'}, agents: {type: 'string', default: '10'},
     model: {type: 'string'}, provider: {type: 'string', default: 'openrouter'}, config: {type: 'string', default: '{}'},
-    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, 'run-seconds': {type: 'string', default: '7800'},
+    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, comms: {type: 'string', default: 'none'}, 'run-seconds': {type: 'string', default: '7800'},
     'agent-env': {type: 'string', multiple: true, default: []}, 'model-host': {type: 'string', multiple: true}, 'agent-ca': {type: 'string'}, revision: {type: 'string', default: 'HEAD'},
   }})
   if (!values.dataset || !values.model) throw new Error('Usage: run.sh --dataset <antbench checkout> --model <provider model id> [--task <task>] [--config <json>]')
@@ -144,7 +144,9 @@ async function main() {
   const goal = goals.find(([word]) => task.includes(word))![1]
   const first = `You control one ant of a team that must ${goal} together.\n\n${instruction}`
   const rounds = {...loop, roundTimeoutMs: Number(values['round-minutes']) * 60_000}
-  const input = {task: first, until: loopUntil, ...rounds, config}
+  if (values.comms !== 'none' && values.comms !== 'text') throw new Error('--comms is none or text')
+  const routine = values.comms === 'text' ? 'ant_signals' : 'ant'
+  const input = {routine, task: first, until: loopUntil, ...rounds, config}
   const egressHosts = values['model-host'] ?? modelHosts[values.provider]
   if (!egressHosts?.length) throw new Error('Name the model hosts of this provider with --model-host')
   const via = process.env.HTTPS_PROXY ?? process.env.https_proxy
@@ -152,7 +154,7 @@ async function main() {
   const manifest = {
     id, task, seats, launchedUtc: new Date(launched).toISOString(), berryCommit: commit, datasetCommit, promptVersion: prompts.version,
     instructionSha256: sha256(instruction), firstMessageSha256: sha256(first), loopPrompt,
-    agentPromptSha256: sha256(await run('git', ['-C', root, 'show', commit + ':bench/antbench/agent/ant.md'])),
+    comms: values.comms, agentPromptSha256: sha256(await run('git', ['-C', root, 'show', `${commit}:bench/antbench/agent/${routine}.md`])),
     worldEnv, provider: values.provider, model: values.model, config, loop: {untilUtc: new Date(loopUntil).toISOString(), ...rounds},
     egressHosts, egressViaHostProxy: Boolean(via),
     runDeadlineUtc: new Date(runDeadline).toISOString(), baseImage: base, agentImage: image, hostCpus: cpus,
@@ -180,7 +182,7 @@ async function main() {
       guard.push(rule)
     }
     await docker(['run', '-d', '--name', names.world, '--network', names.worldNet, ...(cpus > 1 ? ['--cpuset-cpus', '0'] : []),
-      ...tokens.flatMap((_, i) => ['-e', `ANT_TOKEN_${i}`]), '-e', 'ANTBENCH_OUT=/out', '-v', dataset + ':/bench:ro', '-v', join(out, 'world') + ':/out',
+      ...tokens.flatMap((_, i) => ['-e', `ANT_TOKEN_${i}`]), '-e', 'ANTBENCH_OUT=/out', ...(values.comms === 'none' ? [] : ['-e', 'ANT_COMMS=' + values.comms]), '-v', dataset + ':/bench:ro', '-v', join(out, 'world') + ':/out',
       baseImage, 'bash', '/bench/world/entrypoint.sh', task], {env: {...process.env, ...Object.fromEntries(tokens.map((token, i) => [`ANT_TOKEN_${i}`, token]))}})
     const world = await docker(['inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', names.world])
     for (let attempt = 0; ; attempt++) {
@@ -256,6 +258,7 @@ sys.path.insert(0, '/bench/world/antbench')
 from continuous_world import ContinuousRun, verify_file
 settings = dict(line.strip().split('=', 1) for line in open('/bench/tasks/${task}/world.env') if line.strip() and not line.startswith('#'))
 settings['ANT_COUNT'] = '${seats}'
+${values.comms === 'none' ? '' : `settings['ANT_COMMS'] = '${values.comms}'`}
 header = json.loads(open('/out/episode.jsonl').readline())
 replay = verify_file('/out/episode.jsonl')
 print(json.dumps({'verified': replay['verified'], 'success': replay['success'], 'ticks': replay['ticks'], 'runId': header.get('run_id'),

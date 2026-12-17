@@ -3,6 +3,7 @@
   "description": "One seat of an AntBench team: a shell agent that controls one ant.",
   "main": "seat.mjs#seat",
   "entries": {
-    "ant": "ant.md"
+    "ant": "ant.md",
+    "ant_signals": "ant_signals.md"
   }
 }

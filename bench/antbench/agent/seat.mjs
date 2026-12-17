@@ -9,8 +9,9 @@ export function seat(input) {
 
 seat.description = 'Play one seat of an AntBench team game.'
 seat.input = {
-  type: 'object', additionalProperties: false, required: ['task', 'until', 'maxRounds', 'roundCalls', 'roundTimeoutMs', 'config'],
+  type: 'object', additionalProperties: false, required: ['routine', 'task', 'until', 'maxRounds', 'roundCalls', 'roundTimeoutMs', 'config'],
   properties: {
+    routine: {enum: ['ant', 'ant_signals']},
     task: {type: 'string', minLength: 1},
     until: {type: 'integer', minimum: 0},
     maxRounds: {type: 'integer', minimum: 0},
@@ -24,7 +25,7 @@ function next(state) {
   const remaining = state.until - Date.now()
   if (state.round >= state.maxRounds || state.round > 0 && remaining <= 0) return {rounds: state.rounds}
   return {resume: started, state: {...state, startedAt: Date.now()}, wait: {
-    operation: 'call.start', binding: 'ant', input: state.round ? loopPrompt : state.task,
+    operation: 'call.start', binding: state.routine, input: state.round ? loopPrompt : state.task,
     access: {calls: state.roundCalls, timeout: Math.max(1, Math.min(state.roundTimeoutMs, remaining)), config: state.config,
       ...(state.previous && {fork: {call: state.previous}})},
   }}
