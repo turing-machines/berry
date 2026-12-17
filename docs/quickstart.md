@@ -37,32 +37,12 @@ npm run cli
 
 Linux and WSL also need Python 3, Make and a C++ compiler. On macOS, install the Xcode Command Line Tools.
 
-## Use Berry in your own project
-
-If you installed the package, run `berry` in your project. For a source checkout, run the snippet for your terminal from the Berry repository. Then switch to your project directory and run `berry` to open Shell there.
-
-**Linux, WSL and macOS**
-
-```sh
-berry_source="$PWD/cli/main.ts"
-berry_node=$(node -p "process.execPath")
-berry() { "$berry_node" "$berry_source" "$@"; }
-```
-
-**Windows PowerShell**
-
-```powershell
-$berrySource = (Resolve-Path .\cli\main.ts).Path
-$berryNode = node -p "process.execPath"
-function berry { & $berryNode $berrySource @args }
-```
-
 ## Try the web chat
 
-With a generation model configured, use the `berry` command above from the Berry repository root.
+After connecting your model, run this from the Berry repository root.
 
 ```sh
-berry run examples/web-chat
+npm run cli -- run examples/web-chat
 ```
 
 The chat opens in your browser. Attach a text file and ask a question about its contents.
@@ -72,7 +52,7 @@ The chat opens in your browser. Attach a text file and ask a question about its 
 From the same repository root, start Deep Researcher.
 
 ```sh
-berry run agents/deep-researcher
+npm run cli -- run agents/deep-researcher
 ```
 
 In the browser, attach a text file containing “The release review begins on Thursday at 14:00 UTC. Mira owns the review.” Ask “Using only the attached handover, when does the release review begin and who owns it? Quote the source.” Check the answer and its citation against the file.

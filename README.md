@@ -112,7 +112,7 @@ Linux and WSL also need Python 3, Make and a C++ compiler. On macOS, install the
 
 ## Develop
 
-[Run `berry` in your own project](docs/quickstart.md#use-berry-in-your-own-project) · [Shell guide](docs/content/shell.md)
+[Quickstart](docs/quickstart.md) · [Shell guide](docs/content/shell.md)
 
 Included agents and examples:
 

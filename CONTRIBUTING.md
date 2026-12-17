@@ -42,8 +42,6 @@ npm run cli
 
 Shell opens **Providers** on a fresh profile. [Connect a model](README.md#connect-your-model) or press Esc twice to explore files and terminals without sending a model request. Type `/quit` to exit. To stop the local test host, run `npm run cli -- runtime stop` in the same terminal.
 
-For commands outside the checkout, [define `berry` in your shell](docs/quickstart.md#use-berry-in-your-own-project).
-
 To explore the [Berry UI components](berry-ui/), run `npm run ui:showcase` at the Berry root and open the URL it prints. The [documentation guide](docs/README.md) covers the site build and preview.
 
 ## Verify the change

@@ -13,7 +13,7 @@ Run `berry --version` to check for an existing installation. If Berry is missing
 
 <!-- installation -->
 
-For development from a Berry checkout, follow the [source setup](/quickstart#run-from-source). Use `git rev-parse HEAD` in the checkout to identify the source. From an agent project, use the [source command](/quickstart#use-berry-in-your-own-project) or substitute `node /absolute/path/to/berry/cli/main.ts` for `berry`.
+For development from a Berry checkout, follow the [source setup](/quickstart#run-from-source). Use `git rev-parse HEAD` in the checkout to identify the source.
 
 Use `berry COMMAND --help` for available options. Find a page in the [documentation index](/llms.txt) or search through the [MCP endpoint](/api/mcp). Read the page as Markdown and check its [source revision](/publication.json) when comparing it with a checkout. [Read Berry docs from an agent](/markdown/agents)
 

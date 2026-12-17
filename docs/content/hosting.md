@@ -13,7 +13,7 @@ A local runtime uses your provider credentials. Choose it explicitly with `berry
 
 This example runs one CLI host under a dedicated Linux user with a persistent filesystem. The CLI serves loopback HTTP. Use SSH forwarding for a remote backend. The example uses a single writer and a cold backup. Multi-host failover needs separate storage replication, fencing and restore qualification.
 
-1. Follow the [source setup](/quickstart#run-from-source) on the server and [define the `berry` command](/quickstart#use-berry-in-your-own-project). Create the [Echo starter](/reference/echo) or use `examples/echo` in a source checkout. Run the following commands in the project directory, keeping the private profile on a persistent disk.
+1. [Install Berry](/quickstart#install-berry) on the server. Create the [Echo starter](/reference/echo) or use `examples/echo` in a source checkout. Run the following commands in the project directory, keeping the private profile on a persistent disk.
 
    ```sh
    umask 077
@@ -37,7 +37,7 @@ This example runs one CLI host under a dedicated Linux user with a persistent fi
    tar -C "$BERRY_CONFIG_DIR" -czf "$backup_dir/profile.tar.gz" .
    tar -tzf "$backup_dir/profile.tar.gz" >/dev/null
    ```
-4. Restart with the same `berry runtime start --port 7810 --store "$BERRY_CONFIG_DIR/runtime.sqlite"` command. Read the saved greeting with `berry session read SESSION_ID --json`, using the ID from step 2. To update from source, stop the host, take the cold backup, check out the new revision and rerun `npm run dependencies:install` at the Berry root before restarting. [Worker compatibility](/recovery)
+4. Restart with the same `berry runtime start --port 7810 --store "$BERRY_CONFIG_DIR/runtime.sqlite"` command. Read the saved greeting with `berry session read SESSION_ID --json`, using the ID from step 2. To update Berry, stop the host, take the cold backup and run `berry update` before restarting. [Worker compatibility](/recovery)
 5. To exercise restore, use a separate host or isolated account with the matching CLI, workers and key protection. Restore the cold profile and external directories with the original ownership before starting a writer. Keep the old writer stopped while transferring ownership. Start with the original store and confirm Echo’s saved result. [Troubleshooting](/troubleshooting)
 
    With the archive privately mounted on the restore host and `backup_dir` set to its directory, use a new empty profile. This example stored SQLite inside the profile.

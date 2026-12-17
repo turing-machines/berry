@@ -1,6 +1,6 @@
 # Examples
 
-For a source checkout, [set up the CLI](../README.md#run-from-source) and [define `berry` in your terminal](../docs/quickstart.md#use-berry-in-your-own-project).
+[Install Berry](../README.md#install-berry) to run these examples.
 
 Open the example’s `berry.json` to find its `main` routine and named `entries`. Run `berry run .` from the example directory or select a named entry with `berry run . --export NAME`.
 Model examples use the provider configured on the runtime host.

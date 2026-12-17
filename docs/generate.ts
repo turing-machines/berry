@@ -54,14 +54,15 @@ export async function syncReadmeQuickstart(write = false) {
   const file = join(root, 'README.md')
   const readme = await readFile(file, 'utf8')
   const guide = await quickstartGuide(publicEnvironment({}))
-  const [setup, source, rest] = guide.body.split(/^(?=## (?:Run from source|Use Berry in your own project)$)/m)
+  const source = /^## Run from source\n[\s\S]*?(?=^## )/m.exec(guide.body)
   const installSlot = /^## Install Berry\n[\s\S]*?(?=^## Berry Shell$)/m
   const sourceSlot = /^## Run from source\n[\s\S]*?(?=^## Develop$)/m
-  if (!setup || !source || !rest || !installSlot.test(readme) || !sourceSlot.test(readme))
+  if (!source?.index || !installSlot.test(readme) || !sourceSlot.test(readme))
     throw new Error('Missing setup section in Quickstart or README')
+  const setup = guide.body.slice(0, source.index)
   const install = setup.replace(/^## /, '### ').replace(/^## Install Berry$/m, '### Or install manually')
   const updated = readme.replace(installSlot, () => '## Install Berry\n\n' + install)
-    .replace(sourceSlot, () => source)
+    .replace(sourceSlot, () => source[0])
   if (updated === readme) return
   if (!write) throw new Error('README setup instructions are stale. Run node docs/generate.ts to refresh them.')
   await writeFile(file, updated)
