@@ -173,7 +173,7 @@ test('OpenAI closes nested arguments, preserves omission and reports refused pro
     generation: models[0]!.binding, bindings: [{id: 'record', body: null, input: {type: 'object', additionalProperties: false,
       required: ['entries'], properties: {entries: {type: 'array', items: {type: 'object', additionalProperties: false,
         required: ['label'], properties: {label: {type: 'string'}, replace: {type: 'boolean'}}}}}},
-      executor: {async execute(ctx) {inputs.push(ctx.input); return {status: 'completed', value: 'receipt'}}}}]}, t.signal)
+      executor: {async execute(ctx) {inputs.push(ctx.input); return {status: 'completed', value: 'receipt ✓'}}}}]}, t.signal)
   after(() => host.close())
   const run = await host.startPackageSession({kind: 'dir', path: pkg}, 'Record', {signal: t.signal})
   assert.deepEqual(await run.wait(), {status: 'completed', value: 'Recorded'})
@@ -182,7 +182,10 @@ test('OpenAI closes nested arguments, preserves omission and reports refused pro
   assert.equal(refused.length, 1)
   assert.equal(refused[0]!.attributes.reason, 'schema')
   assert.equal(refused[0]!.attributes.rootId, run.sessionId)
-  assert.equal(records.filter(r => r.name === 'tool.execute').length, 1)
+  const executed = records.filter(r => r.name === 'tool.execute')
+  assert.equal(executed.length, 1)
+  const receipt = records.find(r => r.name === 'call.outcome' && r.attributes.callId === executed[0]!.attributes.callId)
+  assert.equal(receipt?.attributes.bytes, Buffer.byteLength(JSON.stringify({status: 'completed', value: 'receipt ✓'})))
   assert.equal(JSON.stringify(records).includes('secret-payload'), false)
 })
 

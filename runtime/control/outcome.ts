@@ -1,4 +1,4 @@
-import {capture, type Value} from '../memory/value.ts'
+import {captureWithSize, type Value} from '../memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 
 const statuses = ['completed', 'failed', 'cancelled', 'deadline', 'unknown'] as const
@@ -10,8 +10,9 @@ export const outcomeSchema = {
   properties: {status: {enum: statuses}, value: {}},
 } as const
 
-export function captureOutcome(input: unknown, byteLimit: number): Outcome {
-  return readOutcome(capture(input, byteLimit))
+export function captureOutcome(input: unknown, byteLimit: number) {
+  const {value, bytes} = captureWithSize(input, byteLimit)
+  return {outcome: readOutcome(value), bytes}
 }
 
 export function readOutcome(value: Value): Outcome {

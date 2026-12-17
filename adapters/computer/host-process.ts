@@ -46,6 +46,12 @@ export class HostProcess implements ProcessHandle {
   #status: ProcessStatus = {state: 'unknown', exitCode: null, signal: null, timedOut: false, truncated: false}
   #stopping: Promise<void> | undefined
   #releasing: Promise<void> | undefined
+  static async open(bridge: HostBridge, request: {action: 'start' | 'own' | 'attach'; call: string; [field: string]: Value},
+    signal: AbortSignal, reopen?: (signal: AbortSignal) => Promise<HostBridge>, emit?: (fragment: ProcessFragment) => Promise<void>) {
+    const value = await bridge.request<{context: ProcessContext | null}>(request, signal, allowance)
+      .catch(error => {throw hostProcessError(error)})
+    return new HostProcess(bridge, request.call, value.context ?? undefined, reopen, emit)
+  }
   constructor(bridge: HostBridge, id: string, context?: ProcessContext, reopen?: (signal: AbortSignal) => Promise<HostBridge>,
     emit?: (fragment: ProcessFragment) => Promise<void>) {
     this.#bridge = bridge; this.#id = id; this.#reopen = reopen

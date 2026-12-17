@@ -1,5 +1,5 @@
 import {Computer} from './computer.ts'
-import type {ProcessContext, ProcessExecutor, ProcessHandle, Launch, OwnedLaunch, Environment} from '../process/contract.ts'
+import type {ProcessExecutor, ProcessHandle, Launch, OwnedLaunch, Environment} from '../process/contract.ts'
 import {HostProcess, hostProcessError} from './host-process.ts'
 import {capture, type Value} from '../../runtime/memory/value.ts'
 import {Content} from '../../runtime/memory/content.ts'
@@ -209,15 +209,15 @@ export class HostComputer extends Computer {
   async own(id: string, launch: OwnedLaunch, environment: Environment = [], signal = AbortSignal.timeout(35000)): Promise<ProcessHandle> {
     const captured = capture(launch, hostFrames.request), selected = capture(environment, hostFrames.request)
     signal.throwIfAborted()
-    return this.#open(id, {action: 'own', call: id, launch: captured, environment: selected}, signal)
+    return this.#open({action: 'own', call: id, launch: captured, environment: selected}, signal)
   }
   async start(launch: Launch, environment: Environment = [], emit?: Parameters<ProcessExecutor['start']>[2], signal = AbortSignal.timeout(35000)): Promise<ProcessHandle> {
     const id = crypto.randomUUID()
     // Finite processes live with this bridge. Reconnecting cannot recover their
     // output or turn them into durable owners; the native Computer owns cleanup.
-    return this.#open(id, {action: 'start', call: id, launch: capture(launch, hostFrames.request), environment: capture(environment, hostFrames.request), redactions: []}, signal, emit)
+    return this.#open({action: 'start', call: id, launch: capture(launch, hostFrames.request), environment: capture(environment, hostFrames.request), redactions: []}, signal, emit)
   }
-  attach(id: string): Promise<ProcessHandle> {return this.#open(id, {action: 'attach', call: id}, AbortSignal.timeout(35000))}
+  attach(id: string): Promise<ProcessHandle> {return this.#open({action: 'attach', call: id}, AbortSignal.timeout(35000))}
   async #retain(): Promise<void> {
     const directory = this.#directory, route = this.#route, name = route.scope + '.json'
     // Discovery and filesystem access own no durable process. Retain the exact
@@ -237,14 +237,13 @@ export class HostComputer extends Computer {
     if (this.#closing) throw new Refusal('This host Computer is closing; nothing was started')
     super.requireOpen()
   }
-  async #open(id: string, request: {action: 'start' | 'own' | 'attach'; [field: string]: Value}, signal: AbortSignal, emit?: Parameters<ProcessExecutor['start']>[2]): Promise<HostProcess> {
+  async #open(request: Parameters<typeof HostProcess.open>[1], signal: AbortSignal, emit?: Parameters<ProcessExecutor['start']>[2]): Promise<HostProcess> {
     this.requireOpen()
     await (this.#retaining ??= this.#retain())
     signal.throwIfAborted()
     const bridge = await this.#connection(signal)
     this.requireOpen()
-    const value = await refused(bridge.request<{context: ProcessContext | null}>(request, signal, 35000))
-    const handle = new HostProcess(bridge, id, value.context ?? undefined,
+    const handle = await HostProcess.open(bridge, request, signal,
       request.action === 'start' ? undefined : signal => this.#connection(signal), emit)
     // Closing this Computer stops work it launched. A borrowed attachment
     // to another owner must survive the observer's transport closing.

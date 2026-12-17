@@ -810,7 +810,8 @@ export class Call implements RetainedUse {
           const mode = result.retryMode ?? 'temporary'
           const admissionWaits = (this.#state.admissionWaits ?? 0) + (mode === 'admission' ? 1 : 0)
           if (!canRetry(attempt, retry.at, this.deadline, admissionWaits, mode) || mode === 'admission' && retry.at <= now(this.#clock)) {
-            await this.#accept(captureOutcome({status: 'failed', value: result.failure}, this.#limits.valueBytes))
+            const {outcome, bytes} = captureOutcome({status: 'failed', value: result.failure}, this.#limits.valueBytes)
+            await this.#accept(outcome, bytes)
             break
           }
           this.#checkSuspension()
@@ -839,7 +840,8 @@ export class Call implements RetainedUse {
           break
         }
         if ('status' in result) {
-          await this.#accept(captureOutcome(result, this.#limits.valueBytes))
+          const {outcome, bytes} = captureOutcome(result, this.#limits.valueBytes)
+          await this.#accept(outcome, bytes)
           break
         }
         const {continuation: next, wait} = captureSuspension(result, this.#limits.valueBytes)
@@ -1547,7 +1549,7 @@ export class Call implements RetainedUse {
     return child.#state.outcome
   }
 
-  async #accept(outcome: Outcome): Promise<void> {
+  async #accept(outcome: Outcome, bytes?: number): Promise<void> {
     // Completion and late evidence obey the same pinned result contract.
     // Refusal does not undo a dispatched effect or authorize its repetition.
     Call.checkOutcome(outcome, this.#binding.contract)
@@ -1559,7 +1561,9 @@ export class Call implements RetainedUse {
         // failure cannot turn cancellation into completion or repeat an effect.
         try {
           const value = this.#binding.executor.interruption(this.#binding.body, this.#suspension!, (id, tools, hidden) => this.#toolOutcome(id, tools, hidden) ?? null)
-          accepted = captureOutcome({status: 'cancelled', value}, this.#limits.valueBytes)
+          const projected = captureOutcome({status: 'cancelled', value}, this.#limits.valueBytes)
+          accepted = projected.outcome
+          bytes = projected.bytes
         } catch {}
       }
       if (!this.#state.outcome) {
@@ -1600,7 +1604,7 @@ export class Call implements RetainedUse {
       if (this.#parent) this.#observers.notifyActivity()
       this.#onOutcome?.(accepted)
       this.#operation?.end(accepted.status === 'completed' || accepted.status === 'cancelled' ? 'debug' : 'warn',
-        {outcome: accepted.status})
+        {outcome: accepted.status, bytes})
     }
     // Late confirmation belongs to the original call and cannot rewrite an
     // outcome already observed by a client. No implicit retry obtains it.
@@ -1629,7 +1633,7 @@ export class Call implements RetainedUse {
     const operation = this.#log?.start('call.lookup')
     const stop = new AbortController(), timer = new AbortController()
     const signal = AbortSignal.any([stop.signal, this.#signal])
-    let outcome: Outcome | null
+    let observation: ReturnType<typeof captureOutcome> | null
     try {
       signal.throwIfAborted()
       const deadline = now(this.#clock) + this.#limits.cleanupMs
@@ -1650,7 +1654,7 @@ export class Call implements RetainedUse {
         })
       })
       const result = await Promise.race([observed, expired])
-      outcome = result === null ? null : captureOutcome(result, this.#limits.valueBytes)
+      observation = result === null ? null : captureOutcome(result, this.#limits.valueBytes)
     } catch (error) {
       operation?.end('warn', {outcome: 'unknown', ...logError(error)})
       return
@@ -1662,9 +1666,9 @@ export class Call implements RetainedUse {
     // of an old native use. Confirmed evidence uses the same acceptance owner
     // as a late executor reply; storage failures must still reject recovery.
     try {
-      if (outcome?.status === 'unknown' && (this.#state.release !== 'released' || !sameValue(outcome, receiptUnavailable))) outcome = null
-      if (outcome) await this.#accept(outcome)
-      operation?.end(outcome ? 'debug' : 'warn', {outcome: outcome?.status ?? 'unknown'})
+      if (observation?.outcome.status === 'unknown' && (this.#state.release !== 'released' || !sameValue(observation.outcome, receiptUnavailable))) observation = null
+      if (observation) await this.#accept(observation.outcome, observation.bytes)
+      operation?.end(observation ? 'debug' : 'warn', {outcome: observation?.outcome.status ?? 'unknown'})
     } catch (error) {
       operation?.end('error', {outcome: 'unacknowledged', ...logError(error)})
       throw error

@@ -53,7 +53,7 @@ export async function openFile(target: string, signal: AbortSignal): Promise<Fil
       checkOpen()
       range(offset, length)
       if (length > valuePageBytes) throw new Refusal('File block exceeds capacity')
-      const buffer = Buffer.allocUnsafe(length)
+      const buffer = Buffer.allocUnsafeSlow(length)
       for (let at = 0; at < length;) {
         const {bytesRead} = await handle.read(buffer, at, length - at, offset + at)
         if (!bytesRead) throw new Refusal('File ended during read')

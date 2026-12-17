@@ -19,17 +19,20 @@ from berry_terminal_bench.run import workload_workers
 from berry_terminal_bench.run_storage import run_storage
 
 BENCH = Path(__file__).resolve().parent
+EFFORT = "medium"
 REVISION = "66f92766bba642462d4bbe5479e83f91f9211862"
 URL = "https://github.com/scaleapi/SWE-bench_Pro-os.git"
 
 
 class TaskEnvironment(ManagedEnvironment):
     checkout = None
+    helper = "/berry-worker"
 
     async def _docker(self, operation, *args, **kwargs):
         if operation == "create" and self.checkout:
-            source, repo = self.checkout
-            args = ("--network=none", "--mount", f"type=bind,src={source},dst={repo}", *args)
+            source, repo, worker = self.checkout
+            args = ("--network=none", "--mount", f"type=bind,src={source},dst={repo}",
+                    "--mount", f"type=bind,src={worker},dst={self.helper},readonly", *args)
         return await super()._docker(operation, *args, **kwargs)
 
     async def checked(self, command, **kwargs):
@@ -73,7 +76,7 @@ async def solve(env, logs, workspace, repo, model, timeout):
               if Path(path).exists() for arg in ("--ro-bind", path, path)),
             "--bind", "/home", "/home", "--bind", "/run", "/run", "--symlink", "/run", "/var/run",
             "--bind", "/tmp", "/tmp", "--bind", workspace, repo,
-            "--", "node", BENCH / "task.ts", logs, repo, env.container, model, str(int(timeout)),
+            "--", "node", BENCH / "task.ts", logs, repo, env.container, env.helper, model, EFFORT, str(int(timeout)),
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
         try:
             code = await asyncio.wait_for(process.wait(), timeout + 15)
@@ -112,7 +115,7 @@ async def grade(env, task, trial, repo, timeout):
     return reward
 
 
-async def run(task, trial, model, replay, work):
+async def run(task, trial, model, replay, work, worker):
     logs = trial / "agent"
     logs.mkdir(parents=True)
     summary = {"task": task.name, "dataset": REVISION, "model": model, "provider": "openai", "phase": "setup"}
@@ -139,21 +142,17 @@ async def run(task, trial, model, replay, work):
                 shutil.copyfile(task / "instruction.md", logs / "instruction.md")
                 # The tag could move between the two container creations.
                 image = config.environment.model_copy(update={"docker_image": summary["image"]})
-                async with sandbox(task, image, trial, (workspace, repo)) as agent:
-                    # Measure the command boundary separately from the solve.
-                    # Keep samples, since Docker load varies across trials.
-                    summary["docker_exec_ms"] = []
-                    for _ in range(3):
-                        start = time.monotonic()
-                        await agent._docker("exec", "-i", "--workdir", repo, agent.container, "true")
-                        summary["docker_exec_ms"].append(round((time.monotonic() - start) * 1000, 2))
+                async with sandbox(task, image, trial, (workspace, repo, worker)) as agent:
                     summary["phase"] = "agent"
                     print(task.name, "agent", flush=True)
                     summary["agent_exit"], session = await solve(agent, logs, workspace, repo, model, config.agent.timeout_sec)
                     summary["status"] = session["status"]
                     summary["usage"] = session.get("usage")
+                    summary["effort"] = session.get("effort")
                     if session.get("model") != {"provider": summary["provider"], "model": model}:
                         raise RuntimeError("The runtime did not select the requested model")
+                    if summary["effort"] != EFFORT:
+                        raise RuntimeError("The runtime did not select the requested effort")
             summary["phase"] = "verifier"
             print(task.name, "verifier", flush=True)
             summary["reward"] = await grade(clean, task, trial, repo, config.verifier.timeout_sec)
@@ -197,12 +196,16 @@ async def main():
     (directory / "run.json").write_text(json.dumps({"berry": revision, "dataset": REVISION, "workers": workers,
                                                    "tasks": [t.name for t in selected]}) + "\n")
     reports = []
-    for start in range(0, len(selected), workers):
-        # Release this group's acquired images and workspaces before pulling more.
-        with run_storage() as (work, _):
-            os.environ["BERRY_BENCH_RUN"] = str(work)
-            reports.extend(await asyncio.gather(*(run(task, directory / task.name, args.model, args.regrade, work)
-                                                  for task in selected[start:start + workers])))
+    with tempfile.TemporaryDirectory(prefix="berry-swe-") as staging:
+        worker = Path(staging) / "worker"
+        if not args.regrade:
+            subprocess.run(["node", BENCH / "worker.ts", worker], cwd=ROOT, timeout=60, check=True)
+        for start in range(0, len(selected), workers):
+            # Release this group's acquired images and workspaces before pulling more.
+            with run_storage() as (work, _):
+                os.environ["BERRY_BENCH_RUN"] = str(work)
+                reports.extend(await asyncio.gather(*(run(task, directory / task.name, args.model, args.regrade, work, worker)
+                                                      for task in selected[start:start + workers])))
     print(json.dumps({"selected": len(selected), "graded": sum("reward" in r for r in reports),
                       "passed": sum(r.get("reward", 0) for r in reports)}))
     return int(any("error" in r or r.get("agent_exit") for r in reports))

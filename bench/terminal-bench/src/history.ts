@@ -18,6 +18,6 @@ await HostStorage.observe(runtimeId, join(logs, 'runtime.sqlite'), historyLimits
     readEntries: (id, page, active) => catalog.history(localOperator, id, page, active),
   }}, sessionId, signal)
   await publishFile(join(logs, 'history.json-seq'), entries, 'replace', signal)
-  const {status, model, usage} = await catalog.read(localOperator, sessionId, signal, 'model')
-  process.stdout.write(JSON.stringify({status, model, usage}) + '\n')
+  const {status, model, config, usage} = await catalog.read(localOperator, sessionId, signal, 'model')
+  process.stdout.write(JSON.stringify({status, model, effort: config?.effort, usage}) + '\n')
 })
