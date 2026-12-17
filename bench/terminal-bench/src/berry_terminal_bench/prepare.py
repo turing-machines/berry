@@ -139,19 +139,19 @@ def prepare(root: Path, cache: Path, revision: str = "HEAD") -> Path:
         return package
 
 
-def dataset(cache: Path) -> Path:
-    target = cache / "datasets" / DATASET_COMMIT
+def dataset(cache: Path, url: str, revision: str) -> Path:
+    target = cache / "datasets" / revision
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
             stage = Path(temporary) / "dataset"
             subprocess.run(["git", "init", "-q", str(stage)], check=True)
             subprocess.run(["git", "-C", str(stage), "fetch", "--depth=1",
-                            "https://github.com/harbor-framework/terminal-bench-2-1.git", DATASET_COMMIT], check=True)
+                            url, revision], check=True)
             subprocess.run(["git", "-C", str(stage), "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
             stage.rename(target)
-    revision = subprocess.check_output(["git", "-C", str(target), "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(["git", "-C", str(target), "rev-parse", "HEAD"], text=True).strip()
     dirty = subprocess.check_output(["git", "-C", str(target), "status", "--porcelain"], text=True).strip()
-    if revision != DATASET_COMMIT or dirty:
-        raise RuntimeError("TB2.1 dataset differs from its pinned clean revision")
-    return target / "tasks"
+    if head != revision or dirty:
+        raise RuntimeError("Benchmark dataset differs from its pinned clean revision")
+    return target

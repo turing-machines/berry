@@ -10,12 +10,14 @@ import {historyQueries} from '../../../runtime/observations/history-search.ts'
 
 const localOperator = 'operator'
 const logs = process.argv[2]!
-const {sessionId} = JSON.parse(await readFile(join(logs, 'execution.json'), 'utf8'))
+const {runtimeId, sessionId} = JSON.parse(await readFile(join(logs, 'execution.json'), 'utf8'))
 const signal = AbortSignal.timeout(120_000)
-await HostStorage.observe(undefined, join(logs, 'runtime.sqlite'), historyLimits(packageLimits.valueBytes).valueBytes, signal, async storage => {
+await HostStorage.observe(runtimeId, join(logs, 'runtime.sqlite'), historyLimits(packageLimits.valueBytes).valueBytes, signal, async storage => {
   const catalog = new SessionCatalog(storage.runtimeId, 'report', storage, undefined, undefined, historyQueries())
   const entries = historySequence.encode({url: storage.runtimeId, history: {
     readEntries: (id, page, active) => catalog.history(localOperator, id, page, active),
   }}, sessionId, signal)
   await publishFile(join(logs, 'history.json-seq'), entries, 'replace', signal)
+  const {status, model, usage} = await catalog.read(localOperator, sessionId, signal, 'model')
+  process.stdout.write(JSON.stringify({status, model, usage}) + '\n')
 })

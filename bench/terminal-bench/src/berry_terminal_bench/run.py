@@ -9,9 +9,14 @@ import tempfile
 
 from dotenv import load_dotenv
 
-from .prepare import ROOT, dataset, prepare
+from .prepare import DATASET_COMMIT, ROOT, dataset, prepare
 from .report_retention import AGENT_REPORTS, VERIFIER_REPORTS
 from .run_storage import run_storage
+
+
+def workload_workers():
+    return int(subprocess.check_output(["node", "--input-type=module", "-e",
+        "import {workloadWorkers} from './scripts/workload.ts'; console.log(workloadWorkers())"], cwd=ROOT, text=True).strip())
 
 
 def main() -> None:
@@ -33,7 +38,8 @@ def main() -> None:
         package = prepare(ROOT, inputs, revision)
         print(f"Berry commit: {package.parent.name}; source snapshot: {package.name}", flush=True)
         # Keep Harbor's recorded dataset path reproducible across runs.
-        tasks = Path(os.environ["BENCH_DATASET_PATH"]).resolve() if os.environ.get("BENCH_DATASET_PATH") else dataset(bench)
+        tasks = Path(os.environ["BENCH_DATASET_PATH"]).resolve() if os.environ.get("BENCH_DATASET_PATH") else dataset(
+            bench, "https://github.com/harbor-framework/terminal-bench-2-1.git", DATASET_COMMIT) / "tasks"
         status = run_harbor(bench, args, package, tasks, run, lease)
     raise SystemExit(status if status >= 0 else 128 - status)
 
@@ -45,8 +51,7 @@ def run_harbor(bench, args, package, tasks, run, lease):
                    "PYTHONPATH": os.pathsep.join((str(package), str(Path(__file__).parent)))}
     selected_model = [] if any(arg in {"-m", "--model"} or arg.startswith("--model=") for arg in args) else [
         "-m", os.environ.get("BENCH_MODEL", "deepseek/deepseek-v4.1-flash")]
-    workers = subprocess.check_output(["node", "--input-type=module", "-e",
-        "import {workloadWorkers} from './scripts/workload.ts'; console.log(workloadWorkers())"], cwd=ROOT, text=True).strip()
+    workers = str(workload_workers())
     command = [sys.executable, "-c", "from harbor.cli.main import app; app()", "run", "-p", str(tasks),
                "--agent", "berry_terminal_bench.agent:BerryAgent",
                "--env", "managed_environment:ManagedEnvironment", "--plugin", "report_retention:TrialReports",

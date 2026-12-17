@@ -51,7 +51,7 @@ async function runTask(trial: Trial, signal: AbortSignal) {
       requestId: randomUUID(),
       signal,
     })
-    writeFileSync(join(trial.logs, 'execution.json'), JSON.stringify({sessionId: run.sessionId}) + '\n')
+    writeFileSync(join(trial.logs, 'execution.json'), JSON.stringify({runtimeId: host.id, sessionId: run.sessionId}) + '\n')
     const summary = {sessionId: run.sessionId, outcome: await run.wait(), elapsed_ms: Date.now() - started}
     writeFileSync(join(trial.logs, 'summary.json'), JSON.stringify(summary) + '\n')
     return summary
