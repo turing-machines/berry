@@ -41,7 +41,7 @@ export function judge(evidence: Evidence) {
     if (stoppedEarly) reasons.push('its session ended ' + Math.round((gameEnd - seat.endedAt!) / 1000) + ' s before the game did'
       + (seat.error ? ' (' + seat.error + ')' : ''))
     else if (seat.startedAt === undefined) reasons.push('its session left no summary')
-    return {seat: index, exit: seat.exit, outcome: seat.outcome ?? null, rounds: seat.rounds?.map(round => round.status) ?? [],
+    return {seat: index, exit: seat.exit, outcome: seat.outcome ?? (seat.error ? 'ended with ' + seat.error : null), rounds: seat.rounds?.map(round => round.status) ?? [],
       commandsApplied: applied[index] ?? 0, readiedAtDeadline: readied.includes(index), stoppedEarly, problems: reasons}
   })
   for (const row of rows) for (const problem of row.problems) degraded.push(`Seat ${row.seat}: ${problem}.`)

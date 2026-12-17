@@ -36,7 +36,8 @@ of the launcher to the seats; `--agent-env NAME=value` sets one.
   about the game. Tools are a shell and file tools.
 - **Messages.** The first message is the authors' one-line seat description followed by the task's
   `instruction.md`. Whenever a turn ends, the seat receives the authors' loop prompt, for at most 8
-  turns and while the 105-minute loop window is open.
+  turns and while the 105-minute loop window is open. A turn is cut off after 30 minutes; the next
+  turn continues the same conversation from its last settled tool call.
 - **Score.** The world's `result.json`. A separate container without a network replays the saved
   transcript with the dataset's verifier and derives the config the task settings must produce.
 

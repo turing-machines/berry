@@ -37,8 +37,8 @@ export function started(step) {
 export function finished(step) {
   const {startedAt, ...state} = step.state
   const {status, value} = step.outcome
-  // Only a completed turn leaves a conversation the next round can continue.
-  return next({...state, round: state.round + 1, previous: status === 'completed' ? step.id : state.previous,
+  // A turn cut off by its time limit keeps its conversation up to the last settled tool call.
+  return next({...state, round: state.round + 1, previous: status === 'completed' || status === 'deadline' ? step.id : state.previous,
     rounds: [...state.rounds, {round: state.round, call: step.id, status, startedAt, endedAt: Date.now(),
       ...(status === 'completed' ? {reply: String(value).slice(0, 2000)} : {failure: value ?? null})}]})
 }

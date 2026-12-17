@@ -17,7 +17,7 @@ const bench = join(root, 'bench/antbench')
 export const datasetCommit = '30470cdcb11dac66aed753525c6741af561082c6'
 // python:3.12-slim as published on 2026-12-16; the world and the seats both start from it.
 const baseImage = 'python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016'
-const loop = {maxRounds: 8, roundCalls: 600, roundTimeoutMs: 1_800_000}
+const loop = {maxRounds: 8, roundCalls: 600}
 // The hosts a seat may reach to call its model; nothing else leaves the seat network.
 const modelHosts: Readonly<Record<string, readonly string[]>> = {openrouter: ['openrouter.ai']}
 const loopPrompt = 'Keep controlling your ant until observe says done. If it already says done, reply with one line and stop.'
@@ -118,7 +118,7 @@ async function main() {
   const {values} = parseArgs({options: {
     dataset: {type: 'string'}, task: {type: 'string', default: 'antbench-ant-paper-gates'}, agents: {type: 'string', default: '10'},
     model: {type: 'string'}, provider: {type: 'string', default: 'openrouter'}, config: {type: 'string', default: '{}'},
-    'loop-minutes': {type: 'string', default: '105'}, 'run-seconds': {type: 'string', default: '7800'},
+    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, 'run-seconds': {type: 'string', default: '7800'},
     'agent-env': {type: 'string', multiple: true, default: []}, 'model-host': {type: 'string', multiple: true}, 'agent-ca': {type: 'string'}, revision: {type: 'string', default: 'HEAD'},
   }})
   if (!values.dataset || !values.model) throw new Error('Usage: run.sh --dataset <antbench checkout> --model <provider model id> [--task <task>] [--config <json>]')
@@ -143,7 +143,8 @@ async function main() {
   const launched = Date.now(), loopUntil = launched + Number(values['loop-minutes']) * 60_000, runDeadline = launched + Number(values['run-seconds']) * 1000
   const goal = goals.find(([word]) => task.includes(word))![1]
   const first = `You control one ant of a team that must ${goal} together.\n\n${instruction}`
-  const input = {task: first, until: loopUntil, ...loop, config}
+  const rounds = {...loop, roundTimeoutMs: Number(values['round-minutes']) * 60_000}
+  const input = {task: first, until: loopUntil, ...rounds, config}
   const egressHosts = values['model-host'] ?? modelHosts[values.provider]
   if (!egressHosts?.length) throw new Error('Name the model hosts of this provider with --model-host')
   const via = process.env.HTTPS_PROXY ?? process.env.https_proxy
@@ -152,7 +153,7 @@ async function main() {
     id, task, seats, launchedUtc: new Date(launched).toISOString(), berryCommit: commit, datasetCommit, promptVersion: prompts.version,
     instructionSha256: sha256(instruction), firstMessageSha256: sha256(first), loopPrompt,
     agentPromptSha256: sha256(await run('git', ['-C', root, 'show', commit + ':bench/antbench/agent/ant.md'])),
-    worldEnv, provider: values.provider, model: values.model, config, loop: {untilUtc: new Date(loopUntil).toISOString(), ...loop},
+    worldEnv, provider: values.provider, model: values.model, config, loop: {untilUtc: new Date(loopUntil).toISOString(), ...rounds},
     egressHosts, egressViaHostProxy: Boolean(via),
     runDeadlineUtc: new Date(runDeadline).toISOString(), baseImage: base, agentImage: image, hostCpus: cpus,
     worldCpus: cpus > 1 ? '0' : 'shared', seatCpus: cpus > 1 ? `1-${cpus - 1}` : 'shared',
