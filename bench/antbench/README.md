@@ -70,9 +70,10 @@ the condition, and the manifest and report name them. Compare games only within 
 - `--culture` gives every seat the same model and no shell. The model writes rules for the ant's
   reflexes in a small rule language ([agent/revise.md](agent/revise.md)); an interpreter applies
   them twice a second to the ant's own senses ([agent/culture.mjs](agent/culture.mjs)). Every
-  90 s the seat measures the new ground the load gained while the ant held it. An ant shows its
+  90 s the seat measures the load's travel while the ant held it: how far the load carried the ant
+  towards or away from the ant's own start. An ant shows its
   rules and their score in its signal and takes over a neighbour's rules when they score clearly
-  better; when the load gains no ground the model revises the rules, and a revision that earns
+  better, and otherwise joins the larger group around it; when the load rests the model revises the rules, and a revision that earns
   less than the rules before it is undone. An ant begins without rules and nothing is carried
   between games. Needs `--comms text`.
 - `--game-seconds N` ends the game after N seconds of game time through the dataset's own cap,

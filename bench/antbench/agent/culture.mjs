@@ -64,7 +64,7 @@ elif sys.argv[1] == 'stats':
     try: state = json.loads(read('state.json', '{}'))
     except ValueError: state = {}
     print(json.dumps({'state': state, 'samples': len(rows), 'held': len(held), 'moving': sum(1 for row in held if row['v'] > 0.03),
-                      'far': max((row['far'] for row in held), default=None), 'fired': fired,
+                      'far': max((row['far'] for row in held), default=None), 'near': min((row['far'] for row in held), default=None), 'fired': fired,
                       'heard': [text for text, seen in heard.items() if state.get('t', 0) - seen < 60]}))
 else:
     until = time.monotonic() + float(sys.argv[2]); sent = None; shown = None; stalled = 0.0; pick = None; picked = -1e9; heard = {}
@@ -148,7 +148,7 @@ function parsed(outcome) {
 /** Start a seat that writes, measures and shares its own rules. */
 export function culture(input) {
   return run({task: input.task, until: input.until, config: input.config, culture: input.culture,
-    rules: '', since: 0, record: null, windows: [], journal: [], trial: null, adopted: 0, revisions: 0, faults: 0})
+    rules: '', since: 0, windows: [], journal: [], trial: null, adopted: 0, revisions: 0, faults: 0, turn: Date.now() % 3})
 }
 
 function finish(state) {
@@ -201,7 +201,7 @@ function note(state, entry) {
   return {...state, journal: [...state.journal, {window: state.windows.length, ...entry}].slice(-40)}
 }
 
-// What a set of rules earned: new ground per minute, over the windows since the ant took them up.
+// What a set of rules earned: the load's travel per minute, over the windows since the ant took them up.
 function earned(state) {
   const own = state.windows.slice(state.since)
   return own.length ? Number((own.reduce((sum, window) => sum + window.ground, 0) / own.length).toFixed(3)) : null
@@ -236,9 +236,11 @@ export function measured(step) {
   const stats = parsed(step.outcome)
   if (!stats || stats.state.done || stats.state.phase !== 'running') return state.slice ? clock(state) : finish(state)
   const minutes = state.culture.windowMs / 60000
-  const ground = stats.far === null || state.record === null ? 0 : Math.max(0, stats.far - state.record) / minutes
+  // Travel: how far the load carried the ant towards or away from the ant's own start within the
+  // window. Every ant on the load can measure it, wherever it started and whichever way the load goes.
+  const ground = stats.far === null ? 0 : (stats.far - stats.near) / minutes
   const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired}
-  state = {...state, windows: [...state.windows, window], windowFrom: stats.state.t, record: stats.far === null ? state.record : Math.max(stats.far, state.record ?? stats.far)}
+  state = {...state, windows: [...state.windows, window], windowFrom: stats.state.t}
   // A revision is judged by its first full window against the window before it.
   if (state.trial && state.windows.length - state.changedAt >= 2) {
     const {trial, ...rest} = state
@@ -250,13 +252,24 @@ export function measured(step) {
   }
   const mine = earned(state) ?? 0
   if (!state.trial && !state.revision) {
+    const shown = new Map()
+    for (const parts of stats.heard.map(text => text.split('|'))) {
+      if (parts.length < 2 || !parts[1]) continue
+      const offer = shown.get(parts[1]) ?? {rules: parts[1], score: null, ants: 0}
+      shown.set(parts[1], {...offer, ants: offer.ants + 1, score: Number.isFinite(Number(parts[0])) ? Math.max(Number(parts[0]), offer.score ?? 0) : offer.score})
+    }
+    const same = shown.get(state.rules)?.ants ?? 0, settled = state.rules === '' || state.windows.length - (state.changedAt ?? 0) >= 2
+    const offers = [...shown.values()].filter(offer => offer.rules !== state.rules)
     // Rules a neighbour shows with a clearly better score are taken over as they are.
-    const offers = stats.heard.map(text => text.split('|')).filter(parts => parts.length >= 2 && parts[1] && parts[1] !== state.rules && Number.isFinite(Number(parts[0])))
-      .map(parts => ({score: Number(parts[0]), rules: parts[1]})).sort((a, b) => b.score - a.score)
-    if (offers[0] && offers[0].score > mine + state.culture.margin && (state.rules === '' || state.windows.length - (state.changedAt ?? 0) >= 1))
-      return put({...state, proposal: {rules: offers[0].rules, from: offers[0].score}})
-    // Without rules, or with the load gaining no ground, the model revises them.
-    if (state.rules === '' || window.ground <= 0 && state.windows.length - (state.changedAt ?? -9) >= 2) return revise(state, stats, window)
+    const better = offers.filter(offer => offer.score !== null && offer.score > mine + state.culture.margin).sort((a, b) => b.score - a.score)[0]
+    if (better && settled) return put({...state, proposal: {rules: better.rules, from: better.score}})
+    // Among rules that score no worse, an ant joins the larger group around it; between equals it joins every other time.
+    const common = offers.filter(offer => (offer.score ?? 0) >= mine - state.culture.margin).sort((a, b) => b.ants - a.ants)[0]
+    if (common && settled && (common.ants > same + 1 || common.ants === same + 1 && state.windows.length % 2 === state.turn % 2))
+      return put({...state, proposal: {rules: common.rules, from: common.score ?? 'unscored'}})
+    // Without rules the model writes some. With the load at rest it revises them, each ant on its own turn.
+    const resting = state.windows.slice(-2).every(past => past.ground <= state.culture.margin) && state.windows.length - (state.changedAt ?? -9) >= 2
+    if (state.rules === '' || resting && state.windows.length % 3 === state.turn) return revise(state, stats, window)
   }
   return {resume: shown, state, wait: {operation: 'call', ...exec(['write', state.rules, prefix(state, state.rules)])}}
 }
@@ -276,7 +289,7 @@ function revise(state, stats, window) {
   const input = [
     'Task as the ant received it:', state.task, '',
     'Your rules now: ' + (state.rules || 'none yet'),
-    `Last window (${state.culture.windowMs / 1000} s): held the load in ${window.held} of ${window.samples} readings, the load moved in ${window.moving} of them, new ground per minute ${window.ground}.`,
+    `Last window (${state.culture.windowMs / 1000} s): held the load in ${window.held} of ${window.samples} readings, the load moved in ${window.moving} of them, travel per minute ${window.ground}.`,
     ...fired, '',
     'Your journal, oldest first:', ...(state.journal.slice(-12).map(entry => JSON.stringify(entry)).join('\n') || 'empty').split('\n'), '',
     'Signals of nearby ants (score|rules|tag): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
