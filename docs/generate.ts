@@ -38,23 +38,26 @@ function installCommands(repository: string) {
   ].join('\n\n')
 }
 
-function installGuide(repository: string) {
-  return [
+async function quickstartGuide(origins: PublicationOrigins) {
+  const {yaml, body} = frontmatter(await readFile(join(root, 'docs/quickstart.md'), 'utf8'))!
+  const installation = [
     '## Install Berry',
-    installCommands(repository),
+    installCommands(origins.repositoryOrigin),
     'Open a new terminal in your project and start Berry Shell.',
     '```sh\nberry\n```',
-  ].join('\n\n') + '\n\n'
+  ].join('\n\n')
+  return {yaml, body: body.trimStart().replace('<!-- installation -->', installation)
+    .replaceAll('../.agents/' + runtimeSkillFile, origins.documentationOrigin + '/' + runtimeSkillFile)}
 }
 
 export async function syncReadmeQuickstart(write = false) {
   const file = join(root, 'README.md')
   const readme = await readFile(file, 'utf8')
-  const guide = frontmatter(await readFile(join(root, 'docs/quickstart.md'), 'utf8'))!.body
-  const section = guide.split(/^## Set up with your coding agent$/m)
-  const slot = /^## Install Berry\n[\s\S]*?(?=^## Develop$)/m
-  if (section.length !== 2 || !slot.test(readme)) throw new Error('Missing source setup in Quickstart or README')
-  const updated = readme.replace(slot, () => installGuide(publicEnvironment({}).repositoryOrigin) + section[0]!.trim() + '\n\n')
+  const guide = await quickstartGuide(publicEnvironment({}))
+  const section = guide.body.split(/^## Use Berry in your own project$/m)
+  const slot = /^## Set up with your coding agent\n[\s\S]*?(?=^## Develop$)/m
+  if (section.length !== 2 || !slot.test(readme)) throw new Error('Missing setup section in Quickstart or README')
+  const updated = readme.replace(slot, () => section[0]!)
   if (updated === readme) return
   if (!write) throw new Error('README setup instructions are stale. Run node docs/generate.ts to refresh them.')
   await writeFile(file, updated)
@@ -89,12 +92,10 @@ export async function generateDocumentation(directory: string, origins: Publicat
   await mkdir(generated, {recursive: true})
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
   await rm(join(directory, 'public', downloads), {recursive: true, force: true})
-  const quickstart = frontmatter(await readFile(join(root, 'docs/quickstart.md'), 'utf8'))!
+  const quickstart = await quickstartGuide(origins)
   await rm(join(directory, 'content/quickstart.md'), {force: true})
   await writeFile(join(directory, 'content/quickstart.mdx'),
-    `---\n${quickstart.yaml}\n---\n\n`
-    + installGuide(origins.repositoryOrigin)
-    + quickstart.body.trimStart().replaceAll('../.agents/' + runtimeSkillFile, origins.documentationOrigin + '/' + runtimeSkillFile))
+    `---\n${quickstart.yaml}\n---\n\n${quickstart.body}`)
   await copyFile(join(root, 'docs/sandboxes.md'), join(directory, 'content/sandboxes.md'))
   // Use the same Minimalism tokens as the Console for both color schemes.
   await writeFile(join(directory, 'minimalism.css'), styleSheet('minimalism') + '\n' + await readFile(join(root, documentationTheme), 'utf8'))

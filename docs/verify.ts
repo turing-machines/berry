@@ -119,8 +119,11 @@ export async function verifyPublication(origin: string, revision?: string, local
     assert.notEqual(page.isError, true)
     assert.ok(JSON.stringify(page.content).includes(publication.runtime))
     const quickstart = pages.get('/quickstart')!
+    const [, agent, manual] = quickstart.split(/^## /m)
+    assert.ok(agent && agent.startsWith('Set up with your coding agent') && manual?.startsWith('Install Berry'),
+      'Quickstart must lead with agent setup followed by manual installation')
     const skillURL = publication.documentationOrigin + '/skills/runtime/SKILL.md'
-    const prompt = /^```text title="Copy for agent"\n([^\n]+)\n```$/m.exec(quickstart)?.[1]
+    const prompt = /^```text title="Copy for agent"\n([^\n]+)\n```$/m.exec(agent)?.[1]
     assert.ok(prompt?.includes(skillURL) && JSON.stringify(page.content).includes(skillURL), 'The agent setup prompt must link to the runtime skill')
     const skill = await read(new URL(skillURL).pathname)
     assert.match(skill, /^---\r?\nname: runtime\r?\n/)

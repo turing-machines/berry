@@ -56,6 +56,14 @@ outputSchema:
 Return urgent if the customer reports an ongoing outage. Otherwise return routine.
 ```
 
+## Set up with your coding agent
+
+Open your project in your coding agent and paste this prompt into the chat to install the [runtime skill](https://docs.strawberry.ai/skills/runtime/SKILL.md) and Berry.
+
+```text title="Copy for agent"
+Install the Berry skill from https://docs.strawberry.ai/skills/runtime/SKILL.md in this project and install the Berry runtime.
+```
+
 ## Install Berry
 
 **macOS (Apple Silicon) and Linux / WSL (x64)**
@@ -76,6 +84,17 @@ Open a new terminal in your project and start Berry Shell.
 berry
 ```
 
+## Connect your model
+
+In **Providers**, choose how to connect.
+
+- **Subscription** — Select **OpenAI** → **Sign in with ChatGPT** and complete sign-in in your browser.
+- **API key** — Choose your provider, select **Add API key**, name the connection and save your key.
+
+Pick a model if prompted. Press Esc until you see the chat.
+
+Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
+
 ## Run from source
 
 To run Shell from a checkout, use Git and Node.js 26.13.0.
@@ -88,17 +107,6 @@ npm run cli
 ```
 
 Linux and WSL also need Python 3, Make and a C++ compiler. On macOS, install the Xcode Command Line Tools.
-
-## Connect your model
-
-In **Providers**, choose how to connect.
-
-- **Subscription** — Select **OpenAI** → **Sign in with ChatGPT** and complete sign-in in your browser.
-- **API key** — Choose your provider, select **Add API key**, name the connection and save your key.
-
-Pick a model if prompted. Press Esc until you see the chat.
-
-Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
 
 ## Develop
 

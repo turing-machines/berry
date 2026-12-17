@@ -3,18 +3,15 @@ title: Quickstart
 description: Launch Berry Shell, connect your model and give the coding agent a project.
 ---
 
-## Run from source
+## Set up with your coding agent
 
-To run Shell from a checkout, use Git and Node.js 26.13.0.
+Open your project in your coding agent and paste this prompt into the chat to install the [runtime skill](../.agents/skills/runtime/SKILL.md) and Berry.
 
-```sh
-git clone https://github.com/turing-machines/berry.git
-cd berry
-npm run dependencies:install
-npm run cli
+```text title="Copy for agent"
+Install the Berry skill from ../.agents/skills/runtime/SKILL.md in this project and install the Berry runtime.
 ```
 
-Linux and WSL also need Python 3, Make and a C++ compiler. On macOS, install the Xcode Command Line Tools.
+<!-- installation -->
 
 ## Connect your model
 
@@ -27,13 +24,18 @@ Pick a model if prompted. Press Esc until you see the chat.
 
 Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
 
-## Set up with your coding agent
+## Run from source
 
-Paste this prompt into your coding agent’s chat in your project to install the [runtime skill](../.agents/skills/runtime/SKILL.md) and Berry.
+To run Shell from a checkout, use Git and Node.js 26.13.0.
 
-```text title="Copy for agent"
-Install the Berry skill from ../.agents/skills/runtime/SKILL.md in this project and install the Berry runtime.
+```sh
+git clone https://github.com/turing-machines/berry.git
+cd berry
+npm run dependencies:install
+npm run cli
 ```
+
+Linux and WSL also need Python 3, Make and a C++ compiler. On macOS, install the Xcode Command Line Tools.
 
 ## Use Berry in your own project
 
