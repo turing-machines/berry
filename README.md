@@ -10,6 +10,47 @@ Berry is an open-source runtime for AI agents, built from first principles. We d
 
 Write agents in Markdown, JavaScript, TypeScript, or Python. Run them locally or on your own servers.
 
+## Install Berry
+
+### Set up with your coding agent
+
+Open your project in your coding agent and paste this prompt into the chat to install the [runtime skill](https://docs.strawberry.ai/skills/runtime/SKILL.md) and Berry.
+
+```text title="Copy for agent"
+Install the Berry skill from https://docs.strawberry.ai/skills/runtime/SKILL.md in this project and install the Berry runtime.
+```
+
+### Or install manually
+
+**macOS (Apple Silicon) and Linux / WSL (x64)**
+
+```sh
+curl -fsSL https://pkg.strawberry.ai/install.sh | sh
+```
+
+**Windows (x64) · PowerShell**
+
+```powershell
+irm https://pkg.strawberry.ai/install.ps1 | iex
+```
+
+Open a new terminal in your project and start Berry Shell.
+
+```sh
+berry
+```
+
+## Connect your model
+
+In **Providers**, choose how to connect.
+
+- **Subscription** — Select **OpenAI** → **Sign in with ChatGPT** and complete sign-in in your browser.
+- **API key** — Choose your provider, select **Add API key**, name the connection and save your key.
+
+Pick a model if prompted. Press Esc until you see the chat.
+
+Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
+
 ## Berry Shell
 
 [Berry Shell](agents/shell/) is a coding agent built on Berry Runtime. From your terminal, you can build apps and libraries, create agents for the runtime, automate tasks, debug code, inspect and edit PDFs, and run tests and evals. Connect with your provider subscription or API key.
@@ -55,45 +96,6 @@ outputSchema:
 ---
 Return urgent if the customer reports an ongoing outage. Otherwise return routine.
 ```
-
-## Set up with your coding agent
-
-Open your project in your coding agent and paste this prompt into the chat to install the [runtime skill](https://docs.strawberry.ai/skills/runtime/SKILL.md) and Berry.
-
-```text title="Copy for agent"
-Install the Berry skill from https://docs.strawberry.ai/skills/runtime/SKILL.md in this project and install the Berry runtime.
-```
-
-## Install Berry
-
-**macOS (Apple Silicon) and Linux / WSL (x64)**
-
-```sh
-curl -fsSL https://pkg.strawberry.ai/install.sh | sh
-```
-
-**Windows (x64) · PowerShell**
-
-```powershell
-irm https://pkg.strawberry.ai/install.ps1 | iex
-```
-
-Open a new terminal in your project and start Berry Shell.
-
-```sh
-berry
-```
-
-## Connect your model
-
-In **Providers**, choose how to connect.
-
-- **Subscription** — Select **OpenAI** → **Sign in with ChatGPT** and complete sign-in in your browser.
-- **API key** — Choose your provider, select **Add API key**, name the connection and save your key.
-
-Pick a model if prompted. Press Esc until you see the chat.
-
-Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
 
 ## Run from source
 
