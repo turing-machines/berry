@@ -76,18 +76,19 @@ export function situation(seen) {
   return [seen.attached ? 'holding the load' : load === null ? 'load not within reach' : 'load ' + sectors[load], team, wall === null ? 'no wall close' : 'wall ' + sectors[wall]].join(', ')
 }
 
-// The distance the load moved while the ant held it, ten times over for ground it had never reached.
-export function reward(before, seen, record) {
-  if (!before.attached || !seen.attached) return 0
-  // A pause for a rewrite is not credited to the move before it.
+// Taking hold of the load after twenty seconds without it earns one. While the ant holds it, new
+// ground earns ten times its length and any other movement of the load a tenth of its length.
+export function reward(before, seen, record, held = null) {
+  if (!seen.attached) return 0
+  if (!before.attached) return held === null || seen.time - held >= 20 ? 1 : 0
   const moved = (before.speed + seen.speed) / 2 * Math.min(3, Math.max(0, seen.time - before.time))
-  return Number((moved + 10 * Math.max(0, seen.far - (record ?? seen.far))).toFixed(4))
+  return Number((0.1 * moved + 10 * Math.max(0, seen.far - (record ?? seen.far))).toFixed(4))
 }
 
 function describe(state, seen, kind) {
   const tried = state.table[kind] ?? {}
-  const earned = Object.entries(tried).sort((a, b) => b[1][1] / b[1][0] - a[1][1] / a[1][0])
-    .map(([move, [times, sum]]) => `${move}: tried ${times}, average reward ${(sum / times).toFixed(3)}`)
+  const earned = Object.entries(tried).sort((a, b) => b[1][2] - a[1][2])
+    .map(([move, [times, , lately]]) => `${move}: tried ${times}, lately earning ${lately.toFixed(3)}`)
   return [
     'Task:', state.task, '',
     'Lessons:', state.lessons || 'None yet.', '',
@@ -114,15 +115,16 @@ function sensed(step) {
   if (seen.phase !== 'running') return {resume: retried, state: {...state, faults: 0}, wait: {operation: 'call', binding: 'timer_delay', input: {ms: 2000}}}
   const kind = situation(seen)
   if (state.last) {
-    const earned = reward(state.last.seen, seen, state.record)
-    const [times, sum] = state.table[state.last.kind]?.[state.last.move] ?? [0, 0]
+    const earned = reward(state.last.seen, seen, state.record, state.held ?? null)
+    // Beside the total, a running average that follows the last ten or so tries.
+    const [times, sum, lately] = state.table[state.last.kind]?.[state.last.move] ?? [0, 0, null]
     state = {...state, moves: state.moves + 1,
-      table: {...state.table, [state.last.kind]: {...state.table[state.last.kind], [state.last.move]: [times + 1, Number((sum + earned).toFixed(4))]}},
+      table: {...state.table, [state.last.kind]: {...state.table[state.last.kind], [state.last.move]: [times + 1, Number((sum + earned).toFixed(4)), Number((lately === null ? earned : 0.9 * lately + 0.1 * earned).toFixed(4))]}},
       recent: [...state.recent, {move: state.last.move, reward: earned}].slice(-6), dry: earned > 0 ? 0 : (state.dry ?? 0) + 1,
       period: {sum: state.period.sum + earned, moves: state.period.moves + 1},
       record: seen.attached ? Math.max(seen.far, state.record ?? seen.far) : state.record}
   } else if (seen.attached) state = {...state, record: Math.max(seen.far, state.record ?? seen.far)}
-  state = {...state, faults: 0, now: {seen, kind}}
+  state = {...state, faults: 0, now: {seen, kind}, ...(seen.attached && {held: seen.time})}
   if (state.period.moves >= state.reflex.periodMoves && !state.rewrite) return review(state)
   return choose(state)
 }
@@ -151,18 +153,19 @@ export function chosen(step) {
 function review(state) {
   const mean = Number((state.period.sum / state.period.moves).toFixed(5))
   const undone = state.before !== null && mean < state.before.mean
-  const kept = undone ? state.before : {lessons: state.lessons, mean}
+  // Rewards thin out as a game goes on, so the bar an undone rewrite failed moves halfway to what it earned.
+  const kept = undone ? {lessons: state.before.lessons, mean: Number(((state.before.mean + mean) / 2).toFixed(5))} : {lessons: state.lessons, mean}
   const periods = [...state.periods, {moves: state.moves, mean, lessons: state.lessons, undone}]
-  const rows = Object.entries(state.table).flatMap(([kind, moves]) => Object.entries(moves).map(([move, [times, sum]]) => ({kind, move, times, mean: sum / times})))
-    .sort((a, b) => b.times - a.times).slice(0, 60).map(row => `${row.kind} | ${row.move} | tried ${row.times} | average reward ${row.mean.toFixed(3)}`)
+  const rows = Object.entries(state.table).flatMap(([kind, moves]) => Object.entries(moves).map(([move, [times, sum, lately]]) => ({kind, move, times, mean: sum / times, lately})))
+    .sort((a, b) => b.times - a.times).slice(0, 60).map(row => `${row.kind} | ${row.move} | tried ${row.times} | average reward ${row.mean.toFixed(3)} | lately ${row.lately.toFixed(3)}`)
   const input = [
     'Task as the ant received it:', state.task, '',
     'Lessons in force:', kept.lessons || 'None yet.', '',
-    `Average reward per move under them: ${kept.mean}.`,
+    `Average reward per move they have to beat: ${kept.mean}.`,
     state.before === null ? 'There were no lessons before them.' : undone
       ? `Your last rewrite earned ${mean} per move and was undone. It read:\n${state.lessons}`
       : `Your last rewrite was kept. The lessons before it earned ${state.before.mean} per move.`, '',
-    'What each move has earned (situation | move | times | average reward):', ...rows, '',
+    'What each move has earned (situation | move | times | average reward | average over the latest tries):', ...rows, '',
     'Signals of nearby ants: ' + (state.now.seen.heard.map(text => JSON.stringify(text)).join(', ') || 'none') + '.',
   ].join('\n')
   return {resume: rewritten, state: {...state, periods, lessons: kept.lessons, before: kept, period: {sum: 0, moves: 0}},

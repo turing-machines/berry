@@ -19,10 +19,12 @@ from the ant's senses, your lessons and a record of rewards. You never move the 
 
 The input gives the task as the ant received it, the lessons in force, the average reward per
 move under them and under the lessons before them, whether your last rewrite was kept or undone,
-what each move has earned in each kind of situation, and the signals of nearby ants. A reward is
-the distance the load moved while this ant held it, counted ten times over when that took the ant
-farther from its start than it had ever been while holding the load. A rewrite whose average
-reward falls below that of the lessons before it is undone.
+what each move has earned in each kind of situation, and the signals of nearby ants.
+A reward is one for taking hold of the load after at least twenty seconds without
+it. While the ant holds the load, a reward is ten times the new ground gained, that is how much
+farther from its start the ant came than it had ever been while holding, plus a tenth of any
+other distance the load moved. A rewrite whose average reward
+falls below the bar set by the lessons before it is undone.
 
 Write lessons that follow from this record and from the task. State them in terms of what the
 ant senses, since it has no map and no compass. Keep what the record supports, drop what it

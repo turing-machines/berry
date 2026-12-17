@@ -60,10 +60,11 @@ the condition, and the manifest and report name them. Compare games only within 
 - `--reflex` replaces the shell agent with a learning seat, [agent/reflex.mjs](agent/reflex.mjs).
   A decision model chooses every move, about once a second, from the task text, the ant's senses
   and a record of rewards ([agent/move.md](agent/move.md)). The seat scores each move from the
-  ant's own observations: the distance the load moved while the ant held it, ten times over for
-  ground farther from the ant's start than it had reached while holding. Every 150 moves the
+  ant's own observations: one for taking hold of the load after twenty seconds without it, ten times the new ground gained while
+  holding it (how much farther from its start the ant came than ever before while holding), and
+  a tenth of any other distance the load moved. Every 150 moves the
   seat's model rewrites the ant's lessons ([agent/lessons.md](agent/lessons.md)); a rewrite that
-  earns less per move than the lessons before it is undone. With signals, an ant advertises one
+  earns less per move than the bar set by the lessons before it is undone. With signals, an ant advertises one
   line of its lessons. Nothing is learned before the game or carried between games, and the seat
   reads only what `observe` returns to its own ant.
 - `--game-seconds N` ends the game after N seconds of game time through the dataset's own cap,

@@ -30,6 +30,7 @@ task, then the lessons this ant has written for itself from its own experience, 
 ant senses now: whether it holds the load, its speed, its distance from where it started, what
 its short-range rays meet in eight directions of its own body, the ants near it and their
 signals. Then come the ant's last moves with the reward each earned, and what each move has
-earned so far in situations like this one. A reward is the distance the load moved while this
-ant held it, counted ten times over when that took the ant farther from its start than it had
-ever been while holding the load.
+earned lately in situations like this one. A reward is one for taking hold of the load after at least twenty seconds without
+it. While the ant holds the load, a reward is ten times the new ground gained, that is how much
+farther from its start the ant came than it had ever been while holding, plus a tenth of any
+other distance the load moved.
