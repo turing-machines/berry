@@ -1021,13 +1021,16 @@ export class Call implements RetainedUse {
       await this.#observeChild(child, !!output, signal)
       return child.id
     })
-    const settled = wait.operation === 'call.wait' && wait.all
-      ? Promise.all(pending).then(ids => ids[0]!)
-      : Promise.race(pending)
     try {
-      if (!port || port.view.ended) return await settled
-      const selected = await Promise.race([settled, port.wait(signal).then(() => null)])
-      return selected === null && !port.view.messages ? await settled : selected
+      // An already cancelled port throws synchronously. Register it before
+      // creating an aggregate that would otherwise reject without an observer.
+      const input = port && !port.view.ended ? port.wait(signal).then(() => null) : undefined
+      const settled = wait.operation === 'call.wait' && wait.all
+        ? Promise.all(pending).then(ids => ids[0]!)
+        : Promise.race(pending)
+      if (!input) return await settled
+      const selected = await Promise.race([settled, input])
+      return selected === null && !port?.view.messages ? await settled : selected
     } finally {
       stop.abort()
       await Promise.allSettled(pending)

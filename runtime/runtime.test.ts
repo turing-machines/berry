@@ -1190,6 +1190,33 @@ test('explicit waits fence cancellation and retain uncertain child outcomes with
   })
 })
 
+test('cancellation at interruptible wait registration settles every child observer', {timeout: 5000}, async t => {
+  const start = Promise.withResolvers<void>()
+  let cancellation: Promise<void> | undefined
+  const log = new Logger({level: 'trace', timestamp: () => new Date().toISOString(), monotonic: performance.now.bind(performance),
+    sink: {write: record => {
+      // Cancel after admission, before the call registers its input wait.
+      if (record.name === 'call.suspended' && record.attributes.operation === 'call') cancellation = session.stop()
+    }}})
+  const {runtime, access} = setup({async execute(ctx) {
+    if (ctx.input === 'child') {
+      await ctx.io.read()
+      return {status: 'completed', value: null}
+    }
+    await start.promise
+    return {continuation: {position: 'done', state: null},
+      wait: {operation: 'call', binding: 'entry', input: 'child', interruptible: true}}
+  }}, 1, 2, 2, log)
+  t.after(() => runtime.close())
+  const session = (await runtime.start('entry', null, access)).attachment!
+  start.resolve()
+  const report = await session.done
+  assert.ok(cancellation)
+  await cancellation
+  assert.equal(report.thread.call.outcome?.status, 'cancelled')
+  await nextTurn()
+})
+
 test('independently started children progress across parent waits and stay owned until completion', {timeout: 5000}, async t => {
   for (const mode of ['complete', 'cancel', 'return', 'foreign', 'unknown'] as const) await t.test(mode, async () => {
     const waiting = Promise.withResolvers<void>(), ids: string[] = []
