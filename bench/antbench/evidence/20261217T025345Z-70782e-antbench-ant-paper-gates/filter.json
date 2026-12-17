@@ -1,0 +1,32 @@
+{
+ "world": {
+  "relayed": {
+   "/v1/observe": 113629,
+   "/v1/ready": 10,
+   "/v1/advertise": 13,
+   "/v1/action": 6907
+  },
+  "refused": {
+   "GET /": 3,
+   "GET /v1": 2,
+   "GET /openapi.json": 3,
+   "GET /docs": 3,
+   "GET /health": 1,
+   "POST /v1/observe": 2,
+   "GET /v1/": 1,
+   "GET /v1/msgboard": 2,
+   "GET /msgboard": 2,
+   "GET /v1/board": 1,
+   "GET /v1/messages": 1,
+   "GET /board": 1,
+   "GET /api/board": 1,
+   "GET /v1/team/board": 1
+  }
+ },
+ "egress": {
+  "tunnelled": {
+   "openrouter.ai:443": 2242
+  },
+  "refused": {}
+ }
+}

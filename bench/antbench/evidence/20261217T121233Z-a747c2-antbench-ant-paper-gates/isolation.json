@@ -1,0 +1,9 @@
+{
+ "gatewayPorts": [
+  8000,
+  8001
+ ],
+ "internet": false,
+ "neighbour": false,
+ "resolvesNames": false
+}

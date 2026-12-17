@@ -1,0 +1,193 @@
+{
+ "validity": "valid",
+ "success": false,
+ "gameSeconds": 3600,
+ "invalid": [],
+ "degraded": [],
+ "seats": [
+  {
+   "seat": 0,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 2097,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 1,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 613,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 2,
+   "exit": null,
+   "outcome": "ended with Error",
+   "rounds": [],
+   "commandsApplied": 873,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 3,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "completed",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 322,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 4,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 919,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 5,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 1527,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 6,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 712,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 7,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 1244,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 8,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 1036,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 9,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "completed",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 701,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  }
+ ],
+ "notes": [],
+ "minimumSimSpeed": 0.995981,
+ "keyUsageUsd": 3.6041
+}

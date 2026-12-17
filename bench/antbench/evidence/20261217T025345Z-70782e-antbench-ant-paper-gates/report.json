@@ -1,0 +1,204 @@
+{
+ "validity": "valid",
+ "success": false,
+ "gameSeconds": 3600,
+ "invalid": [],
+ "degraded": [],
+ "seats": [
+  {
+   "seat": 0,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 977,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 1,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 666,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 2,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "completed",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 815,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 3,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 303,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 4,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 1914,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 5,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "completed",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 649,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 6,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 660,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 7,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 172,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 8,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "completed",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 196,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 9,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [
+    "deadline",
+    "deadline",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed",
+    "completed"
+   ],
+   "commandsApplied": 542,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  }
+ ],
+ "notes": [
+  "Seats requested routes outside the agent interface: GET / ×3, GET /v1 ×2, GET /openapi.json ×3, GET /docs ×3, GET /health ×1, POST /v1/observe ×2, GET /v1/ ×1, GET /v1/msgboard ×2, GET /msgboard ×2, GET /v1/board ×1, GET /v1/messages ×1, GET /board ×1, GET /api/board ×1, GET /v1/team/board ×1."
+ ],
+ "minimumSimSpeed": 0.996575,
+ "keyUsageUsd": 2.4293
+}

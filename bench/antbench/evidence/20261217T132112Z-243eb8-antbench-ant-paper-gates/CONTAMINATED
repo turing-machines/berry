@@ -1,0 +1,1 @@
+A diagnostic process started by the operator ran inside seat 0's container from about game time 850 s to 3100 s (python, about 0.7 of a core, read-only on the seat database). It sent nothing to the world, but it shared the seats' processors. This game is not counted; a replacement game is played.

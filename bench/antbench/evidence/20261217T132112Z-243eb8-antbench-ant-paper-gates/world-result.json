@@ -1,0 +1,106 @@
+{
+ "run_id": "562bb02e22e6ecfe",
+ "mode": "continuous",
+ "verified": true,
+ "success": false,
+ "reward": 0,
+ "ticks": 36000,
+ "prompt_version": 3,
+ "done": true,
+ "timing": {
+  "world_dt": 0.1,
+  "physics_dt": 0.01,
+  "observation_interval": 0.5,
+  "target_sim_speed": 1.0,
+  "sim_time": 3600.0,
+  "max_ticks": 36000,
+  "max_sim_time": 3600.0,
+  "elapsed_wall_s": 3600.000402,
+  "actual_sim_speed": 1.0,
+  "history_samples": 128
+ },
+ "seed": 7,
+ "n_ants": 10,
+ "load_weight": 5.0,
+ "required_lifters": 5,
+ "required_steerers": 1,
+ "lifters": 10,
+ "pushers": 5,
+ "steering": "any",
+ "task": "paper-H2-ant-large",
+ "randomized": false,
+ "randomize_walls": false,
+ "action_frame": "body_at_apply",
+ "initial_pose": [
+  4.806713958696162,
+  6.651180888643111,
+  -0.03
+ ],
+ "paper_geometry": {
+  "case_id": "paper-H2-ant-large",
+  "unit": "cm",
+  "measurements": {
+   "arena_breadth": 19.1,
+   "exit_size": 3.75,
+   "slit1": 13.02,
+   "slit2": 18.85,
+   "wall_thickness": 0.25,
+   "arena_height_z": 4.4,
+   "long_crossbar": 4.65,
+   "load_length": 9.5,
+   "load_width": 0.73,
+   "short_crossbar": 2.35
+  },
+  "source": {
+   "paper": "https://www.pnas.org/doi/10.1073/pnas.2414274121",
+   "supplement": "https://www.pnas.org/doi/suppl/10.1073/pnas.2414274121/suppl_file/pnas.2414274121.sapp.pdf",
+   "table": "Table S1 (experimental)",
+   "figure": "Figures S1/S2",
+   "pdf_page": 13
+  },
+  "sim_units_per_native_unit": 0.7120418848167539,
+  "native_origin_in_sim": [
+   0.2,
+   0.2
+  ],
+  "initial_pose_provenance": "Movie S3 fitted geometric centre (7.14, 9.04) cm, angle -0.03 rad; converted to the published load centre of mass and the preset uniform scale.",
+  "initial_pose_profile": "video-s3",
+  "video_construction_pose_native": [
+   7.14,
+   9.04,
+   -0.03
+  ]
+ },
+ "mass": 5.0,
+ "inertia": 30.553785489182705,
+ "ant_lift_capacity": 1.0,
+ "gap_width": 2.670157068062827,
+ "clock_started_utc": "2026-12-17T13:29:18.884+00:00",
+ "deadline_readied_seats": [
+  7
+ ],
+ "commands_applied": [
+  1118,
+  403,
+  63,
+  203,
+  487,
+  288,
+  1009,
+  791,
+  778,
+  359
+ ],
+ "last_command_tick": [
+  36000,
+  35165,
+  34064,
+  31147,
+  32756,
+  30333,
+  35987,
+  34089,
+  35951,
+  35841
+ ]
+}

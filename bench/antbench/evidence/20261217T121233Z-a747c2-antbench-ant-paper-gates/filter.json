@@ -1,0 +1,26 @@
+{
+ "world": {
+  "relayed": {
+   "/v1/observe": 281078,
+   "/v1/ready": 10,
+   "/v1/advertise": 1647,
+   "/v1/action": 29842
+  },
+  "refused": {
+   "GET /": 2,
+   "GET /v1": 2,
+   "GET /v1/status": 1,
+   "GET /v1/health": 1,
+   "GET /v1/state": 1,
+   "GET /v1/ready": 1,
+   "GET /openapi.json": 1,
+   "GET /docs": 1
+  }
+ },
+ "egress": {
+  "tunnelled": {
+   "openrouter.ai:443": 3051
+  },
+  "refused": {}
+ }
+}
