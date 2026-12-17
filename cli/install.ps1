@@ -33,20 +33,24 @@
     $berryTemporary = Join-Path $parent ([Guid]::NewGuid().ToString())
     New-Item -ItemType Directory $berryTemporary | Out-Null
     try {
+        [Console]::Error.WriteLine('[1/7] Finding the latest Berry release...')
         $berryChecksum = Join-Path $berryTemporary 'expected'
         $berrySelected = Receive-BerryFile "$berryRepository/install?target=win32-$berryArch" $berryChecksum
         if (-not $berrySelected.EndsWith('/berry.tar.gz.sha256')) { throw 'Invalid Berry download location.' }
         $berryURL = $berrySelected.Substring(0, $berrySelected.Length - '/berry.tar.gz.sha256'.Length)
         $berryArchive = Join-Path $berryTemporary 'berry.tar.gz'
-        [Console]::Error.WriteLine('Downloading Berry...')
+        [Console]::Error.WriteLine('[2/7] Downloading Berry...')
         Receive-BerryFile "$berryURL/berry.tar.gz" $berryArchive -Resume | Out-Null
+        [Console]::Error.WriteLine('[3/7] Verifying archive checksum...')
         $berryExpected = [IO.File]::ReadAllText($berryChecksum).Trim()
         $berryDigest = (Get-FileHash -LiteralPath $berryArchive -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($berryExpected -cnotmatch '^[a-f0-9]{64}$' -or $berryDigest -cne $berryExpected) { throw 'Berry checksum mismatch.' }
+        [Console]::Error.WriteLine('[4/7] Extracting Berry...')
         $berryPackage = Join-Path $berryTemporary 'package'
         New-Item -ItemType Directory $berryPackage | Out-Null
         & "$env:SystemRoot\System32\tar.exe" -xzf $berryArchive -C $berryPackage
         if ($LASTEXITCODE -ne 0) { throw 'Berry extraction failed.' }
+        [Console]::Error.WriteLine('[5/7] Installing Berry...')
         if ($previousBase -and (Test-Path -LiteralPath (Join-Path $previousBase 'current'))) {
             & (Join-Path $berryPackage 'berry.cmd') --relocate-install $previousBase $berryBase
             if ($LASTEXITCODE -ne 0) { throw 'Could not move the existing Berry installation.' }
@@ -68,6 +72,7 @@
         if ($LASTEXITCODE -ne 0) { throw 'Berry could not start.' }
         & (Join-Path $berryDestination 'berry.cmd') --install $berryBin
         if ($LASTEXITCODE -ne 0) { throw 'Berry installation failed.' }
+        [Console]::Error.WriteLine('[6/7] Setting up the berry command...')
         $previousBin = if ($previousBase) { Join-Path $previousBase 'bin' }
         function Add-BerryPath([string]$path) {
             if (-not $path) { return $berryBin }
@@ -106,8 +111,9 @@ public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UInt
         }
         $launcher = Join-Path $berryBin 'berry.cmd'
         if ((Get-Command berry).Path -ne $launcher) { throw "PowerShell resolves berry to another command. Installed launcher: $launcher" }
-        Write-Host "Berry installed: $berryBase"
-        if ($env:BERRY_BIN_DIR) { Write-Host "For future terminals, add your custom command directory to PATH: $berryBin" }
-        Write-Host 'Run berry in your project directory to open Shell.'
+        [Console]::Error.WriteLine('[7/7] Cleaning up temporary files...')
     } finally { Remove-Item -LiteralPath "\\?\$berryTemporary" -Recurse -Force }
+    Write-Host "Berry installed: $berryBase"
+    if ($env:BERRY_BIN_DIR) { Write-Host "For future terminals, add your custom command directory to PATH: $berryBin" }
+    Write-Host 'Run berry in your project directory to open Shell.'
 }

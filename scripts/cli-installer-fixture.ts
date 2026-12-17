@@ -45,8 +45,9 @@ export async function installCLI(files: string, directory: string, repository: s
   }
   const install = async (pipeline: boolean) => {
     const transfer = await bootstrap(pipeline)
-    assert.match(transfer.stderr, /Downloading Berry\.\.\./)
-    assert.match(transfer.stderr, /#+\s+100(?:\.0+)?%/, 'The archive download must show its completed bar on stderr')
+    assert.match(transfer.stderr, /Downloading Berry.*#+\s+100(?:\.0+)?%[\r\n]+[^\r\n]*Verifying.*Extracting.*Installing.*Setting up.*Cleaning up/s,
+      'The completed download must lead directly into checksum verification and the remaining install phases')
+    assert.match(transfer.stdout, /Berry installed/)
   }
   await install(true)
   try {

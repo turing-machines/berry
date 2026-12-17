@@ -15,7 +15,7 @@ import {installedBuild, type Build} from '../host/build.ts'
 import {readCommand, type Invocation} from './arguments.ts'
 import {commands, defaultPackage, options} from './help.ts'
 import {cliNotice, Progress, reportFailure} from './output.ts'
-import {prompt} from './prompt.ts'
+import {interactive, prompt} from './prompt.ts'
 import {LocalEndpoint} from './local-endpoint.ts'
 import {startLocalProcess} from './local-process.ts'
 
@@ -23,7 +23,7 @@ import {startLocalProcess} from './local-process.ts'
 export const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 const installationTimeout = 10 * 60 * 1000
 const execute = promisify(execFile)
-const interval = 60 * 60 * 1000
+const commandCheckInterval = 60 * 60 * 1000
 const binary = process.platform === 'win32' ? 'node.exe' : 'node'
 const bootstrapDirectory = 'download'
 type Update = Readonly<{installed: Build} | {pending: Build}>
@@ -192,24 +192,24 @@ async function finishPending(base: string, pending: Pending, signal: AbortSignal
 }
 
 export async function updateCLI(base: string, signal: AbortSignal,
-  confirm?: ConfirmUpdate, progress?: Progress, interrupt?: ConfirmUpdate): Promise<Update> {
+  offer?: {check: 'always' | 'hourly'; confirm: ConfirmUpdate}, progress?: Progress, interrupt?: ConfirmUpdate): Promise<Update> {
   progress?.start('Waiting for CLI update lock…')
-  const release = await databaseLease(join(base, 'update.lock'), AbortSignal.any([signal, AbortSignal.timeout(confirm ? 2000 : installationTimeout)]))
+  const release = await databaseLease(join(base, 'update.lock'), AbortSignal.any([signal, AbortSignal.timeout(offer ? 2000 : installationTimeout)]))
   try {
     const pending = await pendingUpdate(base)
-    if (pending && !confirm) return await finishPending(base, pending, signal, interrupt)
+    if (pending && !offer) return await finishPending(base, pending, signal, interrupt)
     const current = await selected(base), build = await installedBuild(current)
     if (!build) throw new Error('The selected CLI package has no build identity')
     if (pending) return {installed: build}
     const checked = join(base, 'checked')
-    if (confirm) {
+    if (offer?.check === 'hourly') {
       const last = await stat(checked, {throwIfNoEntry: false})
-      if (last && Date.now() - last.mtimeMs < interval) return {installed: build}
+      if (last && Date.now() - last.mtimeMs < commandCheckInterval) return {installed: build}
     }
     progress?.start('Checking CLI updates…')
-    // An hourly offer needs several signed metadata requests. Give discovery
+    // An offer needs several signed metadata requests. Give discovery
     // its own deadline after acquiring the lock, separate from installation.
-    const checking = confirm ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : signal
+    const checking = offer ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : signal
     // A failed/offline lookup is also rate limited across short-lived commands.
     await save(checked, '', checking)
     const {Feed} = await import('../adapters/distribution/feed.ts')
@@ -218,7 +218,7 @@ export async function updateCLI(base: string, signal: AbortSignal,
     const target = packageTarget(process.platform, process.arch)
     const candidate = await feed.latest('cli', target, build.build, checking)
     if (!candidate) return {installed: build}
-    if (confirm && !await confirm(build, candidate)) return {installed: build}
+    if (offer && !await offer.confirm(build, candidate)) return {installed: build}
     progress?.start('Fetching CLI update manifest…')
     const platform = targetPlatform(target), {manifest} = await feed.manifest(candidate.identity, platform, signal)
     // The archive bootstraps machines without Berry. Updates acquire only its
@@ -326,8 +326,7 @@ async function confirmUpdate(current: Build, candidate: Build, question: string,
 }
 
 async function offerCLIUpdate(args: readonly string[], invocation: Invocation, directory: string): Promise<boolean> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY
-    || process.env.BERRY_AUTO_UPDATE === '0' || invocation.options.has('--stdio') || invocation.options.has('--json')) return false
+  if (!interactive(invocation.options) || !process.stdout.isTTY || process.env.BERRY_AUTO_UPDATE === '0') return false
   const build = await installedBuild(directory)
   if (!build) return false
   const base = dirname(directory), abort = new AbortController(), progress = new Progress(invocation.options)
@@ -337,13 +336,16 @@ async function offerCLIUpdate(args: readonly string[], invocation: Invocation, d
   let updating = false
   try {
     const signal = abort.signal
-    const result = await updateCLI(base, signal, async (current, candidate) => {
+    const confirm: ConfirmUpdate = async (current, candidate) => {
       progress.stop()
-      try {updating = await confirmUpdate(current, candidate, 'Update now? [y/N]', AbortSignal.any([signal, AbortSignal.timeout(installationTimeout)]))}
+      try {
+        updating = await confirmUpdate(current, candidate, 'Update now? [y/N] (Enter to skip and run build ' + current.build + ')',
+          AbortSignal.any([signal, AbortSignal.timeout(installationTimeout)]))
+      }
       catch (error) {abort.abort(error); throw error}
-      if (updating) progress.start('Updating CLI…')
       return updating
-    }, progress)
+    }
+    const result = await updateCLI(base, signal, {check: args.length ? 'hourly' : 'always', confirm}, progress)
     progress.stop()
     if ('pending' in result) {
       console.error('Berry build ' + result.pending.build + ' will install automatically when local work can stop safely.')
@@ -353,8 +355,9 @@ async function offerCLIUpdate(args: readonly string[], invocation: Invocation, d
     if (installed.build === build.build) return false
     console.error('Using Berry build ' + installed.build + '.')
     const current = await selected(base)
+    // The replacement continues this launch. It must not check or prompt twice.
     const child = spawn(join(current, binary), [await berryEntry(current), ...args],
-      {windowsHide: true, stdio: 'inherit', signal: abort.signal})
+      {windowsHide: true, stdio: 'inherit', signal: abort.signal, env: {...process.env, BERRY_AUTO_UPDATE: '0'}})
     process.exitCode = await new Promise<number>((resolve, reject) => {
       child.once('error', reject)
       child.once('exit', (code, signal) => resolve(code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1)))
@@ -369,6 +372,7 @@ async function offerCLIUpdate(args: readonly string[], invocation: Invocation, d
       return true
     }
     if (updating) console.error('Could not update Berry: ' + cliNotice(error) + '\nContinuing with the installed version.')
+    else if (!args.length) console.error('Could not check for updates. Using Berry build ' + build.build + '.')
     return false
   } finally {
     progress.stop()
