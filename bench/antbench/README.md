@@ -29,7 +29,9 @@ of the launcher to the seats; `--agent-env NAME=value` sets one.
   A seat reaches two launcher ports: a relay to the world that serves only the four agent routes
   (`observe`, `ready`, `action`, `advertise`), and a tunnel to the model provider's hosts. Before
   play, a probe inside a seat scans every port of its gateway, public addresses and a neighbour
-  seat; the game is abandoned if anything else answers. The task's own channel setting
+  seat; the game is abandoned if anything else answers. Each seat forwards the tool's default
+  address, `127.0.0.1:8000`, to the relay, and the launcher checks before play that every seat's
+  tool answers from a bare environment. The task's own channel setting
   (`ANT_COMMS=none` in every published task) is left as the dataset has it.
 - **Agent.** [agent/ant.md](agent/ant.md) is the whole standing prompt: the sandbox, and the three
   tool descriptions from the dataset authors' launcher with example commands. It holds no advice
@@ -102,3 +104,12 @@ the reference. These differences remain and belong next to any number quoted fro
 
 The dataset publishes no leaderboard and the conditions of its figure are not published, so a
 score from here compares only with other games from this launcher at the same pins.
+
+## Games before the default address was forwarded
+
+Up to commit `1f496c1` a command started by an agent did not receive the world's address, and the
+tool's default address did not answer. Agents found the address in the seat process's
+environment, 12 to 177 seconds into their session and before the game clock started, and
+exported it in their commands from then on. Those games remain what they were played as, with
+that handicap. The `--watch` option could not read an ant's records in those versions, so a
+game played with it then was a game without a watch.

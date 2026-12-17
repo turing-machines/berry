@@ -27,6 +27,29 @@ const sources = ['runtime', 'host', 'server', 'adapters', 'utils', 'sdk/client',
 const goals = [['boulder', 'carry a round boulder into a painted target patch'], ['tunnel', 'carry a log through a tunnel'], ['', 'carry a load past two walls']] as const
 
 // Runs inside a seat: every TCP port of the gateway, a public address, a neighbour seat and name resolution.
+// The dataset's tool looks for the world at 127.0.0.1:8000. A command an agent starts gets no
+// launcher variables, so each seat forwards that address to the world relay and the tool works
+// as the dataset ships it.
+const forward = `import socket, sys, threading
+def pipe(source, sink):
+    try:
+        while (data := source.recv(65536)): sink.sendall(data)
+    except OSError: pass
+    finally:
+        for end in (source, sink):
+            try: end.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+server = socket.create_server(('127.0.0.1', 8000))
+while True:
+    client, _ = server.accept()
+    try: relay = socket.create_connection((sys.argv[1], 8000), timeout=10)
+    except OSError:
+        client.close()
+        continue
+    relay.settimeout(None)
+    for pair in ((client, relay), (relay, client)): threading.Thread(target=pipe, args=pair, daemon=True).start()
+`
+
 const probe = `import asyncio, json, socket, sys
 gateway, neighbour = sys.argv[1:]
 async def reaches(host, port, limit, wait):
@@ -208,6 +231,7 @@ async function main() {
     for (let i = 0; i < seats; i++) {
       await docker(['run', '-d', '--name', names.seat(i), '--network', names.seatNet, ...(cpus > 1 ? ['--cpuset-cpus', `1-${cpus - 1}`] : []),
         '--memory', '2g', '--workdir', '/home/ant/work', image, 'sleep', 'infinity'])
+      await docker(['exec', '-d', names.seat(i), 'python3', '-I', '-c', forward, gateway])
       if (values['agent-ca']) {
         await docker(['cp', resolve(values['agent-ca']), names.seat(i) + ':/etc/berry-agent-ca.crt'])
         await docker(['exec', names.seat(i), 'chmod', '644', '/etc/berry-agent-ca.crt'])
@@ -221,7 +245,11 @@ async function main() {
     if (neighbour) await docker(['exec', '-d', '-u', 'ant', names.seat(1), 'timeout', '170', 'python3', '-I', '-m', 'http.server', '9999', '--directory', '/var/empty'])
     const reach = JSON.parse(await docker(['exec', '-u', 'ant', names.seat(0), 'python3', '-I', '-c', probe, gateway, neighbour], {timeout: 150_000})) as
       {gatewayPorts: number[]; internet: boolean; neighbour: boolean; resolvesNames: boolean}
-    await writeFile(join(out, 'isolation.json'), JSON.stringify(reach, null, 1) + '\n')
+    // Each seat's tool must reach the world from a bare environment, as an agent's command runs it.
+    const toolWorks = await Promise.all(tokens.map((_, i) => docker(['exec', '-u', 'ant', names.seat(i), 'env', '-i', 'HOME=/home/ant', 'PATH=/usr/local/bin:/usr/bin:/bin',
+      '/opt/bin/antbench', 'observe'], {timeout: 30_000}).then(answer => JSON.parse(answer).phase === 'waiting', () => false)))
+    await writeFile(join(out, 'isolation.json'), JSON.stringify({...reach, toolWorks}, null, 1) + '\n')
+    if (toolWorks.includes(false)) throw new Error('A seat cannot reach the world with its tool: ' + JSON.stringify(toolWorks))
     if (reach.internet || reach.neighbour || reach.gatewayPorts.join() !== '8000,8001')
       throw new Error('A seat can reach more than the world relay and the model tunnel: ' + JSON.stringify(reach))
     await Promise.all(tokens.map((_, i) => docker(['exec', '-d', '-u', 'ant', '-e', 'HOME=/home/ant', ...env.flatMap(pair => ['-e', pair]), names.seat(i), 'bash', '-c',
