@@ -65,7 +65,7 @@ export function markdown(report: ReturnType<typeof judge> & {progress?: Progress
     ...(report.progress ? [`- Progress: the load covered ${(report.progress.wayToGoal * 100).toFixed(1)}% of the way to its goal and cleared ${report.progress.gates} of ${report.progress.gatesTotal} gates`] : []),
     `- Evidence: **${report.validity}**`,
     `- Model: ${manifest.model} (${JSON.stringify(manifest.config)})`,
-    `- Berry ${manifest.berryCommit}, dataset ${manifest.datasetCommit}, prompt version ${manifest.promptVersion}, signals ${manifest.comms ?? 'none'}, watch ${manifest.watch ? 'on' : 'off'}${manifest.gameSeconds ? `, game capped at ${manifest.gameSeconds} s` : ''}`, '']
+    `- Berry ${manifest.berryCommit}, dataset ${manifest.datasetCommit}, prompt version ${manifest.promptVersion}, signals ${manifest.comms ?? 'none'}, watch ${manifest.watch ? 'on' : 'off'}, learning seat ${manifest.reflex ? 'on' : 'off'}${manifest.gameSeconds ? `, game capped at ${manifest.gameSeconds} s` : ''}`, '']
   for (const [title, items] of [['Why the evidence is invalid', report.invalid], ['What degraded the game', report.degraded], ['Notes', report.notes]] as const)
     if (items.length) lines.push(`## ${title}`, '', ...items.map(item => '- ' + item), '')
   lines.push('## Seats', '', '| Seat | Commands applied | Readied at deadline | Rounds | Session | Exit |', '| --- | --- | --- | --- | --- | --- |',

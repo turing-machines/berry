@@ -1,9 +1,13 @@
 // The reference launcher's loop: one prompt at every turn end, for a bounded
 // number of rounds, while the run's loop window is open.
+import {reflex} from './reflex.mjs'
+export * from './reflex.mjs'
+
 export const loopPrompt = 'Keep controlling your ant until observe says done. If it already says done, reply with one line and stop.'
 
 /** Play one seat: the task text first, then the loop prompt after every turn. */
 export function seat(input) {
+  if (input.reflex) return reflex(input)
   return next({...input, round: 0, completed: 0, previous: null, rounds: [], checks: []})
 }
 
@@ -18,6 +22,9 @@ seat.input = {
     roundCalls: {type: 'integer', minimum: 3},
     roundTimeoutMs: {type: 'integer', minimum: 1},
     config: {type: 'object'},
+    // With reflex, a decision model chooses every move and the seat learns from what each earned.
+    reflex: {type: 'object', additionalProperties: false, required: ['periodMoves', 'rewriteMs'], properties: {
+      periodMoves: {type: 'integer', minimum: 1}, rewriteMs: {type: 'integer', minimum: 1000}}},
     // With a watch, a decision model reads the ant's own records while a turn runs.
     watch: {type: 'object', additionalProperties: false, required: ['everyMs', 'stalledChecks', 'quietMs'], properties: {
       everyMs: {type: 'integer', minimum: 1000}, stalledChecks: {type: 'integer', minimum: 1}, quietMs: {type: 'integer', minimum: 0}}},

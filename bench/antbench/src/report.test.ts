@@ -38,3 +38,16 @@ test('a report states how far the load came and that the game was capped', () =>
   assert.doesNotMatch(markdown(judge(sound), {task: 'gates'}), /Progress|capped/)
 })
 
+
+test('a learning seat rewards only load movement while it holds the load', async () => {
+  const {reward, situation} = await import('../agent/reflex.mjs')
+  const held = {attached: true, speed: 0.2, time: 10, far: 2}
+  assert.equal(reward(held, {...held, time: 11, far: 2.2}, 2), 2.2)
+  assert.equal(reward(held, {...held, time: 11, far: 1.9}, 2), 0.2)
+  assert.equal(reward({...held, attached: false}, {...held, time: 11, far: 3}, 2), 0)
+  // A long pause between two readings is credited as three seconds at most.
+  assert.equal(reward(held, {...held, time: 40}, 2), 0.6)
+  const around = [['load', 0.2], null, null, null, null, null, ['wall', 0.5], null]
+  assert.equal(situation({attached: false, lifting: 5, around}), 'load forward, four or more ants lifting nearby, wall right')
+  assert.equal(situation({attached: true, lifting: 0, around: around.map(() => null)}), 'holding the load, no ant lifting nearby, no wall close')
+})
