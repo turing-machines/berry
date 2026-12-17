@@ -9,12 +9,10 @@ outputSchema:
   properties:
     lessons:
       type: string
-      maxLength: 1500
-      description: The lessons that replace the current ones. Plain rules for choosing the next move from what the ant senses.
+      description: The lessons that replace the current ones, in at most 1000 characters. Plain rules for choosing the next move from what the ant senses.
     signal:
       type: string
-      maxLength: 200
-      description: One line for the ants nearby, shown to them as this ant's signal.
+      description: One line of at most 150 characters for the ants nearby, shown to them as this ant's signal.
 ---
 You improve the way one ant chooses its moves. Another model chooses a move about once a second
 from the ant's senses, your lessons and a record of rewards. You never move the ant yourself.

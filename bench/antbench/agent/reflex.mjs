@@ -44,7 +44,24 @@ export function reflex(input) {
 }
 
 function look(state, ask = {}) {
-  return {resume: sensed, state, wait: {operation: 'call', binding: 'computer_exec', input: {command: 'python3', args: ['-I', '-c', sense, JSON.stringify(ask)], timeout: 60000}}}
+  return {resume: looking, state, wait: {operation: 'call.start', binding: 'computer_exec', input: {command: 'python3', args: ['-I', '-c', sense, JSON.stringify(ask)], timeout: 60000}}}
+}
+
+export function looking(step) {
+  return attend({...step.state, sensing: step.id})
+}
+
+// The ant keeps moving while its lessons are rewritten: whichever of the two ends first is handled.
+function attend(state) {
+  return {resume: arrived, state, wait: {operation: 'call.wait', calls: [{id: state.sensing}, ...(state.rewrite ? [{id: state.rewrite}] : [])]}}
+}
+
+export function arrived(step) {
+  if (step.id === step.state.sensing) return sensed(step)
+  const {rewrite, ...state} = step.state, value = step.outcome.status === 'completed' ? step.outcome.value : null
+  // A failed rewrite leaves the lessons as they are for one more period.
+  if (!value || typeof value.lessons !== 'string') return attend({...state, period: {sum: 0, moves: 0}})
+  return attend({...state, period: {sum: 0, moves: 0}, lessons: value.lessons.slice(0, 1500), signal: typeof value.signal === 'string' ? value.signal.slice(0, 200) : null})
 }
 
 function summary(state) {
@@ -78,15 +95,16 @@ function describe(state, seen, kind) {
       + (state.record === null ? '' : `, farthest while holding ${state.record}`) + '.',
     'Around: ' + sectors.map((name, index) => `${name} ${seen.around[index] ? seen.around[index].join(' ') : 'clear'}`).join('; ') + '.',
     `Ants near: ${seen.near}, lifting ${seen.lifting}.` + (seen.heard.length ? ' Signals: ' + seen.heard.map(text => JSON.stringify(text)).join(', ') + '.' : ''), '',
-    'Last moves: ' + (state.recent.map(item => `${item.move} earned ${item.reward}`).join('; ') || 'none') + '.',
+    'Last moves: ' + (state.recent.map(item => `${item.move} earned ${item.reward}`).join('; ') || 'none') + '.'
+      + (state.dry > 6 ? ` The last ${state.dry} moves earned nothing.` : ''),
     `In situations like this (${kind}): ` + (earned.length ? earned.join('; ') + '. Other moves are untried.' : 'no move tried yet.'),
   ].join('\n')
 }
 
-export function sensed(step) {
+function sensed(step) {
   let seen = null
   try { seen = step.outcome.status === 'completed' && step.outcome.value.exitCode === 0 ? JSON.parse(String(step.outcome.value.stdout)) : null } catch {}
-  let state = step.state
+  let {sensing, ...state} = step.state
   if (!seen) {
     // The world may be starting or briefly unreachable; a seat that never reaches it ends.
     if (state.faults >= 30 || Date.now() > state.until) return summary(state)
@@ -100,12 +118,12 @@ export function sensed(step) {
     const [times, sum] = state.table[state.last.kind]?.[state.last.move] ?? [0, 0]
     state = {...state, moves: state.moves + 1,
       table: {...state.table, [state.last.kind]: {...state.table[state.last.kind], [state.last.move]: [times + 1, Number((sum + earned).toFixed(4))]}},
-      recent: [...state.recent, {move: state.last.move, reward: earned}].slice(-6),
+      recent: [...state.recent, {move: state.last.move, reward: earned}].slice(-6), dry: earned > 0 ? 0 : (state.dry ?? 0) + 1,
       period: {sum: state.period.sum + earned, moves: state.period.moves + 1},
       record: seen.attached ? Math.max(seen.far, state.record ?? seen.far) : state.record}
   } else if (seen.attached) state = {...state, record: Math.max(seen.far, state.record ?? seen.far)}
   state = {...state, faults: 0, now: {seen, kind}}
-  if (state.period.moves >= state.reflex.periodMoves) return review(state)
+  if (state.period.moves >= state.reflex.periodMoves && !state.rewrite) return review(state)
   return choose(state)
 }
 
@@ -152,12 +170,5 @@ function review(state) {
 }
 
 export function rewritten(step) {
-  return {resume: learned, state: step.state, wait: {operation: 'call.wait', calls: [{id: step.id}]}}
-}
-
-export function learned(step) {
-  const state = step.state, value = step.outcome.status === 'completed' ? step.outcome.value : null
-  // A failed rewrite leaves the lessons as they are for one more period.
-  if (!value || typeof value.lessons !== 'string') return choose(state)
-  return choose({...state, lessons: value.lessons.slice(0, 1500), signal: typeof value.signal === 'string' ? value.signal.slice(0, 200) : null})
+  return choose({...step.state, rewrite: step.id})
 }
