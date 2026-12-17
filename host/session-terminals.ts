@@ -21,9 +21,10 @@ import {interrupted} from '../utils/promise.ts'
 const finalFrameLifetime = 30000
 
 function terminalEnvironment(extra: readonly string[] = []) {
-  const env = systemEnvironment(process.env, ['SHELL', 'COLORFGBG', 'COLORTERM', 'NO_COLOR', ...extra])
-  // Windows Terminal on WSL can advertise RGB through WT_SESSION alone.
-  if (!env.COLORTERM && process.env.WT_SESSION) env.COLORTERM = 'truecolor'
+  // The shared PTY renders into an RGB virtual terminal. The process that
+  // started the runtime may have no terminal and can outlive many viewers.
+  const env = systemEnvironment(process.env, ['SHELL', ...extra])
+  env.COLORTERM = 'truecolor'
   return env
 }
 
@@ -139,7 +140,7 @@ export class SessionTerminals {
     const cwd = await workspace.directory(options.cwd || '.')
     const command = options.command || process.env.SHELL || (process.platform === 'win32' ? process.env.COMSPEC || 'cmd.exe' : '/bin/sh')
     const args = options.args ? [...options.args] : []
-    const ptyEnv = terminalEnvironment([...accountVariables, 'TERM'])
+    const ptyEnv = terminalEnvironment(accountVariables)
     const subOwned = new AsyncDisposableStack()
     let closing: Promise<void> | undefined
     const close = () => closing ??= subOwned.disposeAsync()

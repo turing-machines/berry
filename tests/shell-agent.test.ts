@@ -739,8 +739,8 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
     NODE_OPTIONS: '--import=' + new URL('./fixtures/web-chat-model.mjs', import.meta.url).href}
   const computer = new LocalComputerResource('shell-test', env, new SystemClock())
   await selectRuntime(env, 'local', root)
-  const cli = async (args: string[]) => {
-    const result = await runCli(args, env, {cwd: root, signal: t.signal})
+  const cli = async (args: string[], environment = env) => {
+    const result = await runCli(args, environment, {cwd: root, signal: t.signal})
     assert.equal(result.code, 0, result.errors + result.output)
     return result.output
   }
@@ -758,7 +758,8 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   const frontmatter = '---\nname: main\nstream: false\ninputSchema:\n  properties:\n    diff: {type: string, minLength: 1}\n---'
   const panelNote = frontmatter + '\n\n# Panel witness\n\n' + 'paragraph\n\n'.repeat(30) + 'End of document'
   await writeFile(join(workspace, 'panel note.md'), panelNote)
-  await cli(['runtime', 'start', '--workspace', workspace])
+  // A background runtime can be started by a non-interactive updater.
+  await cli(['runtime', 'start', '--workspace', workspace], {...env, NO_COLOR: '1', WT_SESSION: ''})
   await cli(['deploy', resolve('examples/tui-chat')])
   await cli(['deploy', resolve('packages/authoring')])
   const echo = join(root, 'echo')
@@ -766,12 +767,12 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await writeFile(join(echo, 'berry.json'), JSON.stringify({name: 'example.echo', main: 'MAIN.mjs#echo', entries: {gated: 'gated.md'}}))
   await writeFile(join(echo, 'gated.md'), '---\nname: gated\n---\nEcho the supplied name after release.')
   const echoDeploy = JSON.parse(await cli(['deploy', echo, '--json']))
-  const viewer = (args: string[]) => {
+  const viewer = (args: string[], terminal = {cols: 120, rows: 30}) => {
     const [command, argv] = cliInvocation(process.env, args)
-    return computer.start({command, args: argv, cwd: root, timeout: null, bytes: 262144, terminal: {cols: 120, rows: 30}})
+    return computer.start({command, args: argv, cwd: root, timeout: null, bytes: 262144, terminal})
   }
 
-  let term = await viewer(['run', resolve('agents/shell')])
+  let term = await viewer(['run', resolve('agents/shell')], {cols: 54, rows: 85})
   const see = async (text: RegExp, timeoutMs = 15000) => {
     try {return await terminalLine(term, text, AbortSignal.any([t.signal, AbortSignal.timeout(timeoutMs)]))}
     catch (error) {throw new Error('Expected ' + text + '\n' + (await term.read()).screen!.lines.join('\n'), {cause: error})}
@@ -808,6 +809,11 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
     JSON.parse(await cli(['session', 'list', '--json'])).items
 
   const idleFooter = /^minimax\/minimax-m3 \[default\] · ↑0 ↓0 · /
+  await see(idleFooter)
+  const portrait = (await term.read()).screen!
+  assert.equal(portrait.lines[portrait.y]!.slice(0, portrait.x), ' › ')
+  assert.equal(colorAt(portrait.styled![portrait.y]!, '›', 'background'), sdk.systemTheme.surface)
+  await term.resize!(120, 30)
   // 1. Opens symmetric two-pane workbench: [1] Shell on Left, [2] Sessions table on Right.
   //    Observation Plane reads sessions directly over HTTP without waking berry.shell (stays WFI!).
   await see(/\[1\] Shell [^│]*◆\s*│ \[2\] Sessions/)
@@ -2444,7 +2450,8 @@ test('deleting every session including the open shell agent leaves Shell workben
   await key('\x1b')
   await see(/Choose panel/)
   await key('Chat\r')
-  await see(/\[1\] New Shell/)
+  // The left pane already says New Shell while the right pane is still choosing.
+  await see(/\[2\] New Shell\s+◆/)
   await key('/runtime\r')
   await see(/Model \(generation\)/)
   await key('\x1b')

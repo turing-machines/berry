@@ -1,6 +1,7 @@
 /// <reference path="./cliui.d.ts" />
 import ui from 'cliui'
-import {ANSI_RESET, sanitizeRow, stripAnsi, type TerminalInputEvent, type TerminalScreen} from '../sdk/node/index.ts'
+import {ANSI_RESET, sanitizeRow, type TerminalInputEvent, type TerminalScreen} from '../sdk/node/index.ts'
+import {monochrome, terminalColorEnabled} from './terminal-rows.ts'
 import type {MenuView} from './terminal-menu.ts'
 import {TerminalDocument} from './terminal-document.ts'
 import {cliNotice} from './output.ts'
@@ -149,7 +150,7 @@ export function terminalWorkspace(screen: TerminalScreen, connection: AbortSigna
       lines.push('Alt+1 Left  ·  Alt+2 Right  ·  Alt+U Swap  ·  Tab Focus')
       const caret = focused ? pane?.cursor : chatVisible ? cursor : undefined
       const offset = focused !== swapped && size.left && size.right ? size.left + 3 : 0
-      screen.draw(process.env.NO_COLOR ? lines.map(stripAnsi) : lines, caret && {...caret, col: caret.col + offset})
+      screen.draw(terminalColorEnabled() ? lines : lines.map(monochrome), caret && {...caret, col: caret.col + offset})
     },
     openDocument, closePane,
     settled() {return Promise.all(tasks)},

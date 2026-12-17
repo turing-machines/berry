@@ -9,6 +9,7 @@ import {isObject} from '../utils/object.ts'
 import {type Berry, encodeMouse, TerminalExitError} from '../sdk/node/index.ts'
 import {LocalEndpoint} from './local-endpoint.ts'
 import {TerminalDisplay} from './terminal-display.ts'
+import {terminalColorEnabled} from './terminal-rows.ts'
 import type {TerminalViewport} from './terminal-workspace.ts'
 
 export type TerminalSource = {uiDir: string; ports: string} | {workspace: string}
@@ -58,7 +59,7 @@ export async function attachTerminalView(address: string, signal: AbortSignal, p
   const input = process.stdin, output = process.stdout
   if (!input.isTTY || !output.isTTY) throw new Error('Open this terminal interface from an interactive terminal')
   const stop = new AbortController(), attached = AbortSignal.any([signal, stop.signal])
-  const display = new TerminalDisplay(output, pane)
+  const display = new TerminalDisplay(output, terminalColorEnabled(), pane)
   const resource = address + 'api/resource'
   const command = async (body: object, lifetime: AbortSignal) => {
     const response = await fetch(resource, {method: 'POST', redirect: 'error', signal: AbortSignal.any([lifetime, AbortSignal.timeout(5000)]),

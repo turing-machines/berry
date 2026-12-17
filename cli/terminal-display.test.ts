@@ -13,7 +13,7 @@ function fakeStream() {
 
 test('TerminalDisplay hides cursor after entering alternate screen, diffs rows and forwards OSC 52 once per sequence', () => {
   const {writes, stream} = fakeStream()
-  const display = new TerminalDisplay(stream)
+  const display = new TerminalDisplay(stream, true)
 
   display.draw({cols: 40, rows: 3, x: 2, y: 2, lines: [],
     ansi: '\x1b[?1049h\x1b[HRow 0\r\nRow 1\r\nRow 2\x1b[3;3H\x1b[?1004h\x1b[?1002h\x1b[?1006h\x1b[?25l'})
@@ -58,14 +58,20 @@ test('TerminalDisplay hides cursor after entering alternate screen, diffs rows a
   assert.ok(writes[3]!.includes('\x1b[?7h\x1b[?1049l') && writes[3]!.endsWith('\x1b[0m\x1b[?25h'))
 })
 
-test('a fullscreen background can change without repainting a cell', () => {
+test('fullscreen colors belong to each viewer and the background can change without repainting a cell', () => {
   const {writes, stream} = fakeStream()
-  const display = new TerminalDisplay(stream)
-  const frame = {cols: 24, rows: 1, x: 0, y: 0, lines: ['Text'], ansi: '\x1b[?1049h\x1b[HText\x1b[1;1H'}
+  const display = new TerminalDisplay(stream, true)
+  const frame = {cols: 24, rows: 1, x: 0, y: 0, lines: ['Text'], ansi: '\x1b[?1049h\x1b[H\x1b[0;7;38;2;1;2;3;48;5;6mText\x1b[0m\x1b[1;1H'}
+  const themed = {...frame, background: '#e8e3d7'}
+  const plain = fakeStream()
+  new TerminalDisplay(plain.stream, false).draw(themed)
+  assert.match(plain.writes[0]!, /\x1b\[\?1049h.*\x1b\[0;7mText\x1b\[0m\x1b\[1;1H/)
+  assert.doesNotMatch(plain.writes[0]!, /\x1b\]11;|[34]8;[25];/)
   display.draw(frame)
-  display.draw({...frame, background: '#e8e3d7'})
+  assert.match(writes[0]!, /38;2;1;2;3;48;5;6mText/)
+  display.draw(themed)
   assert.equal(writes[1], '\x1b]11;#e8e3d7\x07')
-  display.draw({...frame, background: '#e8e3d7'})
+  display.draw(themed)
   assert.equal(writes.length, 2)
   display.draw(frame)
   assert.equal(writes[2], '\x1b]111\x07')
@@ -74,7 +80,7 @@ test('a fullscreen background can change without repainting a cell', () => {
 test('leaving a themed fullscreen view preserves the shell line and its empty cells', async () => {
   for (const detach of [false, true]) {
     const {writes, stream} = fakeStream()
-    const display = new TerminalDisplay(stream)
+    const display = new TerminalDisplay(stream, true)
     const terminal = new headless.Terminal({cols: 40, rows: 3, allowProposedApi: true})
     const write = (text: string) => new Promise<void>(resolve => terminal.write(text, resolve))
     try {

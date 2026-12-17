@@ -1,5 +1,6 @@
 import type {ProcessObservation} from '../adapters/process/contract.ts'
 import {TerminalBackground} from '../adapters/terminal/background.ts'
+import {monochrome} from './terminal-rows.ts'
 import type {TerminalViewport} from './terminal-workspace.ts'
 
 type Screen = NonNullable<ProcessObservation['screen']>
@@ -19,6 +20,7 @@ const disableMode = (mode: string) => mode.replace(/[hl]$/, flag => flag === 'h'
 // and updates diff individual lines without full-screen clears or cursor jumps.
 export class TerminalDisplay {
   readonly #output: NodeJS.WriteStream
+  readonly #color: boolean
   readonly #pane: TerminalViewport | undefined
   readonly #background = new TerminalBackground()
   #primary = ''
@@ -29,7 +31,11 @@ export class TerminalDisplay {
   #modes = new Set<string>()
   #clipboardSeq = 0
   #lastAnsi = ''
-  constructor(output: NodeJS.WriteStream, pane?: TerminalViewport) {this.#output = output; this.#pane = pane}
+  constructor(output: NodeJS.WriteStream, color: boolean, pane?: TerminalViewport) {
+    this.#output = output
+    this.#color = color
+    this.#pane = pane
+  }
 
   mode(number: number) {return this.#modes.has('\x1b[?' + number + 'h')}
 
@@ -39,7 +45,7 @@ export class TerminalDisplay {
     const split = screen.ansi.indexOf(alternate)
     if (newClipboard) this.#clipboardSeq = newClipboard.seq
     const clipboardSeq = newClipboard ? `\x1b]52;c;${newClipboard.data}\x07` : ''
-    const controls = this.#pane ? '' : this.#background.select(split < 0 ? undefined : screen.background) + clipboardSeq
+    const controls = this.#pane ? '' : this.#background.select(this.#color && split >= 0 ? screen.background : undefined) + clipboardSeq
     if (newClipboard && this.#pane) this.#pane.copy(Buffer.from(newClipboard.data, 'base64').toString('utf8'))
     if (sameAnsi) {
       if (controls) this.#output.write(controls)
@@ -113,7 +119,7 @@ export class TerminalDisplay {
     this.#modes = nextModes
     out += cursorHidden ? hideCursor : showCursor
     out += controls + syncEnd
-    this.#output.write(out)
+    this.#output.write(this.#color ? out : monochrome(out))
   }
 
   close() {

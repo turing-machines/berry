@@ -1,6 +1,6 @@
 import {EventEmitter, on} from 'node:events'
 import {ANSI_RESET, menuRowRole, MenuSelection, sanitizeLine, systemTheme, TerminalInput, TerminalScreen, type TerminalInputEvent} from '../sdk/node/index.ts'
-import {clipTerminalLine, terminalWidth, TerminalRows} from './terminal-rows.ts'
+import {clipTerminalLine, terminalColorEnabled, terminalWidth, TerminalRows} from './terminal-rows.ts'
 
 type Action = (signal: AbortSignal) => void | MenuPage | Promise<void | MenuPage>
 export type MenuItem = Readonly<{id: string; label: string; detail?: string; line?(width: number): string; initial?: boolean; current?: boolean; options?: MenuPage} & ({page: MenuPage} | {action: Action})>
@@ -71,7 +71,7 @@ async function navigate(path: Frame[], signal: AbortSignal, view: MenuView | und
           const role = menuRowRole(cursor, item.current, batch?.marked.has(item.id))
           if (!role) return line
           const padded = line + ' '.repeat(Math.max(0, width - terminalWidth(line)))
-          const color = !process.env.NO_COLOR && process.env.TERM !== 'dumb'
+          const color = terminalColorEnabled()
           const style = color ? systemTheme.menu[role].ansi : role === 'chosen' ? '\x1b[1;4m' : '\x1b[7m'
           if (color && cursor && role === 'chosen') return systemTheme.menu.cursor.ansi + padded.slice(0, 2) + style + padded.slice(2) + ANSI_RESET
           return style + padded + ANSI_RESET

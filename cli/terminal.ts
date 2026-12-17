@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto'
 import {readResponseMessage} from '../adapters/content/response.ts'
 import {ANSI_RESET, clipPlain, displayWidth, LineEditor, renderMarkdown, sanitizeLine, sanitizeMultiline, ScrollableTranscript,
-  stripAnsi, TerminalInput, TerminalScreen, wrapPlain, type StyledRow, type TerminalInputEvent, type Value} from '../sdk/node/index.ts'
+  TerminalInput, TerminalScreen, wrapPlain, type StyledRow, type TerminalInputEvent, type Value} from '../sdk/node/index.ts'
+import {monochrome, terminalColorEnabled} from './terminal-rows.ts'
 import {terminalWorkspace, type TerminalViewport, type SessionManager} from './terminal-workspace.ts'
 import type {TerminalDocument} from './terminal-document.ts'
 import {actionLabel, sessionActions} from './session-actions.ts'
@@ -130,7 +131,7 @@ export class TerminalChat {
       }))
       rows.push(...footer)
       if (this.#workspace) this.#workspace.draw(rows, cursor)
-      else screen.draw(process.env.NO_COLOR ? rows.map(stripAnsi) : rows, cursor)
+      else screen.draw(terminalColorEnabled() ? rows : rows.map(monochrome), cursor)
     }
     const refresh = () => {if (!frame) frame = setImmediate(() => {frame = undefined; draw()})}
     const accept = (event: TerminalInputEvent, sequence: string) => {

@@ -2,6 +2,23 @@ import {stripVTControlCharacters, styleText, type InspectColor} from 'node:util'
 import stringWidth from 'string-width'
 
 export const terminalLine = (value: string) => stripVTControlCharacters(value).replace(/[\x00-\x1f\x7f-\x9f]/gu, ' ')
+export const terminalColorEnabled = () => !process.env.NO_COLOR && process.env.TERM !== 'dumb'
+
+// Preserve non-color attributes such as inverse selection and concealed text.
+// The VT serializes palette and RGB colors as groups of SGR parameters.
+export function monochrome(text: string) {
+  return text.replace(/\x1b\[([\d;]+)m/g, (_, parameters: string) => {
+    const codes = parameters.split(';').map(Number)
+    const attributes = []
+    for (let i = 0; i < codes.length; i++) {
+      const code = codes[i]!
+      if (code === 38 || code === 48 || code === 58) i += codes[i + 1] === 2 ? 4 : 2
+      else if ((code < 30 || code > 49) && (code < 90 || code > 107) && code !== 59) attributes.push(code)
+    }
+    return attributes.length ? '\x1b[' + attributes.join(';') + 'm' : ''
+  })
+}
+
 // Each printable ASCII code unit occupies one terminal cell.
 export function terminalWidth(text: string) {
   return /[^\x20-\x7e]/u.test(text) ? stringWidth(text) : text.length
@@ -9,7 +26,7 @@ export function terminalWidth(text: string) {
 // Sanitize external text before adding our own styles. Redirected output stays plain.
 export function terminalValue(value: string, style: InspectColor, stream = process.stdout as NodeJS.WriteStream) {
   const text = terminalLine(value)
-  return stream.isTTY && process.env.TERM !== 'dumb' ? styleText(style, text, {stream}) : text
+  return stream.isTTY && terminalColorEnabled() ? styleText(style, text, {stream}) : text
 }
 let graphemes: Intl.Segmenter | undefined
 function segments(text: string) {
