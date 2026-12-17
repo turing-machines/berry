@@ -82,4 +82,22 @@ test('a fresh local runtime starts in its platform data directory when earlier f
   assert.equal(sessions.code, 0, sessions.errors)
   assert.match(sessions.output, /^No matching sessions\./)
   assert.ok((await stat(join(paths.data, 'runtime', 'runtime.sqlite'))).isFile())
+
+  // A checkout must not attach to the operator's running host. A different
+  // working directory still uses the same checkout and an explicit profile wins.
+  const source = fileURLToPath(new URL('../cli/main.ts', import.meta.url))
+  const current = (cwd: string, profile?: string) => {
+    const environment: NodeJS.ProcessEnv = {...process.env, ...env}
+    if (profile === undefined) delete environment.BERRY_CONFIG_DIR
+    else environment.BERRY_CONFIG_DIR = profile
+    const result = spawnSync(process.execPath, [source, 'runtime', 'current', '--json'],
+      {env: environment, cwd, encoding: 'utf8', timeout: 10000})
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  const checkout = current(root)
+  assert.notEqual(checkout.profile, paths.data)
+  assert.equal(checkout.id, undefined)
+  assert.equal(current(prior).profile, checkout.profile)
+  assert.ok(current(root, paths.data).id)
 })

@@ -1,4 +1,4 @@
-import {randomBytes, randomUUID} from 'node:crypto'
+import {hash, randomBytes, randomUUID} from 'node:crypto'
 import {mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -25,6 +25,12 @@ export class LocalEndpoint {
   static get file() {return join(this.directory, 'connection.json')}
   static get #lock() {return join(this.directory, 'listener.lock')}
   static get #custody() {return join(this.directory, 'coordinator.lock')}
+
+  // A checkout launches its own host. It must never discover the installed
+  // host's internal endpoints or share state with another worktree.
+  static useSourceProfile(root: string) {
+    process.env.BERRY_CONFIG_DIR ??= join(operatorDirectory(), 'development', hash('sha256', root))
+  }
 
   static async current(): Promise<LocalAccess | undefined> {
     try {

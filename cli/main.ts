@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {packageRoot, readCLICommand, updateInstalledCLI} from './installation.ts'
 import {UsageError} from './arguments.ts'
+import {LocalEndpoint} from './local-endpoint.ts'
 import {cliNotice, printResult, reportFailure, Progress} from './output.ts'
 import {interactive} from './prompt.ts'
 import {defaultTimeout, foreground, runtimeCommands} from './help.ts'
@@ -120,4 +121,7 @@ export async function runCLI(input: readonly string[]): Promise<void> {
   }
   finally {progress?.stop(); process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', terminate)}
 }
-if (import.meta.main) await runCLI(process.argv.slice(2))
+if (import.meta.main) {
+  if (import.meta.filename.endsWith('.ts')) LocalEndpoint.useSourceProfile(packageRoot)
+  await runCLI(process.argv.slice(2))
+}
