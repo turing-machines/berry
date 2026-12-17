@@ -4,9 +4,7 @@ import {ApiError, reconnect} from '../adapters/http/problem.ts'
 import {installedBuild} from '../host/build.ts'
 import {openLocalRuntime} from '../host/local-runtime.ts'
 import {packageLimits} from '../host/package-limits.ts'
-import type {WorkspaceTerminal} from '../host/runtime-host.ts'
 import {runtimeServer} from '../host/runtime-server.ts'
-import {latestWorkspaceSession} from '../sdk/node/index.ts'
 import {Berry} from '../sdk/client/api.ts'
 import {bearer, checkOrigin} from '../server/admission.ts'
 import {http} from '../server/http.ts'
@@ -98,7 +96,7 @@ export async function serveLocal(
           deployedEntries = await host.packageEntries(rootPkg.manifest.name, lifetime)
         }
 
-        const {handle, upgrade, attachPorts, closePorts} = runtimeServer(
+        const {handle, upgrade, attachPorts, authorizePort} = runtimeServer(
           host,
           {runtime: host.id, scope: localOperator, ...access, ...(clientOrigin && {clientOrigin})},
           packageLimits,
@@ -128,8 +126,8 @@ export async function serveLocal(
           }
         }
 
-        async function availableTerminal(session: string, signal: AbortSignal, workspace?: WorkspaceTerminal) {
-          try {return await host.sessionTerminalLaunch(session, localOperator, signal, workspace)}
+        async function availableTerminal(session: string, signal: AbortSignal) {
+          try {return await host.sessionTerminalLaunch(session, localOperator, signal)}
           catch (error) {
             if (error instanceof HTTPError && error.reason === 'SESSION_FINISHED') return null
             throw error
@@ -137,15 +135,10 @@ export async function serveLocal(
         }
 
         terminals?.bindHost({
-          canAccess: async () => true,
-          canObserveSession: async () => true,
+          canAccess: (caller, operation, sig) => host.sessionHasGrant(caller, operation, sig),
+          canAttach: (caller, target, sig) => authorizePort(caller, 'openSessionView', target, sig),
           apiHandler: handle,
-          openSession: async (callerSession, targetSession, cols, rows, runtimeUrl, sig) => {
-            const [callerPkg, targetPkg] = await Promise.all([
-              host.sessionPackageName(callerSession, localOperator, sig),
-              host.sessionPackageName(targetSession, localOperator, sig),
-            ])
-            if (callerPkg && callerPkg === targetPkg) return null
+          openSession: async (targetSession, cols, rows, runtimeUrl, sig) => {
             const launched = await availableTerminal(targetSession, sig)
             if (!launched) return null
             const token = attachPorts(targetSession, launched.directory)
@@ -156,7 +149,7 @@ export async function serveLocal(
               local: true,
               authorize: s => host.host.runtime.catalog.read(localOperator, targetSession, s),
               ended: watchSessionEnded(client, targetSession),
-              launch: {uiDir: launched.uiDir, stateKey: launched.stateKey, command: launched.command, token, cols, rows},
+              launch: {uiDir: launched.uiDir, command: launched.command, token, cols, rows},
             }
           },
         })
@@ -168,7 +161,7 @@ export async function serveLocal(
         const operator = (directory?: ReturnType<typeof project>) => http({
           lendPorts: false,
           requestBytes: packageLimits.maxArchiveBytes,
-          connect: token => token === access.managementToken ? host.connect(localOperator, Number.MAX_SAFE_INTEGER, directory) : undefined,
+          connect: token => token === access.managementToken ? host.connect(localOperator, Number.MAX_SAFE_INTEGER, directory && {root: directory.root, version: directory.version}) : undefined,
           views: {
             open: (session, surface, sig) => host.views.open(session, surface, sig, 'publication'),
             serve: host.views.serve.bind(host.views),
@@ -209,17 +202,19 @@ export async function serveLocal(
             checkOrigin(request, response, port, request.url)
             if (bearer(request) !== access.managementToken) throw new HTTPError(403, 'Local operator access is required')
             noBody(request)
-            const target = request.headers['x-berry-package']
-            if (typeof target !== 'string') throw new HTTPError(400, 'Missing package')
-            const launch = terminals && await host.workspaceTerminal(target, lifetime)
-            let workspace = null
-            if (terminals && launch) {
-              const {root, version} = project(directory)
-              const saved = latestWorkspaceSession(terminals.workspaceDirectory(launch.name, root))
-              const previous = saved && await availableTerminal(saved, lifetime, launch)
-              workspace = {digest: launch.digest, session: previous && previous.directory?.version === version ? saved : null}
-            }
-            response.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify(workspace))
+            if (!terminals) throw new HTTPError(503, 'Terminal host unavailable')
+            const workspace = project(directory)
+            const stop = new AbortController()
+            response.once('close', () => stop.abort())
+            await terminals.serveWorkspace(workspace, listenUrl, AbortSignal.any([lifetime, stop.signal]), url => {
+              response.writeHead(200, {
+                'cache-control': 'no-store', 'x-berry-terminal': url,
+                [LocalEndpoint.workspaceHeader]: encodeURIComponent(workspace.root),
+                // Stable storage namespace for the client layout, independent of any deployed package.
+                'x-berry-state': encodeURIComponent(terminals.workspaceDirectory('berry.shell', workspace.root)),
+              }).flushHeaders()
+            })
+            response.end()
             return
           }
           if (request.method === 'POST' && request.url === LocalEndpoint.terminalPath) {
@@ -238,8 +233,6 @@ export async function serveLocal(
             try {parsedTarget = new URL(targetUrl)} catch {throw new HTTPError(400, 'Invalid terminal attachment')}
             const localOrigin = new URL(listenUrl)
             const isLocal = parsedTarget.port === localOrigin.port && ['127.0.0.1', 'localhost'].includes(parsedTarget.hostname) && token === access.token
-            const workspace = request.headers['x-berry-package']
-            if (workspace !== undefined && (!isLocal || ports || typeof workspace !== 'string')) throw new HTTPError(400, 'Invalid workspace terminal attachment')
             const client = new Berry({url: targetUrl, token})
             const cols = Number(request.headers['x-berry-cols']) || 80
             const rows = Number(request.headers['x-berry-rows']) || 24
@@ -255,35 +248,22 @@ export async function serveLocal(
             } else {
               noBody(request)
             }
-            const selected = workspace === undefined ? undefined : await host.workspaceTerminal(workspace, opening)
-            const launched = isLocal && !ports && selected !== null
-              ? await host.sessionTerminalLaunch(session, localOperator, opening, selected) : null
-            const isWorkspace = launched?.workspace
             const address = await terminals.open({
               url: client.url,
               id: session,
               local: isLocal,
               ...(!isLocal && {remoteScope: createHmac('sha256', token).update(client.url).digest('hex')}),
               authorize: s => isLocal
-                ? (isWorkspace ? Promise.resolve() : host.host.runtime.catalog.read(localOperator, session, s))
+                ? host.host.runtime.catalog.read(localOperator, session, s)
                 : client.readSession(session, s).catch(error => {
                   if (error instanceof ApiError) throw new HTTPError(error.problem.status ?? 502, error.problem.message ?? error.message, error.problem.reason, {cause: error})
                   throw error
                 }),
               ...(isLocal && {reopen: async s => {
-                if (!launched) return null
-                if (isWorkspace) {
-                  const ui = await launched.activate()
-                  const grants = await host.sessionGrants(session, s)
-                  const portToken = attachPorts(session, launched.directory, {persistent: true, ...(grants && {grants})})
-                  return {
-                    uiDir: ui.uiDir, stateKey: launched.stateKey, command: ui.command, token: portToken, cols, rows,
-                    onClose: () => closePorts(portToken),
-                  }
-                }
-                return {uiDir: launched.uiDir, stateKey: launched.stateKey, command: launched.command, token: attachPorts(session, launched.directory), cols, rows}
+                const launch = await host.sessionTerminalLaunch(session, localOperator, s)
+                return launch && {uiDir: launch.uiDir, command: launch.command, token: attachPorts(session, launch.directory), cols, rows}
               }}),
-              ...(!isWorkspace && {ended: watchSessionEnded(client, session)}),
+              ended: watchSessionEnded(client, session),
             }, opening, launch)
             response.writeHead(200, {'content-type': 'application/json', 'cache-control': 'no-store'}).end(JSON.stringify({url: address}))
             return

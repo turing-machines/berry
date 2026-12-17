@@ -37,7 +37,7 @@ export async function terminalLaunch(directory: string, root = dirname(directory
     const launch = JSON.parse(raw)
     if (!Array.isArray(launch?.command) || !launch.command.length || !launch.command.every((part: unknown) => typeof part === 'string'))
       throw new Error('Invalid terminal launch command')
-    return {uiDir: directory, command: launch.command as string[], workspace: launch.workspace === true}
+    return {uiDir: directory, command: launch.command as string[]}
   }
   return null
 }

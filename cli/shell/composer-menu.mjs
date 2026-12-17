@@ -1,15 +1,16 @@
+import {resolveSessionId, stopActiveSessions} from '../../sdk/client/session-control.ts'
 import {menuLabelWidth, menuWindow} from './menu.mjs'
 
-// A Shell session opened before provider setup can have a selected
+// A session opened before provider setup can have a selected
 // generation default before it has a concrete session binding.
 export function selectedModel(view) {
   return view.current ?? view.models.find(option => option.selected && (option.kind ?? 'generation') === 'generation')
 }
 
 // The editor owns the query. Only explicit acceptance can run a command or commit a setting.
-export function composerMenu(sdk, editor, {factory, control, api, admittedId, signal, configure, send, draw, saved}) {
+export function composerMenu(sdk, editor, {factory, control, api, admittedId, signal, configure, draw, saved}) {
   const entries = [
-    {label: '/new', detail: 'New shell session', run: async () => control.push(await factory.launch('berry.shell', signal))},
+    {label: '/new', detail: 'New chat', run: () => control.push(factory.newChat(false))},
     ...Object.entries(factory?.panels ?? {}).map(([kind, panel]) =>
       ({label: '/' + kind, detail: panel.label, run: () => control.openPanel(kind)})),
     {label: '/runtime', detail: 'Runtime settings', run: () => control.push(factory.runtime())},
@@ -18,10 +19,25 @@ export function composerMenu(sdk, editor, {factory, control, api, admittedId, si
     {label: '/effort', detail: 'Reasoning effort', argument: '', open: settings},
     {label: '/focus', run: () => control.focusOther()},
     {label: '/zoom', run: () => control.zoom()},
-    ...[['/view', null, '<path>'], ['/stop', null, '<session|all>'], ['/help', 'Shell help']]
-      .map(([label, detail, argument]) => ({label, detail, argument, run: rest => send(rest ? label + ' ' + rest : label)})),
+    ...(factory?.panels?.files ? [{label: '/view', detail: 'Open document', argument: '<path>', run: path => control.push(factory.viewFile(path), 'other', false)}] : []),
+    {label: '/stop', detail: 'Stop sessions', argument: '<session|all>', run: stop},
+    {label: '/help', detail: 'Shell help', run: () => control.notice('Berry Shell: type / to choose a command · Esc back')},
     {label: '/quit', detail: 'Exit shell', run: () => control.exit()},
   ]
+  async function stop(target) {
+    const lifetime = AbortSignal.any([signal, AbortSignal.timeout(30000)])
+    const request = id => api.stopSession(id, lifetime)
+    if (target === 'all') {
+      let failure
+      const result = await stopActiveSessions(api, undefined, lifetime, request, (_, error) => {failure ??= error.message})
+      control.notice('Stops accepted: ' + result.requested + ', failed: ' + result.failed + (failure ? ' · ' + failure : ''))
+    } else {
+      await request(await resolveSessionId(target, api, lifetime))
+      control.notice('Stop requested for ' + target)
+    }
+    factory.notifySessionsChanged()
+  }
+
   function picker(title, items, query, focus) {
     const labelWidth = menuLabelWidth(sdk, items)
     return {menu: new sdk.MenuSelection(items, query, focus), title, labelWidth, notice: '↑↓ select · Enter apply · Esc back'}

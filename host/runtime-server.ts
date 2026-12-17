@@ -11,7 +11,7 @@ import type {Value} from '../runtime/memory/value.ts'
 import {bearer, checkOrigin} from '../server/admission.ts'
 import {http} from '../server/http.ts'
 import type {RequestHandler, UpgradeHandler} from '../server/listener.ts'
-import {PortAttachments, type PortAttachOptions, type SessionGrants} from '../server/port-attachments.ts'
+import {PortAttachments, type PortRouteAuthorizer} from '../server/port-attachments.ts'
 import {audioUpgrade} from '../server/realtime-audio.ts'
 import {body, HTTPError, queryArguments} from '../server/request.ts'
 import {packageRunId, packageListId, packageReadId, packageHistoryId, packageDeployId, packageRollbackId, packageRemoveId} from './package-operations.ts'
@@ -89,28 +89,25 @@ export function runtimeServer(
   lifetime.addEventListener('abort', () => signIn.cancel(), {once: true})
   const connect = (token: string) => matches(token, access.token)
     ? host.connect(access.scope, Number.MAX_SAFE_INTEGER) : undefined
-  const hasGrant = (callerSession: string, operation: string, sig: AbortSignal, manage = false, grants?: SessionGrants) =>
-    grants
-      ? Promise.resolve(grants.permissions.has(operation) && (!manage || grants.manageSessions))
-      : host.sessionHasGrant(callerSession, operation, sig, manage)
-  const attachments = new PortAttachments(lifetime, async (callerSession, routeId, targetSession, sig, grants) => {
-    if (targetSession === callerSession && !grants) return true
+  const authorizePort: PortRouteAuthorizer = async (callerSession, routeId, targetSession, sig) => {
+    if (targetSession === callerSession) return true
     if (routeId === 'listSessions' || routeId === 'readSession' || routeId === 'streamSessionEvents'
       || routeId === 'history.readEntries' || routeId === 'history.readValue' || routeId === 'history.readFile'
       || routeId === 'history.searchEntries' || routeId === 'listSessionModels') {
-      return hasGrant(callerSession, 'session_list', sig, false, grants)
+      return host.sessionHasGrant(callerSession, 'session_list', sig)
     }
-    if (routeId === 'startSession') return hasGrant(callerSession, packageRunId, sig, true, grants)
+    if (routeId === 'startSession') return host.sessionHasGrant(callerSession, packageRunId, sig, true)
     if (routeId === 'stopSession' || routeId === 'stopCurrentChildCall' || routeId === 'configureSession') {
-      return hasGrant(callerSession, 'session_stop', sig, true, grants)
+      return host.sessionHasGrant(callerSession, 'session_stop', sig, true)
     }
-    if (routeId === 'deleteSession') return hasGrant(callerSession, 'session_delete', sig, true, grants)
-    if (routeId === 'renameSession') return hasGrant(callerSession, 'session_rename', sig, true, grants)
+    if (routeId === 'deleteSession') return host.sessionHasGrant(callerSession, 'session_delete', sig, true)
+    if (routeId === 'renameSession') return host.sessionHasGrant(callerSession, 'session_rename', sig, true)
     if (routeId === 'writeSessionInput' || routeId === 'closeSessionInput' || routeId === 'openSessionView') {
-      return hasGrant(callerSession, 'session_send', sig, true, grants)
+      return host.sessionHasGrant(callerSession, 'session_send', sig, true)
     }
     return false
-  })
+  }
+  const attachments = new PortAttachments(lifetime, authorizePort)
   const sessions = http({
     connect,
     protocol: agUI,
@@ -139,19 +136,19 @@ export function runtimeServer(
         throw new HTTPError(403, 'Runtime management access is required')
       }
       if (portAttachment && setting) {
-        if (!await hasGrant(portAttachment.session, setting.id, signal, setting.write, portAttachment.grants)) {
+        if (!await host.sessionHasGrant(portAttachment.session, setting.id, signal, setting.write)) {
           throw new HTTPError(403, 'Session has no grant for ' + setting.id)
         }
       } else if (portAttachment && operator && (management?.id.startsWith('connections.') || management?.id === 'secrets.list' || management?.id === 'secrets.set')) {
         // Operator credentials belong to the local placement. A terminal must
         // already hold the session's runtime configuration management grant.
         const update = runtimeSettings.updateRuntimeConfig
-        if (!await hasGrant(portAttachment.session, update.id, signal, update.write, portAttachment.grants)) {
+        if (!await host.sessionHasGrant(portAttachment.session, update.id, signal, update.write)) {
           throw new HTTPError(403, 'Session has no grant for ' + update.id)
         }
       } else if (portAttachment) {
         const grant = management && packageGrants[management.id]
-        if (!grant || !await hasGrant(portAttachment.session, grant, signal, method !== 'GET', portAttachment.grants)) throw new HTTPError(403, 'Runtime management access is outside this session grant')
+        if (!grant || !await host.sessionHasGrant(portAttachment.session, grant, signal, method !== 'GET')) throw new HTTPError(403, 'Runtime management access is outside this session grant')
       }
 
       let result: unknown
@@ -296,10 +293,9 @@ export function runtimeServer(
     else throw new HTTPError(404, 'Unknown WebSocket operation')
   }
 
-  const attachPorts = (session: string, workspace: Parameters<RuntimeHost['connect']>[2], options?: PortAttachOptions) => {
+  const attachPorts = (session: string, workspace: Parameters<RuntimeHost['connect']>[2]) => {
     const open = () => host.connect(access.scope, Number.MAX_SAFE_INTEGER, workspace)
-    return attachments.attach(open, session, options)
+    return attachments.attach(open, session)
   }
-  const closePorts = (token: string) => attachments.close(token)
-  return {handle, upgrade, attachPorts, closePorts}
+  return {handle, upgrade, attachPorts, authorizePort}
 }

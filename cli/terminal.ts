@@ -7,7 +7,7 @@ import {terminalWorkspace, type TerminalViewport, type SessionManager} from './t
 import type {TerminalDocument} from './terminal-document.ts'
 import {actionLabel, sessionActions} from './session-actions.ts'
 import {displaySessionId} from '../sdk/client/session-control.ts'
-import type {TerminalDisplay} from './session-output.ts'
+import {chatEvent, type TerminalDisplay} from './session-output.ts'
 import {cliNotice, messageLine} from './output.ts'
 
 type Page = NonNullable<ReturnType<typeof sessionActions>>
@@ -49,6 +49,16 @@ export class TerminalChat {
   #receive(value: Value, port: 'input' | 'output' | 'status') {
     if (port === 'status') {this.#status = sanitizeLine(value); return}
     if (port === 'input') this.#page = undefined
+    const event = port === 'output' && chatEvent(value)
+    if (event) {
+      if (event.event === 'title') return
+      if ('text' in event) this.notice(event.text)
+      else if (event.phase === 'end' && event.reply && (!this.#streaming || this.#messages.at(-1)?.text !== event.reply))
+        this.#append('assistant', event.reply)
+      this.#streaming = false
+      this.#status = 'phase' in event && event.phase === 'start' ? 'Working…' : ''
+      return
+    }
     const page = this.#sessions && port === 'output' && sessionActions(value)
     const response = port === 'output' && readResponseMessage(value)
     if (page) {

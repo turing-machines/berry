@@ -8,6 +8,7 @@
   "include": [
     "../agents/**/*.jsx",
     "../agents/**/*.mjs",
+    "../cli/shell/*.mjs",
     "../berry-ui/shared/**/*.ts",
     "../berry-ui/shared/**/*.tsx",
     "../berry-ui/renderers/*.mjs",
@@ -17,6 +18,8 @@
   ],
   "exclude": [
     "../**/node_modules/**",
+    "../cli/shell/ink.mjs",
+    "../cli/shell/berry-ui.mjs",
     "**/*.test.ts",
     "../berry-ui/host/dist",
     "../berry-ui/host/json-render/dist"

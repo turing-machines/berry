@@ -1,31 +1,4 @@
-import {callTool, outcomeText, show_document} from './tools.ts'
-
-const help = 'Berry Shell\n\nShell: type / in the composer to choose a command. Use ↑↓ to select, Enter to apply and Esc to go back.'
-
-const ACTIVE_STATUSES = new Set(['ready', 'running', 'waiting', 'waiting-for-input'])
-
-async function resolveSession(raw, ctx) {
-  if (raw.startsWith('sha256:') && raw.length === 71) return raw
-  const prefix = raw.startsWith('sha256:') ? raw : 'sha256:' + raw
-  const {items} = await callTool(ctx.call('session_list', {idPrefix: prefix, limit: 2}))
-  if (items.length === 1) return items[0].id
-  throw new Error(items.length ? 'Session prefix is ambiguous: ' + raw : 'Session not found: ' + raw)
-}
-
-async function stopOthers(ctx) {
-  let requested = 0, failed = 0, firstFailure, after
-  for (;;) {
-    const page = await callTool(ctx.call('session_list', {limit: 100, ...(after && {after})}))
-    for (const row of page.items) {
-      if (row.id === ctx.sessionId || !ACTIVE_STATUSES.has(row.status)) continue
-      try {await callTool(ctx.call('session_stop', {sessionId: row.id})); requested++}
-      catch (err) {failed++; firstFailure ??= err.message}
-    }
-    if (!page.next) break
-    after = page.next
-  }
-  return {requested, failed, ...(firstFailure && {firstFailure})}
-}
+import {callTool, outcomeText} from './tools.ts'
 
 function excerpt(value, edge, marker = '…') {
   const text = typeof value === 'string' ? value : JSON.stringify(value)
@@ -50,7 +23,7 @@ async function watchOutput({sessionId, outcome}, ctx) {
   return 'No reply found in the latest session activity.'
 }
 
-/** One-shot request or continuing interactive two-pane shell session. */
+/** One-shot request or continuing interactive coding session. */
 export async function main(input, ctx) {
   if (typeof input === 'string' && input.trim()) {
     const trimmed = input.trim()
@@ -201,30 +174,6 @@ export async function selected(step, ctx) {
     if (typeof value !== 'string') return deliver(rest, value, ctx)
     const text = value.trim()
     if (!text) return listen(rest)
-    if (text === '/help' || text === 'help') {
-      await ctx.io.write({event: 'notice', text: help})
-      return listen(rest)
-    }
-    if (text.startsWith('/view ')) {
-      try {await show_document({path: text.slice(6).trim()}, ctx)}
-      catch (err) {await ctx.io.write({event: 'notice', text: err.message || outcomeText(err)})}
-      return listen(rest)
-    }
-    const stop = /^\/stop\s+(\S+)$/.exec(text)
-    if (stop) {
-      try {
-        if (stop[1] === 'all') {
-          const res = await stopOthers(ctx)
-          await ctx.io.write({event: 'notice', text: 'Stops accepted: ' + res.requested + ', failed: ' + res.failed})
-        } else {
-          const target = await resolveSession(stop[1], ctx)
-          if (target === ctx.sessionId) throw new Error('Cannot stop the active shell session')
-          await callTool(ctx.call('session_stop', {sessionId: target}))
-          await ctx.io.write({event: 'notice', text: 'Stop requested for ' + stop[1]})
-        }
-      } catch (err) {await ctx.io.write({event: 'notice', text: err.message || outcomeText(err)})}
-      return listen(rest)
-    }
     return deliver(rest, text, ctx)
   }
 

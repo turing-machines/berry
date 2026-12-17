@@ -51,7 +51,7 @@ export type OpenedLocalRuntime = Readonly<{
   models: LocalModels
   audio?: AudioResource
   terminals?: SessionTerminals
-  project(path: string): Pick<Workspace, 'root' | 'version'>
+  project(path: string): Workspace
   credentials: OperatorCredentials
   refreshModels(signal: AbortSignal): Promise<void>
   close(): Promise<void>
@@ -169,7 +169,7 @@ export async function openLocalRuntime(options: LocalRuntimeOptions, signal: Abo
       ...(configuration && {configuration}),
       models,
       bindings: standard.bindings,
-      ...(terminals && {releaseSession: (id: string) => terminals.closeSessionPtys(id)}),
+      ...(terminals && {releaseSession: (id: string) => terminals.closePtys(id)}),
       extensions: [...(mcp ? [mcp] : []), ...(acp ? [acp] : []), ...(microphone ? [microphone] : [])],
       ...(options.log && {log: options.log}),
     }, signal)
@@ -193,10 +193,7 @@ export async function openLocalRuntime(options: LocalRuntimeOptions, signal: Abo
       models,
       ...(audio && {audio: audio.channel}),
       ...(terminals && {terminals}),
-      project(path) {
-        const {root, version} = projects.select(path)
-        return {root, version}
-      },
+      project: path => projects.select(path),
       credentials: vault,
       refreshModels,
       async close() {

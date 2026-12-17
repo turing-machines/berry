@@ -160,14 +160,12 @@ export async function executeCLI({command, args, options}: Invocation, signal: A
       await openBrowser(url, signal).catch(() => {signal.throwIfAborted(); if (!viewport) console.error('Open the URL above in your browser.')})
       if (viewport) await aborted(signal, viewport)
     }
-    let sourceDigest: string | undefined
     await using sourceLifetime = new AsyncDisposableStack()
     let terminalUiDir: string | undefined
     if (project) {
       const {packSourceClosure} = await import('./source.ts')
       const closure = await packSourceClosure(binding!, signal, undefined, sourceLifetime)
       const rootPkg = closure.at(-1)!
-      sourceDigest = rootPkg.sha256
       const pkgName = rootPkg.manifest.name
       if (!pkgName) throw new UsageError('Package berry.json must declare a "name" before running on a runtime server.')
       if (rootPkg.manifest.ui && packageInterface) {
@@ -395,24 +393,16 @@ export async function executeCLI({command, args, options}: Invocation, signal: A
       let id: string | undefined
       let persisted = false
       try {
-        const workspace = command === 'run' && useInterface && interactive && (named || project) && runtime.location.kind === 'local'
-          ? await (await import('./terminal-view.ts')).terminalWorkspace(sourceDigest ?? target, signal, root) : null
         id = options.get('--request-id') ?? randomUUID()
         if (command === 'session input write') printResult(command, await api.writeSessionInput(target, {value: input, requestId: id, files,
           ...(options.has('--thread') && {thread: options.get('--thread')!})}, signal), options, target)
         else {
           const client = api
           const recordWorkspace = options.has('--record-workspace')
-          const persist = !!workspace || options.has('--persist') || recordWorkspace
+          const persist = options.has('--persist') || recordWorkspace
           persisted = persist
           const title = options.get('--title')
           const start = {binding: target, input, files, requestId: id, ...(recordWorkspace && {recordWorkspace: true as const}), ...(title !== undefined && {title}), ...(persist && {persist: true})}
-          if (workspace) {
-            const reuse = !recordWorkspace && !['--input', '--files', '--request-id', '--title'].some(flag => options.has(flag))
-            admitted = reuse && workspace.session ? workspace.session : await admit(() => workspace.start(start))
-            if (!await connectTerminal(admitted, undefined, {workspace: workspace.digest})) throw new Error('Workspace terminal is unavailable')
-            return
-          }
           if (root !== undefined) projectClient = LocalEndpoint.projectClient(await LocalEndpoint.read(), root)
           const starter = projectClient ?? client
           // A remote runtime cannot supply executable code to the operator's

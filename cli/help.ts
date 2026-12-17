@@ -5,7 +5,6 @@ export type Option = ParseArgsOptionsConfig[string] & Readonly<{description: str
 export type Command = Readonly<{args?: readonly string[]; options?: readonly string[]; description: string}>
 export type Commands = Readonly<Record<string, Command>>
 export type Options = Readonly<Record<string, Option>>
-export const defaultPackage = 'agents/shell'
 export const defaultMessageCount = 20
 export const defaultTimeout = 60000
 

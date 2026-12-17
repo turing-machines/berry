@@ -1,45 +1,23 @@
 import type {ProjectRuntime} from '../host/project-runtime.ts'
-import {connection, type Connection} from '../sdk/client/connection.ts'
+import type {Connection} from '../sdk/client/connection.ts'
 import {LocalEndpoint} from './local-endpoint.ts'
+import {defaultPackage, packageRoot} from './installation.ts'
+import {stat} from 'node:fs/promises'
 import {resolve} from 'node:path'
-import {isPackageName, type PackageManifest} from '../host/package-manifest.ts'
+import {isPackageName, manifestFilename, readPackageManifest, type PackageManifest} from '../host/package-manifest.ts'
 import {UsageError} from './arguments.ts'
 import {Berry} from '../sdk/client/api.ts'
 import {sessionInactive} from '../sdk/client/session-control.ts'
-import {boundedResponse} from '../adapters/http/bounded-response.ts'
-import {problemOf, responseFailure, transportFailure} from '../adapters/http/problem.ts'
+import {directManagement} from '../sdk/client/management.ts'
+import {problemOf} from '../adapters/http/problem.ts'
 import {isModelKind, type ModelKind} from '../runtime/models/kind.ts'
 import {isObject} from '../utils/object.ts'
 import type {ModelChoice, ModelConfig, ModelOption, ModelSettings} from '../server/model-settings.ts'
-import {managementPath, managementRoutes, routes, type ManagementRoute, type DeploymentRecord, type PackageDetails} from '../server/routes.ts'
-import type {Value} from '../runtime/memory/value.ts'
+import {type DeploymentRecord, type PackageDetails} from '../server/routes.ts'
+
+const bundledSource = resolve(packageRoot, defaultPackage)
 
 type Location = {kind: 'local'; store?: string} | {kind: 'direct'; url: string}
-
-type ManagementMethod = ManagementRoute | 'listModels' | 'setDefaultModel' | 'readRuntimeConfig' | 'updateRuntimeConfig'
-function managementRoute(id: ManagementMethod, name?: string) {
-  if (id === 'readRuntimeConfig' || id === 'updateRuntimeConfig') return {...routes[id], maximum: 8192}
-  if (id === 'listModels' || id === 'setDefaultModel') return {...routes[id], maximum: 524288}
-  return {path: managementPath(id, name), method: managementRoutes[id][0], maximum: 524288}
-}
-function directManagement(direct: string, token: string, signal: AbortSignal) {
-  const target = connection({url: direct, token})
-  return async (id: ManagementMethod, name?: string, body?: Value | Uint8Array): Promise<unknown> => {
-    const route = managementRoute(id, name)
-    const lifetime = AbortSignal.any([signal, AbortSignal.timeout(30000)])
-    const transport = (error: unknown): never => {
-      signal.throwIfAborted()
-      throw transportFailure(lifetime.reason ?? error, 'runtime')
-    }
-    const response = await fetch(target.url + route.path, {method: route.method, signal: lifetime, redirect: 'error', cache: 'no-store',
-      headers: {authorization: 'Bearer ' + token, ...body === undefined ? {} : {'content-type': body instanceof Uint8Array ? 'application/gzip' : 'application/json'}},
-      ...body === undefined ? {} : {body: body instanceof Uint8Array ? Buffer.from(body) : JSON.stringify(body)}}).catch(transport)
-    if (!response.ok) throw await responseFailure('runtime', response)
-    const text = await boundedResponse(response, route.maximum, 'Response exceeds its published limit').text().catch(transport)
-    try {return text ? JSON.parse(text) as unknown : null}
-    catch {throw new Error('Invalid JSON response')}
-  }
-}
 
 function modelRows(value: unknown): readonly ModelOption[] {
   if (!Array.isArray(value)) throw new Error('Invalid model catalog from the selected runtime')
@@ -95,9 +73,26 @@ export class RuntimeTarget {
     }
   }
 
+  #defaultAgent?: Promise<string | undefined>
+  defaultAgent() {
+    return this.#defaultAgent ??= this.#bundledName()
+  }
+
+  async #bundledName() {
+    if (!await stat(resolve(bundledSource, manifestFilename), {throwIfNoEntry: false})) return
+    return (await readPackageManifest(bundledSource, {requireName: true})).name
+  }
+
   async installedEntry(name: string, entry: string | undefined, signal: AbortSignal): Promise<string> {
     if (!isPackageName(name)) throw new UsageError('Invalid installed package name.')
+    const localMain = this.location.kind === 'local' && !entry
+    if (localMain && !await LocalEndpoint.current() && name === await this.defaultAgent()) await LocalEndpoint.ensure(signal)
     const details = await this.#installed(name, await this.management(signal))
+    if (!details && localMain && name === await this.defaultAgent()) {
+      const {packSourceClosure} = await import('./source.ts')
+      const closure = await packSourceClosure(bundledSource, signal)
+      return (await this.deployClosure(closure, signal)).name
+    }
     if (!details) throw new UsageError(`No package is deployed as ${name}.`)
     if (entry) {
       if (!details.entries || !Object.hasOwn(details.entries, entry)) {

@@ -3,12 +3,10 @@ import type {Client} from '../runtime/control/client.ts'
 import {HTTPError} from './request.ts'
 
 export type Pinned = NonNullable<Awaited<ReturnType<Client['startSession']>>['attachment']> | undefined
-export type SessionGrants = Readonly<{permissions: ReadonlySet<string>; manageSessions: boolean}>
-export type PortAttachOptions = Readonly<{persistent?: boolean; grants?: SessionGrants}>
-export type PortRouteAuthorizer = (session: string, route: string, targetSession: string, signal: AbortSignal, grants?: SessionGrants) => Promise<boolean>
+export type PortRouteAuthorizer = (session: string, route: string, targetSession: string, signal: AbortSignal) => Promise<boolean>
 
 type Connect = () => Client | undefined
-type Attachment = Readonly<{session: string; connect: Connect; persistent?: boolean; grants?: SessionGrants
+type Attachment = Readonly<{session: string; connect: Connect
   authorize?(route: string, targetSession: string, signal: AbortSignal): Promise<boolean>
   close(): void; claim(options: Parameters<Client['streamSessionEvents']>[1]): ReturnType<Client['streamSessionEvents']>}>
 
@@ -39,21 +37,15 @@ export class PortAttachments {
     return {started, token}
   }
 
-  attach(connect: () => Client, sessionId: string, options?: PortAttachOptions) {
+  attach(connect: () => Client, sessionId: string) {
     if (this.#active.size >= 1024) throw new HTTPError(429, 'Port attachment capacity reached')
     const token = 'ports.' + randomBytes(32).toString('base64url')
-    this.#register(token, connect, connect(), sessionId, undefined, true, options)
+    this.#register(token, connect, connect(), sessionId, undefined, true)
     return token
   }
 
-  close(token: string) {
-    this.#active.get(token)?.close()
-  }
-
-  #register(token: string, connect: Connect, client: Client, session: string, pinned: Pinned, reopen: boolean, options?: PortAttachOptions) {
+  #register(token: string, connect: Connect, client: Client, session: string, pinned: Pinned, reopen: boolean) {
     const stop = new AbortController()
-    const persistent = options?.persistent === true
-    const grants = options?.grants
     let claimed = false
     const close = () => {
       if (timer) clearTimeout(timer)
@@ -61,10 +53,10 @@ export class PortAttachments {
       stop.abort()
       client.dispose()
     }
-    const timer = persistent ? undefined : setTimeout(close, 60000).unref()
+    const timer = setTimeout(close, 60000).unref()
     const authorize = this.#authorize
-    this.#active.set(token, {session, connect, ...(persistent && {persistent: true}), ...(grants && {grants}),
-      ...(authorize && {authorize: (route, target, signal) => authorize(session, route, target, signal, grants)}),
+    this.#active.set(token, {session, connect,
+      ...(authorize && {authorize: (route, target, signal) => authorize(session, route, target, signal)}),
       close, claim(claimOptions) {
         if (claimed) throw new HTTPError(409, 'Port attachment already has an observer')
         claimed = true

@@ -288,7 +288,7 @@ async function mountListPane(sdk, viewport, control, lifetime, rootPage, subscri
 }
 
 // Embedded PTY surface — hosts BOTH raw $SHELL terminals and sibling terminal
-// agents (clodex, tui-chat) over Berry's unified api/resource terminal protocol.
+// agents over Berry's unified api/resource terminal protocol.
 // Supports primary-buffer scrollback (Shift+PgUp/PgDn + wheel), OSC 0/2 live
 // titles, bracketed paste (?2004), agent-activity indicator, mouse selection
 // + Ctrl+C copy when !mouseTracking, and non-destructive exit banners on errors.
@@ -558,7 +558,7 @@ export function createSurfaceFactory(sdk, env) {
 
   // Runtime default preview for onboarding and unconfigured drafts.
   // Application-level coding-agent preferences (model, effort) live in shell.sqlite
-  // and overlay draft previews + new berry.shell admissions without mutating runtime defaults.
+  // and overlay draft previews + new chat admissions without mutating runtime defaults.
   let generation, generationRead
   function normalizeDefaults(raw) {
     if (!raw || typeof raw !== 'object') return undefined
@@ -567,11 +567,10 @@ export function createSurfaceFactory(sdk, env) {
     const effort = typeof raw.effort === 'string' && raw.effort ? raw.effort : undefined
     return model || effort ? {...(model && {model}), ...(effort && {effort})} : undefined
   }
-  let localDefaults = normalizeDefaults(env.readDefaults?.())
-  function readShellDefaults() {return localDefaults}
+  let localDefaults = normalizeDefaults(env.defaults)
   function updateShellDefaults(next) {
     localDefaults = normalizeDefaults(next)
-    env.writeDefaults?.(localDefaults)
+    env.onDefaultsChanged?.(localDefaults)
   }
   function withShellDefaults(preview) {
     if (!preview) return preview
@@ -599,7 +598,7 @@ export function createSurfaceFactory(sdk, env) {
   }
   function readGenerationModel() {
     const previous = generation
-    return generationRead ??= env.session.previewGenerationModel(env.session.signal)
+    return generationRead ??= env.management.previewGenerationModel(env.signal)
       .then(view => previous === generation ? generation = view : generation)
       .finally(() => {generationRead = undefined})
   }
@@ -607,7 +606,7 @@ export function createSurfaceFactory(sdk, env) {
     if (!detail) return
     const {slot, change, singleSlot} = detail
     if (slot && slot !== 'default' && !singleSlot) return
-    const next = {...readShellDefaults()}
+    const next = {...localDefaults}
     if (change?.model !== undefined) {
       if (change.model === null) delete next.model
       else if (cfg?.model) next.model = {provider: cfg.model.provider, model: cfg.model.model}
@@ -621,77 +620,59 @@ export function createSurfaceFactory(sdk, env) {
     updateShellDefaults(next)
   }
 
-  const openSession = (sessionId, title, status, agent, start, lazy = false) => {
-    const active = !status || sdk.activeSessionStatuses.includes(status)
-    const shell = agent === 'berry.shell'
-    const chat = createChatController(sdk, {
-      sessionId, api: env.api, agent, start, lazy,
-      ...(shell && !sessionId && {
-        draftView: withShellDefaults(generation),
-        readDraftView: () => readGenerationModel().then(withShellDefaults),
-      }),
-      ...(shell && {onConfigured: handleShellConfigured}),
+  function chatSurface({sessionId, title, agent, ...draft}) {
+    return createChatController(sdk, {
+      sessionId, api: env.api, agent, root: env.root, ...draft,
+      onConfigured: agent === env.defaultAgent ? handleShellConfigured : undefined,
       title: title && title !== shortId(sessionId) && title !== agent ? title : '',
       onOpenOther: env.onOpenOther,
       onSessionsChanged: env.notifySessionsChanged,
       onSessionDeleted: env.onSessionDeleted,
-    })
-    const chatSurface = chat.surface(factory)
-    if (!active || shell) return chatSurface
+    }).surface(factory)
+  }
+
+  function openSession({id: sessionId, title, status, agent}) {
+    const chat = chatSurface({sessionId, title, agent})
+    if (!env.host?.available || !sdk.activeSessionStatuses.includes(status)) return chat
+    let route = chat.route
     return {
-      route: chatSurface.route,
-      get title() {return chatSurface.title},
-      applyTitle: chatSurface.applyTitle,
+      get route() {return route},
+      get title() {return chat.title},
+      applyTitle: chat.applyTitle,
       sessionId,
       send: chat.send,
       async mount(viewport, control, signal) {
         const ptyUrl = await env.host.openSession(sessionId, viewport.columns, viewport.rows, signal)
         if (ptyUrl) {
+          route = ['session', sessionId, 'terminal']
           control.setTitle(title || shortId(sessionId))
           await ptySurface(sdk, title || shortId(sessionId), async () => ptyUrl, {sessionId}).mount(viewport, control, signal)
           return
         }
-        await chatSurface.mount(viewport, control, signal)
+        await chat.mount(viewport, control, signal)
       },
     }
   }
 
-  async function* startShellSession(lifetime) {
+  function startChat(signal) {
     const models = shellStartModels()
-    if (!models) {
-      yield* env.api.startSession({binding: 'berry.shell', input: null, persist: true}, lifetime, {stream: true, ports: 'both'})
-      return
-    }
-    const stream = env.api.startSession({binding: 'berry.shell', input: null, persist: true, models}, lifetime, {stream: true, ports: 'both'})
-    const iterator = stream[Symbol.asyncIterator]()
-    let first
-    try {
-      first = await iterator.next()
-    } catch (error) {
-      if (lifetime.aborted) throw error
-      updateShellDefaults(undefined)
-      yield* env.api.startSession({binding: 'berry.shell', input: null, persist: true}, lifetime, {stream: true, ports: 'both'})
-      return
-    }
-    if (!first.done) yield first.value
-    for (;;) {
-      const step = await iterator.next()
-      if (step.done) return
-      yield step.value
-    }
+    return env.startChat({binding: env.defaultAgent, input: null, persist: true, ...(models && {models})}, signal)
   }
 
-  const newShellChat = (lazy = true) => openSession(undefined, '', 'running', 'berry.shell', startShellSession, lazy)
+  const newChat = (lazy = true) => chatSurface({
+    agent: env.defaultAgent, start: startChat, lazy,
+    draftView: withShellDefaults(generation),
+    readDraftView: () => readGenerationModel().then(withShellDefaults),
+  })
 
   async function launch(binding, signal) {
-    if (binding === 'berry.shell') return newShellChat(false)
-    const started = await env.api.startSession({binding, input: null, persist: true}, signal)
+    const started = await env.starter.startSession({binding, input: null, persist: true}, signal)
     env.notifySessionsChanged()
-    return openSession(started.sessionId, binding, 'running', binding)
+    return openSession({id: started.sessionId, status: 'running', agent: binding})
   }
 
   const packageInspectorSurface = name => documentSurface(sdk, name, async stop => {
-    const current = await env.session.readPackage(name, stop)
+    const current = await env.management.readPackage(name, stop)
     const deps = Object.entries(current.dependencies ?? {}).map(([dep, spec]) =>
       spec.startsWith('sha256:') ? `${dep} (${shortId(spec)})` : `${dep} (${spec})`)
     const fields = [
@@ -728,7 +709,6 @@ export function createSurfaceFactory(sdk, env) {
       const pkgDelete = {
         title: 'Remove Package',
         confirmLabel: 'Remove',
-        blockedMessage: 'Cannot remove the active berry.shell package.',
         question: targets => targets.length === 1
           ? 'Remove package "' + targets[0].pkg.name + '" (' + shortId(targets[0].pkg.activeDigest) + ') from this runtime?'
           : 'Remove ' + targets.length + ' selected packages from this runtime?',
@@ -737,7 +717,7 @@ export function createSurfaceFactory(sdk, env) {
           for (const row of targets) {
             s.throwIfAborted()
             try {
-              const result = await env.session.removePackage(row.id, s)
+              const result = await env.management.removePackage(row.id, s)
               if (result.removed) removed++
               marks.delete(row.id)
             } catch (err) {firstFailure ??= row.id + ' · ' + err.message}
@@ -751,7 +731,7 @@ export function createSurfaceFactory(sdk, env) {
         const depMarked = new Set()
         let depNotice
         return async stop => {
-          const {items} = await env.session.listPackageDeployments(pkg.name, 25, undefined, stop)
+          const {items} = await env.management.listPackageDeployments(pkg.name, 25, undefined, stop)
           const active = items.find(d => d.active)
           return {
             title: pkg.name + ' · Deployments',
@@ -769,7 +749,7 @@ export function createSurfaceFactory(sdk, env) {
                 for (const row of targets) {
                   s.throwIfAborted()
                   try {
-                    const result = await env.session.deletePackageDeployment(pkg.name, row.deployment, s)
+                    const result = await env.management.deletePackageDeployment(pkg.name, row.deployment, s)
                     if (result.deleted) deleted++
                     marks.delete(row.id)
                   } catch (err) {firstFailure ??= '#' + row.deployment + ' · ' + err.message}
@@ -796,7 +776,7 @@ export function createSurfaceFactory(sdk, env) {
                   })
                   if (!ok || s.aborted) return
                   try {
-                    await env.session.rollbackPackage(pkg.name, d.id, s)
+                    await env.management.rollbackPackage(pkg.name, d.id, s)
                     notice = 'Rolled back ' + pkg.name + ' to #' + d.id
                     return 'pop'
                   } catch (err) {depNotice = err.message}
@@ -808,14 +788,14 @@ export function createSurfaceFactory(sdk, env) {
         }
       }
       await mountListPane(sdk, viewport, control, signal, async stop => {
-        const {items: packages} = await env.session.listPackages(100, undefined, stop)
+        const {items: packages} = await env.management.listPackages(100, undefined, stop)
         const byName = new Map(packages.map(p => [p.name, p]))
         return {
           title: 'Packages',
           batch: {marked},
           delete: pkgDelete,
           items: packages.map(p => {
-            const row = {id: p.name, label: p.name, pkg: p, markable: p.name !== 'berry.shell'}
+            const row = {id: p.name, label: p.name, pkg: p, markable: true}
             return {
               ...row,
               cells: [p.name, p.main || '—', shortId(p.activeDigest)],
@@ -892,7 +872,7 @@ export function createSurfaceFactory(sdk, env) {
           if (!value) {status = 'Value cannot be empty'; draw(); return}
           status = 'Saving…'
           draw()
-          void env.session.setSecret(name, value, signal).then(async () => {
+          void env.management.setSecret(name, value, signal).then(async () => {
             const notify = onSaved ?? control.notice
             notify('Saved secret ' + name)
             control.pop()
@@ -1000,7 +980,7 @@ export function createSurfaceFactory(sdk, env) {
             }
             if (Object.keys(patch).length) {
               submitted = true
-              const saved = await env.session.updateRuntimeConfig(revision, patch, stop)
+              const saved = await env.management.updateRuntimeConfig(revision, patch, stop)
               notice = 'Saved runtime configuration (rev ' + saved.revision + ')'
             }
           },
@@ -1008,8 +988,8 @@ export function createSurfaceFactory(sdk, env) {
         return submitted
       }
       const providerPage = provider => async stop => {
-        const list = await env.session.providerConnections(provider, stop)
-        const change = (request, signal) => env.session.changeConnection(provider, list.revision, request, signal)
+        const list = await env.management.providerConnections(provider, stop)
+        const change = (request, signal) => env.management.changeConnection(provider, list.revision, request, signal)
         const use = item => async signal => {
           await change({action: 'activate', id: item.id}, signal)
           notice = 'Active connection: ' + item.label
@@ -1029,9 +1009,9 @@ export function createSurfaceFactory(sdk, env) {
           if (item && saved) return 'pop'
         }
         const signIn = id => () => control.push(browserLoginSurface('ChatGPT',
-          signal => env.session.providerLogin(provider, list.revision, id, signal),
-          (attempt, signal) => env.session.providerLoginStatus(provider, attempt, signal),
-          attempt => env.session.providerLoginCancel(provider, attempt), () => {notice = 'ChatGPT connection activated'}))
+          signal => env.management.providerLogin(provider, list.revision, id, signal),
+          (attempt, signal) => env.management.providerLoginStatus(provider, attempt, signal),
+          attempt => env.management.providerLoginCancel(provider, attempt), () => {notice = 'ChatGPT connection activated'}))
         const name = item => item.kind === 'chatgpt' ? item.label + ' · ChatGPT ' + item.id.slice(-6) : item.label
         const items = sdk.menuColumns(list.items.map(item => ({
           id: item.id, label: name(item), detail: item.active ? 'Active' : 'Saved', current: item.active,
@@ -1060,15 +1040,15 @@ export function createSurfaceFactory(sdk, env) {
       }
 
       const modelKindPage = kind => async stop => {
-        const listSettings = await env.session.listRuntimeModels({kind}, stop)
+        const listSettings = await env.management.listRuntimeModels({kind}, stop)
         const items = sdk.modelMenuRows(listSettings.models).map(item => ({...item, action: async signal => {
-          const selected = await env.session.selectRuntimeModel({kind, ...item.value}, signal)
+          const selected = await env.management.selectRuntimeModel({kind, ...item.value}, signal)
           if (kind === 'generation') {
             observeGeneration(selected)
             // Explicit runtime default change clears a stale shell-level model override
             // so new Shell chats immediately reflect the newly chosen runtime default.
-            if (readShellDefaults()?.model) {
-              const {model: _dropped, ...rest} = readShellDefaults()
+            if (localDefaults?.model) {
+              const {model: _dropped, ...rest} = localDefaults
               updateShellDefaults(rest)
             }
           }
@@ -1088,7 +1068,7 @@ export function createSurfaceFactory(sdk, env) {
       }
 
       const providersPage = async s => {
-        const latest = await env.session.listRuntimeModels(undefined, s)
+        const latest = await env.management.listRuntimeModels(undefined, s)
         const currentGeneration = observeGeneration(latest)
         const anyConnected = latest.providers.some(p => p.connected)
         const items = []
@@ -1118,8 +1098,8 @@ export function createSurfaceFactory(sdk, env) {
 
       await mountListPane(sdk, viewport, control, signal, async stop => {
         const [[config, modelList], secrets] = await Promise.all([
-          Promise.allSettled([env.session.readRuntimeConfig(stop), env.session.listRuntimeModels(undefined, stop)]),
-          env.session.listSecrets(stop).catch(() => ({revision: '', items: []})),
+          Promise.allSettled([env.management.readRuntimeConfig(stop), env.management.listRuntimeModels(undefined, stop)]),
+          env.management.listSecrets(stop).catch(() => ({revision: '', items: []})),
         ])
         const items = []
         const cfg = config.value, models = modelList.value
@@ -1179,7 +1159,7 @@ export function createSurfaceFactory(sdk, env) {
               let removed = 0, firstFailure
               for (const row of targets) {
                 s.throwIfAborted()
-                try {await env.session.setSecret(row.secretName, null, s); removed++; marks.delete(row.id)}
+                try {await env.management.setSecret(row.secretName, null, s); removed++; marks.delete(row.id)}
                 catch (err) {firstFailure ??= row.secretName + ' · ' + err.message}
               }
               notice = targets.length === 1 && removed === 1
@@ -1383,7 +1363,7 @@ export function createSurfaceFactory(sdk, env) {
         const enterSession = r => () => {
           notice = undefined
           const previous = control.previousSurface?.()
-          const surface = previous?.sessionId === r.id ? previous : openSession(r.id, r.title, r.status, r.agent)
+          const surface = previous?.sessionId === r.id ? previous : openSession(r)
           surface.applyTitle?.(r.title)
           if (surface === previous) control.pop()
           else control.push(surface, 'self', true)
@@ -1407,7 +1387,7 @@ export function createSurfaceFactory(sdk, env) {
                 title: label,
                 notice: 'Enter select · ← back',
                 items: [
-                  {id: 'open-other', label: 'Open in opposite pane', action: () => control.push(openSession(r.id, label, r.status, r.agent), 'other', true)},
+                  {id: 'open-other', label: 'Open in opposite pane', action: () => control.push(openSession(r), 'other', true)},
                   {id: 'inspect', label: 'Inspect history & details', action: () => control.push(sessionInspectorSurface(sdk, env, r.id), 'self')},
                   ...(active ? [{id: 'stop', label: 'Stop', action: stopIds([r.id])}] : []),
                   {id: 'delete', label: active ? 'Stop & Delete' : 'Delete', action: s => confirmDelete(control, sessionDelete, [row], s, marked)},
@@ -1442,7 +1422,7 @@ export function createSurfaceFactory(sdk, env) {
                     control.notice('Sent session ' + shortId(r.id) + ' to ' + shortId(opp.sessionId))
                   } catch (err) {notice = err.message}
                 } else {
-                  control.push(openSession(r.id, r.title || shortId(r.id), r.status, r.agent), 'other', true)
+                  control.push(openSession(r), 'other', true)
                 }
               }
             },
@@ -1466,8 +1446,8 @@ export function createSurfaceFactory(sdk, env) {
   const panels = {
     sessions: {label: 'Browse sessions', open: sessionsSurface},
     packages: {label: 'Installed packages', open: packagesSurface},
-    files: {label: 'Workspace files', open: filesSurface, root: path => path === '.'},
-    chat: {label: 'Chat', open: () => newShellChat()},
+    ...(env.host?.available && {files: {label: 'Workspace files', open: filesSurface, root: path => path === '.'}}),
+    chat: {label: 'Chat', open: () => newChat()},
   }
   if (env.host?.available) panels.terminal = {label: 'Open terminal', open: openTerminal}
 
@@ -1502,7 +1482,7 @@ export function createSurfaceFactory(sdk, env) {
       case 'file': return viewFile(id, route[2])
       case 'secret-prompt': return secretPromptSurface()
       case 'secret': {
-        const secret = (await env.session.listSecrets(signal)).items.find(s => s.name === id)
+        const secret = (await env.management.listSecrets(signal)).items.find(s => s.name === id)
         if (secret) return secretDetails(secret)
         return
       }
@@ -1512,7 +1492,7 @@ export function createSurfaceFactory(sdk, env) {
       case 'session': {
         try {
           const row = await env.api.readSession(id, signal)
-          return openSession(id, row.title, row.status, row.agent)
+          return route[2] === 'terminal' ? openSession({...row, id}) : chatSurface({sessionId: id, title: row.title, agent: row.agent})
         } catch (err) {
           if (!sessionGone(err)) throw err
         }
@@ -1520,6 +1500,6 @@ export function createSurfaceFactory(sdk, env) {
       default: return Object.hasOwn(panels, kind) ? panels[kind].open(id) : undefined
     }
   }
-  const factory = {restore, panels, panelKind, panelPicker, runtime: runtimeSurface, viewFile, openSession, newShellChat, readGenerationModel, launch}
+  const factory = {get defaults() {return localDefaults}, restore, panels, panelKind, panelPicker, runtime: runtimeSurface, viewFile, openSession, newChat, readGenerationModel, notifySessionsChanged: env.notifySessionsChanged}
   return factory
 }

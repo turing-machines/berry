@@ -136,7 +136,7 @@ export async function verifyPublication(origin: string, revision?: string, local
     const tools = await client.listTools()
     assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ['get_page', 'list_pages', 'search'])
     for (const [query, expected] of [['How do I resume an AI agent after a crash?', '/recovery'],
-      ['berry.skills', '/packages'], ['Clodex', '/use-cases']] as const) {
+      ['berry.skills', '/packages'], ['Choose an execution pattern', '/use-cases']] as const) {
       const found = await client.callTool({name: 'search', arguments: {query}})
       const result = found.content[0]
       assert.ok(!found.isError && result?.type === 'text', query)

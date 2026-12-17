@@ -6,28 +6,13 @@ import type {ProcessObservation} from '../adapters/process/contract.ts'
 import type {Connection} from '../sdk/client/connection.ts'
 import {sessionPortHeader} from '../server/routes.ts'
 import {isObject} from '../utils/object.ts'
-import {type Berry, encodeMouse, TerminalExitError} from '../sdk/node/index.ts'
+import {encodeMouse, TerminalExitError} from '../sdk/node/index.ts'
 import {LocalEndpoint} from './local-endpoint.ts'
 import {TerminalDisplay} from './terminal-display.ts'
 import {terminalColorEnabled} from './terminal-rows.ts'
 import type {TerminalViewport} from './terminal-workspace.ts'
 
-export type TerminalSource = {uiDir: string; ports: string} | {workspace: string}
-
-export async function terminalWorkspace(target: string, signal: AbortSignal, root = process.cwd()) {
-  const access = await LocalEndpoint.read()
-  const {url, managementToken: token} = access
-  const response = await fetch(url + LocalEndpoint.terminalPath, {signal, redirect: 'error',
-    headers: {authorization: 'Bearer ' + token, 'x-berry-package': target, [LocalEndpoint.workspaceHeader]: encodeURIComponent(root)}})
-  if (!response.ok) throw await responseFailure('runtime', response)
-  const workspace = await response.json() as {digest: string; session: string | null} | null
-  if (!workspace) return null
-  return {...workspace, async start(command: Parameters<Berry['startSession']>[0]) {
-    const operator = LocalEndpoint.projectClient(access, root)
-    try {return (await operator.startSession(command, signal)).sessionId}
-    finally {operator.dispose()}
-  }}
-}
+export type TerminalSource = {uiDir: string; ports: string}
 
 function dimensions(view: Pick<TerminalViewport, 'columns' | 'rows'> = process.stdout) {
   return {cols: view.columns || 80, rows: view.rows || 24}
@@ -36,7 +21,7 @@ function dimensions(view: Pick<TerminalViewport, 'columns' | 'rows'> = process.s
 // Both run and open receive a capability for the session's Computer terminal
 // on the operator's machine, reopening from its installed package when exited.
 export async function terminalAddress(connection: Connection, session: string, signal: AbortSignal, launch?: TerminalSource, pane?: TerminalViewport) {
-  const remote = launch && 'ports' in launch ? launch : undefined
+  const remote = launch
   if (remote) await LocalEndpoint.ensure(signal)
   const local = await LocalEndpoint.current()
   if (!local) return null
@@ -45,7 +30,6 @@ export async function terminalAddress(connection: Connection, session: string, s
   const response = await fetch(local.url + LocalEndpoint.terminalPath, {method: 'POST', signal, redirect: 'error',
     headers: {authorization: 'Bearer ' + local.managementToken, 'x-berry-runtime': connection.url, 'x-berry-runtime-token': connection.token,
       'x-berry-session': session, 'x-berry-cols': String(size.cols), 'x-berry-rows': String(size.rows),
-      ...(launch && 'workspace' in launch && {'x-berry-package': launch.workspace}),
       ...(remote && {[sessionPortHeader]: remote.ports, 'content-type': 'application/json'})},
     ...(remote && {body: JSON.stringify({uiDir: remote.uiDir})})})
   if (!response.ok) throw await responseFailure('runtime', response)

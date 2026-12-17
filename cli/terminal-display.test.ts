@@ -90,7 +90,7 @@ test('leaving a themed fullscreen view preserves the shell line and its empty ce
         const style = '\x1b[' + color + 'm'
         // The VT serializer includes the live cursor style after the primary
         // cells even while the application is painting the alternate screen.
-        display.draw({...frame, ansi: style + '\x1b[?1049h\x1b[H' + style + 'Clodex\x1b[0m\r\n\r\n\x1b[1;1H'})
+        display.draw({...frame, ansi: style + '\x1b[?1049h\x1b[H' + style + 'Coding\x1b[0m\r\n\r\n\x1b[1;1H'})
       }
       if (!detach) display.draw({...frame, ansi: ''})
       display.close()

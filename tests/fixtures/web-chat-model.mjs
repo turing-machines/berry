@@ -200,10 +200,12 @@ globalThis.fetch = async (resource, init) => {
     else if (message === 'show code and diff') response = stop('```ts\nexport const timeout = 30_000;\n```\n\n```diff\n  -const timeout = 10_000;\n  +const timeout = 30_000;\n```')
     else if (message === 'Rename this session') response = turnLast
       ? stop('Renamed to: ' + result.value.title) : toolCall('session_rename', {sessionId: session, title: 'Agent renamed session'})
-    else if (message === 'Inspect workspace revision') response = stop(
-      messages.some(m => m.role === 'system' && m.content.includes('Revision witness')) &&
-      messages.some(m => typeof m.content === 'string' && m.content.includes('Agent terminal size:'))
-        ? 'Updated assistant with previous context.' : 'Missing revision or context.')
+    else if (message === 'Inspect workspace revision') {
+      const updated = messages.some(m => m.role === 'system' && m.content.includes('Revision witness'))
+      const prior = messages.some(m => typeof m.content === 'string' && m.content.includes('Agent terminal size:'))
+      response = stop(updated === prior ? 'Wrong revision or context.'
+        : updated ? 'Updated assistant with fresh context.' : 'Original assistant with previous context.')
+    }
     else if (message === 'Which agents are installed?') response = turnLast
       ? stop('Installed agents: ' + result.value.items.map(r => r.name).join(', ')) : toolCall('package_list', {runnable: true})
     else if (message === 'Which models are configured?') response = turnLast

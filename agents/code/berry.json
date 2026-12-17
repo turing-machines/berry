@@ -1,0 +1,9 @@
+{
+  "name": "berry.code",
+  "description": "Inspect, edit and verify code, and coordinate tasks on the selected Berry runtime.",
+  "main": "main.mjs#main",
+  "dependencies": {
+    "berry.mcp": "../../packages/mcp",
+    "berry.skills": "../../packages/skills"
+  }
+}

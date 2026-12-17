@@ -53,7 +53,7 @@ import {runtimeSettings} from './runtime-operations.ts'
 import {packageOperations} from './package-operations.ts'
 import {packageStorage, PackageRegistry, type GCResult} from './package-registry.ts'
 import {PackageStore, type OpenedPackage, type PackageRef, type PackageStoreLimits} from './package-store.ts'
-import {localBindingId, packageExecutionFormat, preparePackageBindings, type PackagePin} from './package-linker.ts'
+import {packageExecutionFormat, preparePackageBindings, type PackagePin} from './package-linker.ts'
 import {RunnerRegistry} from './runners.ts'
 import {RuntimeConfiguration} from './runtime-configuration.ts'
 import {UIHost} from './ui/host.ts'
@@ -90,7 +90,7 @@ function expose(bindings: readonly BindingDefinition[], imports: Record<string, 
   }
 }
 
-export type WorkspaceTerminal = Readonly<{opened: OpenedPackage; name: string; digest: string; uiDir: string; command: readonly string[]}>
+
 
 type PackageStart = Partial<Pick<StartSession<Attachments>, 'title' | 'requestId' | 'persist' | 'models' | 'files'>> & {
   entry?: string
@@ -666,39 +666,18 @@ export class RuntimeHost {
     return this.#modelDefaults.settings(signal, options?.kind, options?.provider, options?.choice)
   }
 
-  async sessionGrants(sessionId: string, signal: AbortSignal): Promise<Readonly<{permissions: ReadonlySet<string>; manageSessions: boolean}> | null> {
-    try {
-      try {
-        const resident = this.host.runtime.resident(sessionId)
-        return Object.freeze({
-          permissions: new Set(resident.primaryCall.permissions.bindings),
-          manageSessions: resident.access.manageSessions === true,
-        })
-      } catch {
-        const cp = await this.#history.checkpoint({kind: 'session', id: sessionId}, 1, [{entity: 'session', id: sessionId}], signal)
-        const frame = cp.frames.find(f => f.entity === 'session' && f.id === sessionId)
-        if (!frame) return null
-        const saved = sessionMetadata(frame.content.value)
-        return Object.freeze({
-          permissions: new Set(saved.access.permissions),
-          manageSessions: saved.access.manageSessions === true,
-        })
-      }
-    } catch {return null}
-  }
-
   async sessionHasGrant(sessionId: string, operation: string, signal: AbortSignal, manage = false): Promise<boolean> {
-    const grants = await this.sessionGrants(sessionId, signal)
-    if (!grants || !grants.permissions.has(operation)) return false
-    return !manage || grants.manageSessions
-  }
-
-  async sessionPackageName(sessionId: string, scope: string, signal: AbortSignal): Promise<string | null> {
     try {
-      await this.host.runtime.catalog.read(scope, sessionId, signal)
-      const pkg = await this.#sessionPackage(sessionId, signal)
-      return pkg?.name ?? null
-    } catch {return null}
+      const session = this.host.runtime.resident(sessionId)
+      return (!manage || session.access.manageSessions === true) && session.primaryCall.permissions.bindings.includes(operation)
+    } catch {
+      // A persistent session can be parked between inputs.
+      const cp = await this.#history.checkpoint({kind: 'session', id: sessionId}, 1, [{entity: 'session', id: sessionId}], signal)
+      const frame = cp.frames.find(f => f.entity === 'session' && f.id === sessionId)
+      if (!frame) return false
+      const {access} = sessionMetadata(frame.content.value)
+      return (!manage || access.manageSessions === true) && access.permissions.includes(operation)
+    }
   }
 
   async #sessionPackage(session: string, signal: AbortSignal) {
@@ -709,7 +688,7 @@ export class RuntimeHost {
     return {name: opened.manifest.name, digest: pin.package, opened, directory: (pin as PackagePin).workspace}
   }
 
-  async sessionTerminalLaunch(sessionId: string, scope: string, signal: AbortSignal, workspace?: WorkspaceTerminal) {
+  async sessionTerminalLaunch(sessionId: string, scope: string, signal: AbortSignal) {
     let current
     try {current = await this.host.runtime.catalog.read(scope, sessionId, signal)}
     catch (error) {
@@ -720,45 +699,9 @@ export class RuntimeHost {
     if (current.call.outcome) throw new HTTPError(409, `This session has finished (${current.status}).`, 'SESSION_FINISHED')
     const pkg = await this.#sessionPackage(sessionId, signal)
     if (!pkg) return null
-    if (workspace && workspace.name !== pkg.name) return null
     const launch = await this.#packageTerminal(pkg.opened)
     if (!launch) return null
-    const shared = await this.sessionHasGrant(sessionId, 'session_list', signal)
-    if (workspace && !(shared && launch.workspace)) return null
-    // Inspecting a terminal must never activate code. Only an explicit
-    // workspace launch may hand an idle entry to the selected version.
-    const activate = async () => {
-      if (!workspace || workspace.digest === pkg.digest) return launch
-      const {opened} = workspace
-      const target = opened.manifest.main
-      if (!target || target !== pkg.opened.manifest.main) return launch
-      const changed = await this.host.runtime.selectSessionEntry(sessionId, async (current, grants) => {
-        const entry = current.resolve(current.root)
-        if (entry.definition.packageOrigin?.root !== pkg.digest || (entry.body.value as PackagePin).target !== target) return
-        const {linkage} = await this.#linkPackage(opened, target, current.root, signal, {workspace: pkg.directory})
-        const permissions = []
-        const allowed = new Set(grants)
-        for (const binding of linkage.bindings.values()) {
-          if (binding.definition.packageOrigin?.root !== workspace.digest) continue
-          const prior = localBindingId(pkg.digest, (binding.body.value as PackagePin).target)
-          if (current.get(prior) && allowed.has(prior)) permissions.push(binding.id)
-        }
-        signal.throwIfAborted()
-        return {linkage, permissions}
-      })
-      this.#log?.emit('debug', 'session.workspace', {rootId: sessionId, outcome: changed ? 'selected' : 'retained'})
-      return changed ? workspace : launch
-    }
-    return {...launch, directory: pkg.directory, stateKey: shared ? pkg.name : sessionId, workspace: launch.workspace && shared, activate}
-  }
-
-  async workspaceTerminal(target: string, signal: AbortSignal): Promise<WorkspaceTerminal | null> {
-    const digest = isDigest(target) ? target : this.registry.resolve(target)
-    if (!digest) return null
-    const pkg = await this.store.open({kind: 'digest', sha256: digest}, signal)
-    const launch = await this.#packageTerminal(pkg)
-    if (!launch?.workspace || !pkg.manifest.name) return null
-    return {opened: pkg, name: pkg.manifest.name, digest, uiDir: launch.uiDir, command: launch.command}
+    return {...launch, directory: pkg.directory}
   }
 
   async #packageTerminal(opened: OpenedPackage) {

@@ -62,6 +62,11 @@ export async function runCLI(input: readonly string[]): Promise<void> {
       console.log(await describeRuntime(project.destination, options.has('--json'), command === 'runtime current' ? explicit : undefined))
       return
     }
+    if (command === 'shell') {
+      if (process.env.WT_SESSION && !process.env.COLORTERM) process.env.COLORTERM = 'truecolor'
+      const {runShell} = await import('./shell/terminal.mjs')
+      return await runShell(RuntimeTarget.fromProject(await currentProject()), explicit)
+    }
     const lifecycle = command === 'runtime start' || command === 'runtime stop'
     const usesRuntime = !!runtimeCommands[command] || lifecycle || command === 'deploy'
     const target = worker ? RuntimeTarget.local(options.get('--store')) : usesRuntime

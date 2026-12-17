@@ -621,14 +621,6 @@ export class Control {
       session.configure(await resolveSlotConfigureInput(update, slot => session.modelSlotKind(slot), session.deferredSlots, this.#models, signal)))
   }
 
-  selectSessionEntry(id: string, prepare: (current: Linkage, permissions: readonly string[]) => Promise<{linkage: Linkage; permissions: readonly string[]} | undefined>) {
-    return this.#deliver(id, async session => {
-      const current = session.primaryCall.imports
-      const next = await prepare(current, session.access.permissions)
-      return next && session.selectEntry(current.content.ref, next.linkage, next.permissions)
-    })
-  }
-
   async stopSession(id: string): Promise<void> {
     try {
       return await this.#deliver(id, session => session.primaryCall.cancel())

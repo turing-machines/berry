@@ -1,5 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {delimiter, dirname, extname, join, resolve} from 'node:path'
+import {aborted} from 'node:util'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {pdfLimits, pdfPreviewLines} from '../adapters/pdf/operation.ts'
 import type {SessionWorkspace, Workspace} from '../adapters/workspace/workspace.ts'
@@ -30,11 +31,11 @@ function terminalEnvironment(extra: readonly string[] = []) {
 
 type Terminal = {url: string; running(): boolean; close(): Promise<void>}
 type Session = {url: string; id: string; local: boolean; remoteScope?: string; authorize(signal: AbortSignal): Promise<unknown>; ended?(signal: AbortSignal): Promise<void>; reopen?(signal: AbortSignal): Promise<Launch | null>}
-export type Launch = {uiDir: string; stateKey?: string; command?: readonly string[]; token: string; cols: number; rows: number; onClose?: () => void}
+export type Launch = {uiDir: string; command?: readonly string[]; token: string; cols: number; rows: number}
 export type SiblingTerminal = Session & {launch: Launch}
 export type SessionPty = Readonly<{
   id: string
-  sessionId: string
+  owner: string | Workspace
   viewUrl(): Promise<string>
   cwd: string
   command: string
@@ -62,8 +63,8 @@ export type TerminalObservation = Readonly<{
 export type TerminalHostBridge = Readonly<{
   apiHandler?: RequestHandler
   canAccess(callerSessionId: string, operation: string, signal: AbortSignal): Promise<boolean>
-  canObserveSession(callerSessionId: string, targetSessionId: string, signal: AbortSignal): Promise<boolean>
-  openSession(callerSessionId: string, targetSessionId: string, cols: number, rows: number, runtimeUrl: string, signal: AbortSignal): Promise<SiblingTerminal | null>
+  canAttach(callerSessionId: string, targetSessionId: string, signal: AbortSignal): Promise<boolean>
+  openSession(targetSessionId: string, cols: number, rows: number, runtimeUrl: string, signal: AbortSignal): Promise<SiblingTerminal | null>
 }>
 
 function projectScreen(pty: SessionPty, obs: Awaited<ReturnType<ReturnType<typeof terminalControl>['read']>>): TerminalObservation {
@@ -94,6 +95,7 @@ export class SessionTerminals {
   // A null slot remembers an exited interface without retaining its PTY.
   // These are the first entries reclaimed when a new session needs space.
   readonly #slots = new Map<string, Promise<Terminal> | Terminal | null>()
+  #workspaces = 0
   readonly #ptys = new Map<string, SessionPty>()
   readonly #lifetime = new AbortController()
   readonly #computer: Computer
@@ -121,22 +123,23 @@ export class SessionTerminals {
   }
 
   get active() {
-    if (this.#ptys.size > 0) return true
+    if (this.#workspaces || this.#ptys.size > 0) return true
     for (const slot of this.#slots.values()) if (slot instanceof Promise || slot?.running()) return true
     return false
   }
 
   #ownedPty(sessionId: string, id: string): SessionPty {
     const pty = this.#ptys.get(id)
-    if (!pty || pty.sessionId !== sessionId) throw new Refusal('Unknown terminal: ' + id)
+    if (!pty || pty.owner !== sessionId) throw new Refusal('Unknown terminal: ' + id)
     return pty
   }
 
-  async openPty(sessionId: string, options: Readonly<{cols?: number; rows?: number; cwd?: string; command?: string; args?: readonly string[]; settle?: boolean}>, signal: AbortSignal, selected?: Workspace) {
+  async openPty(owner: string | Workspace, options: Readonly<{cols?: number; rows?: number; cwd?: string; command?: string; args?: readonly string[]; settle?: boolean}>, signal: AbortSignal) {
     const stop = AbortSignal.any([signal, this.#lifetime.signal])
     stop.throwIfAborted()
     if (this.#ptys.size >= this.#capacity) throw new Refusal('Interactive terminal capacity reached')
-    const workspace = selected ?? await this.#workspaceFor(sessionId, stop)
+    const workspace = typeof owner === 'string' ? await this.#workspaceFor(owner, stop) : owner
+    if (!workspace) throw new Refusal('No terminal workspace')
     const cwd = await workspace.directory(options.cwd || '.')
     const command = options.command || process.env.SHELL || (process.platform === 'win32' ? process.env.COMSPEC || 'cmd.exe' : '/bin/sh')
     const args = options.args ? [...options.args] : []
@@ -164,7 +167,7 @@ export class SessionTerminals {
         this.#ptys.delete(id)
       })
       // Agent operations use the PTY directly. Only an attached viewer needs a listener.
-      const pty: SessionPty = {id, sessionId, cwd, command, control, close, viewUrl: async () => {
+      const pty: SessionPty = {id, owner, cwd, command, control, close, viewUrl: async () => {
         if (subOwned.disposed) throw new Refusal('Unknown terminal: ' + id)
         if (!viewer) {
           const view = new View({files: [], resource: pty.control}, this.#log)
@@ -200,7 +203,7 @@ export class SessionTerminals {
   async listPtys(sessionId: string) {
     const items = []
     for (const pty of this.#ptys.values()) {
-      if (pty.sessionId !== sessionId) continue
+      if (pty.owner !== sessionId) continue
       const obs = await pty.control.read()
       items.push({
         terminal_id: pty.id,
@@ -242,17 +245,17 @@ export class SessionTerminals {
     return projectScreen(pty, await pty.control.read())
   }
 
-  async closePty(sessionId: string, id: string): Promise<boolean> {
+  async closePty(owner: string | Workspace, id: string): Promise<boolean> {
     const target = this.#ptys.get(id)
-    if (!target || target.sessionId !== sessionId) return false
+    if (!target || target.owner !== owner) return false
     await target.close()
     return true
   }
 
-  closeSessionPtys(sessionId: string) {
+  closePtys(owner: string | Workspace) {
     if (!this.#ptys.size) return
     const closing = []
-    for (const pty of this.#ptys.values()) if (pty.sessionId === sessionId) closing.push(pty.close())
+    for (const pty of this.#ptys.values()) if (pty.owner === owner) closing.push(pty.close())
     if (closing.length) return this.#confirmRelease(closing)
   }
 
@@ -303,6 +306,97 @@ export class SessionTerminals {
     return (await interrupted(pending, signal)).url
   }
 
+  async serveWorkspace(workspace: Workspace, runtimeUrl: string, signal: AbortSignal, ready: (url: string) => void) {
+    const lifetime = AbortSignal.any([signal, this.#lifetime.signal])
+    lifetime.throwIfAborted()
+    const view = this.#resource(workspace, runtimeUrl, lifetime)
+    this.#workspaces++
+    try {
+      const url = await view.listen()
+      lifetime.throwIfAborted()
+      ready(url)
+      this.#log?.emit('debug', 'terminal.workspace.opened')
+      await aborted(lifetime, view)
+    } finally {
+      this.#workspaces--
+      await view.close()
+      this.#log?.emit('debug', 'terminal.workspace.closed')
+    }
+  }
+
+  #resource(owner: string | Workspace, runtimeUrl: string, signal: AbortSignal, selected?: Workspace) {
+    const workspace = typeof owner === 'string' ? selected : owner
+    const canAccess = (operation: string) => typeof owner !== 'string' || this.#bridge?.canAccess(owner, operation, signal)
+    const canAttach = (target: string) => typeof owner !== 'string' || this.#bridge?.canAttach(owner, target, signal)
+    return new View({files: [], resource: {send: async input => {
+      if (!isObject(input) || typeof input.operation !== 'string') throw new HTTPError(400, 'Expected terminal host operation')
+      if (input.operation === 'pty.open' || input.operation === 'pty.url') {
+        if (!workspace || !this.#bridge || !(await canAccess('computer.exec')))
+          throw new HTTPError(403, 'Opening a local shell requires computer.exec permission')
+        if (input.operation === 'pty.url') {
+          if (typeof input.id !== 'string') throw new HTTPError(400, 'Expected a terminal ID')
+          const pty = this.#ptys.get(input.id)
+          if (!pty || pty.owner !== owner && (typeof pty.owner !== 'string' || !await canAttach(pty.owner)))
+            return {url: null}
+          return {url: await pty.viewUrl()}
+        }
+        const {pty} = await this.openPty(owner, {
+          ...(typeof input.cols === 'number' && {cols: input.cols}),
+          ...(typeof input.rows === 'number' && {rows: input.rows}),
+          ...(typeof input.cwd === 'string' && {cwd: input.cwd}),
+        }, signal)
+        try {return {id: pty.id, url: await pty.viewUrl()}}
+        catch (error) {await pty.close(); throw error}
+      }
+      if (input.operation === 'pty.close' && typeof input.id === 'string') {
+        await this.closePty(owner, input.id)
+        return {closed: true}
+      }
+      if (input.operation === 'files.list') {
+        if (!workspace || !this.#bridge || !(await canAccess('files.list')))
+          throw new HTTPError(403, 'Listing workspace files requires files.list permission')
+        const path = typeof input.path === 'string' && input.path ? input.path : '.'
+        const limit = typeof input.limit === 'number' && Number.isSafeInteger(input.limit) && input.limit > 0 ? Math.min(input.limit, 1000) : 200
+        const offset = typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : 0
+        return await this.#workspaceCall(() => workspace.list(path, limit, signal, offset, true))
+      }
+      if (input.operation === 'files.read' && typeof input.path === 'string' && input.path) {
+        if (!workspace || !this.#bridge || !(await canAccess('files.read_text')))
+          throw new HTTPError(403, 'Reading workspace files requires files.read_text permission')
+        const offset = typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : 0
+        const limit = typeof input.limit === 'number' && Number.isSafeInteger(input.limit) && input.limit > 0 ? Math.min(input.limit, 1000) : 1000
+        if (fileFormat(input.path)?.kind === 'pdf') {
+          if (!(await canAccess('pdf.read')))
+            throw new HTTPError(403, 'Previewing a PDF requires pdf.read permission')
+          const file = await this.#workspaceCall(() => workspace.bytes(input.path as string, signal, pdfLimits.bytes))
+          const lines = await pdfPreviewLines(file.content, signal)
+          const end = Math.min(offset + limit, lines.length)
+          return {path: input.path, content: lines.slice(offset, end).join('\n'), bytes: file.bytes, version: file.version,
+            total_lines: lines.length, offset, ...(end < lines.length && {next: end})}
+        }
+        return await this.#workspaceCall(() => workspace.window(input.path as string, offset, limit, signal))
+      }
+      if (input.operation === 'files.delete' && typeof input.path === 'string' && input.path) {
+        if (!workspace || !this.#bridge || !(await canAccess('files.delete')))
+          throw new HTTPError(403, 'Deleting workspace files requires files.delete permission')
+        return await this.#workspaceCall(async () => {
+          const inspected = await workspace.inspect(input.path as string, signal)
+          return await workspace.deletePath(input.path as string, inspected.version, signal)
+        })
+      }
+      if (input.operation === 'session.open' && typeof input.sessionId === 'string') {
+        if (!workspace || !this.#bridge || owner === input.sessionId || !await canAttach(input.sessionId)) return {url: null}
+        const cols = typeof input.cols === 'number' ? input.cols : 80
+        const rows = typeof input.rows === 'number' ? input.rows : 24
+        const sibling = await this.#bridge.openSession(input.sessionId, cols, rows, runtimeUrl, signal)
+        if (!sibling) return {url: null}
+        const url = await this.open(sibling, signal, sibling.launch)
+        return {url}
+      }
+      throw new HTTPError(400, 'Unknown terminal host operation')
+    }}}, this.#log)
+  }
+
   async #start(session: Session, launch: Launch, retire: () => void, signal: AbortSignal): Promise<Terminal> {
     const command = launch.command ?? (await terminalLaunch(launch.uiDir))?.command
     if (!command?.length) throw new HTTPError(422, 'This package has no terminal launch command')
@@ -311,73 +405,7 @@ export class SessionTerminals {
     const stop = AbortSignal.any([signal, this.#lifetime.signal])
     try {
       const workspace = session.local ? await this.#workspaceFor(session.id, stop) : undefined
-      const bridgeView = new View({files: [], resource: {send: async input => {
-        if (!isObject(input) || typeof input.operation !== 'string') throw new HTTPError(400, 'Expected terminal host operation')
-        if (input.operation === 'pty.open' || input.operation === 'pty.url') {
-          if (!workspace || !this.#bridge || !(await this.#bridge.canAccess(session.id, 'computer.exec', lifetime.signal)))
-            throw new HTTPError(403, 'Opening a local shell requires computer.exec permission')
-          if (input.operation === 'pty.url') {
-            if (typeof input.id !== 'string') throw new HTTPError(400, 'Expected a terminal ID')
-            const pty = this.#ptys.get(input.id)
-            if (!pty || pty.sessionId !== session.id && !await this.#bridge.canObserveSession(session.id, pty.sessionId, lifetime.signal))
-              return {url: null}
-            return {url: await pty.viewUrl()}
-          }
-          const {pty} = await this.openPty(session.id, {
-            ...(typeof input.cols === 'number' && {cols: input.cols}),
-            ...(typeof input.rows === 'number' && {rows: input.rows}),
-            ...(typeof input.cwd === 'string' && {cwd: input.cwd}),
-          }, lifetime.signal, workspace)
-          try {return {id: pty.id, url: await pty.viewUrl()}}
-          catch (error) {await pty.close(); throw error}
-        }
-        if (input.operation === 'pty.close' && typeof input.id === 'string') {
-          await this.closePty(session.id, input.id)
-          return {closed: true}
-        }
-        if (input.operation === 'files.list') {
-          if (!workspace || !this.#bridge || !(await this.#bridge.canAccess(session.id, 'files.list', lifetime.signal)))
-            throw new HTTPError(403, 'Listing workspace files requires files.list permission')
-          const path = typeof input.path === 'string' && input.path ? input.path : '.'
-          const limit = typeof input.limit === 'number' && Number.isSafeInteger(input.limit) && input.limit > 0 ? Math.min(input.limit, 1000) : 200
-          const offset = typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : 0
-          return await this.#workspaceCall(() => workspace.list(path, limit, lifetime.signal, offset, true))
-        }
-        if (input.operation === 'files.read' && typeof input.path === 'string' && input.path) {
-          if (!workspace || !this.#bridge || !(await this.#bridge.canAccess(session.id, 'files.read_text', lifetime.signal)))
-            throw new HTTPError(403, 'Reading workspace files requires files.read_text permission')
-          const offset = typeof input.offset === 'number' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : 0
-          const limit = typeof input.limit === 'number' && Number.isSafeInteger(input.limit) && input.limit > 0 ? Math.min(input.limit, 1000) : 1000
-          if (fileFormat(input.path)?.kind === 'pdf') {
-            if (!(await this.#bridge.canAccess(session.id, 'pdf.read', lifetime.signal)))
-              throw new HTTPError(403, 'Previewing a PDF requires pdf.read permission')
-            const file = await this.#workspaceCall(() => workspace.bytes(input.path as string, lifetime.signal, pdfLimits.bytes))
-            const lines = await pdfPreviewLines(file.content, lifetime.signal)
-            const end = Math.min(offset + limit, lines.length)
-            return {path: input.path, content: lines.slice(offset, end).join('\n'), bytes: file.bytes, version: file.version,
-              total_lines: lines.length, offset, ...(end < lines.length && {next: end})}
-          }
-          return await this.#workspaceCall(() => workspace.window(input.path as string, offset, limit, lifetime.signal))
-        }
-        if (input.operation === 'files.delete' && typeof input.path === 'string' && input.path) {
-          if (!workspace || !this.#bridge || !(await this.#bridge.canAccess(session.id, 'files.delete', lifetime.signal)))
-            throw new HTTPError(403, 'Deleting workspace files requires files.delete permission')
-          return await this.#workspaceCall(async () => {
-            const inspected = await workspace.inspect(input.path as string, lifetime.signal)
-            return await workspace.deletePath(input.path as string, inspected.version, lifetime.signal)
-          })
-        }
-        if (input.operation === 'session.open' && typeof input.sessionId === 'string') {
-          if (!session.local || !this.#bridge) return {url: null}
-          const cols = typeof input.cols === 'number' ? input.cols : 80
-          const rows = typeof input.rows === 'number' ? input.rows : 24
-          const sibling = await this.#bridge.openSession(session.id, input.sessionId, cols, rows, session.url, lifetime.signal)
-          if (!sibling) return {url: null}
-          const url = await this.open(sibling, lifetime.signal, sibling.launch)
-          return {url}
-        }
-        throw new HTTPError(400, 'Unknown terminal host operation')
-      }}}, this.#log)
+      const bridgeView = this.#resource(session.id, session.url, lifetime.signal, workspace)
       owned.defer(() => bridgeView.close())
       const bridgeUrl = await bridgeView.listen()
       let apiUrl: string | undefined
@@ -394,13 +422,12 @@ export class SessionTerminals {
       const variables = {...env, BERRY_RUNTIME_URL: session.url, BERRY_SERVER_TOKEN: launch.token, BERRY_SESSION_ID: session.id,
         BERRY_TERMINAL_HOST_URL: bridgeUrl,
         ...(workspace && {BERRY_TERMINAL_WORKSPACE: workspace.root}),
-        BERRY_TERMINAL_STATE_DIR: this.workspaceDirectory(launch.stateKey ?? resolve(launch.uiDir), workspace?.root, session.remoteScope),
+        BERRY_TERMINAL_STATE_DIR: this.workspaceDirectory(session.id, workspace?.root, session.remoteScope),
         ...(apiUrl && {BERRY_SESSION_API_URL: apiUrl}),
         BERRY_SDK_MODULE: resolve(import.meta.dirname, '../sdk/node/index' + extname(import.meta.filename))}
       const child = await this.#computer.start({command: command[0]!, args: command.slice(1), cwd: launch.uiDir,
         terminal: terminalSize(launch.cols, launch.rows), bytes: packageLimits.maxArchiveBytes, timeout: null},
       Object.entries(variables).map(([name, value]) => ({name, value})), undefined, stop)
-      owned.defer(() => launch.onClose?.())
       owned.defer(() => child.stop())
       await interrupted(child.ready, stop)
       const control = terminalControl(child, new SystemClock())

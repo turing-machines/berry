@@ -13,7 +13,7 @@ import {syncDirectory} from '../adapters/files/directory-sync.ts'
 import {directoryName} from '../utils/directory-name.ts'
 import {installedBuild, type Build} from '../host/build.ts'
 import {readCommand, type Invocation} from './arguments.ts'
-import {commands, defaultPackage, options} from './help.ts'
+import {commands, options} from './help.ts'
 import {cliNotice, Progress, reportFailure} from './output.ts'
 import {interactive, prompt} from './prompt.ts'
 import {LocalEndpoint} from './local-endpoint.ts'
@@ -21,6 +21,7 @@ import {startLocalProcess} from './local-process.ts'
 
 // The installation module sits under cli/ in source and in the package.
 export const packageRoot = fileURLToPath(new URL('../', import.meta.url))
+export const defaultPackage = 'agents/code'
 const installationTimeout = 10 * 60 * 1000
 const execute = promisify(execFile)
 const commandCheckInterval = 60 * 60 * 1000
@@ -308,8 +309,11 @@ export async function readCLICommand(args: readonly string[], root = packageRoot
     return
   }
   let invocation: Invocation | undefined
-  const input = !args.length && process.stdin.isTTY && process.stdout.isTTY ? ['run', join(root, defaultPackage)] : args
-  try {invocation = await readCommand(input, commands, options, () => cliVersion('berry', root))}
+  try {
+    invocation = !args.length && process.stdin.isTTY && process.stdout.isTTY
+      ? {command: 'shell', args: [], options: new Map()}
+      : await readCommand(args, commands, options, () => cliVersion('berry', root))
+  }
   finally {
     // An explicit update owns activation. Every other launch can revive deferred
     // work after a restart, including help, usage errors and noninteractive commands.

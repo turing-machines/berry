@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {test} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
+import {LocalEndpoint} from '../cli/local-endpoint.ts'
 import {LocalComputerResource} from '../adapters/computer/resource.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {terminalBounds} from '../adapters/terminal/size.ts'
@@ -22,8 +23,8 @@ function chatLines(node: {props: {children: unknown}}) {
 }
 
 test('A long edit line wraps with its source indentation and no fold control', async () => {
-  const {editDiff} = await import(new URL('../agents/shell/ui/diff.mjs', import.meta.url).href)
-  const {messageRows} = await import(new URL('../agents/shell/ui/messages.mjs', import.meta.url).href)
+  const {editDiff} = await import(new URL('../cli/shell/diff.mjs', import.meta.url).href)
+  const {messageRows} = await import(new URL('../cli/shell/messages.mjs', import.meta.url).href)
   const old = 'const label = "🌲 green";', next = 'const label = "🌸 pink";'
   const message = {role: 'tool', call: 'edit', verb: 'Edited', target: 'a.ts', status: 'completed',
     ...editDiff([{oldText: old, newText: next}], 'a.ts')}
@@ -37,9 +38,9 @@ test('A long edit line wraps with its source indentation and no fold control', a
   assert.deepEqual(transcript.handleMouse('up', 21, source.length), {copied: '-' + old + '\n+' + next})
 })
 
-test('Shell carries only input missing from the last usable snapshot across interruptions', async () => {
-  const {selected} = await import(new URL('../agents/shell/main.mjs', import.meta.url).href)
-  const ctx = {sessionId: 'shell', io: {write() {}}}
+test('Berry Code carries only input missing from the last usable snapshot across interruptions', async () => {
+  const {selected} = await import(new URL('../agents/code/main.mjs', import.meta.url).href)
+  const ctx = {sessionId: 'code', io: {write() {}}}
   const outcome = {status: 'cancelled', value: {results: ['large private output']}}
   let state = {watches: {}, task: 'one', submitted: ['first'], messages: ['second']}
   for (const [task, message, messages] of [['two', 'third', ['first']], ['three', 'fourth', ['first', 'second']]] as const) {
@@ -48,12 +49,12 @@ test('Shell carries only input missing from the last usable snapshot across inte
     state = {...next.state, task, messages: [message]}
   }
   const next = await selected({id: state.task, state, outcome, forkable: true}, ctx)
-  assert.deepEqual(next.wait.input, {session: 'shell', message: 'fourth', previous: {call: 'three', status: 'cancelled'}})
+  assert.deepEqual(next.wait.input, {session: 'code', message: 'fourth', previous: {call: 'three', status: 'cancelled'}})
   assert.deepEqual(next.wait.access, {fork: {call: 'three'}})
 })
 
 test('a background turn delivers only its primary output through the granted history tools', async () => {
-  const {selected} = await import(new URL('../agents/shell/main.mjs', import.meta.url).href)
+  const {selected} = await import(new URL('../agents/code/main.mjs', import.meta.url).href)
   const sessionId = 'worker', ref = 'sha256:' + 'a'.repeat(64)
   const entries = [
     {type: 'io.output', parent: 'worker/call/1', content: 'private'},
@@ -79,7 +80,7 @@ test('a background turn delivers only its primary output through the granted his
 })
 
 test('Shell replays edit locations and actual read ranges while leaving unrelated tool results in History', async t => {
-  const {readSessionTranscript} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {readSessionTranscript} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const edits = [{oldText: 'alpha', newText: 'beta'}]
   const entries = [
     {type: 'tool.call', call: 'edit', binding: 'files.edit', input: {path: 'note.txt', edits}},
@@ -115,7 +116,7 @@ test('Shell replays edit locations and actual read ranges while leaving unrelate
 })
 
 test('Shell keeps published text when several generations contribute to one turn', async t => {
-  const {readSessionTranscript} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {readSessionTranscript} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const output = (content: unknown) => ({call: 'session/call/1', type: 'io.output', content})
   const tool = {call: 'session/call/3', parent: 'session/call/2', binding: 'web.search'}
   const entries = [{...tool, type: 'tool.call', input: {query: 'updates'}},
@@ -133,7 +134,7 @@ test('Shell keeps published text when several generations contribute to one turn
 })
 
 for (const mode of ['draft', '/new', 'restored']) test(`Shell ${mode} shows input immediately and reconciles each submission once`, async t => {
-  const {createChatController} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const restored = mode === 'restored'
   const admitted = Promise.withResolvers<void>(), written = Promise.withResolvers<void>()
   const summary = {call: 's/call/3', parent: 's/call/2', name: 'compaction'}
@@ -174,7 +175,7 @@ for (const mode of ['draft', '/new', 'restored']) test(`Shell ${mode} shows inpu
     },
     async listSessionModels() {catalogReads++; return {models: []}},
   }
-  const pane = createChatController(sdk, {agent: 'berry.shell', api, lazy: mode === 'draft', sessionId: restored ? 's' : undefined,
+  const pane = createChatController(sdk, {agent: 'berry.code', api, lazy: mode === 'draft', sessionId: restored ? 's' : undefined,
     draftView: {model: {model: 'runtime-default'}}, readDraftView() {catalogReads++}, async *start() {
       await admitted.promise
       yield {type: 'admitted', value: {sessionId: 's'}}
@@ -191,7 +192,7 @@ for (const mode of ['draft', '/new', 'restored']) test(`Shell ${mode} shows inpu
   t.after(async () => {admitted.resolve(); written.resolve(); stop.abort(); await mount})
   if (!restored) {
     assert.deepEqual(pane.route, mode === 'draft' ? ['chat'] : undefined)
-    assert.equal(pane.title, 'New Shell')
+    assert.equal(pane.title, 'New chat')
     assert.match(frame, /runtime-default \[default\] · ↑0 ↓0/)
   }
   input.feed('first\r')
@@ -216,7 +217,7 @@ for (const mode of ['draft', '/new', 'restored']) test(`Shell ${mode} shows inpu
 })
 
 test('Shell restores a model picker to its role and commits only the selected model', async t => {
-  const {createChatController} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const selected: unknown[] = []
   const api = {
     listSessionModels: async () => ({
@@ -232,7 +233,7 @@ test('Shell restores a model picker to its role and commits only the selected mo
     configureSession: async (_: string, choice: unknown) => {selected.push(choice); return {}},
   }
   const open = (saved?: unknown) => {
-    const chat = createChatController(sdk, {sessionId: 'session', api, agent: 'berry.shell', manualStart: true})
+    const chat = createChatController(sdk, {sessionId: 'session', api, agent: 'berry.code', manualStart: true})
     const stop = new AbortController()
     let snapshot!: () => {picker: {slot: string; id: string}}
     let input!: sdk.TerminalInput
@@ -265,7 +266,7 @@ test('Shell restores a model picker to its role and commits only the selected mo
 })
 
 test('Shell reads existing session config from listSessionModels and persists coding-agent model and effort preferences for new chats', async t => {
-  const {createSurfaceFactory} = await import(new URL('../agents/shell/ui/panes.mjs', import.meta.url).href)
+  const {createSurfaceFactory} = await import(new URL('../cli/shell/panes.mjs', import.meta.url).href)
   const startedPayloads: unknown[] = []
   let persistedDefaults: unknown
   let draftReads = 0
@@ -275,7 +276,7 @@ test('Shell reads existing session config from listSessionModels and persists co
     config: {effort: 'xhigh'},
   }
   const api = {
-    readSession: async () => ({status: 'waiting-for-input', agent: 'berry.shell', title: 'Saved'}),
+    readSession: async () => ({status: 'waiting-for-input', agent: 'berry.code', title: 'Saved'}),
     history: {readEntries: async () => ({session: 'sha256:existing', revision: 1, entries: [], next: null})},
     streamSessionEvents: async function* (_id: string, _opts: unknown, signal: AbortSignal) {
       await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once: true}))
@@ -309,21 +310,23 @@ test('Shell reads existing session config from listSessionModels and persists co
   }
   const env = {
     api,
-    session: {
-      signal: t.signal,
+    defaultAgent: 'berry.code',
+    signal: t.signal,
+    startChat: api.startSession,
+    management: {
       previewGenerationModel: async () => {
         draftReads++
         return {configured: true, model: {provider: 'openai', model: 'gpt-6.2-astra'}}
       },
     },
     host: {available: false},
-    readDefaults: () => persistedDefaults,
-    writeDefaults: (next: unknown) => {persistedDefaults = next},
+    get defaults() {return persistedDefaults},
+    onDefaultsChanged: (next: unknown) => {persistedDefaults = next},
   }
   const factory = createSurfaceFactory(sdk, env)
 
   // 1. Existing session MUST read from listSessionModels (xhigh), never readDraftView (default)!
-  const existing = factory.openSession('sha256:existing', 'Saved', 'waiting-for-input', 'berry.shell')
+  const existing = factory.openSession({id: 'sha256:existing', title: 'Saved', status: 'waiting-for-input', agent: 'berry.code'})
   const stop1 = new AbortController()
   let lastDraw1 = ''
   let input1!: sdk.TerminalInput
@@ -346,7 +349,7 @@ test('Shell reads existing session config from listSessionModels and persists co
 
   // 3. Reopening a fresh factory (simulating Shell + runtime restart) restores persisted defaults into both lazy draft preview AND new startSession!
   const factory2 = createSurfaceFactory(sdk, env)
-  const lazyDraft = factory2.newShellChat(true)
+  const lazyDraft = factory2.newChat(true)
   const stopLazy = new AbortController()
   let lastLazyDraw = ''
   const runLazy = lazyDraft.mount({
@@ -359,7 +362,7 @@ test('Shell reads existing session config from listSessionModels and persists co
   stopLazy.abort()
   await runLazy
 
-  const freshChat = factory2.newShellChat(false)
+  const freshChat = factory2.newChat(false)
   const stop2 = new AbortController()
   let lastDraw2 = ''
   const run2 = freshChat.mount({
@@ -369,7 +372,7 @@ test('Shell reads existing session config from listSessionModels and persists co
   }, {setTitle() {}, notice() {}}, stop2.signal)
   await t.waitFor(() => assert.equal(startedPayloads.length, 1))
   assert.deepEqual(startedPayloads[0], {
-    binding: 'berry.shell',
+    binding: 'berry.code',
     input: null,
     persist: true,
     models: {default: {provider: 'anthropic', model: 'claude-opus-5-5', config: {effort: 'high'}}},
@@ -380,7 +383,7 @@ test('Shell reads existing session config from listSessionModels and persists co
 })
 
 test('Shell reads history ahead of a touchpad fling and keeps its visible rows anchored', async t => {
-  const {createChatController} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const stop = new AbortController()
   const gate = Promise.withResolvers<void>()
   let reads = 0
@@ -401,7 +404,7 @@ test('Shell reads history ahead of a touchpad fling and keeps its visible rows a
   }
   let visible: string[] = [], firstFrame: string[] | undefined, thumb = 1, draws = 0
   let input!: sdk.TerminalInput
-  const chat = createChatController(sdk, {sessionId: 'session', api, agent: 'berry.shell', manualStart: true})
+  const chat = createChatController(sdk, {sessionId: 'session', api, agent: 'berry.code', manualStart: true})
   await chat.start(null, stop.signal) // The primary observer can start before workspace restoration mounts a chat.
   const mount = chat.surface().mount({
     columns: 80, rows: 12, remember() {},
@@ -460,7 +463,7 @@ test('Shell reads history ahead of a touchpad fling and keeps its visible rows a
 })
 
 test('Prepending the first fragment of a complete reply keeps its visible lines in place', async t => {
-  const {createChatController} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const stop = new AbortController()
   const pending = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   const lines = Array.from({length: 12}, (_, i) => 'reply-' + i + '\n\n')
@@ -476,7 +479,7 @@ test('Prepending the first fragment of a complete reply keeps its visible lines 
       return {session, revision: 8, entries, next: i ? String(i - 1) : null}
     }},
   }
-  const chat = createChatController(sdk, {sessionId: 's', agent: 'berry.shell', manualStart: true, api})
+  const chat = createChatController(sdk, {sessionId: 's', agent: 'berry.code', manualStart: true, api})
   let visible: string[] = [], input!: sdk.TerminalInput
   const mounted = chat.surface().mount({columns: 80, rows: 12, remember() {},
     draw(node: {props: {children: unknown}}) {visible = chatLines(node).match(/reply-\d+/g) ?? []},
@@ -495,7 +498,7 @@ test('Prepending the first fragment of a complete reply keeps its visible lines 
 })
 
 test('Shell opens the saved History window before distant pages and keeps the same scrollbar', {timeout: 10000}, async t => {
-  const {createChatController} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   type Anchor = {position: string; line: number; top: number; total: number}
   type Frame = {lines: string[]; bar: {contentHeight: number; scrollOffset: number; viewportHeight: number} | undefined}
   const head = Promise.withResolvers<void>()
@@ -536,7 +539,7 @@ test('Shell opens the saved History window before distant pages and keeps the sa
         return {session, revision: entries.length, entries: page, next: entries[index] ? String(index) : null}
       }},
     }
-    const chat = createChatController(sdk, {sessionId: 's', agent: 'berry.shell', manualStart: true, api})
+    const chat = createChatController(sdk, {sessionId: 's', agent: 'berry.code', manualStart: true, api})
     const mounted = chat.surface().mount({columns: 80, rows: 16, saved, remember(read: typeof remember) {remember = read},
       draw(node: {props: {children: unknown; scrollbar?: Frame['bar']}}) {
         frames.push({lines: chatLines(node).match(/(?:message|second)-\d+/g) ?? [], bar: node.props.scrollbar})
@@ -591,7 +594,7 @@ test('Shell opens the saved History window before distant pages and keeps the sa
 })
 
 test('Shell restores a complete tool group from the middle of a million entries without scanning the journal', async t => {
-  const {createChatController} = await import(new URL('../agents/shell/ui/chat.mjs', import.meta.url).href)
+  const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const total = 1_000_000, firstTool = total / 2, calls = 35
   const reads: number[] = []
   const frames: string[] = []
@@ -612,7 +615,7 @@ test('Shell restores a complete tool group from the middle of a million entries 
       return {session, revision: total, entries, next: index >= 0 && index < total ? String(index) : null}
     }},
   }
-  const chat = createChatController(sdk, {sessionId: 's', api, agent: 'berry.shell', manualStart: true})
+  const chat = createChatController(sdk, {sessionId: 's', api, agent: 'berry.code', manualStart: true})
   const stop = new AbortController()
   let input!: sdk.TerminalInput
   const anchor = {position: String(firstTool), line: 0, top: firstTool, total}
@@ -641,7 +644,7 @@ test('Shell restores a complete tool group from the middle of a million entries 
 })
 
 test('Shell can reach and delete a session beyond the first catalog page', {timeout: 5000}, async t => {
-  const {createSurfaceFactory} = await import(new URL('../agents/shell/ui/panes.mjs', import.meta.url).href)
+  const {createSurfaceFactory} = await import(new URL('../cli/shell/panes.mjs', import.meta.url).href)
   const stop = new AbortController()
   const removed: string[] = []
   let keys!: sdk.TerminalInput
@@ -665,7 +668,7 @@ test('Shell can reach and delete a session beyond the first catalog page', {time
 })
 
 test('Two queued Escapes clear the session filter and return navigation to the workbench', {timeout: 5000}, async t => {
-  const {createSurfaceFactory} = await import(new URL('../agents/shell/ui/panes.mjs', import.meta.url).href)
+  const {createSurfaceFactory} = await import(new URL('../cli/shell/panes.mjs', import.meta.url).href)
   const stop = new AbortController()
   const api = {async listSessions() {return {items: [{id: 'recent', status: 'completed'}]}}}
   const pane = createSurfaceFactory(sdk, {api}).panels.sessions.open()
@@ -686,7 +689,7 @@ test('Two queued Escapes clear the session filter and return navigation to the w
 })
 
 test('Runtime menu moves locally, reuses the parent page and can leave an in-flight refresh', {timeout: 5000}, async t => {
-  const {createSurfaceFactory} = await import(new URL('../agents/shell/ui/panes.mjs', import.meta.url).href)
+  const {createSurfaceFactory} = await import(new URL('../cli/shell/panes.mjs', import.meta.url).href)
   const stop = new AbortController()
   const started = Promise.withResolvers<AbortSignal>()
   let reads = 0, draws = 0, title = '', keys!: sdk.TerminalInput
@@ -704,7 +707,7 @@ test('Runtime menu moves locally, reuses the parent page and can leave an in-fli
       return {kinds: ['generation'], models, providers: [{provider: 'one', connected: true}]}
     },
   }
-  const surface = createSurfaceFactory(sdk, {session}).runtime()
+  const surface = createSurfaceFactory(sdk, {management: session}).runtime()
   const mounted = surface.mount({title: surface.title, modal: true, columns: 82, rows: 24, remember(read: typeof snapshot) {snapshot = read},
     draw() {draws++}, onResize: () => () => {},
     listen(fn: (ev: sdk.TerminalInputEvent) => void) {keys = new sdk.TerminalInput(fn); return () => {}}},
@@ -772,7 +775,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
     return computer.start({command, args: argv, cwd: root, timeout: null, bytes: 262144, terminal})
   }
 
-  let term = await viewer(['run', resolve('agents/shell')], {cols: 54, rows: 85})
+  let term = await viewer([], {cols: 54, rows: 85})
   const see = async (text: RegExp, timeoutMs = 15000) => {
     try {return await terminalLine(term, text, AbortSignal.any([t.signal, AbortSignal.timeout(timeoutMs)]))}
     catch (error) {throw new Error('Expected ' + text + '\n' + (await term.read()).screen!.lines.join('\n'), {cause: error})}
@@ -814,18 +817,19 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.equal(portrait.lines[portrait.y]!.slice(0, portrait.x), ' › ')
   assert.equal(colorAt(portrait.styled![portrait.y]!, '›', 'background'), sdk.systemTheme.surface)
   await term.resize!(120, 30)
-  // 1. Opens symmetric two-pane workbench: [1] Shell on Left, [2] Sessions table on Right.
-  //    Observation Plane reads sessions directly over HTTP without waking berry.shell (stays WFI!).
-  await see(/\[1\] Shell [^│]*◆\s*│ \[2\] Sessions/)
+  await see(/\[1\] New chat [^│]*◆\s*│ \[2\] Sessions/)
+  assert.deepEqual(await sessions(), [])
+  await key('/new\r')
+  await see(/\[1\] berry\.code · [a-f0-9]{12}/)
   await see(idleFooter)
-  const table = await see(/│.*berry\.shell.*WFI/)
+  const table = await see(/│.*berry\.code.*WFI/)
   const header = table.findIndex(row => /│.*Agent\s+Status/.test(row))
   assert.ok(header >= 0)
   assert.match(table[header + 1]!, /│ ─+$/)
-  assert.equal(table[header + 2]!.indexOf('berry.shell'), table[header]!.indexOf('Agent'))
-  const cell = table[header + 2]!.indexOf('berry.shell') + 1
-  await drag(cell, header + 3, cell + 'berry.shell'.length)
-  await copied('berry.shell')
+  assert.equal(table[header + 2]!.indexOf('berry.code'), table[header]!.indexOf('Agent'))
+  const cell = table[header + 2]!.indexOf('berry.code') + 1
+  await drag(cell, header + 3, cell + 'berry.code'.length)
+  await copied('berry.code')
   await key('\t')
   const shellBar = table.at(-1)!
   assert.match(shellBar, /Ctrl\+F1 Left.*Ctrl\+F2 Right.*Ctrl\+P Other.*Ctrl\+O Panels.*Tab Focus.*Alt\+T Term.*Alt\+Q Quit/)
@@ -836,7 +840,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.ok(Math.abs(barLead - barTrail) <= 1, `Expected centered bar (lead=${barLead}, trail=${barTrail})`)
   // Clicking a title changes the input target without activating a session; bottom bar stays 100% static.
   await click(table[0]!.indexOf('[2]') + 1, 1)
-  const right = await see(/\[1\] Shell [^◆]*│ \[2\] Sessions\s*◆/)
+  const right = await see(/\[1\] berry\.code [^◆]*│ \[2\] Sessions\s*◆/)
   assert.equal(right.at(-1)!, shellBar, 'Compositor bar must never jump when switching pane focus')
   await key('\x1b')
   const picker = await see(/Choose panel/)
@@ -847,7 +851,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1b[B')
   assert.equal((await see(/›\s+Installed packages/))[0], right[0])
   await key('\x1b')
-  await see(/│.*berry\.shell.*WFI/)
+  await see(/│.*berry\.code.*WFI/)
   await key('\x1b')
   await see(/Choose panel/)
   await key('\x1b')
@@ -855,9 +859,9 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1b[2~')
   await cancelDelete(/Stop and delete session/)
   await key('\x1b[2~')
-  assert.equal((await sessions()).filter(row => row.agent === 'berry.shell').length, 1)
+  assert.equal((await sessions()).filter(row => row.agent === 'berry.code').length, 1)
   await key('\t')
-  await see(/\[1\] Shell [^│]*◆\s*│ \[2\] Sessions/)
+  await see(/\[1\] berry\.code [^│]*◆\s*│ \[2\] Sessions/)
   await key('Run the gated job\r')
   await waitForJob()
   await key('\x1b')
@@ -872,7 +876,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
 
   // The clickable shortcut toggles the inactive panel through the same command as the keyboard.
   await click(shellBar.indexOf('Ctrl+P') + 3, table.length)
-  await see(/^\[1\] Shell .*\[ZOOM\]/)
+  await see(/^\[1\] berry\.code .*\[ZOOM\]/)
   await term.resize!(terminalBounds.maxCols, 30)
   await t.waitFor(async () => {
     const screen = (await term.read()).screen!
@@ -883,36 +887,36 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('/files\r')
   await see(/^\[1\] Files · \. \[ZOOM\]/)
   await choosePanel('Chat')
-  await see(/^\[1\] Shell .*\[ZOOM\]/)
+  await see(/^\[1\] berry\.code .*\[ZOOM\]/)
   await key('/zoom\r')
-  await see(/\[1\] Shell .*│ \[2\] Sessions/)
+  await see(/\[1\] berry\.code .*│ \[2\] Sessions/)
   await term.resize!(64, 18)
-  await see(/^\[1\] Shell/)
+  await see(/^\[1\] berry\.code/)
   await key('draft café')
   const narrow = await see(/› draft café/)
   const draftRow = narrow.findIndex(row => row.includes('› draft café'))
   assert.match(narrow[draftRow + 2]!, /^minimax\/minimax-m3 \[default\]/)
   await key('\x1b')
   const aboveDraft = await see(/Choose panel/)
-  assert.match(aboveDraft[0]!, /^\[1\] Shell/)
+  assert.match(aboveDraft[0]!, /^\[1\] berry\.code/)
   assert.match(aboveDraft.join('\n'), /› draft café/)
   await key('\x1b')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Choose panel/))
   await term.resize!(120, 30)
   await t.waitFor(async () => {
     const screen = (await term.read()).screen!
-    assert.match(screen.lines[0]!, /Shell .*│ \[2\] Sessions/)
+    assert.match(screen.lines[0]!, /berry\.code .*│ \[2\] Sessions/)
     assert.match(screen.lines[screen.y]!.slice(0, screen.x), /› draft café$/)
   })
   await key('\x1b[1;5P') // Hide the focused left pane.
   await see(/^\[2\] Sessions \[ZOOM\]\s*◆/)
   await key('\x10') // Show the inactive pane and keep focus on the right.
-  await see(/\[1\] Shell [^◆]*│ \[2\] Sessions\s*◆/)
+  await see(/\[1\] berry\.code [^◆]*│ \[2\] Sessions\s*◆/)
   await key('\x1b[1;5Q\t!') // Hide the right pane. Tab cannot reveal it or steal the draft.
   await see(/› draft café!/)
   assert.doesNotMatch((await term.read()).screen!.lines[0]!, /\[2\]/)
   await key('\x1b[1;5Q')
-  await see(/\[1\] Shell [^│]*◆\s*│ \[2\] Sessions/)
+  await see(/\[1\] berry\.code [^│]*◆\s*│ \[2\] Sessions/)
   await key('\x15')
   function colorAt(styled: string, marker: string, layer: 'foreground' | 'background' = 'foreground', offset = 0) {
     const line = styled.split('\n').find(value => sdk.stripAnsi(value).includes(marker)) ?? ''
@@ -931,7 +935,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   }
   const system = sdk.systemTheme
   const chrome = (await term.read()).screen!.styled!
-  assert.equal(colorAt(chrome[0]!, '[1] Shell'), '#c7c8cb')
+  assert.equal(colorAt(chrome[0]!, '[1] berry.code'), '#c7c8cb')
   assert.equal(colorAt(chrome[0]!, '◆'), '#baacd2')
   assert.equal(colorAt(chrome[0]!, '│'), '#839496')
   assert.equal(colorAt(chrome[0]!, '│', 'background'), system.canvas)
@@ -994,13 +998,13 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
     assert.equal(colorAt(codeDiffAnsi, patch, 'background', digit + 1), background)
   }
   // Model-generated session title replaces hex ID in active pane header AND refreshes live in the Sessions manager!
-  await see(/\[1\] Shell · Code diff showcase/)
+  await see(/\[1\] berry\.code · Code diff showcase/)
   await see(/│.*Code diff showcase.*WFI/)
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Working · \d+:\d{2}/, 'The activity indicator clears when the assistant finishes'))
   const chatColumn = (lines: readonly string[]) => lines.map(line => line.split('│')[0]!.trimEnd())
   const beforeMenu = chatColumn((await term.read()).screen!.lines)
   await key('/')
-  const commands = chatColumn(await see(/›\s+\/new\s+New shell session/))
+  const commands = chatColumn(await see(/›\s+\/new\s+New chat/))
   const firstCommand = commands.findIndex(row => row.includes('/new'))
   const menuHeight = commands.findIndex(row => row.includes('Enter apply')) - firstCommand + 1
   assert.ok(menuHeight > 2 && menuHeight <= commands.length / 3)
@@ -1011,10 +1015,10 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1b[F')
   await see(/›\s+\/quit\s+Exit shell/)
   await key('\x1b[H')
-  await see(/›\s+\/new\s+New shell session/)
+  await see(/›\s+\/new\s+New chat/)
   assert.deepEqual(commands.slice(0, firstCommand), beforeMenu.slice(0, firstCommand))
   assert.equal(commands.findIndex(row => row.includes('› /') && !row.includes('/new')), beforeMenu.findIndex(row => /^\s*›$/.test(row)))
-  assert.equal(commands[firstCommand]!.indexOf('New shell session'), commands.find(row => row.includes('/sessions'))!.indexOf('Browse sessions'))
+  assert.equal(commands[firstCommand]!.indexOf('New chat'), commands.find(row => row.includes('/sessions'))!.indexOf('Browse sessions'))
   assert.doesNotMatch(commands.join('\n'), /Commands|filter:|\/(?:focus|zoom|view|run|stop)\b/)
   const commandFrame = (await term.read()).screen!.ansi
   assert.match(commandFrame, /\x1b\[[0-9;]*48;2;[0-9;]+m[^\x1b\n]*\/sessions\s+Browse sessions/)
@@ -1052,7 +1056,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/›\s+System\s+terminal/)
   await key('Paper\r')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Enter apply · Esc back/))
-  await see(/\[1\] Shell · Code diff showcase/)
+  await see(/\[1\] berry\.code · Code diff showcase/)
   const paperFrame = (await term.read()).screen!.ansi
   assert.equal(otherPane.exec(paperFrame)?.[1], paperPreview[1])
   const paper = sdk.terminalThemes.find(p => p.name === 'Paper')!
@@ -1062,17 +1066,17 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/›\s+Paper\s+light/)
   await key('Graphite\r')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Enter apply · Esc back/))
-  await see(/\[1\] Shell · Code diff showcase/)
+  await see(/\[1\] berry\.code · Code diff showcase/)
   await key('/theme\r')
   await see(/›\s+Graphite\s+dark/)
   await key('System\r')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Enter apply · Esc back/))
-  await see(/\[1\] Shell · Code diff showcase/)
+  await see(/\[1\] berry\.code · Code diff showcase/)
   assert.equal(colorAt((await term.read()).screen!.ansi, '+ const timeout = 30_000;', 'background'), system.colors['diffAdd.bg'])
   // Assistant can also rename the session explicitly mid-work via session_rename, updating both header & Sessions manager live!
   await key('Rename this session\r')
   await see(/Renamed to: Agent renamed session/)
-  await see(/\[1\] Shell · Agent renamed session/)
+  await see(/\[1\] berry\.code · Agent renamed session/)
   await see(/│.*Agent renamed session/)
   // Double-click word select in chat + Ctrl+C copies selection without exiting Shell!
   const diffScreen = (await term.read()).screen!.lines
@@ -1090,18 +1094,18 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.doesNotMatch(released.join('\n'), /"event":"watch"/)
   await see(/Completed · example\.echo/)
   await see(/Background delivered: async-bg/)
-  const afterLaunch = await see(/\[1\] Shell · Background echo run\s+◆.*\[2\] Sessions/)
+  const afterLaunch = await see(/\[1\] berry\.code · Background echo run\s+◆.*\[2\] Sessions/)
   assert.ok(afterLaunch.some(line => /│.*Async background echo/.test(line)))
-  assert.equal((await sessions()).find(row => row.agent === 'berry.shell')?.title, 'Background echo run')
+  assert.equal((await sessions()).find(row => row.agent === 'berry.code')?.title, 'Background echo run')
   await key('/packages\r')
   await see(/\[2\] Packages\s+◆/)
   await see(/│.*example\.tui-chat/)
   await choosePanel('Browse sessions')
   await see(/\[2\] Sessions\s+◆/)
   await key('\x1b[1;3D')
-  await see(/\[1\] Shell · Background echo run\s+◆/)
+  await see(/\[1\] berry\.code · Background echo run\s+◆/)
   await key('Which agents are installed?\r')
-  const agentReply = await see(/Installed agents: berry\.shell, example\.echo/)
+  const agentReply = await see(/Installed agents: berry\.code, example\.echo/)
   const leftPane = agentReply.map(l => l.slice(0, 58)).join('\n')
   assert.match(agentReply.join('\n'), /• Listed runnable packages/)
   assert.doesNotMatch(leftPane, /\b(?:You|Assistant):/)
@@ -1118,7 +1122,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.equal(selected.models.find((row: {kind: string}) => row.kind === 'classification').model, 'typesafe/jev-1.13')
   await key('Read my note\r')
   const noteReply = await see(/Workspace witness/)
-  await see(/\[1\] Shell · Workspace notes/)
+  await see(/\[1\] berry\.code · Workspace notes/)
   assert.match(noteReply.join('\n'), /• Read note\.txt:1–2/)
   const noteFrame = (await term.read()).screen!.ansi
   function assertTool(frame: string, verb: string, detail: string) {
@@ -1251,7 +1255,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/PgDn scroll \(5-/)
   await key('\x1b[H')
   await key('\t')
-  await see(/\[1\] Shell [^│]*◆/)
+  await see(/\[1\] berry\.code [^│]*◆/)
   await key('run the workspace program\r')
   const mdTable = await see(/Program\s+Result/)
   assert.ok(mdTable.some(row => /demo\s+42/.test(row)))
@@ -1271,10 +1275,10 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.equal(colorAt(activity, 'Working · '), system.tool)
   assert.doesNotMatch(activity.split('Working · ')[0]!, /;2m/, 'The spinner and its label stay at normal intensity')
   await waitForJob()
-  await see(/\[1\] Shell · Workspace job/)
-  const shell = (await sessions()).find(row => row.agent === 'berry.shell')!
-  assert.equal(shell.title, 'Workspace job')
-  await cli(['session', 'input', 'write', shell.id, '--input', JSON.stringify({destination: 'Oslo'})])
+  await see(/\[1\] berry\.code · Workspace job/)
+  const workingChat = (await sessions()).find(row => row.agent === 'berry.code')!
+  assert.equal(workingChat.title, 'Workspace job')
+  await cli(['session', 'input', 'write', workingChat.id, '--input', JSON.stringify({destination: 'Oslo'})])
   await see(/Updated destination: Oslo/)
   await key('To Osaka\r')
   await see(/Updated destination: Osaka/)
@@ -1286,14 +1290,14 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
     assert.match(chat, /Updated destination: Oslo/)
     assert.match(chat, /Job result: released/)
   })
-  assert.equal((await sessions()).find(row => row.id === shell.id)?.title, 'Workspace job', 'Steering keeps the running task title')
+  assert.equal((await sessions()).find(row => row.id === workingChat.id)?.title, 'Workspace job', 'Steering keeps the running task title')
   await rm(join(workspace, 'waiting'))
   await rm(join(workspace, 'release'))
 
   // Launch leaves both panes alone. Explicit selection attaches the agent's terminal.
   await key('Start chat about cedar\r')
   const launched = await see(/Started session/)
-  assert.match(launched[0]!, /Shell .*◆.*│ \[2\] panel note.md/)
+  assert.match(launched[0]!, /berry\.code .*◆.*│ \[2\] panel note.md/)
   await key('/sessions\r')
   await see(/\[2\] Sessions\s+◆/)
   await key('Start chat about cedar\r')
@@ -1305,17 +1309,17 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1bz') // Alt+Z zoom Berry Chat full width
   await see(/\[2\] Start chat about cedar \[ZOOM\]/)
   await key('\x1bz') // Alt+Z unzoom
-  await see(/\[1\] Shell.*│ \[2\] Start chat about cedar/)
+  await see(/\[1\] berry\.code.*│ \[2\] Start chat about cedar/)
   await key('\x1b[1;3D/packages\r')
   await see(/\[1\] Packages\s+◆.*│ \[2\] Start chat about cedar/)
   await choosePanel('Chat')
-  await see(/\[1\] Shell [^│]*◆.*│ \[2\] Start chat about cedar/)
+  await see(/\[1\] berry\.code [^│]*◆.*│ \[2\] Start chat about cedar/)
   await key('\x1b[1;3C\x1bs')
-  await see(/\[1\] Shell.*│ \[2\] Sessions/)
+  await see(/\[1\] berry\.code.*│ \[2\] Sessions/)
 
-  // Alt+T opens a co-owned PTY in the workspace: human types, observes primary-buffer ANSI colors,
+  // Alt+T opens an operator PTY in the workspace: human types, observes primary-buffer ANSI colors,
   // OSC 2 live window titles, Shift+PgUp scrollback, mouse copy + Ctrl+C, moves focus to Chat
-  // (releasing the lease while watching [Agent] activity), reclaims focus, exits with status 7
+  // (without granting an agent access), reclaims focus, exits with status 7
   // (preserving output + R restart banner), restarts, and closes cleanly.
   await key('\x1bt') // Alt+T -> open raw $SHELL PTY in Right pane
   await see(/\[2\] Terminal/)
@@ -1343,18 +1347,16 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('node -p "require(\'fs\').readFileSync(\'keep.txt\',\'utf8\')"\r') // typing snaps back to live bottom
   await see(/│ Unrelated\s*$/)
   await key('\x1b[1;3D') // Alt+Left -> focus Left (Shell chat), releasing Terminal human lease
-  await see(/\[1\] Shell [^│]*◆\s*│ \[2\] Terminal/)
+  await see(/\[1\] berry\.code [^│]*◆\s*│ \[2\] Terminal/)
   await key('run in my terminal\r')
-  const coOwned = await see(/Terminal saw: agent-co-owned/)
-  assert.match(coOwned.join('\n'), /▸ 2 tool calls · Typed "echo agent-co-owned"/)
-  await see(/│.*agent-co-owned/) // Right pane live-observed the agent's PTY output!
-  assert.match((await term.read()).screen!.lines[0]!, /\[2\] Terminal · .*demo-pty \[Agent\]/)
+  await see(/No open terminal found/)
+  assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /agent-co-owned/)
   await key('\x1b[1;3C') // Alt+Right -> focus Right (Terminal), reclaiming human lease
-  await see(/\[1\] Shell [^◆]*│ \[2\] Terminal · .*demo-pty.*◆/)
+  await see(/\[1\] berry\.code [^◆]*│ \[2\] Terminal · .*demo-pty.*◆/)
   await key('exit 7\r')
   const exitedPty = await see(/\[exit\]\s+Terminal view exited: 7 · R restart · Esc close/)
-  // Non-destructive exit must preserve the previous terminal screen above the footer!
-  assert.match(exitedPty.map(l => l.slice(60)).join('\n'), /agent-co-owned/)
+  // Non-destructive exit preserves the previous terminal screen above the footer.
+  assert.match(exitedPty.map(l => l.slice(60)).join('\n'), /Unrelated/)
   await key('r') // R restarts a fresh shell right inside the same pane!
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Terminal view exited/))
   await key('exit 7\r')
@@ -1364,7 +1366,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
 
   // Switching away before the result arrives must leave input with Sessions.
   await key('\t') // focus Left (Shell chat)
-  await see(/\[1\] Shell [^│]*◆\s*│ \[2\] Sessions/)
+  await see(/\[1\] berry\.code [^│]*◆\s*│ \[2\] Sessions/)
   await key('open a terminal and check size\r\t')
   const background = await see(/Agent terminal size: 24 80/)
   assert.match(background[0]!, /\[2\] Sessions.*◆/)
@@ -1423,7 +1425,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1b[B ')
   await see(/Files · nested\/branch · 1 selected/)
   await key('\x1b[1;3D')
-  await see(/\[1\] Shell [^│]*◆/)
+  await see(/\[1\] berry\.code [^│]*◆/)
   await key('\x1b[<65;100;10M'.repeat(3))
   const scrolledFiles = async () => {
     const lines = (await term.read()).screen!.lines
@@ -1432,7 +1434,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
     return lines
   }
   await t.waitFor(scrolledFiles)
-  assert.match((await scrolledFiles())[0]!, /\[1\] Shell [^│]*◆/)
+  assert.match((await scrolledFiles())[0]!, /\[1\] berry\.code [^│]*◆/)
   await key('\x1b[1;3C\x1bOR')
   await see(/Contents of entry-000/)
   await key('\x1b')
@@ -1532,15 +1534,15 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('Batch row') // Prefix filter in Sessions table
   await see(/filter: Batch row/)
   // Quick View (Ctrl+Q) previews selected session in Left pane without stealing focus
-  // and without creating any durable journal revisions on berry.shell!
-  const shellRowBefore = (await sessions()).find(row => row.agent === 'berry.shell')!
-  const readShellRevision = async () => JSON.parse(await cli(['session', 'read', shellRowBefore.id, '--json'])).revision as number
-  assert.equal(shellRowBefore.status, 'waiting-for-input')
-  const revBefore = await readShellRevision()
+  // and without creating any durable journal revisions on berry.code!
+  const originalChat = (await sessions()).find(row => row.agent === 'berry.code')!
+  const readChatRevision = async () => JSON.parse(await cli(['session', 'read', originalChat.id, '--json'])).revision as number
+  assert.equal(originalChat.status, 'waiting-for-input')
+  const revBefore = await readChatRevision()
   await key('\x11') // Ctrl+Q
   await see(/\[1\] Inspect/)
   await key('\x11') // Ctrl+Q off -> restores Shell on Left
-  await see(/\[1\] Shell/)
+  await see(/\[1\] berry\.code/)
 
   // Clicking blank space in a list pane must NOT move the selector upward on mouse release.
   await key('\x1b[B') // move down to 2nd Batch row
@@ -1569,14 +1571,14 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await openDelete(sessionQuestion, '\x1b[3~')
   await key('\x1b[D\r') // Left selects [ Delete ], Enter confirms
   await see(/Deleted 2 of 2/)
-  const revAfter = await readShellRevision()
-  assert.equal(revAfter, revBefore, 'Sessions refresh, Quick View, and bulk delete must write zero revisions to the shell journal')
+  const revAfter = await readChatRevision()
+  assert.equal(revAfter, revBefore, 'Sessions refresh, Quick View, and bulk delete must write zero revisions to the chat journal')
   const remainingBatch = (await sessions()).filter(row => row.title?.startsWith('Batch row '))
   assert.deepEqual(remainingBatch.map(row => row.title).sort(), ['Batch row 0', 'Batch row 1'])
 
-  // 7. Launch a new session directly from F4 (Packages panel) and manage Runtime (models, config, masked secrets) with ZERO shell journal writes!
+  // 7. Launch a new session directly from F4 (Packages panel) and manage Runtime (models, config, masked secrets) with ZERO chat journal writes!
   await clearFilter('right')
-  await key('\x1bOS') // F4 -> Packages panel (direct HTTP, 0 shell journal writes)
+  await key('\x1bOS') // F4 -> Packages panel (direct HTTP, 0 chat journal writes)
   await see(/\[2\] Packages/)
   await see(/berry\.authoring/)
   await key('example.tui-chat\r')
@@ -1588,56 +1590,57 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1bs')
   await see(/\[2\] Sessions/)
 
-  // A sibling Shell can work in a background terminal while the operator edits the other chat.
+  // Another agent can work in a background terminal while the operator edits the other chat.
   await key('\x1bOS') // F4 -> Packages
   await see(/\[2\] Packages/)
-  await key('berry.shell\r')
+  await key('berry.code\r')
   await see(/│.*minimax\/minimax-m3 \[default\] · ↑0 ↓0/)
-  const siblingShell = await see(/\[2\] Shell · [a-f0-9]{12}/)
+  const siblingShell = await see(/\[2\] berry\.code · [a-f0-9]{12}/)
   const rightSibling = siblingShell.map(l => l.slice(60)).join('\n')
-  assert.doesNotMatch(rightSibling, /Session [a-f0-9]+ · berry\.shell/)
+  assert.doesNotMatch(rightSibling, /Session [a-f0-9]+ · berry\.code/)
   await key('open a terminal and check size\r\x1b[1;3Dkeep my draft')
   const siblingResult = await see(/│.*Agent terminal size: 24 80/)
-  assert.match(siblingResult[0]!, /\[1\] Shell [^│]*◆\s*│ \[2\] Shell · /)
+  assert.match(siblingResult[0]!, /\[1\] berry\.code [^│]*◆\s*│ \[2\] berry\.code · /)
   assert.match(siblingResult.join('\n'), /› keep my draft.*│/)
   await key('\x03')
-  await key('\x1b[1;3C') // Alt+Right -> back to Right sibling Shell
+  await key('\x1b[1;3C') // Alt+Right -> back to Right second chat
   await key('Which agents are installed?\r')
-  await see(/│.*Installed agents: berry\.shell/)
-  await see(/\[2\] Shell · Installed agent inventory/)
+  await see(/│.*Installed agents: berry\.code/)
+  await see(/\[2\] berry\.code · Installed agent inventory/)
   await key('/packages\r')
-  await see(/\[1\] Shell .*│ \[2\] Packages\s+◆/)
+  await see(/\[1\] berry\.code .*│ \[2\] Packages\s+◆/)
   await choosePanel('Chat')
-  await see(/\[2\] Shell .*◆/)
+  await see(/\[2\] berry\.code .*◆/)
   await key('/help\r')
-  await see(/│.*Berry Shell/)
+  await see(/Berry Shell:/)
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.map(line => line.slice(60)).join('\n'), /Working · \d+:\d{2}/))
   await choosePanel('Installed packages')
   await see(/\[2\] Packages/)
   await see(/berry\.authoring/)
   await choosePanel('Browse sessions')
   await see(/\[2\] Sessions/)
-  // Re-open the existing multi-turn sibling berry.shell session from Sessions:
+  // Re-open the existing multi-turn sibling berry.code session from Sessions:
   // 1) Must show the real model name (not "Shell") under the composer in BOTH panes.
   // 2) Must replay FULL history from turn 1 (not truncated to last 24 events).
   // 3) Replaying a terminal receipt offers the same explicit attachment without opening a pane.
   await key('Installed agent inventory')
   await see(/filter: Installed agent inventory/)
   await key('\r')
+  await term.resize!(120, 18)
   const reopened = await see(/│.*minimax\/minimax-m3/)
   assert.match(reopened.map(l => l.slice(0, 58)).join('\n'), /minimax\/minimax-m3/)
-  assert.match(reopened[0]!, /\[1\] Shell · Terminal size check.*│ \[2\] Shell · Installed agent inventory/)
+  assert.match(reopened[0]!, /\[1\] berry\.code · Terminal size check.*│ \[2\] berry\.code · Installed agent inventory/)
   await key('\x1b[<64;75;8M'.repeat(64))
   await see(/│.*open a terminal and check size/)
   await key('\x1b[1;5F')
-  await see(/│.*Berry Shell/)
+  await see(/│.*Installed agents:/)
   await key('\x1b[1;5H') // Ctrl+Home -> scroll to the very top of replayed history
   await see(/│.*open a terminal and check size/)
   const replay = await see(/│.*▸ 2 tool calls · Typed/)
   const replayGroup = replay.findIndex(line => line.slice(60).includes('▸ 2 tool calls · Typed'))
   await click(replay[replayGroup]!.indexOf('▸', 60) + 1, replayGroup + 1)
   const replayedTerminal = await see(/│.*└ Opened terminal · View /)
-  assert.match(replayedTerminal[0]!, /\[1\] Shell .*│ \[2\] Shell /)
+  assert.match(replayedTerminal[0]!, /\[1\] berry\.code .*│ \[2\] berry\.code /)
   const scrolled = await see(/│.*↓ Jump to latest/)
   const button = scrolled.findIndex(line => line.includes('↓ Jump to latest'))
   await click(scrolled[button]!.indexOf('│') + 4, button + 1)
@@ -1656,8 +1659,9 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await drag(draftCol, draft + 1, draftCol + 5)
   await copied('draft')
   await click(history[jump]!.indexOf('↓ Jump') + 1, jump + 1)
-  await see(/│.*Berry Shell/)
+  await see(/│.*Installed agents:/)
   assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Jump to latest/)
+  await term.resize!(120, 30)
   await key('\x15') // Clear the preserved draft.
   await choosePanel('Browse sessions')
   await see(/\[2\] Sessions/)
@@ -1816,7 +1820,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.equal(liveCfg.revision, 3)
   assert.equal(liveCfg.config.compaction.enabled, false)
   assert.equal(liveCfg.config.callsPerInput, 256)
-  const revAfterChatEdit = await readShellRevision()
+  const revAfterChatEdit = await readChatRevision()
   assert.equal(revAfterChatEdit, revBefore)
   const clearModalFilter = async () => {
     await see(/filter:/)
@@ -1954,14 +1958,14 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   assert.deepEqual(await names('/secrets'), secretNames.filter(name => !name.startsWith('SHELL_TEST_SECRET')))
   await clearModalFilter()
   await key('\x1b')
-  await see(/\[1\] Shell [^│]*◆.*\[2\] Sessions/)
-  assert.equal(await readShellRevision(), revAfterChatEdit, 'Runtime provider and secret panels must not write to the Shell journal')
-  const shellExport = join(root, 'shell-history.jsonseq')
-  await cli(['session', 'export', shellRowBefore.id, shellExport])
-  assert.doesNotMatch(await readFile(shellExport, 'utf8'), /top-secret-xyz/)
+  await see(/\[1\] berry\.code [^│]*◆.*\[2\] Sessions/)
+  assert.equal(await readChatRevision(), revAfterChatEdit, 'Runtime provider and secret panels must not write to the chat journal')
+  const chatExport = join(root, 'chat-history.jsonseq')
+  await cli(['session', 'export', originalChat.id, chatExport])
+  assert.doesNotMatch(await readFile(chatExport, 'utf8'), /top-secret-xyz/)
 
   // Verify Shell Chat /model + contract-driven /effort + token usage counters + automatic pruning on model switch!
-  await see(/\[1\] Shell [^│]*◆/)
+  await see(/\[1\] berry\.code [^│]*◆/)
   await see(/↑\d+(?:\.\d)?[KMB]?\s+↓\d+(?:\.\d)?[KMB]?/)
   await key('/model openai/gpt-6.2-astra\r')
   await see(/openai\/gpt-6\.2-astra/)
@@ -1981,9 +1985,9 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
 
   // A chat on either side protects the other chat when opening a panel.
   await key('Installed agent inventory\r')
-  await see(/\[2\] Shell · Installed agent inventory\s+◆/)
+  await see(/\[2\] berry\.code · Installed agent inventory\s+◆/)
   await key('\x1b[1;3D/sessions\r')
-  await see(/\[1\] Sessions\s+◆.*│ \[2\] Shell/)
+  await see(/\[1\] Sessions\s+◆.*│ \[2\] berry\.code/)
   await key('\x1b[1;3C')
   await choosePanel('Browse sessions')
   await see(/\[2\] Sessions\s+◆/)
@@ -2010,7 +2014,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/\[1\] Sessions\s+◆/)
   await clearFilter('left')
   await key('Installed agent inventory\r')
-  await see(/\[1\] Shell · Installed agent inventory\s+◆/)
+  await see(/\[1\] berry\.code · Installed agent inventory\s+◆/)
   await key('/files\r')
   await see(/\[2\] Files · \.\s+◆/)
   await key('\x1b[1;3D')
@@ -2028,15 +2032,10 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/\[1\] Sessions/)
   await clearFilter('left')
   await choosePanel('Chat')
-  await see(/\[1\] Shell [^│]*◆/)
+  await see(/\[1\] berry\.code [^│]*◆/)
   // A peer can remove a marked package while the confirmation is open.
   await key('/packages\r')
   await see(/\[2\] Packages/)
-  await key('berry.shell')
-  await see(/filter: berry\.shell/)
-  await key('\x1b[19~')
-  await see(/Cannot remove the active berry.shell/)
-  await clearFilter('right')
   await see(/│.*example\.echo/)
   await key('example.')
   await see(/filter: example\./)
@@ -2060,25 +2059,25 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1bs')
   await see(/\[2\] Sessions/)
 
-  // 9. Detach with Ctrl+] and reopen the persisted shell session cleanly.
-  const shellId = shellRowBefore.id
-  await cli(['session', 'rename', shellId, 'Original operator chat'])
-  await key('\x1d') // Ctrl+] detaches outer CLI terminal viewer
+  // 9. Detach with Ctrl+] and reopen the saved layout cleanly.
+  const originalId = originalChat.id
+  await cli(['session', 'rename', originalId, 'Original operator chat'])
+  await key('\x1d') // Ctrl+] closes the workbench
   await term.done
   assert.equal(term.status.exitCode, 0)
 
-  term = await viewer(['session', 'open', shellId])
-  await see(/\[1\] Shell .*│ \[2\] Sessions/)
+  term = await viewer([])
+  await see(/\[1\] berry\.code .*│ \[2\] Sessions/)
   await key('\x1b[1;3D')
-  await see(/\[1\] Shell [^│]*◆/)
+  await see(/\[1\] berry\.code [^│]*◆/)
   await choosePanel('Browse sessions')
   await key('Original operator chat\r')
-  await see(/\[1\] Shell · Original operator chat\s+◆/)
+  await see(/\[1\] berry\.code · Original operator chat\s+◆/)
   await key('/theme\r')
   await see(/Color theme/)
   await key('Paper\r')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Enter apply · Esc back/))
-  await see(/\[1\] Shell [^│]*◆/)
+  await see(/\[1\] berry\.code [^│]*◆/)
   await key('/files\r')
   await see(/\[2\] Files · \.\s+◆/)
   await key('\x1b[1;3Dunsent draft')
@@ -2110,7 +2109,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x1bq') // end the presentation process, then recreate it
   await term.done
   const beforeReopen = (await sessions()).map(row => row.id).sort()
-  term = await viewer(['run', 'berry.shell'])
+  term = await viewer([])
   await see(/^Terminal.*◆/)
   await key('echo reopened-' + expand('BERRY_CONSOLE_PROBE') + '\r')
   await see(/^reopened-retained\s*$/)
@@ -2126,7 +2125,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await choosePanel('Workspace files')
   await see(/Files · nested · 1 selected · filter: sample/)
   await key('\x1bz')
-  await see(/\[1\] Shell .*│ \[2\] Files · nested\s*◆/)
+  await see(/\[1\] berry\.code .*│ \[2\] Files · nested\s*◆/)
   await see(/› unsent draft/)
   await t.waitFor(async () => assert.deepEqual((await term.read()).screen!.lines.slice(1, 7).map(line => line.slice(0, 55)), parkedChat))
   assert.equal(filesHeader.exec((await term.read()).screen!.ansi)?.[1], beforeClose[1])
@@ -2146,24 +2145,24 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   // The standalone session manager accepts Escape.
   const manage = ['session', 'manage']
   term = await viewer(manage)
-  await see(/berry\.shell/)
+  await see(/berry\.code/)
   await key('\x1b')
   await term.done
   assert.equal(term.status.exitCode, 0)
   await recordCliExit(manage, term.status.exitCode, process.env)
 
   // A fresh CLI process reopens the same workspace.
-  term = await viewer(['run', 'berry.shell'])
-  await see(/\[1\] Shell .*│ \[2\] Files · nested\s*◆/)
+  term = await viewer([])
+  await see(/\[1\] berry\.code .*│ \[2\] Files · nested\s*◆/)
   await see(/› unsent draft/)
   await see(/Files · nested · 1 selected · filter: sample/)
   await key('\x1b[1;3D\x1b')
   await see(/Choose panel/)
   await key('\x1bq')
   await term.done
-  term = await viewer(['run', 'berry.shell'])
+  term = await viewer([])
   const restoredPicker = await see(/Choose panel/)
-  assert.match(restoredPicker[0]!, /\[1\] Shell .*◆.*│ \[2\] Files · nested/)
+  assert.match(restoredPicker[0]!, /\[1\] berry\.code .*◆.*│ \[2\] Files · nested/)
   await see(/› unsent draft/)
   await key('\x1b')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Choose panel/))
@@ -2173,68 +2172,53 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await term.done
   assert.equal(term.status.exitCode, 0)
 
-  // A session without session_list can use its chat and leave a refused panel.
+  // A package terminal receives the session's grants, even when opened by the operator.
   const restricted = new Berry({url, token})
   try {
-    const {call} = await restricted.readSession(shellId, t.signal)
+    const {call} = await restricted.readSession(originalId, t.signal)
     const admission = await restricted.startSession({binding: call.binding, input: null, persist: true,
       permissions: [call.binding, 'io_read', 'runtime.models.list']}, t.signal, {ports: 'both'})
+    const denied = await fetch(url + LocalEndpoint.terminalPath, {signal: t.signal, headers: {
+      authorization: 'Bearer ' + admission.connection.token,
+      [LocalEndpoint.workspaceHeader]: encodeURIComponent(workspace),
+    }})
+    await denied.body?.cancel()
+    assert.equal(denied.status, 403)
     const panel = sdk.terminalSession({BERRY_RUNTIME_URL: admission.connection.url, BERRY_SERVER_TOKEN: admission.connection.token, BERRY_SESSION_ID: admission.sessionId})
     try {
       assert.ok((await panel.listRuntimeModels(undefined, t.signal)).kinds.includes('classification'))
       await assert.rejects(panel.selectRuntimeModel({kind: 'generation', provider: 'openrouter', model: 'minimax/minimax-m3'}, t.signal), /no grant/)
       await assert.rejects(panel.readRuntimeConfig(t.signal), /no grant/)
     } finally {panel.dispose()}
-    term = await viewer(['session', 'open', admission.sessionId])
-    await see(/Unable to load panel/)
-    await key('\t\x12')
-    await see(/Ctrl\+R retry/)
-    await key('\t') // back to Left (Shell chat)
-    await key('/help\r')
-    await see(/Shell:/)
-    await key('\x1bq')
-  await term.done
-    assert.equal(term.status.exitCode, 0)
   } finally {restricted.dispose()}
 
-  const retainedShells = (await sessions()).filter(row => row.persist && row.agent === 'berry.shell').map(row => row.id).sort()
-  assert.ok(retainedShells.includes(shellId))
+  const retainedChats = (await sessions()).filter(row => row.persist && row.agent === 'berry.code').map(row => row.id).sort()
+  assert.ok(retainedChats.includes(originalId))
   await cli(['runtime', 'stop'])
-  const updatedShell = join(root, 'agents', 'shell')
-  await cp(resolve('agents/shell'), updatedShell, {recursive: true})
+  const updatedCode = join(root, 'agents', 'code')
+  await cp(resolve('agents/code'), updatedCode, {recursive: true})
   await symlink(resolve('packages'), join(root, 'packages'), 'junction')
-  const keyBar = join(updatedShell, 'ui', 'key-bar.mjs')
-  await writeFile(keyBar, (await readFile(keyBar, 'utf8')).replace("'Quit'", "'Exit Shell'"))
-  const shellEntry = join(updatedShell, 'main.mjs')
-  await writeFile(shellEntry, (await readFile(shellEntry, 'utf8')).replace('Shell: type', 'Shell: updated handler, type'))
-  await writeFile(join(updatedShell, 'assistant.md'), '\nRevision witness\n', {flag: 'a'})
+  await writeFile(join(updatedCode, 'assistant.md'), '\nRevision witness\n', {flag: 'a'})
   await cli(['runtime', 'start', '--workspace', workspace])
-  term = await viewer(['run', './agents/shell'])
+  await cli(['deploy', updatedCode])
+  term = await viewer([])
   await see(/› unsent draft/)
-  assert.match((await term.read()).screen!.lines.at(-1)!, /Alt\+Q Exit Shell/)
   await see(/Files · nested · 1 selected · filter: sample/)
   const recovered = await sessions()
-  assert.deepEqual(recovered.filter(row => row.title === 'Original operator chat').map(row => row.id), [shellId])
-  assert.deepEqual(recovered.filter(row => row.agent === 'berry.shell').map(row => row.id).sort(), retainedShells)
-  await key('\x1bq')
-  await term.done
-  await cli(['runtime', 'stop'])
-  await cli(['runtime', 'start', '--workspace', workspace])
-  term = await viewer(['session', 'open', shellId])
-  await see(/Alt\+Q Exit Shell/)
+  assert.deepEqual(recovered.filter(row => row.title === 'Original operator chat').map(row => row.id), [originalId])
+  assert.deepEqual(recovered.filter(row => row.agent === 'berry.code').map(row => row.id).sort(), retainedChats)
   await key('\x1b[1;3D')
+  await see(/\[1\] berry\.code · Original operator chat\s+◆/)
   await see(/› unsent draft/)
   await key('\x03')
   await key('\x1b[F')
-  await key('/help\r')
-  await see(/Shell: updated handler/)
   await key('Inspect workspace revision\r')
-  await see(/Updated assistant with previous context\./)
+  await see(/Original assistant with previous context\./)
   await key('\x1b[1;3C')
   await key('\x1bq')
   await term.done
-  term = await viewer(['run', 'berry.shell'])
-  await see(/Alt\+Q Exit Shell/)
+  term = await viewer([])
+  await see(/Alt\+Q Quit/)
   await key('\x1bs')
   await see(/\[2\] Sessions/)
   await key('Original operator chat')
@@ -2245,34 +2229,35 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/Deleted 1 of 1/)
   assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /unsent draft/)
   const remaining = await sessions()
-  assert.equal(remaining.some(row => row.id === shellId), false)
-  assert.equal(remaining.filter(row => row.agent === 'berry.shell').length, retainedShells.length - 1)
+  assert.equal(remaining.some(row => row.id === originalId), false)
+  assert.equal(remaining.filter(row => row.agent === 'berry.code').length, retainedChats.length - 1)
   await clearFilter('right')
   await key('\x1b[1;3D')
   await see(/\[1\] Sessions\s+◆/)
   await clearFilter('left')
   await choosePanel('Chat')
-  await see(/\[1\] Shell · Installed agent inventory/)
-  // Runtime settings continue working even after the initial shell session is deleted.
+  await see(/\[1\] berry\.code · Installed agent inventory/)
+  // Runtime settings continue working even after the initial chat is deleted.
   await key('/runtime\r')
   await see(/Model \(generation\)/)
   await key('\x1b')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Model \(generation\)/))
-  // Explicit /new opens a fresh berry.shell agent session without restarting Shell.
+  // Explicit /new opens a fresh berry.code agent session without restarting Shell.
   const previousHeader = chatColumn((await term.read()).screen!.lines)[0]!
   await key('/new\r')
-  const newHeader = chatColumn(await see(/^\[1\] Shell · [a-f0-9]{12}/))[0]!
-  const opened = /Shell · ([a-f0-9]{12})/.exec(newHeader)![1]!
+  const newHeader = chatColumn(await see(/^\[1\] berry\.code · [a-f0-9]{12}/))[0]!
+  const opened = /berry\.code · ([a-f0-9]{12})/.exec(newHeader)![1]!
   assert.ok(!previousHeader.includes(opened))
   await see(idleFooter)
   await key('/help\r')
-  const reply = chatColumn(await see(/Shell:/))
-  assert.equal(reply.filter(row => row.trim() === '/help').length, 1)
+  await see(/Berry Shell:/)
   const added = (await sessions()).filter(row => !remaining.some(prior => prior.id === row.id))
   assert.equal(added.length, 1)
   assert.ok(added[0]!.persist)
-  assert.equal(added[0]!.agent, 'berry.shell')
+  assert.equal(added[0]!.agent, 'berry.code')
   assert.equal(added[0]!.id.replace(/^sha256:/, '').slice(0, 12), opened)
+  await key('Inspect workspace revision\r')
+  await see(/Updated assistant with fresh context\./)
 
   await cli(['deploy', resolve('examples/web-apps/html-word-count')])
   await key('Start word counter\r')
@@ -2280,6 +2265,16 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   const counter = (await sessions()).find(row => row.agent === 'example.html-word-count')!
   assert.ok(panel.includes(JSON.parse(await cli(['session', 'open', counter.id, '--json'])).url))
   await key('/quit\r')
+  await term.done
+  assert.equal(term.status.exitCode, 0)
+
+  // The same package accepts interactive CLI input without the workbench.
+  term = await viewer(['run', 'berry.code'])
+  await see(/Enter send/)
+  await key('show code and diff\r')
+  const response = await see(/const timeout = 30_000;/)
+  assert.doesNotMatch(response.join('\n'), /"event":"turn"|Choose panel/)
+  await key('\x04')
   await term.done
   assert.equal(term.status.exitCode, 0)
 })
@@ -2335,16 +2330,17 @@ test('bare berry starts a local Shell in the current directory and opens Provide
   await key('\x1b')
   await t.waitFor(async () => {
     const lines = (await term.read()).screen!.lines.join('\n')
-    assert.match(lines, /\[1\] Shell/)
+    assert.match(lines, /\[1\] New chat/)
     assert.match(lines, /No model configured · ↑0 ↓0/)
     assert.doesNotMatch(lines, /Model \(generation\)/)
   })
-  const id = async (view: typeof term) => (await terminalLine(view, /Shell · [a-f0-9]{12}/, t.signal))[0]!.match(/Shell · ([a-f0-9]{12})/)![1]
-  const first = await id(term)
+  await key('draft in first project')
+  await see(/› draft in first project/)
   const other = join(root, 'Second project 🌉')
   await mkdir(other)
   const second = await launch(other)
-  assert.notEqual(await id(second), first)
+  await terminalLine(second, /Connect a provider to start chatting/, t.signal)
+  assert.doesNotMatch((await second.read()).screen!.lines.join('\n'), /draft in first project/)
   await key('\x1bq')
   await term.done
   assert.equal(term.status.exitCode, 0, (await term.read()).screen!.lines.join('\n'))
@@ -2352,9 +2348,6 @@ test('bare berry starts a local Shell in the current directory and opens Provide
   const stopped = await runCli(['runtime', 'stop'], env, {cwd: root, signal: t.signal})
   assert.equal(stopped.code, 0, stopped.errors)
   term = await launch(workspace)
-  assert.equal(await id(term), first)
-  // The original session has no model binding. Its first connection must
-  // become visible before sending a message or starting another session.
   await see(/Connect a provider to start chatting/)
   await key('openrouter\r')
   await see(/Connections · openrouter/)
@@ -2370,11 +2363,14 @@ test('bare berry starts a local Shell in the current directory and opens Provide
   assert.notEqual(model, 'Unconfigured')
   await key('\x1b')
   await t.waitFor(async () => assert.ok((await term.read()).screen!.lines.some(line => line.includes(model + ' ['))))
+  await see(/› draft in first project/)
+  const list = await runCli(['session', 'list', '--json'], env, {cwd: workspace, signal: t.signal})
+  assert.deepEqual(JSON.parse(list.output).items, [])
   await term.stop()
 })
 
 test('formatCompactCount and formatTokenUsage format token counters with K/M/B suffixes', async () => {
-  const {formatCompactCount, formatTokenUsage} = await import(new URL('../agents/shell/ui/messages.mjs', import.meta.url).href)
+  const {formatCompactCount, formatTokenUsage} = await import(new URL('../cli/shell/messages.mjs', import.meta.url).href)
   assert.equal(formatCompactCount(0), '0')
   assert.equal(formatCompactCount(999), '999')
   assert.equal(formatCompactCount(1000), '1K')
@@ -2390,7 +2386,7 @@ test('formatCompactCount and formatTokenUsage format token counters with K/M/B s
   assert.equal(formatTokenUsage(null), '')
 })
 
-test('deleting every session including the open shell agent leaves Shell workbench alive on New Shell with full runtime access', {skip: process.platform === 'win32', timeout: 60000}, async t => {
+test('deleting the last agent session leaves Shell with a new draft and full runtime access', {skip: process.platform === 'win32', timeout: 60000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-shell-delete-all-'))
   const workspace = join(root, 'workspace')
   await mkdir(workspace)
@@ -2428,14 +2424,16 @@ test('deleting every session including the open shell agent leaves Shell workben
   }
   const key = (text: string) => term.write(text, false, t.signal)
 
-  await see(/\[1\] Shell · [a-f0-9]{12}/)
+  await see(/\[1\] New chat/)
+  await key('/new\r')
+  await see(/\[1\] berry\.code · [a-f0-9]{12}/)
   await key('\t') // focus Right ([2] Sessions)
   await see(/\[2\] Sessions\s+◆/)
-  await see(/berry\.shell/)
+  await see(/berry\.code/)
   await key('\x1b[19~') // F8 -> Stop and delete the sole session
   await see(/Stop and delete session/)
   await key('\x1b[D\r') // confirm Stop & Delete
-  await see(/\[1\] New Shell/)
+  await see(/\[1\] New chat/)
   await see(/Deleted 1 of 1/)
   const idleFooter = /^minimax\/minimax-m3 \[default\] · ↑0 ↓0 · /
   await see(idleFooter)
@@ -2450,25 +2448,28 @@ test('deleting every session including the open shell agent leaves Shell workben
   await key('\x1b')
   await see(/Choose panel/)
   await key('Chat\r')
-  // The left pane already says New Shell while the right pane is still choosing.
-  await see(/\[2\] New Shell\s+◆/)
+  // The left pane already says New chat while the right pane is still choosing.
+  await see(/\[2\] New chat\s+◆/)
   await key('/runtime\r')
   await see(/Model \(generation\)/)
   await key('\x1b')
   await t.waitFor(async () => assert.doesNotMatch((await term.read()).screen!.lines.join('\n'), /Model \(generation\)/))
 
-  // Typing directly into New Shell lazily launches a fresh berry.shell agent session!
+  // Typing directly into New chat lazily launches a fresh berry.code agent session!
   await key('/help\r')
-  await see(/Shell:/)
-  await see(/Shell · [a-f0-9]{12}/)
-  await see(idleFooter)
-  const afterLazy = JSON.parse((await runCli(['session', 'list', '--json'], env, {cwd: root, signal: t.signal})).output) as {items: {agent?: string}[]}
-  assert.equal(afterLazy.items.length, 1)
-  assert.equal(afterLazy.items[0]!.agent, 'berry.shell')
+  await see(/Berry Shell:/)
+  const before = await runCli(['session', 'list', '--json'], env, {cwd: root, signal: t.signal})
+  assert.deepEqual(JSON.parse(before.output).items, [])
   await writeFile(join(workspace, 'note.txt'), 'Original project after deletion')
   await key('Read my note\r')
   await see(/Original project after deletion/)
 
+  await see(idleFooter)
+  const afterLazy = JSON.parse((await runCli(['session', 'list', '--json'], env, {cwd: root, signal: t.signal})).output) as {items: {id: string; agent?: string}[]}
+  assert.equal(afterLazy.items.length, 1)
+  assert.equal(afterLazy.items[0]!.agent, 'berry.code')
+  await key('/stop ' + afterLazy.items[0]!.id + '\r')
+  await see(/Stop requested for/)
   await key('\x1bq')
   await term.done
   assert.equal(term.status.exitCode, 0)

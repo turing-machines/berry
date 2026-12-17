@@ -46,9 +46,7 @@ export function createWorkbench(sdk, options) {
   function save() {
     if (restoring || !options.workspace) return
     try {
-      const primaryChatId = slots[0].stack.findLast(entry => entry.surface.sessionId)?.surface.sessionId
-        ?? slots[1].stack.findLast(entry => entry.surface.sessionId)?.surface.sessionId
-      const defaults = options.readDefaults?.()
+      const defaults = options.factory.defaults
       options.workspace.save({theme: selectedTheme.name, focus, beforeHide,
         ...(defaults && {defaults}),
         preview: quickView && {source: quickView.source, key: quickView.key, view: top(1 - quickView.source)?.readView()},
@@ -56,7 +54,7 @@ export function createWorkbench(sdk, options) {
           .flatMap(entry => {
             const route = entry.surface.route
             return route && !entry.preview ? [{route, view: entry.readView()}] : []
-          })}))}, primaryChatId)
+          })}))})
     } catch (error) {showNotice('Could not save workspace · ' + error.message)}
   }
 
@@ -404,6 +402,7 @@ export function createWorkbench(sdk, options) {
   }
 
   function setPanels(left, right) {
+    if (!left && !right && !panels.terminal) return
     slots[0].visible = left
     slots[1].visible = right
     if (!slots[focus].visible && slots[1 - focus].visible) focus = 1 - focus
@@ -486,11 +485,12 @@ export function createWorkbench(sdk, options) {
       'ctrl+o': togglePanels,
       'alt+z': toggleOther,
       'alt+q': () => stop.abort(),
+      'ctrl+]': () => stop.abort(),
     }
     if (activeSlot() !== consoleSlot) {
       if (!active?.surface.popup) {
         commands['alt+s'] = () => openPanel(active, 'sessions')
-        commands['alt+t'] = () => openPanel(active, 'terminal')
+        if (panels.terminal) commands['alt+t'] = () => openPanel(active, 'terminal')
       }
       if (!active?.native || slots[1 - focus].visible) commands.tab = switchFocus
       commands['ctrl+p'] = toggleOther
@@ -674,8 +674,7 @@ export function createWorkbench(sdk, options) {
             try {
               const surface = await restore(entry.route, lifetime)
               if (surface) {
-                const sameChat = entry.route[0] !== 'chat' || surface.sessionId === options.workspace.session
-                mountEntry(i, surface, false, {view: sameChat ? entry.view : undefined})
+                mountEntry(i, surface, false, {view: entry.view})
               }
             } catch (error) {
               lifetime.throwIfAborted()

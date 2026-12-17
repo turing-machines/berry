@@ -1,3 +1,4 @@
+import {chatEvent} from '../session-output.ts'
 import {editDiff} from './diff.mjs'
 import {HISTORY_PREFETCH_PAGES, HistoryWindow, isCommand, projectRawEntries, readField} from './history.mjs'
 import {composerMenu, selectedModel} from './composer-menu.mjs'
@@ -110,8 +111,8 @@ export function sessionGone(error) {
 }
 
 function titleFor(sessionId, agent, title) {
-  if (!sessionId) return 'New Shell'
-  const label = agent === 'berry.shell' ? 'Shell' : (agent || 'Session')
+  if (!sessionId) return 'New chat'
+  const label = agent || 'Session'
   return label + ' · ' + (title || shortId(sessionId))
 }
 
@@ -256,7 +257,7 @@ function createTranscript(sdk, {turnManaged = false, activeStatus = true} = {}) 
       return
     }
     if (event.type !== 'output') return
-    const val = event.value
+    const val = typeof event.value === 'string' ? event.value : chatEvent(event.value)
     if (val?.event !== 'title') state.progressing = false
     if (typeof val === 'string') {
       if (!val || (!state.activeStream && !val.trim())) return
@@ -269,7 +270,7 @@ function createTranscript(sdk, {turnManaged = false, activeStatus = true} = {}) 
       }
       return
     }
-    if (!val || typeof val !== 'object') return
+    if (!val) return
     if (val.event === 'turn') {
       progress.clear()
       compactions.clear()
@@ -296,22 +297,14 @@ function createTranscript(sdk, {turnManaged = false, activeStatus = true} = {}) 
       } else if (val.phase === 'interrupted' || val.phase === 'failed') {
         state.turnStartedAt = null; state.activeStream = null
         finishTools('failed')
-        push({role: 'notice', text: val.phase === 'interrupted' ? '■ Interrupted' : 'Failed: ' + (val.error || val.status)})
+        push({role: 'notice', text: val.text})
       }
       return
     }
-    if (val.event === 'notice' && typeof val.text === 'string') {
+    if (val.event === 'title') onSideEffect?.({type: 'title', title: val.title})
+    else {
       push({role: 'notice', text: val.text})
-      return
-    }
-    if (val.event === 'title' && typeof val.title === 'string' && val.title.trim()) {
-      onSideEffect?.({type: 'title', title: val.title.trim()})
-      return
-    }
-
-    if (val.event === 'document' && typeof val.path === 'string') {
-      push({role: 'notice', text: 'Document · ' + val.path})
-      onSideEffect?.({type: 'document', path: val.path})
+      if (val.event === 'document') onSideEffect?.({type: 'document', path: val.path})
     }
   }
 
@@ -367,13 +360,13 @@ export async function readSessionTranscript(sdk, api, sessionId, active, signal)
   return state.messages
 }
 
-// Single source of truth for EVERY chat surface in berry.shell — primary and
+// Single source of truth for EVERY chat surface in Shell — primary and
 // sibling/reopened sessions execute the exact same metadata, model, paged
 // history with infinite scroll up, live streaming, and composer code path.
 export function createChatController(sdk, options) {
   const {LineEditor, ScrollableTranscript, sanitizeLine} = sdk
   const {api, lazy = false, manualStart = false, onOpenOther, onSessionsChanged, onSessionDeleted, onEnd} = options
-  const workspace = sanitizeLine(process.env.BERRY_TERMINAL_WORKSPACE ?? '')
+  const workspace = sanitizeLine(options.root ?? '')
   let sessionId = options.sessionId
   const primaryCall = () => options.primaryCall || (sessionId && sessionId + '/call/1')
   const admission = sessionId ? null : Promise.withResolvers()
@@ -386,7 +379,7 @@ export function createChatController(sdk, options) {
   }
   const newWindow = () => new HistoryWindow(sdk, api, sessionId, primaryCall())
   let tail
-  const state = createTranscript(sdk, {turnManaged: options.agent === 'berry.shell'})
+  const state = createTranscript(sdk)
   const {pending} = state
   const unused = {inputTokens: 0, outputTokens: 0}
   let usage = sessionId ? undefined : unused
@@ -509,7 +502,7 @@ export function createChatController(sdk, options) {
     try {
       if (id) {
         const models = await api.listSessionModels(id, signal)
-        view = {model: agent === 'berry.shell' ? selectedModel(models) : models.current, config: models.config}
+        view = {model: selectedModel(models), config: models.config}
       } else if (options.readDraftView) {
         view = await options.readDraftView()
       }
@@ -536,7 +529,7 @@ export function createChatController(sdk, options) {
         return
       }
       if (effect.type === 'sessions') {onSessionsChanged?.(); return}
-      if (effect.type === 'document' && factory) {
+      if (effect.type === 'document' && factory?.panels?.files) {
         const surface = factory.viewFile(effect.path)
         if (activeControl) activeControl.push(surface, 'other', false)
         else onOpenOther?.(surface, false)
@@ -547,7 +540,6 @@ export function createChatController(sdk, options) {
         const summary = await api.readSession(sessionId, signal).catch(() => null)
         if (summary) {
           agent = summary.agent || agent
-          if (agent === 'berry.shell') state.turnManaged = true
           if (summary.title) sessionTitle = sanitizeLine(summary.title)
           usage = summary.usage ?? unused
           state.activeStatus = sdk.activeSessionStatuses.includes(summary.status)
@@ -797,7 +789,7 @@ export function createChatController(sdk, options) {
           const model = (configuration?.model ?? modelView?.model)?.model
           const effort = configuration?.config?.effort ?? (configuration?.model ? undefined : modelView?.config?.effort) ?? 'default'
           const badge = model ? sanitizeLine(model + ' [' + effort + ']')
-            : agent === 'berry.shell' && (modelView?.error ?? (modelView?.configured ? 'Runtime default' : modelView ? 'No model configured' : 'Loading model…'))
+            : (!sessionId || modelView) && (modelView?.error ?? (modelView?.configured ? 'Runtime default' : modelView ? 'No model configured' : 'Loading model…'))
           const tokens = formatTokenUsage(usage)
           const status = [badge, tokens, workspace].filter(Boolean).join(' · ')
           geometry = drawChat(sdk, viewport, transcript, allRows,
@@ -886,7 +878,7 @@ export function createChatController(sdk, options) {
         }
 
         const palette = composerMenu(sdk, editor, {factory, control, api, admittedId, signal: lifetime,
-          configure: (cfg, detail) => {applyConfiguration(cfg, lifetime); options.onConfigured?.(cfg, detail); notify()}, send, draw, saved: saved?.picker})
+          configure: (cfg, detail) => {applyConfiguration(cfg, lifetime); options.onConfigured?.(cfg, detail); notify()}, draw, saved: saved?.picker})
         const streamTask = manualStart ? null : start(factory, lifetime, viewport)
         palette.restore()
         listeners.set(draw, {

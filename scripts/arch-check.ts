@@ -24,8 +24,8 @@ const agentTerminalUI = (path: string) => /^agents\/[^/]+\/ui\/[^/]+\.mjs$/.test
 
 function allowed(from: string, to: string): boolean {
   if (from === 'server/model-settings.ts') return to === 'runtime/models/kind.ts' || to === 'runtime/memory/value.ts'
-  if (to === 'server/model-settings.ts') return from.startsWith('host/') || ['sdk/terminal/session.ts', 'cli/runtime-target.ts', 'server/provider-connections.ts'].includes(from)
-  if (to === 'server/provider-connections.ts') return ['sdk/terminal/session.ts', 'host/runtime-server.ts', 'host/provider-connections.ts'].includes(from)
+  if (to === 'server/model-settings.ts') return from.startsWith('host/') || ['sdk/client/management.ts', 'cli/runtime-target.ts', 'server/provider-connections.ts'].includes(from)
+  if (to === 'server/provider-connections.ts') return ['sdk/client/management.ts', 'host/runtime-server.ts', 'host/provider-connections.ts'].includes(from)
   if (from === 'adapters/models/openai/sign-in.ts') return ['node:crypto', 'jose', 'adapters/models/openai/loopback-login.ts', 'adapters/clock/delay.ts', 'adapters/http/bounded-response.ts', 'adapters/models/openai/client.ts'].includes(to)
   if (from === 'adapters/models/openai/client.ts') return ['openai', 'adapters/http/bounded-response.ts'].includes(to)
   if (from === 'adapters/models/openai/provider.ts') return ['adapters/models/openai/client.ts', 'adapters/models/model.ts', 'adapters/http/bounded-response.ts', 'utils/object.ts', 'adapters/models/embedding.ts', 'adapters/models/openai/generation.ts', 'runtime/models/effort.ts'].includes(to)
@@ -154,7 +154,7 @@ function allowed(from: string, to: string): boolean {
   // Wire parts and annotations contain passive data shared by hosts, providers and clients.
   if (from.startsWith('adapters/content/')) return to.startsWith('adapters/content/') || to.startsWith('utils/') || to.startsWith('runtime/memory/')
   if (to.startsWith('adapters/content/')) return clientSource(from) || ['adapters/', 'host/', 'server/', 'berry-ui/host/'].some(prefix => from.startsWith(prefix))
-  if (to === 'adapters/http/bounded-response.ts') return from === 'cli/runtime-target.ts' || from.startsWith('adapters/models/')
+  if (to === 'adapters/http/bounded-response.ts') return from === 'sdk/client/management.ts' || from.startsWith('adapters/models/')
   if (from === 'adapters/mcp/resource.ts' && ['adapters/http/retry-after.ts', 'adapters/http/transport-code.ts'].includes(to)) return true
   if (to === 'adapters/models/openrouter/failure.ts') return from === 'adapters/models/embedding.ts' || ['generation', 'completion', 'classification', 'transcription']
     .some(name => from === 'adapters/models/openrouter/' + name + '.ts')
@@ -226,7 +226,7 @@ function allowed(from: string, to: string): boolean {
     'runtime/control/history-page.ts', 'runtime/control/history-search.ts', 'runtime/history/receipt.ts', 'runtime/memory/value.ts', 'utils/object.ts', 'sdk/python/berry/observations.json'].includes(to)
   if (from === 'sdk/node/index.ts') return to === 'sdk/client/index.ts' || to.startsWith('sdk/terminal/')
   if (from === 'sdk/terminal/markdown.ts' && to === 'utils/markdown.ts') return true
-  if (from === 'sdk/terminal/session.ts' && to === 'server/routes.ts') return true
+  if (from === 'sdk/terminal/session.ts' && to === 'sdk/client/management.ts') return true
   if (from === 'sdk/terminal/frames.ts' && to === 'runtime/control/session-page.ts') return true
   if (from === 'sdk/client/index.ts' && ['adapters/history/json-sequence.ts', 'runtime/control/call/id.ts', 'runtime/control/session/summary.ts',
     'sdk/client/browser-session.ts'].includes(to)) return true

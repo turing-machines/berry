@@ -15,14 +15,14 @@ export async function callTool(call: any) {
   return outcome.value
 }
 
-/** Ask the workbench to open a workspace document in the opposite pane. */
+/** Publish a workspace document reference to the session output. */
 export async function show_document(input: {path: string}, ctx: any) {
   const inspected = await callTool(ctx.call('files_inspect', {path: input.path}))
   if (inspected.kind !== 'file') throw new Error('Select a regular file')
   await ctx.io.write({event: 'document', path: input.path})
   return 'Shared ' + input.path
 }
-show_document.description = 'Open a workspace document in the opposite pane.'
+show_document.description = 'Share a workspace document with the user.'
 show_document.input = {
   type: 'object',
   additionalProperties: false,

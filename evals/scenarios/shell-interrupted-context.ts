@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
-import {join, resolve} from 'node:path'
+import {join} from 'node:path'
 import {LocalComputerResource} from '../../adapters/computer/resource.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {systemEnvironment} from '../../adapters/secrets/environment.ts'
@@ -51,15 +51,12 @@ export default scenario({id: 'shell-interrupted-context', version: '3', boundary
     await launch({signal, after: cleanup => context.defer('host', async () => {await cleanup()})}, profile, undefined, undefined, env, workspace)
     const computer = new LocalComputerResource('shell-eval', env, new SystemClock())
     context.defer('terminal', () => computer.close())
-    const [command, args] = cliInvocation(env, ['run', resolve('agents/shell')])
+    const [command, args] = cliInvocation(env, [])
     const term = await computer.start({command, args, cwd: workspace, timeout: null, bytes: 65536, terminal: {rows: 30, cols: 120}}, [], undefined, signal)
     const key = (chars: string) => term.write(chars, false, signal)
     const see = (pattern: RegExp) => terminalLine(term, pattern, signal)
     context.collect('screen', async () => {await context.evidence.json('screen', (await term.read()).screen!.lines)})
-    const first = await see(/\[1\] Shell [^│]*◆/)
-    const original = /\[1\] Shell · ([a-f0-9]{12})/.exec(first[0]!)![1]
-    await key('/new\r')
-    await see(new RegExp('\\[1\\] Shell · (?!' + original + ')[a-f0-9]{12}\\s+◆'))
+    await see(/\[1\] New chat [^│]*◆/)
     await see(/^minimax\/minimax-m3/)
     await key('List installed packages\r')
     await see(/Inventory complete\./)
@@ -69,14 +66,14 @@ export default scenario({id: 'shell-interrupted-context', version: '3', boundary
     await key('\x1b')
     await see(/■ Interrupted/)
     await key('/new\r')
-    await see(/\[1\] Shell · [a-f0-9]{12}\s+◆/)
+    await see(/\[1\] berry\.code · [a-f0-9]{12}\s+◆/)
     await key('/packages\r')
     await see(/\[2\] Packages\s+◆/)
     await key('\x1b')
     await see(/Choose panel/)
     await key('Browse sessions\r')
     await see(/\[2\] Sessions\s+◆/)
-    await see(/Shell evaluation\s+berry\.shell/)
+    await see(/Shell evaluation\s+berry\.code/)
     await key('Shell evaluation\r')
     await see(/■ Interrupted/)
     await key(resume + '\r')

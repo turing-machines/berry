@@ -28,8 +28,8 @@ async function withTempDir(run: (dir: string) => Promise<void>) {
 }
 
 test('package manifest validates minimal flat schema and rejects legacy sugar', () => {
-  const minimal = parsePackageManifest({name: 'berry.clodex', main: 'session.mjs', ui: './ui'})
-  assert.deepEqual(minimal, {name: 'berry.clodex', main: 'session.mjs', ui: 'ui'})
+  const minimal = parsePackageManifest({name: 'example.chat', main: 'session.mjs', ui: './ui'})
+  assert.deepEqual(minimal, {name: 'example.chat', main: 'session.mjs', ui: 'ui'})
 
   const skills = parsePackageManifest({
     name: 'berry.skills',
@@ -40,7 +40,7 @@ test('package manifest validates minimal flat schema and rejects legacy sugar', 
   assert.deepEqual(splitTarget('session.mjs'), {file: 'session.mjs', exportName: 'default'})
 
   const shell = parsePackageManifest({
-    name: 'berry.shell',
+    name: 'example.operator',
     main: 'main.mjs',
     dependencies: {'berry.skills': '../../packages/skills'},
   })

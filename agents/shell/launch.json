@@ -1,4 +1,0 @@
-{
-  "workspace": true,
-  "command": ["node", "terminal.mjs"]
-}

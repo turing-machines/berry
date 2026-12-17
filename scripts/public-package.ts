@@ -30,7 +30,7 @@ const packages = {
     exports: {'.': sdkEntry, './connection': 'sdk/client/connection', './runtime': 'sdk/node/runtime', './problem': 'adapters/http/problem-body', './routes': 'server/routes', './audio': 'adapters/audio/handshake'}},
   cli: {description: 'Run Berry agents locally.', sources: ['cli/main.ts', 'cli/local-server.ts', 'evals/worker.ts', 'adapters/storage/sqlite-worker.ts', 'adapters/computer/owner-worker.ts',
     'adapters/browser/server.mjs', 'adapters/pdf/worker.ts', 'adapters/models/gemini-live/worker.ts'], exports: {},
-    runtime: {assets: ['mise.toml', 'evals/agent', ...runnerBridges.map(file => 'adapters/runners/' + file)], bundledDependencies: []}},
+    runtime: {assets: ['mise.toml', 'cli/shell/ink.LICENSE', 'evals/agent', ...runnerBridges.map(file => 'adapters/runners/' + file)], bundledDependencies: []}},
 } as const
 export const sdkSources = packages.sdk.sources
 export const uiEntries = packages.ui.exports
@@ -111,7 +111,7 @@ if (selected.runtime) {
   }
   await buildBridges(join(root, 'adapters/acp/bridges'), join(stage, 'adapters/acp/bridges'))
   for (const asset of [...catalogs, ...selected.runtime.assets]) await cp(join(root, asset), join(stage, asset), {recursive: true})
-  const {defaultPackage} = await import('../cli/help.ts')
+  const {defaultPackage} = await import('../cli/installation.ts')
   const {PackageStore} = await import('../host/package-store.ts')
   for (const pkg of await new PackageStore(stage).packClosure(join(root, defaultPackage))) {
     // Preserve source dependency paths so installed and source launches pack the same closure.

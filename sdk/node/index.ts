@@ -12,5 +12,4 @@ export {ScrollableTranscript, type SelectionBounds, type TranscriptMouseResult, 
 export {ANSI_RESET, charWidth, clipPlain, colToIndex, displayWidth, padRight, sanitizeLine, sanitizeMultiline, sanitizeRow, wrapPlain} from '../terminal/text.ts'
 export {tableGap, tableUnderline, tableWidth} from '../terminal/table.ts'
 export {frontmatter, renderInline, renderMarkdown, stripAnsi, wrapStyled, type MarkdownStyle, type StyledRow} from '../terminal/markdown.ts'
-export {latestWorkspaceSession, openWorkspace} from '../terminal/workspace.ts'
 export {systemTheme, terminalThemes} from '../terminal/themes.ts'

@@ -15,13 +15,13 @@ import {Binding} from '../../linking/binding.ts'
 import {Linkage} from '../../linking/linkage.ts'
 import type {ModelKind} from '../../models/kind.ts'
 import {defaultModelSlot} from '../call/telemetry.ts'
-import {bindingSlotMeta, bindModels, computeSlotConfiguration, configSchemaOf, configurationOf, deriveSlots, pruneIncompatibleConfig, toSlotConfigMap, validateSlotConfig, type DeferredSlot, type SlotConfiguration, type SessionConfiguration, type SessionConfigureInput, type SessionConfigureRequest, type SessionModelOption, type SessionModelResolver, type SessionModelsView} from './model-slots.ts'
+import {bindingSlotMeta, computeSlotConfiguration, configSchemaOf, configurationOf, deriveSlots, pruneIncompatibleConfig, toSlotConfigMap, validateSlotConfig, type DeferredSlot, type SlotConfiguration, type SessionConfiguration, type SessionConfigureInput, type SessionConfigureRequest, type SessionModelOption, type SessionModelResolver, type SessionModelsView} from './model-slots.ts'
 export type {SessionConfiguration, SessionConfigureRequest, SessionModelOption, SessionModelResolver, SessionModelsView}
 import {confirmReleases, SessionResources, withCleanupDeadline} from './resources.ts'
 import {checkpointCallCapacity, checkpointLimits, readSessionCheckpoint, readSessionLimits, type SessionLimits, sessionCheckpointFormat, sessionMetadata} from './checkpoint.ts'
 import {SessionAuthority} from './authority.ts'
 import type {SessionBudget, SessionSummary, SessionUsage} from './summary.ts'
-import {borrowsInput, readInputId} from '../../io/connection.ts'
+import {borrowsInput} from '../../io/connection.ts'
 import {activeSessionStatuses, callActivity, sessionStatus} from './activity.ts'
 import {branchCut, projectBranch, type ForkAdmission} from './branch.ts'
 import type {Access, Admission, SessionOrigin} from '../access.ts'
@@ -338,30 +338,6 @@ export class Session {
       return this.#update(next, this.#title)
     })
     return this.configuration
-  }
-
-  // A host can select a new entry at an empty input wait. Existing calls
-  // keep their admitted graphs, including the source of the next fork.
-  async selectEntry(expected: string, active: Linkage, permissions: readonly string[]) {
-    return this.#journal.accept(() => {
-      this.#checkAdmission()
-      const current = this.#selection
-      const root = this.primaryCall
-      const unchanged = {frames: [], apply: () => false}
-      if (current.active.content.ref !== expected || this.status !== 'waiting-for-input'
-        || !root.observation.suspension || root.view.inputQueue.messages
-        || [...this.#unfinished].some(call => call !== root && call.binding !== readInputId)) return unchanged
-      const entry = active.resolve(active.root)
-      if (active.root !== root.binding || !entry.contract.sameConstraints(root.target().contract)) return unchanged
-      active = bindModels(active, current.target, this.#limits.valueBytes)
-      const authority = current.authority.withPermissions(permissions, this.#limits.valueBytes)
-      const granted = new Set(authority.permissions.bindings)
-      for (const id of active.bindings.keys()) if (!this.#linkage.get(id) && !granted.has(id)) return unchanged
-      const next = deriveSlots(this.#linkage, active, authority, current.slotConfigs)
-      if (next.kind.size !== current.kind.size || [...current.kind].some(([slot, kind]) => next.kind.get(slot) !== kind)) return unchanged
-      const update = this.#update(next, this.#title)
-      return {...update, apply: () => {update.apply(); return true}}
-    })
   }
 
   #update(next: SlotConfiguration, title: string | undefined, input?: Transition<void>): Transition<void> {

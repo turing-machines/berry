@@ -47,7 +47,7 @@ export function http(options: Options) {
       if (!client) throw new HTTPError(401, 'Invalid runtime credential')
       owned = client
       log?.emit('trace', 'http.dispatch', {operation, requestId: identifyRequest(response)})
-      if (attachment && !attachment.persistent && operation === 'streamSessionEvents' && route.session === attachment.session) {
+      if (attachment && operation === 'streamSessionEvents' && route.session === attachment.session) {
         noBody(request)
         const output = attachment.claim(portObservation(observationQuery(route.search)))
         stop.signal.addEventListener('abort', attachment.close, {once: true})
