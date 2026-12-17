@@ -32,7 +32,8 @@ class TaskComputer extends Computer {
     this.version = this.identity
     this.#workspace = workspace
     this.#bridge = new HostBridge({command: 'docker',
-      args: ['exec', '-i', '--workdir', workspace.root, container, join(helper, 'berry-node'), join(helper, 'host-worker.ts')],
+      args: ['exec', '-i', '--workdir', workspace.root, container, join(helper, 'ld-linux-x86-64.so.2'),
+        '--library-path', helper, join(helper, 'berry-node'), join(helper, 'host-worker.ts')],
       environment: systemEnvironment(process.env, ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'HOME'])}, log)
   }
 

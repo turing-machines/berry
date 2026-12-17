@@ -23,19 +23,6 @@ function execute(program: string, args: string[], env?: NodeJS.ProcessEnv): Prom
   })
 }
 
-export async function stageLinuxNodeLibraries(executable: string) {
-  // Node 26 needs libatomic even before --help. Its own ELF search path
-  // also covers direct execution by detached hosts and update workers.
-  const library = 'libatomic.so.1', lib = join(dirname(executable), 'lib')
-  const source = execFileSync('gcc', ['-print-file-name=' + library], {encoding: 'utf8'}).trim()
-  if (source === library) throw new Error('The native GCC toolchain must supply ' + library)
-  await mkdir(lib)
-  await cp(source, join(lib, library), {dereference: true})
-  await cp('/usr/share/doc/libatomic1/copyright', join(lib, 'libatomic.COPYING'))
-  await cp('/usr/share/common-licenses/GPL-3', join(lib, 'GPL-3'))
-  await execute('uv', ['tool', 'run', '--from', 'patchelf==0.19.3.0', 'patchelf', '--set-rpath', '$ORIGIN/lib', executable])
-}
-
 // The bootstrap and updater consume the same CLI package.
 export async function buildCLI(output: string, channel: ReleaseChannel) {
   await guardWorkload()
@@ -69,7 +56,18 @@ export async function buildCLI(output: string, channel: ReleaseChannel) {
       })(),
       nodeArchive.then(async distribution => {
         await cp(join(artifact, distribution.name, binary), join(bundle, platform === 'win32' ? 'node.exe' : 'node'))
-        if (platform === 'linux') await stageLinuxNodeLibraries(join(bundle, 'node'))
+        if (platform === 'linux') {
+          // Node 26 needs libatomic even before --help. Its own ELF search path
+          // also covers direct execution by detached hosts and update workers.
+          const library = 'libatomic.so.1', lib = join(bundle, 'lib')
+          const source = execFileSync('gcc', ['-print-file-name=' + library], {encoding: 'utf8'}).trim()
+          if (source === library) throw new Error('The native GCC toolchain must supply ' + library)
+          await mkdir(lib)
+          await cp(source, join(lib, library), {dereference: true})
+          await cp('/usr/share/doc/libatomic1/copyright', join(lib, 'libatomic.COPYING'))
+          await cp('/usr/share/common-licenses/GPL-3', join(lib, 'GPL-3'))
+          await execute('uv', ['tool', 'run', '--from', 'patchelf==0.19.3.0', 'patchelf', '--set-rpath', '$ORIGIN/lib', join(bundle, 'node')])
+        }
         await cp(join(artifact, distribution.name, installer), join(bundle, 'node_modules/npm'), {recursive: true, dereference: true})
         await rm(join(artifact, distribution.name), {recursive: true})
       }),
