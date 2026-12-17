@@ -55,6 +55,12 @@ the condition, and the manifest and report name them. Compare games only within 
   turn continues the same conversation with the loop prompt and one sentence stating how long the
   load has not advanced. It does this at most once in ten minutes, and such turns do not count
   towards the eight. The watch sees only what the ant's own tools return and adds no advice.
+- `--game-seconds N` ends the game after N seconds of game time through the dataset's own cap,
+  `ANT_STOP_AFTER_S`. A capped game is a shorter trial, not the benchmark's one-hour game.
+
+The replay also measures progress for every game: the share of the way from its start to its goal
+that the load covered at its nearest, and the gates it cleared. The world's result remains the
+score. Progress only tells apart games that all ended without success.
 
 ## Evidence and verdict
 

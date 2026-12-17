@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {judge, type Evidence} from './report.ts'
+import {judge, markdown, type Evidence} from './report.ts'
 
 const started = Date.parse('2026-01-01T00:00:00.000Z')
 const result = {done: true, success: true, verified: true, ticks: 6000, run_id: 'run', n_ants: 2, clock_started_utc: '2026-01-01T00:00:00.000+00:00',
@@ -30,3 +30,11 @@ test('a score is reported as the harness\'s own only when the replay, the config
   assert.equal(judge({...sound, minimumSimSpeed: 0.9}).validity, 'degraded')
   assert.match(judge({...sound, refusedRoutes: {'GET /v1/result': 3}}).notes[0]!, /GET \/v1\/result ×3/)
 })
+
+test('a report states how far the load came and that the game was capped', () => {
+  const text = markdown({...judge(sound), progress: {wayToGoal: 0.5805, gates: 1, gatesTotal: 2}}, {task: 'gates', gameSeconds: 1800})
+  assert.match(text, /covered 58\.1% of the way to its goal and cleared 1 of 2 gates/)
+  assert.match(text, /game capped at 1800 s/)
+  assert.doesNotMatch(markdown(judge(sound), {task: 'gates'}), /Progress|capped/)
+})
+

@@ -5,7 +5,7 @@ export type SeatEvidence = Readonly<{exit: number | null; startedAt?: number; en
 
 export type Evidence = Readonly<{
   result: Readonly<Record<string, unknown>> | null
-  replay: Readonly<{verified?: boolean; success?: boolean; ticks?: number; runId?: string; expectedConfig?: boolean; error?: string}>
+  replay: Readonly<{verified?: boolean; success?: boolean; ticks?: number; runId?: string; expectedConfig?: boolean; error?: string; progress?: Progress}>
   seats: readonly SeatEvidence[]
   loopUntil: number
   minimumSimSpeed: number | null
@@ -57,12 +57,15 @@ export function judge(evidence: Evidence) {
   } as const
 }
 
-export function markdown(report: ReturnType<typeof judge>, manifest: Readonly<Record<string, unknown>>): string {
+export type Progress = Readonly<{wayToGoal: number; gates: number; gatesTotal: number}>
+
+export function markdown(report: ReturnType<typeof judge> & {progress?: Progress | null}, manifest: Readonly<Record<string, unknown>>): string {
   const lines = [`# AntBench game: ${manifest.task}`, '',
     `- Result: **${report.success ? 'success' : 'no success'}** after ${report.gameSeconds?.toFixed(1) ?? '?'} s of game time`,
+    ...(report.progress ? [`- Progress: the load covered ${(report.progress.wayToGoal * 100).toFixed(1)}% of the way to its goal and cleared ${report.progress.gates} of ${report.progress.gatesTotal} gates`] : []),
     `- Evidence: **${report.validity}**`,
     `- Model: ${manifest.model} (${JSON.stringify(manifest.config)})`,
-    `- Berry ${manifest.berryCommit}, dataset ${manifest.datasetCommit}, prompt version ${manifest.promptVersion}, signals ${manifest.comms ?? 'none'}, watch ${manifest.watch ? 'on' : 'off'}`, '']
+    `- Berry ${manifest.berryCommit}, dataset ${manifest.datasetCommit}, prompt version ${manifest.promptVersion}, signals ${manifest.comms ?? 'none'}, watch ${manifest.watch ? 'on' : 'off'}${manifest.gameSeconds ? `, game capped at ${manifest.gameSeconds} s` : ''}`, '']
   for (const [title, items] of [['Why the evidence is invalid', report.invalid], ['What degraded the game', report.degraded], ['Notes', report.notes]] as const)
     if (items.length) lines.push(`## ${title}`, '', ...items.map(item => '- ' + item), '')
   lines.push('## Seats', '', '| Seat | Commands applied | Readied at deadline | Rounds | Session | Exit |', '| --- | --- | --- | --- | --- | --- |',

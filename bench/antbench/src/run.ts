@@ -118,7 +118,7 @@ async function main() {
   const {values} = parseArgs({options: {
     dataset: {type: 'string'}, task: {type: 'string', default: 'antbench-ant-paper-gates'}, agents: {type: 'string', default: '10'},
     model: {type: 'string'}, provider: {type: 'string', default: 'openrouter'}, config: {type: 'string', default: '{}'},
-    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, comms: {type: 'string', default: 'none'}, watch: {type: 'boolean', default: false}, 'run-seconds': {type: 'string', default: '7800'},
+    'loop-minutes': {type: 'string', default: '105'}, 'round-minutes': {type: 'string', default: '30'}, comms: {type: 'string', default: 'none'}, watch: {type: 'boolean', default: false}, 'run-seconds': {type: 'string', default: '7800'}, 'game-seconds': {type: 'string'},
     'agent-env': {type: 'string', multiple: true, default: []}, 'model-host': {type: 'string', multiple: true}, 'agent-ca': {type: 'string'}, revision: {type: 'string', default: 'HEAD'},
   }})
   if (!values.dataset || !values.model) throw new Error('Usage: run.sh --dataset <antbench checkout> --model <provider model id> [--task <task>] [--config <json>]')
@@ -145,6 +145,9 @@ async function main() {
   const first = `You control one ant of a team that must ${goal} together.\n\n${instruction}`
   const rounds = {...loop, roundTimeoutMs: Number(values['round-minutes']) * 60_000}
   if (values.comms !== 'none' && values.comms !== 'text') throw new Error('--comms is none or text')
+  // The dataset's own cap: its entrypoint stops the world at this much game time.
+  const gameSeconds = values['game-seconds'] === undefined ? null : Number(values['game-seconds'])
+  if (gameSeconds !== null && !(Number.isSafeInteger(gameSeconds) && gameSeconds > 0)) throw new Error('--game-seconds is a positive whole number')
   const routine = values.comms === 'text' ? 'ant_signals' : 'ant'
   // The watch reads the ant's records every two minutes; six stalled minutes end the turn, at most once in ten.
   const watch = values.watch ? {everyMs: 120_000, stalledChecks: 3, quietMs: 600_000} : undefined
@@ -156,7 +159,7 @@ async function main() {
   const manifest = {
     id, task, seats, launchedUtc: new Date(launched).toISOString(), berryCommit: commit, datasetCommit, promptVersion: prompts.version,
     instructionSha256: sha256(instruction), firstMessageSha256: sha256(first), loopPrompt,
-    comms: values.comms, watch: watch ?? null,
+    comms: values.comms, watch: watch ?? null, gameSeconds,
     ...(watch && {watchPromptSha256: sha256(await run('git', ['-C', root, 'show', commit + ':bench/antbench/agent/progress.md']))}), agentPromptSha256: sha256(await run('git', ['-C', root, 'show', `${commit}:bench/antbench/agent/${routine}.md`])),
     worldEnv, provider: values.provider, model: values.model, config, loop: {untilUtc: new Date(loopUntil).toISOString(), ...rounds},
     egressHosts, egressViaHostProxy: Boolean(via),
@@ -185,7 +188,7 @@ async function main() {
       guard.push(rule)
     }
     await docker(['run', '-d', '--name', names.world, '--network', names.worldNet, ...(cpus > 1 ? ['--cpuset-cpus', '0'] : []),
-      ...tokens.flatMap((_, i) => ['-e', `ANT_TOKEN_${i}`]), '-e', 'ANTBENCH_OUT=/out', ...(values.comms === 'none' ? [] : ['-e', 'ANT_COMMS=' + values.comms]), '-v', dataset + ':/bench:ro', '-v', join(out, 'world') + ':/out',
+      ...tokens.flatMap((_, i) => ['-e', `ANT_TOKEN_${i}`]), '-e', 'ANTBENCH_OUT=/out', ...(values.comms === 'none' ? [] : ['-e', 'ANT_COMMS=' + values.comms]), ...(gameSeconds === null ? [] : ['-e', 'ANT_STOP_AFTER_S=' + gameSeconds]), '-v', dataset + ':/bench:ro', '-v', join(out, 'world') + ':/out',
       baseImage, 'bash', '/bench/world/entrypoint.sh', task], {env: {...process.env, ...Object.fromEntries(tokens.map((token, i) => [`ANT_TOKEN_${i}`, token]))}})
     const world = await docker(['inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', names.world])
     for (let attempt = 0; ; attempt++) {
@@ -256,15 +259,37 @@ async function main() {
   // A second process on the pristine image replays the transcript and derives
   // the config the task's settings must have produced, as the solo verifier does.
   const replay = result === null ? {error: 'no result'} : await docker(['run', '--rm', '--network', 'none', '-v', dataset + ':/bench:ro', '-v', join(out, 'world') + ':/out:ro',
-    baseImage, 'python3', '-I', '-S', '-B', '-c', `import json, sys
+    baseImage, 'python3', '-I', '-S', '-B', '-c', `import json, math, sys
 sys.path.insert(0, '/bench/world/antbench')
+import continuous_world as cw
 from continuous_world import ContinuousRun, verify_file
+def progress(path):
+    # How near the load came to its goal, as a share of the way from its start, and the gates it cleared.
+    with open(path) as f:
+        config = json.loads(next(f))['config']
+        scene = cw.configured_scene(config['task'], config['randomized'], config['seed'], randomize_walls=config.get('randomize_walls', True),
+                                    initial_pose=config.get('initial_pose'), gap_width=config.get('gap_width'))
+        env = cw.AntEnv(config['n_ants'], config['load_weight'], scene=scene, comms=config.get('comms', 'none'), text_limit=config.get('text_limit', 256),
+                        spawn=config.get('spawn', 'scene'), action_frame=config.get('action_frame'), steering=config.get('steering', 'any'))
+        env.max_steps = config.get('max_steps', 4000)
+        env.reset(config['seed'], observations=False)
+        goal, actions = env.scene.goal, {i: cw.Action() for i in range(env.n_ants)}
+        away = lambda: math.hypot(env.pose[0] - goal[0], env.pose[1] - goal[1])
+        far = nearest = away(); gates = sum(env.passed)
+        for line in f:
+            record = json.loads(line)
+            if record.get('type') != 'tick': break
+            changed = record['applied']
+            for j in range(0, len(changed), 5): actions[changed[j]] = env.bind_action(changed[j], cw.decode(changed[j + 2]))
+            env.step(actions, observations=False)
+            nearest = min(nearest, away()); gates = max(gates, sum(env.passed))
+    return {'wayToGoal': round(1 - nearest / far, 4), 'gates': gates, 'gatesTotal': len(env.passed)}
 settings = dict(line.strip().split('=', 1) for line in open('/bench/tasks/${task}/world.env') if line.strip() and not line.startswith('#'))
 settings['ANT_COUNT'] = '${seats}'
 ${values.comms === 'none' ? '' : `settings['ANT_COMMS'] = '${values.comms}'`}
 header = json.loads(open('/out/episode.jsonl').readline())
 replay = verify_file('/out/episode.jsonl')
-print(json.dumps({'verified': replay['verified'], 'success': replay['success'], 'ticks': replay['ticks'], 'runId': header.get('run_id'),
+print(json.dumps({'verified': replay['verified'], 'success': replay['success'], 'ticks': replay['ticks'], 'runId': header.get('run_id'), 'progress': progress('/out/episode.jsonl'),
                   'expectedConfig': header.get('config') == ContinuousRun(start_clock=False, settings=settings).config}))`]).then(JSON.parse, error => ({error: String(error.stderr ?? error).trim().split('\n').at(-1)}))
   await writeFile(join(out, 'replay.json'), JSON.stringify(replay, null, 1) + '\n')
   const evidence: SeatEvidence[] = await Promise.all(tokens.map(async (_, i) => {
@@ -276,7 +301,7 @@ print(json.dumps({'verified': replay['verified'], 'success': replay['success'], 
   }))
   const usageAfter = usageBefore === null ? null : await keyUsage()
   const report = {...judge({result, replay, seats: evidence, loopUntil, minimumSimSpeed, refusedRoutes: {...counts.refused, ...egressCounts.refused}}),
-    minimumSimSpeed, keyUsageUsd: usageBefore !== null && usageAfter !== null ? Number((usageAfter - usageBefore).toFixed(4)) : null}
+    progress: replay.progress ?? null, minimumSimSpeed, keyUsageUsd: usageBefore !== null && usageAfter !== null ? Number((usageAfter - usageBefore).toFixed(4)) : null}
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 1) + '\n')
   await writeFile(join(out, 'report.md'), markdown(report, manifest))
   console.log(`${report.success ? 'success' : 'no success'}; evidence ${report.validity}; ${join(out, 'report.md')}`)
