@@ -28,7 +28,7 @@ export async function main(input, ctx) {
   if (typeof input === 'string' && input.trim()) {
     const trimmed = input.trim()
     return {
-      resume: singleDone, state: trimmed,
+      resume: singleDone, state: null,
       wait: {operation: 'call', binding: 'assistant', input: {session: ctx.sessionId, message: trimmed}, io: {input: 'parent', output: 'parent'}},
     }
   }
@@ -44,13 +44,8 @@ async function applyTitle(expected, outcome, ctx) {
   } catch {}
 }
 
-export async function singleDone(step, ctx) {
+export function singleDone(step) {
   if (step.outcome.status !== 'completed') throw step.outcome
-  // Only replace the title the runtime derived from this input.
-  try {
-    const call = await ctx.call('title', {message: excerpt(step.state, 750), current: null})
-    await applyTitle(step.state, await call.wait(), ctx)
-  } catch {}
   return step.outcome.value
 }
 

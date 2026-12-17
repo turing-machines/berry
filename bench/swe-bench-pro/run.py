@@ -140,6 +140,13 @@ async def run(task, trial, model, replay, work):
                 # The tag could move between the two container creations.
                 image = config.environment.model_copy(update={"docker_image": summary["image"]})
                 async with sandbox(task, image, trial, (workspace, repo)) as agent:
+                    # Measure the command boundary separately from the solve.
+                    # Keep samples, since Docker load varies across trials.
+                    summary["docker_exec_ms"] = []
+                    for _ in range(3):
+                        start = time.monotonic()
+                        await agent._docker("exec", "-i", "--workdir", repo, agent.container, "true")
+                        summary["docker_exec_ms"].append(round((time.monotonic() - start) * 1000, 2))
                     summary["phase"] = "agent"
                     print(task.name, "agent", flush=True)
                     summary["agent_exit"], session = await solve(agent, logs, workspace, repo, model, config.agent.timeout_sec)

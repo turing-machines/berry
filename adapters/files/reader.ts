@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {constants, type BigIntStats} from 'node:fs'
 import {lstat, open} from 'node:fs/promises'
+import {valuePageBytes} from '../../runtime/memory/value.ts'
 import type {FileReader} from '../../utils/file-reader.ts'
 import {Refusal} from '../refusal.ts'
 
@@ -19,7 +20,7 @@ export function fileIdentity(stat: BigIntStats) {
 
 // Keep the descriptor and the named file tied to the same observation through
 // the last read. The caller owns the reader until close or cancellation.
-export async function openFile(target: string, signal: AbortSignal): Promise<FileReader & Readonly<{mode: number}>> {
+export async function openFile(target: string, signal: AbortSignal): Promise<FileReader & Readonly<{mode: number; block(offset: number, length: number, signal: AbortSignal): Promise<Buffer>}>> {
   signal.throwIfAborted()
   const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(fileReadFailure)
   let closing: Promise<void> | undefined
@@ -28,7 +29,8 @@ export async function openFile(target: string, signal: AbortSignal): Promise<Fil
   try {
     const before = await handle.stat({bigint: true}), size = Number(before.size)
     if (!before.isFile() || !Number.isSafeInteger(size)) throw new Refusal('Expected a regular file with an addressable size')
-    const identity = fileIdentity(before), etag = '"fs:' + createHash('sha256').update(identity).digest('hex') + '"'
+    const identity = fileIdentity(before)
+    let etag: string | undefined
     const checkOpen = () => {
       signal.throwIfAborted()
       if (closing) throw new Refusal('File changed during read')
@@ -41,23 +43,40 @@ export async function openFile(target: string, signal: AbortSignal): Promise<Fil
     }
     signal.addEventListener('abort', abort, {once: true})
     signal.throwIfAborted()
-    return {size, etag, mode: Number(before.mode) & 0o777, close, async *read(offset, length, cancellation) {
-      cancellation.throwIfAborted()
+    const range = (offset: number, length: number) => {
       if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > size)
         throw new Refusal('Invalid file range')
-      const end = offset + length
-      while (offset < end) {
+      return offset + length
+    }
+    const block = async (offset: number, length: number, cancellation: AbortSignal) => {
+      cancellation.throwIfAborted()
+      checkOpen()
+      range(offset, length)
+      if (length > valuePageBytes) throw new Refusal('File block exceeds capacity')
+      const buffer = Buffer.allocUnsafe(length)
+      for (let at = 0; at < length;) {
+        const {bytesRead} = await handle.read(buffer, at, length - at, offset + at)
+        if (!bytesRead) throw new Refusal('File ended during read')
+        at += bytesRead
         cancellation.throwIfAborted()
         checkOpen()
-        const buffer = Buffer.alloc(Math.min(1_048_576, end - offset))
-        const {bytesRead} = await handle.read(buffer, 0, buffer.length, offset)
-        if (!bytesRead) throw new Refusal('File ended during read')
-        await confirm(); cancellation.throwIfAborted()
-        offset += bytesRead
-        yield buffer.subarray(0, bytesRead)
       }
       await confirm()
       cancellation.throwIfAborted()
-    }}
+      return buffer
+    }
+    return {size, mode: Number(before.mode) & 0o777, close, block,
+      get etag() {return etag ??= '"fs:' + createHash('sha256').update(identity).digest('hex') + '"'},
+      async *read(offset, length, cancellation) {
+        cancellation.throwIfAborted()
+        const end = range(offset, length)
+        while (offset < end) {
+          const buffer = await block(offset, Math.min(valuePageBytes, end - offset), cancellation)
+          offset += buffer.length
+          yield buffer
+        }
+        await confirm()
+        cancellation.throwIfAborted()
+      }}
   } catch (error) {await close(); throw error}
 }

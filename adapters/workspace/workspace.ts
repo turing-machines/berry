@@ -3,7 +3,8 @@ import {valuePageBytes} from '../../runtime/memory/value.ts'
 import {interrupted} from '../../utils/promise.ts'
 import { compare } from '../../utils/string.ts'
 import {createUtf8Decoder, decodeUtf8} from '../../utils/utf8.ts'
-import { constants, realpathSync, statSync, watch } from 'node:fs'
+import {isUtf8} from 'node:buffer'
+import { constants, type Stats, realpathSync, statSync, watch } from 'node:fs'
 import { lstat, open, opendir, readdir, mkdtemp, mkdir, link, rename, rm, unlink, rmdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -158,18 +159,29 @@ export class Workspace extends Resource implements WorkspaceFiles {
     return target
   }
 
-  async path(path: string, absent = false): Promise<string> {
+  path(path: string, absent = false) {return this.#path(path, absent)}
+
+  async #path(path: string, absent: boolean, parents?: Map<string, Promise<Stats>>): Promise<string> {
+    // Sibling reads in a single batch share only the ancestor observations.
+    // The leaf, opened descriptor and final name are always checked separately.
+    function ancestor(name: string) {
+      const current = parents?.get(name)
+      if (current) return current
+      const stat = lstat(name)
+      parents?.set(name, stat)
+      return stat
+    }
     this.#disk?.observe()
     const target = this.#resolve(path), rel = relative(this.root, target)
     for (const staging of this.#writes.staging.keys()) if (target === staging || target.startsWith(staging + sep))
       throw new Refusal('Path belongs to an unfinished workspace publication')
-    const root = await lstat(this.root)
+    const root = await ancestor(this.root)
     if (!root.isDirectory() || `${root.dev}:${root.ino}` !== this.#inode) throw new Refusal('Workspace root has changed')
     const parts = rel ? rel.split(sep) : []
     let current = this.root
     for (const [index, part] of parts.entries()) {
       current = join(current, part)
-      const stat = await lstat(current).catch(error => {
+      const stat = await (index < parts.length - 1 ? ancestor(current) : lstat(current)).catch(error => {
         if (absent && index === parts.length - 1 && error.code === 'ENOENT') return undefined
         if (error.code === 'ENOENT') throw new Refusal(`Path does not exist: ${JSON.stringify(relative(this.root, current))}. Paths are relative to workspace root ${JSON.stringify(this.root)}; use "." to access that root.`)
         throw error
@@ -254,68 +266,110 @@ export class Workspace extends Resource implements WorkspaceFiles {
     for (const child of directories) yield {child, descend: true, file: false}
   }
 
-  async search(path: string, query: string, mode: 'path' | 'content', limit: number, signal: AbortSignal, cursor: readonly number[] = []) {
+  async search(path: string, query: string, mode: 'path' | 'content', limit: number, signal: AbortSignal, cursor?: string) {
+    signal.throwIfAborted()
+    const target = await this.path(path || '.')
+    const root = relative(this.root, target).split(sep).join('/')
+    const page = (offsets: readonly number[]) => {
+      const key = createHash('sha256').update(JSON.stringify([this.version, root, mode, query, offsets])).digest('hex')
+      return offsets.join('.') + '-' + key.slice(0, 16)
+    }
+    const resume = cursor?.split('-')[0]!.split('.').map(Number) ?? []
+    if (cursor !== undefined && (!resume.every(n => Number.isSafeInteger(n) && n >= 0) || page(resume) !== cursor))
+      throw new Refusal('Invalid search cursor. Keep path, mode and query unchanged or start without a cursor.')
+
     const matches: {path: string; line?: number; text?: string}[] = []
     let remaining = 10000, bytes = 32 * this.maxBytes, skipped = 0
     let version: string | undefined
-    const searchFile = async (child: string, offset = 0) => {
-      const file = await this.file(child, signal)
+    const needle = Buffer.from(query)
+    const read = async (child: string, parents: Map<string, Promise<Stats>>) => {
+      const file = await openFile(await this.#path(child, false, parents), signal)
       try {
-        if (file.size > this.maxBytes) {skipped++; return null}
-        if (file.size > bytes) return [offset]
-        bytes -= file.size
+        if (file.size > this.maxBytes) return {size: 0, skipped: true}
+        if (file.size > bytes) return {size: file.size}
         const observed = child === root ? await readVersioned(file, signal) : undefined
-        const content = observed?.content ?? Buffer.concat(await Array.fromAsync(file.read(0, file.size, signal)))
-        let text: string
-        try {text = workspaceText(content)} catch {skipped++; return null}
-        version = observed?.version
-        if (!text.includes(query)) return null
-        let line = 0
-        for (const value of text.split('\n')) {
-          if (line++ < offset) continue
-          const at = value.indexOf(query)
-          if (at < 0) continue
-          if (matches.length === limit) return [line - 1]
-          matches.push({path: child, line, text: value.slice(Math.max(0, at - 80), at + query.length + 80)})
-        }
-        return null
+        const data = observed?.content ?? await file.block(0, file.size, signal)
+        if (data.includes(0) || !isUtf8(data)) return {size: file.size, skipped: true}
+        if (observed) version = observed.version
+        if (!data.includes(needle)) return {size: file.size}
+        return {size: file.size, text: decodeUtf8(data)}
       } finally {await file.close()}
     }
 
-    // One entry offset per open directory, then the next line inside a file.
-    // Resume ancestors cost no page budget. Never accept a path from the cursor.
-    const visit = async (folder: string, resume: readonly number[]): Promise<number[] | null> => {
-      const offset = resume[0] ?? 0
-      let index = 0
-      for await (const {child, descend, file} of this.#searchEntries(folder, signal)) {
-        const at = index++
-        if (at < offset) continue
-        const inside = at === offset && resume.length > 1
-        if (!inside) {
-          if (!remaining || matches.length === limit) return [at]
-          remaining--
-        }
-        if (!descend && mode === 'path' && child.includes(query)) matches.push({path: child})
-        try {
-          let next = null
-          if (descend) next = await visit(child, inside ? resume.slice(1) : [])
-          else if (mode === 'content' && file) next = await searchFile(child, inside ? resume[1] : 0)
-          if (next) return [at, ...next]
-        } catch (error) {
-          signal.throwIfAborted()
-          if (!(error instanceof Refusal)) throw error
+    // Reserve room for the worst case before starting parallel reads. Only
+    // consume results in traversal order, including skips and page boundaries.
+    type Entry = {child: string; at: number; line: number}
+    const scan = async (batch: Entry[]) => {
+      const parents = new Map<string, Promise<Stats>>()
+      const results = await Promise.allSettled(batch.map(({child}) => read(child, parents)))
+      signal.throwIfAborted()
+      for (const [i, result] of results.entries()) {
+        const {child, at, line} = batch[i]!
+        if (matches.length === limit) return [at]
+        if (result.status === 'rejected') {
+          if (!(result.reason instanceof Refusal)) throw result.reason
           skipped++
+          continue
+        }
+        const {size, text} = result.value
+        if (size > bytes) return [at, line]
+        bytes -= size
+        if (result.value.skipped) skipped++
+        if (!text) continue
+        let start = 0, index = 0
+        while (start < text.length) {
+          const end = text.indexOf('\n', start)
+          const value = text.slice(start, end < 0 ? text.length : end)
+          const found = index++ >= line ? value.indexOf(query) : -1
+          if (found >= 0) {
+            if (matches.length === limit) return [at, index - 1]
+            matches.push({path: child, line: index, text: value.slice(Math.max(0, found - 80), found + query.length + 80)})
+          }
+          if (end < 0) break
+          start = end + 1
         }
       }
       return null
     }
-    const target = await this.path(path || '.')
-    const root = relative(this.root, target).split(sep).join('/')
+
+    // Resume ancestors cost no page budget. Never accept a path from the cursor.
+    const visit = async (folder: string, offsets: readonly number[]): Promise<number[] | null> => {
+      const offset = offsets[0] ?? 0
+      let index = 0
+      const batch: Entry[] = []
+      for await (const {child, descend, file} of this.#searchEntries(folder, signal)) {
+        const at = index++
+        if (at < offset) continue
+        const inside = at === offset && offsets.length > 1
+        if (batch.length && (!file || !remaining || batch.length >= Math.min(8, Math.floor(bytes / this.maxBytes)))) {
+          const next = await scan(batch)
+          if (next) return next
+          batch.length = 0
+        }
+        if (!inside) {
+          if (!remaining || matches.length === limit) return [at]
+          remaining--
+        }
+        if (descend) {
+          try {
+            const next = await visit(child, inside ? offsets.slice(1) : [])
+            if (next) return [at, ...next]
+          } catch (error) {
+            signal.throwIfAborted()
+            if (!(error instanceof Refusal)) throw error
+            skipped++
+          }
+        } else if (mode === 'path') {
+          if (child.includes(query)) matches.push({path: child})
+        } else if (file) batch.push({child, at, line: inside ? offsets[1]! : 0})
+      }
+      return batch.length ? scan(batch) : null
+    }
     let next = null
-    if ((await lstat(target)).isDirectory()) next = await visit(root, cursor)
-    else if (mode === 'content') next = await searchFile(root, cursor[0])
+    if ((await lstat(target)).isDirectory()) next = await visit(root, resume)
+    else if (mode === 'content') next = (await scan([{child: root, at: 0, line: resume[0] ?? 0}]))?.slice(1) ?? null
     else if (root.includes(query)) matches.push({path: root})
-    return {matches, skipped, next, ...(version && {version})}
+    return {matches, skipped, next: next && page(next), ...(version && {version})}
   }
 
   // Observations carry paths, not copies of file state. A slow reader gets one

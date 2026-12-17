@@ -1,3 +1,4 @@
+import type {Logger} from '../../utils/log.ts'
 import type {Content} from '../memory/content.ts'
 import type {CompactionConfig} from '../config.ts'
 import type {ByteSource, FileMetadata, FilePart, FileReader} from '../memory/file.ts'
@@ -49,6 +50,7 @@ export type ForkState = Readonly<{snapshot: Value; exact: boolean}>
 
 // Capabilities and operands of one admitted execution, scoped to its lifetime.
 export type InvocationContext = CallIdentity & Readonly<{scope?: string; id: string; remainingCalls: number; now: number; deadline: number; remainingTimeMs: number;
+  log?: Pick<Logger, 'emit'>;
   sessionConfig?: Readonly<Record<string, Value>>;
   config?: Readonly<Record<string, Value>>;
   fork?: ForkState;

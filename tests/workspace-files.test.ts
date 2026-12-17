@@ -128,6 +128,9 @@ test('a workspace publishes only edits to the observed version and refuses paths
   const page = await workspace.search('.', 'Résumé', 'content', 1, t.signal)
   assert.deepEqual(page.matches, [{path: 'nested/report.md', line: 2, text: 'Résumé'}])
   assert.ok(page.next)
+  await assert.rejects(workspace.search('.', 'one', 'content', 5, t.signal, page.next), /cursor/)
+  await assert.rejects(workspace.search('nested', 'Résumé', 'content', 5, t.signal, page.next), /cursor/)
+  await assert.rejects(workspace.search('.', 'Résumé', 'path', 5, t.signal, page.next), /cursor/)
   const rest = await workspace.search('.', 'Résumé', 'content', 5, t.signal, page.next)
   assert.deepEqual(rest.matches, [{path: 'nested/report.md', line: 3, text: 'Résumé'}])
   assert.equal(rest.next, null)
@@ -151,4 +154,23 @@ test('a workspace publishes only edits to the observed version and refuses paths
     {matches: [{path: 'src.ts', line: 1, text: 'needle-in-src'}], skipped: 1, next: null})
   assert.deepEqual(await workspace.search('node_modules', 'needle-in-deps', 'content', 10, t.signal),
     {matches: [{path: 'node_modules/pkg/index.js', line: 1, text: 'needle-in-deps'}], skipped: 0, next: null})
+
+  await workspace.createDirectory('pages', t.signal)
+  for (const name of ['a', 'b', 'c']) await writeFile(join(root, 'pages', name), 'first\nfirst\n')
+  await writeFile(join(root, 'pages', 'bad'), Buffer.from([255]))
+  const all = await workspace.search('pages', 'first', 'content', 10, t.signal)
+  assert.equal(all.matches.length, 6)
+  assert.equal(all.skipped, 1)
+  const pages = []
+  let cursor: string | undefined, skipped = 0
+  for (let page = 0; page <= all.matches.length; page++) {
+    const current = await workspace.search('pages', 'first', 'content', 1, t.signal, cursor)
+    pages.push(...current.matches)
+    skipped += current.skipped
+    cursor = current.next ?? undefined
+    if (!cursor) break
+  }
+  assert.equal(cursor, undefined)
+  assert.equal(skipped, 1)
+  assert.deepEqual(pages, all.matches)
 })

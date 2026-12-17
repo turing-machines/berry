@@ -29,7 +29,7 @@ function allowed(from: string, to: string): boolean {
   if (from === 'adapters/models/openai/sign-in.ts') return ['node:crypto', 'jose', 'adapters/models/openai/loopback-login.ts', 'adapters/clock/delay.ts', 'adapters/http/bounded-response.ts', 'adapters/models/openai/client.ts'].includes(to)
   if (from === 'adapters/models/openai/client.ts') return ['openai', 'adapters/http/bounded-response.ts'].includes(to)
   if (from === 'adapters/models/openai/provider.ts') return ['adapters/models/openai/client.ts', 'adapters/models/model.ts', 'adapters/http/bounded-response.ts', 'utils/object.ts', 'adapters/models/embedding.ts', 'adapters/models/openai/generation.ts', 'runtime/models/effort.ts'].includes(to)
-  if (from === 'adapters/models/openai/generation.ts' && (to.startsWith('openai/') || ['openai', 'adapters/models/openai/content.ts', 'adapters/models/openai/responses.ts'].includes(to))) return true
+  if (from === 'adapters/models/openai/generation.ts' && (to.startsWith('openai/') || ['openai', 'adapters/models/openai/content.ts', 'adapters/models/openai/parameters.ts', 'adapters/models/openai/responses.ts'].includes(to))) return true
   if (from === 'adapters/models/openai/responses.ts') return ['node:crypto', 'openai/resources/responses/responses',
     'adapters/websocket/duplex.ts', 'adapters/models/openai/client.ts', 'runtime/control/executor.ts', 'runtime/models/generation.ts',
     'runtime/memory/value.ts', 'utils/log.ts', 'utils/object.ts'].includes(to)

@@ -6,7 +6,7 @@ import {unavailableTool, type ToolCall} from '../../runtime/models/tool-result.t
 import {envelopeSchema, mapSchema} from '../../utils/json-schema.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 
-type Declaration = Readonly<{binding: string; description: string; parameters: Schema; output: Schema; wrapped: boolean}>
+type Declaration = Readonly<{binding: string; description: string; parameters: Schema; strict?: true; output: Schema; wrapped: boolean}>
 const portable = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
 // Strip annotations and redundant limits only at schema nodes. Property names
 // and literal values are application data.
@@ -14,7 +14,6 @@ function wireSchema(schema: Schema) {
   return mapSchema(schema, node => {
     delete node.$schema
     delete node.title
-    if (node.additionalProperties === false) delete node.additionalProperties
     if (node.maximum === Number.MAX_SAFE_INTEGER) delete node.maximum
     if (node.minimum === Number.MIN_SAFE_INTEGER) delete node.minimum
     if (node.pattern === '^[^\\u0000]*$' || node.pattern === '^[^\\u0000]+$') delete node.pattern
@@ -27,7 +26,7 @@ export class ModelFunctions {
   readonly declarations: ReadonlyMap<string, Declaration>
   readonly #byBinding: ReadonlyMap<string, Readonly<{name: string; wrapped: boolean}>>
 
-  constructor(tools: readonly Operation[]) {
+  constructor(tools: readonly Operation[], strictParameters?: (schema: Schema) => Schema | undefined) {
     const ids = new Set(tools.map(tool => tool.id))
     if (ids.size !== tools.length) throw new Error('Duplicate tool binding')
     const declarations = new Map<string, Declaration>()
@@ -49,8 +48,10 @@ export class ModelFunctions {
       // literal ID remains visible even if the provider qualifies a portable name.
       const description = name === tool.id ? tool.description
         : [`Local binding ID: ${JSON.stringify(tool.id)}.`, tool.description].filter(Boolean).join(' ')
-      declarations.set(name, {binding: tool.id, description,
-        parameters: wireSchema(wrapped ? envelopeSchema(tool.input, 'input') : tool.input), output: tool.output, wrapped})
+      const parameters = wireSchema(wrapped ? envelopeSchema(tool.input, 'input') : tool.input)
+      const strict = strictParameters?.(parameters)
+      declarations.set(name, {binding: tool.id, description, parameters: strict ?? parameters,
+        ...(strict && {strict: true}), output: tool.output, wrapped})
       byBinding.set(tool.id, {name, wrapped})
     }
     this.declarations = declarations
@@ -74,14 +75,14 @@ export class ModelFunctions {
     return {text, wireCalls}
   }
 
-  proposal(id: string, name: unknown, readArguments: () => unknown, bytes: number): ToolCall {
+  proposal(id: string, name: unknown, readArguments: (strict?: Schema) => unknown, bytes: number): ToolCall {
     if (typeof name !== 'string' || !name) throw new GenerationResponseError('incomplete_tool_call')
     const tool = this.declarations.get(name)
     if (!tool) return {id, binding: name, inputError: unavailableTool}
     // An identifiable proposal can receive correction feedback even when its
     // argument document cannot be decoded. Never fabricate executable input.
     let args: Record<string, unknown> | undefined
-    try {args = readObjectEnvelope(readArguments())}
+    try {args = readObjectEnvelope(readArguments(tool.strict ? tool.parameters : undefined))}
     catch {return {id, binding: tool.binding, inputError: 'Function arguments must be valid JSON with unique object members.'}}
     // Decode the provider's argument envelope only. Retain the proposed operands
     // verbatim so replay and correction see the original model message.

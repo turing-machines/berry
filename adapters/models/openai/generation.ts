@@ -7,7 +7,7 @@ import {providerRefusal, streamIdleTimeoutMs, streamRefusal} from '../provider-r
 import {ModelFunctions} from '../model-functions.ts'
 import {GenerationPrefix} from '../generation-prefix.ts'
 import type {Response as OpenAIResponse} from 'openai/resources/responses/responses'
-import {readJsonText} from '../../../utils/json-text.ts'
+import {readArguments, strictParameters} from './parameters.ts'
 import {validateTurns, type GenerationInput} from '../../../runtime/models/generation.ts'
 import {outputLengthExceeded, type GenerationResult} from '../../../runtime/models/generation-result.ts'
 import {finalAnswerOnly, turnNotice, type TurnObservation} from '../../../runtime/models/turn-observation.ts'
@@ -61,7 +61,7 @@ export class OpenAIGeneration implements Executor {
     let prepare: <T extends {input: Value[]}>(request: T) => Promise<T>
     try {
       input = this.#contract.request(ctx.input)
-      functions = new ModelFunctions(input.tools)
+      functions = new ModelFunctions(input.tools, strictParameters)
       output = new Contract({output: input.output}, this.#selected.responseBytes)
       const projection = await generationMedia(input, this.#selected.inputModalities, this.#selected.requestBytes, ctx, userContent)
       prepare = request => projection.files.prepare(request, log)
@@ -162,7 +162,7 @@ export class OpenAIGeneration implements Executor {
       ...(structuredOutput(input.output) && {text: {format: {type: 'json_schema', name: 'result', strict: false, schema: envelopeSchema(input.output, 'result')}}}),
       ...(input.tools.length && finalAnswerOnly(input) ? {tool_choice: 'none'} : {}),
       ...(input.tools.length ? {tools: Array.from(functions.declarations, ([name, tool]) => ({
-        type: 'function', name, description: tool.description, parameters: tool.parameters, strict: false,
+        type: 'function', name, description: tool.description, parameters: tool.parameters, strict: !!tool.strict,
       }))} : {}),
     }
   }
@@ -229,7 +229,7 @@ export class OpenAIGeneration implements Executor {
       } else if (block.type === 'reasoning' && typeof block.encrypted_content === 'string') continue
       else if (block.type === 'function_call' && typeof block.call_id === 'string' && block.call_id && typeof block.arguments === 'string') {
         const args = block.arguments
-        calls.push(functions.proposal(block.call_id, block.name, () => readJsonText(args), this.#selected.responseBytes))
+        calls.push(functions.proposal(block.call_id, block.name, strict => readArguments(args, strict), this.#selected.responseBytes))
       } else throw new GenerationResponseError('invalid_assistant_message')
     }
     if (new Set(calls.map(call => call.id)).size !== calls.length) throw new GenerationResponseError('duplicate_tool_id')

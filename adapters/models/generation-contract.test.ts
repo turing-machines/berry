@@ -108,7 +108,7 @@ test('ModelFunctions compacts validator-only schema boilerplate while preserving
   assert.deepEqual(wireCalls?.map(call => call.id), ['call_p0_0', 'call_p0_1'])
   const decl = functions.declarations.get('sample_op')!
   assert.deepEqual(decl.parameters, {
-    type: 'object',
+    type: 'object', additionalProperties: false,
     required: ['path', 'title'],
     properties: {
       title: {type: 'string'},

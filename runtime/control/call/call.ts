@@ -1158,11 +1158,14 @@ export class Call implements RetainedUse {
       if (this.#binding.executor.proposalsOnly) throw new Error('This executor must yield its operation before dispatch')
     }
     const resume = async () => {await this.#resume(); check()}
+    const execution = this.#state.tool ? this.#log?.start('tool.execute', {attempt: this.#attempt}) : undefined
     try {
+      if (execution) check()
       const ownedState = this.#ownedState(effect)
       const sessionConfig = this.#selection().slotConfigs.get(bindingSlotMeta(this.#binding)?.slot ?? defaultModelSlot)
       return await this.#binding.executor.execute(Object.freeze({id: this.#state.id, ...this.#identity(), remainingCalls: this.budget.remaining,
         now: now(this.#clock), deadline: this.deadline, remainingTimeMs: Math.max(0, Math.floor(this.deadline - now(this.#clock))),
+        ...(this.#log && {log: this.#log}),
         ...(sessionConfig && {sessionConfig}),
         ...(this.#access.config && {config: this.#access.config}),
         ...(this.#state.fork && {fork: this.#state.fork.value as ForkState}),
@@ -1227,6 +1230,7 @@ export class Call implements RetainedUse {
       // Old callbacks cannot publish or admit work after this body returned.
       active = false
       files?.abort(yielded())
+      execution?.end('debug')
     }
   }
 
@@ -1474,7 +1478,10 @@ export class Call implements RetainedUse {
   }
 
   async #resume(): Promise<void> {
+    const waiting = this.#state.tool && this.#operation
+    const start = waiting ? waiting.durationMs : 0
     await this.#scheduler.wait(this.#queue, this.#threadId, this.#signal)
+    if (waiting) this.#log?.emit('debug', 'tool.scheduled', {queueMs: waiting.durationMs - start})
     this.permissions.check(this.#binding.id)
     if (now(this.#clock) >= this.deadline) await this.cancel('deadline')
     this.checkOpen()

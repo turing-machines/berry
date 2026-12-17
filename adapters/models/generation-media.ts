@@ -23,7 +23,12 @@ export async function generationMedia<T extends Value>(input: GenerationInput, m
   const observations = new Map<string, Value>()
   // Omit only lines still visible at the same path, version and position.
   // The original call remains readable even when its whole range overlaps.
-  const shown = new Map<string, Map<number, string>>()
+  type Window = {offset: number; end: number; content: string}
+  const shown = new Map<string, Window | Map<number, string>>()
+  function windowLines({offset, end, content}: Window) {
+    const lines = content.split(/(?<=\n)/)
+    return offset + lines.length === end ? lines : []
+  }
   function observation<R extends ToolResult>(result: R, call?: ToolCall): R {
     if (result.id === null || result.portMessage || result.outcome?.status !== 'completed' || result.outcome.partial) return result
     const value = result.outcome.value
@@ -39,14 +44,21 @@ export async function generationMedia<T extends Value>(input: GenerationInput, m
       if (!sameValue(previous, value)) return result
       return jsonBytes(value) <= jsonBytes(visible) ? result : {...result, outcome: {status: 'completed', value: visible}}
     }
-    const {content, ...rest} = value
-    const {path, offset, version, total_lines} = value
-    if (!content || typeof path !== 'string' || typeof offset !== 'number' || typeof total_lines !== 'number') return result
-    const lines = content.split(/(?<=\n)/)
-    if (offset + lines.length !== (value.next ?? total_lines)) return result
+    const {content, path, offset, version, total_lines} = value
+    const end = value.next ?? total_lines
+    if (!content || typeof path !== 'string' || typeof offset !== 'number' || typeof total_lines !== 'number' || typeof end !== 'number') return result
     const key = version + path
-    const seen = shown.get(key) ?? new Map<number, string>()
-    shown.set(key, seen)
+    const previous = shown.get(key)
+    const window = {content, offset, end}
+    // Most versions occur once. Build a line index only when a second
+    // observation of the same version could actually reuse it.
+    if (!previous) {shown.set(key, window); return result}
+    const seen = previous instanceof Map ? previous : new Map<number, string>()
+    if (!(previous instanceof Map)) {
+      windowLines(previous).forEach((line, i) => seen.set(previous.offset + i, line))
+      shown.set(key, seen)
+    }
+    const lines = windowLines(window)
     const unseen = []
     let start = 0
     for (let i = 0; i < lines.length; i++) {
@@ -62,6 +74,7 @@ export async function generationMedia<T extends Value>(input: GenerationInput, m
     if (start < lines.length) unseen.push({offset: offset + start, content: lines.slice(start).join('')})
     const replacement = unseen.length ? {unseen, call: result.id} : visible
     if (jsonBytes(content) <= jsonBytes(replacement)) return result
+    const {content: _, ...rest} = value
     return {...result, outcome: {status: 'completed', value: {...rest, ...replacement}}}
   }
 

@@ -284,6 +284,9 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
             } catch (error) {
               if (!(error instanceof InvalidCallInput)) throw error
               if (batch.length) break
+              ctx.log?.emit('debug', 'tool.refused', {phase: 'validation', outcome: 'refused', sequence: i,
+                generation: context.turns.length, ...(offered.has(proposal.binding) && {operation: proposal.binding}),
+                reason: !offered.has(proposal.binding) ? 'unavailable' : 'inputError' in proposal ? 'arguments' : 'schema'})
               context = context.complete({id: null, outcome: {status: 'failed', value: error.message}})
               continue
             }

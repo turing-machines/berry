@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {Logger, type LogRecord} from '../utils/log.ts'
 import {get} from 'node:http'
 import {createHash, randomUUID} from 'node:crypto'
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises'
@@ -139,6 +140,50 @@ test('ChatGPT loopback validates identity, refreshes a rotating token once and r
     assert.deepEqual((await manager.vault.inspect()).entries, [])
     await assert.rejects(access.read('model:openai', t.signal))
   })
+})
+
+test('OpenAI closes nested arguments, preserves omission and reports refused proposals before execution', async t => {
+  const {path, after} = await storageDirectory(t, 'berry-proposals-')
+  const pkg = join(path, 'agent')
+  await mkdir(pkg)
+  await writeFile(join(pkg, 'agent.md'), '---\ntools: [record]\n---\nRecord entries.')
+  const records: LogRecord[] = []
+  const log = new Logger({level: 'debug', monotonic: () => performance.now(), timestamp: () => new Date().toISOString(),
+    sink: {write(record) {records.push(record)}}})
+  const inputs: unknown[] = []
+  const {models} = await openai.discover({identity: 'test', key: async () => 'test'}, t.signal, log, async (url, init) => {
+    if (String(url).endsWith('/models')) return Response.json({data: [{id: 'gpt-6.2-astra'}]})
+    const request = JSON.parse(String(init?.body))
+    const [tool] = request.tools
+    assert.equal(tool.strict, true)
+    const item = tool.parameters.properties.entries.items
+    assert.equal(item.additionalProperties, false)
+    assert.deepEqual(item.required.sort(), ['label', 'replace'])
+    assert.deepEqual(item.properties.replace.type, ['boolean', 'null'])
+    const submit = (id: string, entries: unknown[]) => ({type: 'function_call', name: 'record', call_id: id,
+      arguments: JSON.stringify({entries})})
+    const output = request.input.some((item: {type: string}) => item.type === 'function_call_output')
+      ? [{type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Recorded'}]}]
+      : [submit('valid', [{label: 'first', replace: null}, {label: 'second', replace: false}]),
+        submit('invalid', [{label: 'secret-payload', other: null}])]
+    return new Response('data: ' + JSON.stringify({type: 'response.completed', response: {status: 'completed', output}}) + '\n\n',
+      {headers: {'content-type': 'text/event-stream'}})
+  })
+  const host = await RuntimeHost.open({id: 'proposals', stateDir: path, database: join(path, 'history.sqlite'), log,
+    generation: models[0]!.binding, bindings: [{id: 'record', body: null, input: {type: 'object', additionalProperties: false,
+      required: ['entries'], properties: {entries: {type: 'array', items: {type: 'object', additionalProperties: false,
+        required: ['label'], properties: {label: {type: 'string'}, replace: {type: 'boolean'}}}}}},
+      executor: {async execute(ctx) {inputs.push(ctx.input); return {status: 'completed', value: 'receipt'}}}}]}, t.signal)
+  after(() => host.close())
+  const run = await host.startPackageSession({kind: 'dir', path: pkg}, 'Record', {signal: t.signal})
+  assert.deepEqual(await run.wait(), {status: 'completed', value: 'Recorded'})
+  assert.deepEqual(inputs, [{entries: [{label: 'first'}, {label: 'second', replace: false}]}])
+  const refused = records.filter(r => r.name === 'tool.refused')
+  assert.equal(refused.length, 1)
+  assert.equal(refused[0]!.attributes.reason, 'schema')
+  assert.equal(refused[0]!.attributes.rootId, run.sessionId)
+  assert.equal(records.filter(r => r.name === 'tool.execute').length, 1)
+  assert.equal(JSON.stringify(records).includes('secret-payload'), false)
 })
 
 test('a lost generation connection resumes after the accepted tool result without repeating its effect', {timeout: 15000}, async t => {
