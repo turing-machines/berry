@@ -20,6 +20,7 @@ preference:
   - glm-5.3
   - nemotron-3-ultra-550b-a55b-free
   - jev
+  - gemini-decision-2
   - nemotron-3.5-super-vl-free
   - ernie-5.5-flash-preview-free
   - gpt-5.6-luna
@@ -1644,6 +1645,22 @@ models:
       - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
     source: https://openrouter.ai/api/v1/models?output_modalities=all
     observed_at: '2026-11-04'
+  - key: gemini-decision-2
+    version: '1'
+    id: google/gemini-decision-2
+    operation: classification
+    input_modalities: [ text, image ]
+    output_modalities: [ decisions ]
+    interaction: request
+    context_length: 262144
+    max_input_tokens: 262144
+    settings: { type: object, additionalProperties: false }
+    defaults: {}
+    pricing:
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.1' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
+    source: https://openrouter.ai/api/v1/models?output_modalities=all
+    observed_at: '2026-12-17'
   - key: haiku
     version: '1'
     id: anthropic/claude-haiku-4.5

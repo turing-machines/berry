@@ -62,7 +62,7 @@ export function markdown(report: ReturnType<typeof judge>, manifest: Readonly<Re
     `- Result: **${report.success ? 'success' : 'no success'}** after ${report.gameSeconds?.toFixed(1) ?? '?'} s of game time`,
     `- Evidence: **${report.validity}**`,
     `- Model: ${manifest.model} (${JSON.stringify(manifest.config)})`,
-    `- Berry ${manifest.berryCommit}, dataset ${manifest.datasetCommit}, prompt version ${manifest.promptVersion}, signals ${manifest.comms ?? 'none'}`, '']
+    `- Berry ${manifest.berryCommit}, dataset ${manifest.datasetCommit}, prompt version ${manifest.promptVersion}, signals ${manifest.comms ?? 'none'}, watch ${manifest.watch ? 'on' : 'off'}`, '']
   for (const [title, items] of [['Why the evidence is invalid', report.invalid], ['What degraded the game', report.degraded], ['Notes', report.notes]] as const)
     if (items.length) lines.push(`## ${title}`, '', ...items.map(item => '- ' + item), '')
   lines.push('## Seats', '', '| Seat | Commands applied | Readied at deadline | Rounds | Session | Exit |', '| --- | --- | --- | --- | --- | --- |',

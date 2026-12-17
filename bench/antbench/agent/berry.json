@@ -4,6 +4,7 @@
   "main": "seat.mjs#seat",
   "entries": {
     "ant": "ant.md",
-    "ant_signals": "ant_signals.md"
+    "ant_signals": "ant_signals.md",
+    "progress": "progress.md"
   }
 }

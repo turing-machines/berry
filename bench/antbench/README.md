@@ -41,6 +41,21 @@ of the launcher to the seats; `--agent-env NAME=value` sets one.
 - **Score.** The world's `result.json`. A separate container without a network replays the saved
   transcript with the dataset's verifier and derives the config the task settings must produce.
 
+## Conditions
+
+The default game is the dataset's own: no signals, and the reference loop. Two options change
+the condition, and the manifest and report name them. Compare games only within one condition.
+
+- `--comms text` plays the dataset's text-signal mode: the world setting `ANT_COMMS=text`, and the
+  seat prompt [agent/ant_signals.md](agent/ant_signals.md) with the reference description of
+  `advertise`. A signal reaches the ants near its sender through `observe`.
+- `--watch` adds a decision model beside each seat. Every two minutes the coordinator reads the
+  ant's own last 64 seconds of records and asks [agent/progress.md](agent/progress.md) whether
+  the load is advancing. After three stalled readings in a row it ends the running turn; the next
+  turn continues the same conversation with the loop prompt and one sentence stating how long the
+  load has not advanced. It does this at most once in ten minutes, and such turns do not count
+  towards the eight. The watch sees only what the ant's own tools return and adds no advice.
+
 ## Evidence and verdict
 
 Each game writes `results/<id>-<task>/`: `manifest.json` (every pin and setting), `isolation.json`,
