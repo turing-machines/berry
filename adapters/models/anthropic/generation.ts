@@ -3,14 +3,13 @@ import {GenerationResponseError} from '../generation-response-error.ts'
 import {inputCapacity} from '../../../runtime/models/usage.ts'
 import {epochEvidence} from '../../../runtime/models/epoch.ts'
 import {providerRefusal, streamIdleTimeoutMs, streamRefusal} from '../provider-refusal.ts'
-import {ModelFunctions} from '../model-functions.ts'
+import {ModelFunctions, toolResponseText} from '../model-functions.ts'
 import {GenerationPrefix} from '../generation-prefix.ts'
 import type AnthropicSDK from '@anthropic-ai/sdk'
 import {validateTurns, type GenerationInput} from '../../../runtime/models/generation.ts'
 import type {GenerationResult} from '../../../runtime/models/generation-result.ts'
-import type {ToolCall} from '../../../runtime/models/tool-result.ts'
 import {finalAnswerOnly, turnNotice, type TurnObservation} from '../../../runtime/models/turn-observation.ts'
-import {toolResponse, type ToolResult} from '../../../runtime/models/tool-result.ts'
+import {toolResponse, type ToolCall, type ToolResult} from '../../../runtime/models/tool-result.ts'
 import type {Content} from '../../../runtime/memory/content.ts'
 import {ValueBytesExceeded, type Value} from '../../../runtime/memory/value.ts'
 import {Contract} from '../../../runtime/linking/contract.ts'
@@ -175,7 +174,7 @@ export class AnthropicGeneration implements Executor {
     }
     const results = (items: readonly ToolResult[], calls: readonly {id: string}[]) => {
       if (items.length) messages.push({role: 'user', content: items.map((result, index) => {
-        const text = JSON.stringify(toolResponse(result))
+        const text = toolResponseText(result)
         const blocks = media.get(result)
         return {type: 'tool_result', tool_use_id: calls[index]!.id,
           is_error: result.outcome !== null && result.outcome.status !== 'completed',

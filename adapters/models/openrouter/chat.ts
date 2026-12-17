@@ -4,11 +4,10 @@ import {inputCapacity} from '../../../runtime/models/usage.ts'
 import {epochEvidence} from '../../../runtime/models/epoch.ts'
 import {validateTurns, type GenerationInput} from '../../../runtime/models/generation.ts'
 import type {GenerationResult} from '../../../runtime/models/generation-result.ts'
-import type {ToolCall} from '../../../runtime/models/tool-result.ts'
 import {finalAnswerOnly, turnNotice, type TurnObservation} from '../../../runtime/models/turn-observation.ts'
-import {toolResponse, type ToolResult} from '../../../runtime/models/tool-result.ts'
+import {toolResponse, type ToolCall, type ToolResult} from '../../../runtime/models/tool-result.ts'
 import type {TokenUsage} from '../../../runtime/models/usage.ts'
-import {ModelFunctions} from '../model-functions.ts'
+import {ModelFunctions, toolResponseText} from '../model-functions.ts'
 import {GenerationPrefix} from '../generation-prefix.ts'
 import type {Value} from '../../../runtime/memory/value.ts'
 import {Contract} from '../../../runtime/linking/contract.ts'
@@ -91,7 +90,7 @@ export class Chat {
           })
           for (const [index, result] of turn.results.entries()) {
             messages.push({role: 'tool', tool_call_id: wireCalls[index]!.id,
-              content: JSON.stringify(toolResponse(result))})
+              content: toolResponseText(result)})
           }
           attach(turn.results)
         } else {
@@ -109,7 +108,7 @@ export class Chat {
       messages.push(stateMessage)
       for (const [index, result] of turn.results.entries()) {
         messages.push({role: 'tool', tool_call_id: projected.calls[index]!.id,
-          content: JSON.stringify(toolResponse(result))})
+          content: toolResponseText(result)})
       }
       attach(turn.results)
     }

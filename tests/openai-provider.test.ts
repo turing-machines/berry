@@ -150,6 +150,7 @@ test('OpenAI closes nested arguments, preserves omission and reports refused pro
   const records: LogRecord[] = []
   const log = new Logger({level: 'debug', monotonic: () => performance.now(), timestamp: () => new Date().toISOString(),
     sink: {write(record) {records.push(record)}}})
+  const value = {path: 'note', content: '\t"receipt ✓"\r\ncontent\n{"status":"failed"}\n'}
   const inputs: unknown[] = []
   const {models} = await openai.discover({identity: 'test', key: async () => 'test'}, t.signal, log, async (url, init) => {
     if (String(url).endsWith('/models')) return Response.json({data: [{id: 'gpt-6.2-astra'}]})
@@ -162,7 +163,13 @@ test('OpenAI closes nested arguments, preserves omission and reports refused pro
     assert.deepEqual(item.properties.replace.type, ['boolean', 'null'])
     const submit = (id: string, entries: unknown[]) => ({type: 'function_call', name: 'record', call_id: id,
       arguments: JSON.stringify({entries})})
-    const output = request.input.some((item: {type: string}) => item.type === 'function_call_output')
+    const receipt = request.input.find((item: {type: string}) => item.type === 'function_call_output')
+    if (receipt) {
+      const first = receipt.output.indexOf('\n')
+      assert.deepEqual(JSON.parse(receipt.output.slice(0, first)), {status: 'completed', value: {path: value.path}})
+      assert.equal(receipt.output.slice(first + 1), 'content\n' + value.content)
+    }
+    const output = receipt
       ? [{type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Recorded'}]}]
       : [submit('valid', [{label: 'first', replace: null}, {label: 'second', replace: false}]),
         submit('invalid', [{label: 'secret-payload', other: null}])]
@@ -173,7 +180,7 @@ test('OpenAI closes nested arguments, preserves omission and reports refused pro
     generation: models[0]!.binding, bindings: [{id: 'record', body: null, input: {type: 'object', additionalProperties: false,
       required: ['entries'], properties: {entries: {type: 'array', items: {type: 'object', additionalProperties: false,
         required: ['label'], properties: {label: {type: 'string'}, replace: {type: 'boolean'}}}}}},
-      executor: {async execute(ctx) {inputs.push(ctx.input); return {status: 'completed', value: 'receipt ✓'}}}}]}, t.signal)
+      executor: {async execute(ctx) {inputs.push(ctx.input); return {status: 'completed', value}}}}]}, t.signal)
   after(() => host.close())
   const run = await host.startPackageSession({kind: 'dir', path: pkg}, 'Record', {signal: t.signal})
   assert.deepEqual(await run.wait(), {status: 'completed', value: 'Recorded'})
@@ -185,7 +192,7 @@ test('OpenAI closes nested arguments, preserves omission and reports refused pro
   const executed = records.filter(r => r.name === 'tool.execute')
   assert.equal(executed.length, 1)
   const receipt = records.find(r => r.name === 'call.outcome' && r.attributes.callId === executed[0]!.attributes.callId)
-  assert.equal(receipt?.attributes.bytes, Buffer.byteLength(JSON.stringify({status: 'completed', value: 'receipt ✓'})))
+  assert.equal(receipt?.attributes.bytes, Buffer.byteLength(JSON.stringify({status: 'completed', value})))
   assert.equal(JSON.stringify(records).includes('secret-payload'), false)
 })
 

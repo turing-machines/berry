@@ -4,7 +4,7 @@ import {GenerationResponseError} from '../generation-response-error.ts'
 import {inputCapacity, readTokenUsage} from '../../../runtime/models/usage.ts'
 import {epochEvidence} from '../../../runtime/models/epoch.ts'
 import {providerRefusal, streamIdleTimeoutMs, streamRefusal} from '../provider-refusal.ts'
-import {ModelFunctions} from '../model-functions.ts'
+import {ModelFunctions, toolResponseText} from '../model-functions.ts'
 import {GenerationPrefix} from '../generation-prefix.ts'
 import type {Response as OpenAIResponse} from 'openai/resources/responses/responses'
 import {readArguments, strictParameters} from './parameters.ts'
@@ -190,7 +190,7 @@ export class OpenAIGeneration implements Executor {
             messages.push({type: 'function_call', call_id: wire.id, name: wire.name, arguments: JSON.stringify(wire.arguments)})
           }
           for (const [index, result] of turn.results.entries()) {
-            messages.push({type: 'function_call_output', call_id: wireCalls[index]!.id, output: JSON.stringify(toolResponse(result))})
+            messages.push({type: 'function_call_output', call_id: wireCalls[index]!.id, output: toolResponseText(result)})
             if (media.has(result)) messages.push({role: 'user', content: media.get(result)!})
           }
         } else {
@@ -207,7 +207,7 @@ export class OpenAIGeneration implements Executor {
       if (!sameValue(projected, {content: turn.response.content, calls: turn.response.calls})) throw new Error('Incoherent tool exchange')
       messages.push(...stateContent as Value[])
       for (const [index, result] of turn.results.entries()) {
-        messages.push({type: 'function_call_output', call_id: projected.calls[index]!.id, output: JSON.stringify(toolResponse(result))})
+        messages.push({type: 'function_call_output', call_id: projected.calls[index]!.id, output: toolResponseText(result)})
         if (media.has(result)) messages.push({role: 'user', content: media.get(result)!})
       }
     }

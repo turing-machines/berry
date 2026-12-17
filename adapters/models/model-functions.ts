@@ -2,9 +2,22 @@ import {GenerationResponseError} from './generation-response-error.ts'
 import type {Operation, Schema} from '../../runtime/linking/contract.ts'
 import {readObjectEnvelope} from '../../utils/json-text.ts'
 import {capture, type Value} from '../../runtime/memory/value.ts'
-import {unavailableTool, type ToolCall} from '../../runtime/models/tool-result.ts'
+import {toolResponse, unavailableTool, type ToolCall, type ToolResult} from '../../runtime/models/tool-result.ts'
 import {envelopeSchema, mapSchema} from '../../utils/json-schema.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+
+// Text transports already frame one result per tool call. Keep metadata on
+// the first line and preserve the original body, including indentation and
+// quotes, instead of escaping it once here and again in the request.
+export function toolResponseText(result: ToolResult): string {
+  const response = toolResponse(result)
+  if (response.status === 'completed' && !response.partial && isObject(response.value)
+    && typeof response.value.content === 'string') {
+    const {content, ...value} = response.value
+    return JSON.stringify({status: response.status, value}) + '\ncontent\n' + content
+  }
+  return JSON.stringify(response)
+}
 
 type Declaration = Readonly<{binding: string; description: string; parameters: Schema; strict?: true; output: Schema; wrapped: boolean}>
 const portable = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
