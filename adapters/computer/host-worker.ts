@@ -306,13 +306,22 @@ async function execute(input: Value, signal: AbortSignal): Promise<unknown> {
     const handle = existing?.handle ?? (input.action === 'attach' ? await computer.attach(id)
       : input.action === 'start' ? await computer.start(input.launch as Launch, input.environment as Environment, undefined, signal, undefined, {redactions: redactions as string[]})
       : await computer.own(id, input.launch as OwnedLaunch, input.environment as Environment, signal, cleanup, undefined, redactions as string[]))
-    if (!existing) handles.set(id, {handle, durable: input.action !== 'start'})
-    // Durable output remains in its journal. Finite output stays on this
-    // connection until its consumer releases it, independently of new launches.
-    void handle.done.finally(() => {
-      const retained = handles.get(id)
-      if (retained?.handle === handle && retained.durable) handles.delete(id)
-    }).catch(() => {})
+    if (!existing) {
+      const durable = input.action !== 'start'
+      handles.set(id, {handle, durable})
+      const retire = () => {if (handles.get(id)?.handle === handle) handles.delete(id)}
+      // Durable output remains in the journal. Finite output needs an
+      // explicit release, but only after the native spawn was acknowledged.
+      if (durable) void handle.done.finally(retire).catch(() => {})
+      else {
+        try {await handle.ready} catch (error) {
+          await handle.stop()
+          await handle.done.catch(() => {})
+          retire()
+          throw error
+        }
+      }
+    }
     return {context: handle.context ?? null}
   }
   // An evicted durable handle is still readable from its original journal.

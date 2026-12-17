@@ -103,7 +103,10 @@ test('a hosted runtime runs every program in its sandbox, connects only on first
   assert.equal(rest, '[secret withheld]', 'The sandbox receives the value and withholds it from output')
   assert.ok(!fragments.join('').includes('fixture-sandbox-credential'))
   assert.equal(host.workers.length, 1)
-  await assert.rejects(commands.exec({command: join(directory, 'missing-executable')}, {id: 'missing-call', signal: t.signal}), /ENOENT|not found/)
+  const missing = await commands.exec({command: join(directory, 'missing-executable')}, {id: 'missing-call', signal: t.signal})
+  assert.equal(missing.isError, true)
+  assert.match(missing.content, /missing-executable/)
+  assert.match(missing.content, /ENOENT|not found/)
   const batch = await Promise.all(Array.from({length: 9}, (_, index) => commands.exec({command: process.execPath,
     args: ['-e', `process.stdout.write('${index}')`]}, {id: 'finite-batch-' + index, signal: t.signal})))
   assert.deepEqual(batch.map(value => value.isError), Array(9).fill(false))

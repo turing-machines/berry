@@ -10,6 +10,7 @@ import {watch} from 'node:fs'
 import {HostBridge, HostError, hostFrames} from '../adapters/computer/host-bridge.ts'
 import {Duplex} from 'node:stream'
 import {HostComputer} from '../adapters/computer/host-computer.ts'
+import {Refusal} from '../adapters/refusal.ts'
 import type {HostInformation, openHost} from '../adapters/computer/host-location.ts'
 import {ProcessAbsent, OwnerJournal, ownerRead, type OwnerIdentity} from '../adapters/computer/owner.ts'
 import {ProcessOwners} from '../adapters/computer/process-owners.ts'
@@ -241,11 +242,12 @@ test('selected host Computer executes finite processes and owns their cancellati
   const computer = await HostComputer.open('finite', {kind: 'windows', principal: 'controlled'},
     join(directory, 'routes'), directory, t.signal, async (_endpoint, signal) => ({bridge, information: await bridge.request<HostInformation>({action: 'info'}, signal)}))
   t.after(async () => {await computer.close(); await rm(directory, {recursive: true, force: true})})
-  await assert.rejects(async () => {
-    const missing = await computer.start({command: join(directory, 'missing-executable'), cwd: directory, timeout: 10000, bytes: 1024}, [], undefined, t.signal)
-    try {await missing.done} finally {await missing.release?.()}
-  },
-    error => {assert.match(errorText(error), /ENOENT/); return true})
+  await assert.rejects(computer.start({command: join(directory, 'missing-executable'), cwd: directory,
+    timeout: 10000, bytes: 1024}, [], async () => assert.fail('No process output before spawn'), t.signal), error => {
+    assert.ok(error instanceof Refusal)
+    assert.match(error.message, /missing-executable/)
+    return true
+  })
   const handle = await computer.start({command: process.execPath, args: ['-e', 'process.stdin.pipe(process.stdout)'],
     cwd: directory, timeout: 10000, bytes: 65536}, [], undefined, t.signal)
   await handle.write('Finite output', true, t.signal)
