@@ -1,10 +1,12 @@
+import {pageSchema} from 'fumadocs-core/source/schema'
+import {z} from 'zod'
 import {defineConfig, defineDocs} from 'fumadocs-mdx/config'
 import {rehypeCodeDefaultOptions} from 'fumadocs-core/mdx-plugins'
 import {shikiTheme} from '../berry-ui/shared/ui/styles.ts'
 
 export const docs = defineDocs({
   dir: 'content',
-  docs: {postprocess: {includeProcessedMarkdown: {
+  docs: {schema: pageSchema.extend({updated: z.iso.date().optional()}), postprocess: {includeProcessedMarkdown: {
     filterElement(node) {
       if (node.type === 'mdxJsxFlowElement') {
         if (node.name === 'TabsList') return false

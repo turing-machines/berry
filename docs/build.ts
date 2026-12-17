@@ -58,6 +58,6 @@ else {
   const inputs = [...files, ...Object.keys(publicAssets), documentationTheme, 'packages/authoring/patterns', 'examples/echo', '.agents/' + runtimeSkillFile, 'LICENSE', 'package.json', 'package-lock.json', 'tsconfig.json', 'mise.lock', 'mise.toml',
     ...await sourceDependencies(root, ['docs/generate.ts', 'docs/verify.ts', 'scripts/public-package.ts', ...sdkSources])]
   await cachedBuild({name: 'documentation', root,
-    inputs: digest => hash(source + JSON.stringify(origins) + fingerprint(root, inputs, undefined, digest)),
+    inputs: digest => hash(source + (process.env.BERRY_DOCS_PUBLIC_REVISION ?? '') + JSON.stringify(origins) + fingerprint(root, inputs, undefined, digest)),
     outputs: () => ['docs/.next/standalone'], build})
 }

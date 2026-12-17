@@ -1,7 +1,10 @@
 ---
-title: Session capacity and measurement
-description: Read the recorded memory and throughput measurements from the November 2026 benchmark.
+updated: "2026-12-17"
+title: Agent session memory and throughput benchmarks
+description: Memory per session and throughput for 1000 sessions and 100,000 waiting agents with a simulated model provider.
 ---
+
+For a separate test of 1,000 coding sessions with durable storage, see [Clodex on one host](https://strawberry.ai/engineering/clodex/#stress-test-attempting-1000-sessions-on-one-host).
 
 These measurements used **in-memory session history** and a simulated model provider. Each session waited for an input, then used two simulated model turns and one Python and one JavaScript helper. Real provider latency, durable write latency and restart recovery are outside these measurements.
 

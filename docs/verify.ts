@@ -17,6 +17,10 @@ export async function verifyPublication(origin: string, revision?: string, local
   const read = async (path: string) => {
     const response = await fetch(new URL(path, origin), {signal: AbortSignal.timeout(10000)})
     assert.equal(response.status, 200, path)
+    if (path.startsWith('/markdown/')) {
+      const canonical = new URL(path.slice('/markdown'.length), publication.documentationOrigin)
+      assert.equal(response.headers.get('link'), '<' + canonical.href + '>; rel="canonical"', path)
+    }
     return response.text()
   }
   const publication = JSON.parse(await read('/publication.json')) as PublicationOrigins & {runtime: string}
@@ -43,9 +47,25 @@ export async function verifyPublication(origin: string, revision?: string, local
     const [html, markdown] = await Promise.all([read(path), read('/markdown' + (path === '/' ? '' : path))])
     assert.match(html, /<h1/)
     const ids = new Set<string>()
-    new Parser({onopentag(_tag, attributes) {
+    const metadata = new Map<string, string>()
+    new Parser({onopentag(tag, attributes) {
       if (attributes.id) ids.add(attributes.id)
+      if (tag === 'link' && attributes.rel === 'canonical') metadata.set('canonical', attributes.href!)
+      if (tag === 'meta' && attributes.content) metadata.set(attributes.property ?? attributes.name!, attributes.content)
     }}).end(html)
+    const canonical = new URL(path, publication.documentationOrigin).href
+    assert.equal(metadata.get('canonical'), canonical, path)
+    assert.equal(metadata.get('og:url'), canonical, path)
+    assert.equal(metadata.get('twitter:card'), 'summary_large_image', path)
+    const image = new URL(metadata.get('og:image')!)
+    assert.equal(image.origin, publication.documentationOrigin)
+    assert.equal(metadata.get('twitter:image'), image.href)
+    if (path === '/reference/patterns/react') {
+      const card = await fetch(new URL(image.pathname, origin), {signal: AbortSignal.timeout(10000)})
+      assert.equal(card.headers.get('content-type'), 'image/png')
+      const png = Buffer.from(await card.arrayBuffer())
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630])
+    }
     anchors.set(path, ids)
     pages.set(path, markdown)
     for (const block of markdown.matchAll(/^([ \t]*)(`{3,}|~{3,})([\w-]*)[^\n]*\n([\s\S]*?)^\1\2[ \t]*$/gm)) {
@@ -106,15 +126,23 @@ export async function verifyPublication(origin: string, revision?: string, local
   const expected = Object.entries(routes).map(([id, {method, path}]) => [id, method, path])
   assert.deepEqual(published.sort(), expected.sort(), 'Each listener operation must appear exactly once with its method and path')
   assert.ok(search.length > 0, 'Search must find the documented recovery contract')
-  assert.ok(sitemap.includes(new URL('/quickstart', publication.documentationOrigin).href))
+  const urls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]!)
+  assert.deepEqual(urls.sort(), paths.map(path => new URL(path, publication.documentationOrigin).href).sort(),
+    'The agent index and sitemap must cover the same canonical pages')
   assert.ok(robots.includes(new URL('/sitemap.xml', publication.documentationOrigin).href))
   const client = new Client({name: 'berry-documentation-check', version: '1.0.0'}, {capabilities: {}})
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL('/api/mcp', origin)))
     const tools = await client.listTools()
     assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ['get_page', 'list_pages', 'search'])
-    const found = await client.callTool({name: 'search', arguments: {query: 'request identity'}})
-    assert.notEqual(found.isError, true)
+    for (const [query, expected] of [['How do I resume an AI agent after a crash?', '/recovery'],
+      ['berry.skills', '/packages'], ['Clodex', '/use-cases']] as const) {
+      const found = await client.callTool({name: 'search', arguments: {query}})
+      const result = found.content[0]
+      assert.ok(!found.isError && result?.type === 'text', query)
+      const hits = JSON.parse(result.text) as {type: string; url: string}[]
+      assert.ok(hits.filter(hit => hit.type === 'page').slice(0, 3).some(hit => hit.url === expected), query)
+    }
     const page = await client.callTool({name: 'get_page', arguments: {url: '/quickstart'}})
     assert.notEqual(page.isError, true)
     assert.ok(JSON.stringify(page.content).includes(publication.runtime))

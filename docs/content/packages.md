@@ -1,4 +1,5 @@
 ---
+updated: "2026-12-17"
 title: Packages
 description: Declare a package, share its routines and deploy a revision to a runtime.
 ---
@@ -77,3 +78,27 @@ Use `berry session start example.echo --persist --input '{"name":"Ada"}' --json`
 Open **Packages** in [Berry Shell](/shell) to inspect a package and its deployment history, select an earlier deployment or remove the active name. Rollback creates a deployment pointing at the earlier digest. A dependency pinned by digest keeps that identity. A `*` dependency resolves through the active name for a new admission. Sessions already admitted keep their captured package identities.
 
 The host management API serves `GET /packages`, `POST /packages` (store an unnamed dependency blob), `GET /packages/:name` and `GET /packages/:name/deployments`. Deploy to `PUT /packages/:name` with an archive or a stored digest. Roll back with `POST /packages/:name/rollback` and a `deploymentId`. `DELETE /packages/:name` removes the name. `DELETE /packages/:name/deployments/:id` deletes an inactive history entry. These operations require the runtime management credential.
+
+## Use Agent Skills and MCP together
+
+An Agent Skill supplies instructions for a task. An MCP server exposes tools the agent can call. For example, a review skill can describe which release notes to check, while the [Berry documentation server](/agents#connect-through-mcp) lets the agent look up the current API.
+
+The [Berry Shell manifest](https://github.com/turing-machines/berry/blob/main/agents/shell/berry.json) declares both packages. From a project under `examples/` in a Berry checkout, use the same relative paths in `berry.json`.
+
+```json
+{
+  "main": "review.md",
+  "dependencies": {
+    "berry.skills": "../../packages/skills",
+    "berry.mcp": "../../packages/mcp"
+  }
+}
+```
+
+In `review.md`, list `berry.skills/skill_list`, `berry.skills/skill_read` and `berry.mcp` under `tools`. Grant only the file and network access this task requires.
+
+1. Call `skill_list` to discover skills. Use `skill_read` to read the selected `SKILL.md` and any required reference.
+2. Use `mcp_list` to inspect the documentation server. Call its `search` tool through `mcp_call` with the query `crash recovery`.
+3. Read the matching [recovery guide](/recovery) with `get_page`, check the claim against the guide and close the connection with `mcp_close`.
+
+The [berry.skills package](https://github.com/turing-machines/berry/tree/main/packages/skills) reads bundled skills and workspace skills under `.agents/skills` or `.claude/skills`. Loading instructions does not grant permission to invoke tools.

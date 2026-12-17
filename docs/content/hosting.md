@@ -1,5 +1,6 @@
 ---
-title: Choose where to run an agent
+updated: "2026-12-17"
+title: Run locally or use a self-hosted Berry runtime
 description: Run locally or host Berry yourself. Berry Cloud is unavailable (TBA).
 ---
 

@@ -105,7 +105,11 @@ export async function generateDocumentation(directory: string, origins: Publicat
   // Use the same Minimalism tokens as the Console for both color schemes.
   await writeFile(join(directory, 'minimalism.css'), styleSheet('minimalism') + '\n' + await readFile(join(root, documentationTheme), 'utf8'))
   const dirty = Boolean(execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {cwd: root, encoding: 'utf8'}).trim())
-  await writeFile(join(directory, 'publication.json'), JSON.stringify({runtime: revision, dirty, ...origins}, null, 2) + '\n')
+  const publicRevision = process.env.BERRY_DOCS_PUBLIC_REVISION
+  if (publicRevision && !/^[a-f0-9]{40}$/.test(publicRevision)) throw new Error('Invalid public source revision')
+  const repository = 'https://github.com/turing-machines/berry'
+  const sourceUrl = publicRevision ? repository + '/tree/' + publicRevision : repository
+  await writeFile(join(directory, 'publication.json'), JSON.stringify({runtime: revision, sourceUrl, dirty, ...origins}, null, 2) + '\n')
   const page = async (slug: string, title: string, description: string, body: string, folder = generated, extension = '.md') => {
     await writeFile(join(folder, slug + extension), `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`)
   }
@@ -120,6 +124,11 @@ export async function generateDocumentation(directory: string, origins: Publicat
   const patterns = join(root, 'packages/authoring/patterns')
   const patternLinks = (body: string) => body.replace(/`patterns\.([a-z_]+)`/g, (_, id: string) =>
     '[`patterns.' + id + '`](/reference/' + (id === 'composition_patterns' ? 'patterns' : 'patterns/' + id) + ')')
+  const patternNames: Record<string, string> = {
+    react: 'ReAct', ircot: 'IRCoT', lats: 'LATS', pal: 'PAL', memgpt: 'MemGPT', rewoo: 'ReWOO',
+    alphaevolve: 'AlphaEvolve', llm_compiler: 'LLM Compiler', self_rag: 'Self-RAG', code_act: 'CodeAct',
+    retrieval_augmented_generation: 'Retrieval-augmented generation (RAG)',
+  }
   await mkdir(join(generated, 'patterns'), {recursive: true})
   for (const file of (await readdir(patterns)).sort()) {
     if (!file.endsWith('.md')) continue
@@ -127,7 +136,7 @@ export async function generateDocumentation(directory: string, origins: Publicat
     const source = frontmatter(await readFile(join(patterns, file), 'utf8'))!
     const description = /^description: (.+)$/m.exec(source.yaml)![1]!
     if (id === 'composition_patterns') {
-      await page('patterns', 'Agent design patterns', description, patternLinks(source.body))
+      await page('patterns/index', 'Agent design patterns', description, patternLinks(source.body))
       continue
     }
     const body = source.body.replace(/^```markdown\n(---\n[\s\S]*?)\n```$/gm, (block, routine: string) => {
@@ -135,7 +144,9 @@ export async function generateDocumentation(directory: string, origins: Publicat
       return '**Required for `' + parsed.name + '`**' +
         (parsed.tools.length ? ' — tools ' + parsed.tools.map(name => '`' + name + '`').join(', ') : '') + '.\n\n' + block
     })
-    await page('patterns/' + id, 'patterns.' + id, description, patternLinks(body))
+    const name = patternNames[id] ?? id.charAt(0).toUpperCase() + id.slice(1).replaceAll('_', ' ')
+    await page('patterns/' + id, name + ' agent pattern', description,
+      '[Agent design patterns](/reference/patterns) · `patterns.' + id + '`\n\n' + patternLinks(body))
   }
   const echoDirectory = join(root, 'examples/echo')
   const echoManifest = await readFile(join(echoDirectory, manifestFilename), 'utf8')

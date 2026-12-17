@@ -1,9 +1,10 @@
 ---
+updated: "2026-12-17"
 title: Build and run AI agents
 description: How routines, sessions and tools fit together in Berry.
 ---
 
-Berry runs agents built from models and code. Define the agent as [routines](/routines), choose the tools it may use and start a [session](/sessions). The same agent can run locally or on your own server. Berry Cloud is unavailable (TBA). [Hosting](/hosting)
+Berry is an open-source runtime for AI agents written in Markdown, JavaScript, TypeScript or Python. Define the agent as [routines](/routines), choose the tools it may use and start a [session](/sessions). The same agent can run locally or on your own server. Berry Cloud is unavailable (TBA). [Hosting](/hosting)
 
 | To | Use |
 | --- | --- |
@@ -13,6 +14,8 @@ Berry runs agents built from models and code. Define the agent as [routines](/ro
 | Read a file, start a process or use an external service | [Host tools](/external-tools) |
 | Start work in parallel or give a branch its own address | [Calls](/calls) and [threads](/threads) |
 | Send input, follow output or reconnect from another client | [SDK](/sdk) |
+
+Explore [agent design patterns](/reference/patterns), [use MCP tools with Agent Skills](/packages#use-agent-skills-and-mcp-together) or [resume a session after a crash](/recovery).
 
 ## Runtime primitives
 

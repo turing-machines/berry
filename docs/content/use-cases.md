@@ -1,4 +1,5 @@
 ---
+updated: "2026-12-17"
 title: Use cases
 description: Choose an execution pattern for the work your agent needs to do.
 ---
@@ -15,3 +16,9 @@ description: Choose an execution pattern for the work your agent needs to do.
 | Integrate with an application | Connect the application through the SDK. Expose a session interface or publish assets when users need an interactive view. [SDK](/sdk) |
 
 The host supplies each model, external connection and execution environment. Declare the operations the agent needs and grant them on the runtime where the session will run. [Models and tools](/models#give-the-agent-a-tool)
+
+## Clodex coding agent
+
+[Clodex](https://github.com/turing-machines/berry/tree/main/agents/clodex) runs a coding session with a separate read-only reviewer. Follow the main routine in `session.mjs`, the coding instructions in `clodex.md` and the reviewer in `review.md`. The [Clodex engineering article](https://strawberry.ai/engineering/clodex/) describes the original implementation and the 1,000-session stress test.
+
+For other ways to coordinate agents, compare the [agent design patterns](/reference/patterns).

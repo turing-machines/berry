@@ -1,7 +1,10 @@
 ---
-title: Execution and recovery guarantees
-description: What survives a disconnect, loss of a worker, restart or cancellation, and how to resume safely.
+updated: "2026-12-17"
+title: Resume an AI agent after a crash
+description: Crash recovery for persistent sessions, human approval waits and tool calls with an unknown outcome.
 ---
+
+A persistent Berry session can resume after a runtime restart. Start with `--persist`, keep the session ID and reopen the same store. If an external tool may have acted, check its receipt before retrying. [Try a runtime restart](#try-a-runtime-restart).
 
 A start receipt identifies accepted work. Store its runtime and session ID to reconnect. For streams, keep the last position your application processed. The SDK identifies each submission automatically. If your application must redeliver a command after a process restart, persist the command with its request ID before sending it.
 

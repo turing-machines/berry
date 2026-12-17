@@ -6,7 +6,9 @@ import {source} from '@/lib/source'
 import type {ReactNode} from 'react'
 
 export const metadata = {
-  title: {default: 'Berry documentation', template: '%s · Berry'},
+  title: {default: 'Berry Runtime documentation', template: '%s · Berry Docs'},
+  robots: 'max-image-preview:large',
+  icons: {icon: '/berry.png'},
   description: 'Build and run agents on your computer or on your own servers. Berry Cloud (TBA).',
 }
 

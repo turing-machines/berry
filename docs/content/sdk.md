@@ -1,6 +1,7 @@
 ---
-title: Use the Berry SDK
-description: Start an agent, follow its output and read a saved result from your application.
+updated: "2026-12-17"
+title: Use the Berry SDK with Python or TypeScript
+description: Use the Python SDK or TypeScript SDK to start an agent, follow its output and read a saved result.
 ---
 
 Use the SDK to start a session on a selected runtime, stream its events and retrieve the same session later. The examples use the Echo starter so you can run them without a model.

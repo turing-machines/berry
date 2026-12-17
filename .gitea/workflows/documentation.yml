@@ -1,10 +1,16 @@
 name: Documentation publication
 on:
   workflow_dispatch:
+    inputs:
+      public_revision:
+        description: Matching commit on github.com/turing-machines/berry
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
 env:
+  BERRY_DOCS_PUBLIC_REVISION: ${{ inputs.public_revision }}
   BERRY_PUBLIC_ENVIRONMENT: deploy/public/production.json
   BERRY_REGISTRY: ${{ vars.BERRY_REGISTRY }}
   BERRY_REGISTRY_USER: ${{ vars.BERRY_REGISTRY_USER }}
