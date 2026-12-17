@@ -1,3 +1,5 @@
+import {Client} from '@modelcontextprotocol/sdk/client/index.js'
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js'
 import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
@@ -24,6 +26,19 @@ async function qualifyCLIInstallers(files: string, directory: string, repository
   const {executable, node, entry, install, launch} = await installCLI(files, directory, repository.origin)
   // An updater already installed on a user's machine launches this exact bin.
   assert.equal(entry, join(dirname(node), 'node_modules/@berry/cli/berry.js'))
+  // An empty cache and an offline download host distinguish discovery from
+  // the first actual use, even on a runner with Playwright already installed.
+  const cache = join(directory, 'browser-cache')
+  await mkdir(cache)
+  const client = new Client({name: 'cli-qualification', version: '1'})
+  try {
+    await client.connect(new StdioClientTransport({command: node, args: [join(dirname(entry), 'adapters/browser/server.mjs')],
+      cwd: directory, env: {PLAYWRIGHT_BROWSERS_PATH: cache, PLAYWRIGHT_DOWNLOAD_HOST: repository.origin}}))
+    const {tools} = await client.listTools()
+    assert.ok(tools.some(tool => tool.name === 'browser_tabs'))
+    assert.deepEqual(await readdir(cache), [])
+    await assert.rejects(client.callTool({name: 'browser_tabs', arguments: {action: 'list'}}), /Chromium installation failed/)
+  } finally {await client.close()}
   await install(false)
   repository.corruptNextArchive()
   await assert.rejects(install(true), /checksum mismatch/)
@@ -103,6 +118,7 @@ export async function qualifyCLI(output: string, directory: string, tests: reado
       assert.deepEqual(Object.keys(commands).filter(command => !exercised.has(command)), [], 'CLI commands missing a successful scenario')
       console.log('Verified ' + exercised.size + ' CLI commands through installed-package scenarios')
       // The native receipt covers the same package manifest used by the updater.
+      assert.ok(!bootstrap.manifest.entries.some(file => file.path.startsWith('browsers/')), 'Chromium must stay outside the CLI archive')
       assert.ok(isDeepStrictEqual(bootstrap.manifest, manifestSubtree(candidate.manifest, 'runtime')),
         'Bootstrap and incremental updates must install the same runtime tree')
       await writeFile(join(output, 'qualified.json'), JSON.stringify({revision: release.revision, host: target, packages: {[target]: candidate.identity}}) + '\n')

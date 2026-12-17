@@ -19,6 +19,7 @@ import {ProcessTransport} from './transport.ts'
 import {mcpConfiguration, mcpOperations, type MCPConfiguration} from './configuration.ts'
 
 export type MCPAccess = Readonly<{scope: string; onDemand?: true; scopedContext?: true; reconnect?: boolean; fetch?: typeof fetch;
+  callSetupMs?: number
   secret?(name: string, destination: string, signal: AbortSignal): Promise<{value: string; version: string}>
   stdio?(signal: AbortSignal, environment: Readonly<Record<string, string>>): Promise<ProcessHandle>
   // The transport may use or report rejection of its selected grant.
@@ -279,7 +280,8 @@ export class MCPConnection extends Resource {
   }
 
   async call(input: Target & Readonly<{arguments: Value; scope?: string}>, signal: AbortSignal): Promise<MCPReply> {
-    signal = AbortSignal.any([signal, this.#lifetime.signal, AbortSignal.timeout(60000)])
+    const timeout = 60000 + (this.#access.callSetupMs ?? 0)
+    signal = AbortSignal.any([signal, this.#lifetime.signal, AbortSignal.timeout(timeout)])
     let selected: MCPTool
     let validate: ReturnType<typeof documentValidator> | undefined
     let args: Record<string, Value>
@@ -305,7 +307,7 @@ export class MCPConnection extends Resource {
     try {
       const reply = await this.#requests.run(signal, () => this.#client.callTool({name: selected.name, arguments: args,
         ...(this.#access.scopedContext && input.scope && {_meta: {berryScope: input.scope}}),
-        ...(tasks ? {task: {}} : {})}, {toolDefinition, signal, timeout: 60000, maxTotalTimeout: 60000, allowInputRequired: true}))
+        ...(tasks ? {task: {}} : {})}, {toolDefinition, signal, timeout, maxTotalTimeout: timeout, allowInputRequired: true}))
       if (tasks) {
         const receipt = CreateTaskResultSchema.safeParse(reply)
         if (receipt.success) return {task: receipt.data.task}

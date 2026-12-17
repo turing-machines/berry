@@ -48,7 +48,6 @@ jobs:
         with: {persist-credentials: false, fetch-depth: 0}
       - uses: ./.gitea/actions/toolchain
       - uses: ./.gitea/actions/ci-cache
-        with: {browser: 'true'}
       - name: Install CLI dependencies
         run: npm run dependencies:install
       - name: Verify the updater

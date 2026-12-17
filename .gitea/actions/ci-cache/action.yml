@@ -1,30 +1,22 @@
 name: Berry CI cache
 description: Reuse local downloads and build objects through their existing integrity owners
-inputs:
-  browser:
-    description: Retain browser downloads
-    default: 'false'
 runs:
   using: composite
   steps:
     - name: Select persistent runner caches
       shell: bash
-      env:
-        BERRY_CI_CACHE_BROWSER: ${{ inputs.browser }}
       run: |
         node --input-type=module <<'JS'
         import {appendFileSync} from 'node:fs'
         import {join} from 'node:path'
         const workspace = process.env.GITHUB_WORKSPACE, root = process.env.BERRY_CI_CACHE_ROOT
         if (!workspace || !root) throw new Error('CI requires its workspace and persistent cache root')
-        const browser = process.env.BERRY_CI_CACHE_BROWSER === 'true' && !process.env.PLAYWRIGHT_BROWSERS_PATH
         appendFileSync(process.env.GITHUB_ENV, [
           'BERRY_BUILD_CACHE=' + join(root, 'build'),
           'BERRY_BUILD_CACHE_BYTES=17179869184',
           'NPM_CONFIG_CACHE=' + join(root, 'npm'),
           'NPM_CONFIG_PREFER_OFFLINE=true',
-          ...browser ? ['PLAYWRIGHT_BROWSERS_PATH=' + join(root, 'browsers')] : [],
           '',
         ].join('\n'))
-        console.log(JSON.stringify({event: 'ci.cache.selected', root, browser}))
+        console.log(JSON.stringify({event: 'ci.cache.selected', root}))
         JS

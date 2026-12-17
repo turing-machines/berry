@@ -1,5 +1,7 @@
 import {fileURLToPath} from 'node:url'
 
+export const browserInstallTimeout = 10 * 60 * 1000
+
 export const browserTools = [
   'browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
   'browser_press_key', 'browser_select_option', 'browser_file_upload', 'browser_tabs',

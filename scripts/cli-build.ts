@@ -1,10 +1,9 @@
 import {fileURLToPath} from 'node:url'
 import {execFileSync, spawn, spawnSync} from 'node:child_process'
 import {appendFile, cp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
-import {basename, dirname, isAbsolute, join, resolve, sep} from 'node:path'
+import {dirname, join, resolve} from 'node:path'
 import {packageTarget} from '../adapters/distribution/release.ts'
 import {stagePty} from '../adapters/computer/native-build.ts'
-import {bundledBrowsers, bundledChromium} from '../adapters/browser/distribution.ts'
 import {nodeDistribution, extractNodeDistribution} from '../adapters/computer/node-distribution.ts'
 import {windowsTar} from '../adapters/distribution/download.ts'
 import {guardWorkload, workloadWorkers} from './workload.ts'
@@ -50,13 +49,11 @@ export async function buildCLI(output: string, channel: ReleaseChannel) {
     const receipt = JSON.parse(await readFile(join(directory, 'npm/receipt.json'), 'utf8')) as {filename: string}
     await execute(process.execPath, [npm, 'install', '--prefix', bundle, '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--prefer-offline',
       `--os=${platform}`, `--cpu=${arch}`, join(directory, 'npm', receipt.filename)])
-    // Stage disjoint subtrees (native binaries, Chromium, Node + npm) concurrently.
     await Promise.all([
       (async () => {
         stagePty(bundle, platform, arch)
         await rm(join(bundle, 'node_modules/.package-lock.json'))
       })(),
-      stageCLIBrowsers(bundle),
       nodeArchive.then(async distribution => {
         await cp(join(artifact, distribution.name, binary), join(bundle, platform === 'win32' ? 'node.exe' : 'node'))
         if (platform === 'linux') {
@@ -93,7 +90,7 @@ export async function buildCLI(output: string, channel: ReleaseChannel) {
     const posixFlags = process.platform === 'linux' ? ['--sort=name', '--mtime=@0', '--owner=0', '--group=0',
       '--numeric-owner', '--format=posix', '--pax-option=delete=atime,delete=ctime'] : []
     // Parallel rsyncable gzip keeps bootstrap packaging fast and preserves chunk
-    // reuse across releases for unchanged Node and Chromium bytes inside the tarball.
+    // reuse across releases for unchanged files inside the tarball.
     const pigz = process.platform === 'linux' && spawnSync('pigz', ['--version'], {stdio: 'ignore'}).status === 0
     if (pigz) await execute('tar', [...posixFlags, '-I', `pigz -1 -n -R -p ${workloadWorkers()}`, '-cf', tarball, '-C', bundle, '.'])
     else await execute('tar', [...posixFlags, '-czf', tarball, '-C', bundle, '.'], {...process.env, GZIP: '-1'})
@@ -107,27 +104,6 @@ export async function buildCLI(output: string, channel: ReleaseChannel) {
   await writeFile(join(directory, 'release.json'), JSON.stringify({id: 'cli', version: '1', ...source, targets: [target]}) + '\n')
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, 'target=' + target + '\n')
   return directory
-}
-
-// Cache the browser distribution selected by this Playwright install on this host.
-// The pinned Playwright CLI owns download selection and its shared installation
-// cache. Stage only the directories in its plan, even if other versions coexist.
-export async function stageCLIBrowsers(bundle: string) {
-  const browsers = bundledBrowsers(bundle)
-  const args = [join(bundle, 'node_modules/playwright-core/cli.js'), 'install', 'chromium', '--no-shell', '--no-remove']
-  const options = {cwd: bundle, windowsHide: true, encoding: 'utf8', timeout: 30000} as const
-  const plan = execFileSync(process.execPath, [...args, '--dry-run'], options)
-  const directories = Array.from(plan.matchAll(/^\s*Install location:\s*(.+)$/gm), match => match[1]!.trim())
-  const executable = execFileSync(process.execPath, ['-p', "require('playwright-core').chromium.executablePath()"], options).trim()
-  const chromium = directories.find(directory => executable.startsWith(directory + sep))
-  if (!chromium || !directories.every(isAbsolute)) throw new Error('Unexpected Playwright installation plan')
-  execFileSync(process.execPath, args, {...options, stdio: 'inherit', timeout: 1200000})
-  await mkdir(browsers)
-  for (const directory of directories) {
-    if (directory === chromium && process.platform === 'win32')
-      await cp(dirname(executable), dirname(bundledChromium(browsers, executable)), {recursive: true, verbatimSymlinks: true})
-    else await cp(directory, join(browsers, basename(directory)), {recursive: true, verbatimSymlinks: true})
-  }
 }
 
 if (import.meta.main) {

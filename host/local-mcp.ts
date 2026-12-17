@@ -1,4 +1,4 @@
-import {headlessBrowser} from '../adapters/browser/guest.ts'
+import {browserInstallTimeout, headlessBrowser} from '../adapters/browser/guest.ts'
 import type {CredentialSource} from './credential-access.ts'
 import {randomBytes} from 'node:crypto'
 import {dirname, resolve} from 'node:path'
@@ -13,7 +13,8 @@ import {revisionKey, secretRevision} from '../adapters/secrets/revision.ts'
 import type {Logger} from '../utils/log.ts'
 import {MCPConnections} from '../adapters/mcp/connections.ts'
 
-export type LocalMCPServer = Readonly<{configuration: MCPConfiguration; directory: string; credentials: CredentialSource; scope?: string; onDemand?: true; scopedContext?: true}>
+export type LocalMCPServer = Readonly<{configuration: MCPConfiguration; directory: string; credentials: CredentialSource; scope?: string}
+  & Pick<MCPAccess, 'onDemand' | 'scopedContext' | 'callSetupMs'>>
 
 // The placement selects each server's working directory and credential source.
 // A private shell service never lends its credential to an operator config file.
@@ -25,13 +26,14 @@ export async function localMCP(path: string | undefined, credentials: Credential
     for (const configuration of await configuredMCP(file, signal)) servers.push({configuration, directory: dirname(file), credentials})
   }
   if (browserDirectory && !servers.some(item => item.configuration.id === 'browser'))
-    servers.push({configuration: sandbox ? headlessBrowser('/usr/local/bin/node', '/opt/berry/adapters/browser/server.mjs') : headlessBrowser(), directory: browserDirectory, credentials: {}, onDemand: true, scopedContext: true})
+    servers.push({configuration: sandbox ? headlessBrowser('/usr/local/bin/node', '/opt/berry/adapters/browser/server.mjs') : headlessBrowser(),
+      directory: browserDirectory, credentials: {}, onDemand: true, scopedContext: true, callSetupMs: browserInstallTimeout})
   return connections(servers, log, custody, sandbox)
 }
 
 function connections(servers: readonly LocalMCPServer[], log?: Logger, custody?: string, sandbox?: DockerSandboxResource): MCPConnections {
   let key: Buffer | undefined
-  const accounts = servers.map(({configuration, directory, credentials, scope, onDemand, scopedContext}) => {
+  const accounts = servers.map(({configuration, directory, credentials, scope, onDemand, scopedContext, callSetupMs}) => {
     const http = configuration.transport === 'http'
     if (http && configuration.authorization) throw new Error('This MCP account requires a managed OAuth supplier')
     const destination = http ? 'mcp:' + new URL(configuration.url).href : 'process'
@@ -48,7 +50,8 @@ function connections(servers: readonly LocalMCPServer[], log?: Logger, custody?:
       key ??= custody === undefined ? randomBytes(32) : revisionKey(custody)
       return {value, version: secretRevision(key, name, value)}
     }
-    const access: MCPAccess = {scope: (scope ?? resolve(directory)) + '/' + configuration.id, ...(onDemand || sandbox && !http ? {onDemand: true} : {reconnect: true}), ...(scopedContext && {scopedContext}), secret,
+    const access: MCPAccess = {scope: (scope ?? resolve(directory)) + '/' + configuration.id,
+      ...(onDemand || sandbox && !http ? {onDemand: true} : {reconnect: true}), ...(scopedContext && {scopedContext}), ...(callSetupMs && {callSetupMs}), secret,
       ...(!http && {async stdio(stop: AbortSignal, environment: Readonly<Record<string, string>>) {
         if (!configuration.command) throw new Error('Local MCP stdio requires an operator-selected executable')
         const cwd = resolve(directory, configuration.cwd ?? '.')

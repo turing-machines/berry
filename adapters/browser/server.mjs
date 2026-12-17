@@ -1,19 +1,21 @@
+import {execFile} from 'node:child_process'
 import {existsSync} from 'node:fs'
-import {dirname} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {promisify} from 'node:util'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js'
 import {Server} from '@modelcontextprotocol/sdk/server/index.js'
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {CallToolRequestSchema, ListToolsRequestSchema} from '@modelcontextprotocol/sdk/types.js'
-import {bundledBrowsers, bundledChromium} from './distribution.ts'
+import {chromium} from 'playwright-core'
+import playwrightMCP from '@playwright/mcp'
+import core from 'playwright-core/lib/coreBundle'
+import {browserInstallTimeout} from './guest.ts'
+import {Logger} from '../../utils/log.ts'
 
-// The shipped Node and browser belong to the same immutable release.
-const browserRoot = bundledBrowsers(dirname(process.execPath))
-const bundled = existsSync(browserRoot)
-if (bundled) process.env.PLAYWRIGHT_BROWSERS_PATH = browserRoot
-const {chromium} = await import('playwright-core')
-const {default: {createConnection}} = await import('@playwright/mcp')
-const executablePath = bundled ? bundledChromium(browserRoot, chromium.executablePath()) : chromium.executablePath()
+const {createConnection} = playwrightMCP
+const log = new Logger({level: 'trace', sink: {write: record => process.stderr.write(JSON.stringify(record) + '\n')},
+  timestamp: () => new Date().toISOString(), monotonic: () => performance.now()}).scope('browser')
 const maxContexts = (() => {
   const n = Number(process.env.BERRY_BROWSER_MAX_CONTEXTS ?? 16)
   return Number.isSafeInteger(n) && n >= 1 && n <= 64 ? n : 16
@@ -63,22 +65,42 @@ async function listTools() {
 // share tabs, cookies, storage or active-tab focus.
 let browser, openingBrowser
 const contexts = new Map()
-let closing = false
+const lifetime = new AbortController()
 
 function ensureBrowser() {
-  if (closing) return Promise.reject(new Error('Browser server is closing'))
+  if (lifetime.signal.aborted) return Promise.reject(new Error('Browser server is closing'))
   if (browser?.isConnected()) return Promise.resolve(browser)
-  return openingBrowser ??= chromium.launch({
-    headless: true, executablePath,
+  return openingBrowser ??= launchBrowser().finally(() => {openingBrowser = undefined})
+}
+
+async function launchBrowser() {
+  // During extraction the executable can appear before its DLLs. Playwright
+  // owns both the completion marker and the lock shared by concurrent runtimes.
+  const {registry, browserDirectoryToMarkerFilePath} = core.registry
+  const {directory} = registry.findExecutable('chromium')
+  if (!existsSync(browserDirectoryToMarkerFilePath(directory))) {
+    const cli = fileURLToPath(new URL('cli.js', import.meta.resolve('playwright-core/package.json')))
+    try {
+      // Capture installer output. Stdout belongs exclusively to MCP.
+      await log.measure('chromium.install', {processId: process.pid}, () =>
+        promisify(execFile)(process.execPath, [cli, 'install', 'chromium', '--no-shell', '--no-remove'],
+          {windowsHide: true, signal: lifetime.signal, timeout: browserInstallTimeout}))
+    } catch (cause) {
+      lifetime.signal.throwIfAborted()
+      throw new Error('Chromium installation failed. Check your internet connection and Playwright cache permissions, then retry.', {cause})
+    }
+  }
+  lifetime.signal.throwIfAborted()
+  const launched = await chromium.launch({
+    headless: true, executablePath: chromium.executablePath(),
     ...(process.platform === 'linux' ? {args: ['--no-sandbox', '--disable-dev-shm-usage']} : {}),
-  }).then(launched => {
-    browser = launched
-    launched.once('disconnected', () => {
-      if (browser === launched) browser = undefined
-      contexts.clear()
-    })
-    return launched
-  }).finally(() => {openingBrowser = undefined})
+  })
+  browser = launched
+  launched.once('disconnected', () => {
+    if (browser === launched) browser = undefined
+    contexts.clear()
+  })
+  return launched
 }
 
 async function closePeer(peer) {
@@ -94,7 +116,7 @@ function acquireContext(scope) {
   const opening = (async () => {
     const active = await ensureBrowser()
     const context = await active.newContext()
-    if (closing) {
+    if (lifetime.signal.aborted) {
       await context.close().catch(() => {})
       throw new Error('Browser server is closing')
     }
@@ -128,7 +150,7 @@ async function releasePrefix(prefix) {
 let shutdown
 function closeAll() {
   if (shutdown) return shutdown
-  closing = true
+  lifetime.abort()
   return shutdown = (async () => {
     const all = [...contexts.values()]
     contexts.clear()
@@ -152,6 +174,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     return {isError: true, content: [{type: 'text', text: 'Browser context limit reached. Wait for other threads or sessions to finish before opening another browser.'}]}
   }
   const peer = await pending
+  extra.signal.throwIfAborted()
   return peer.client.callTool({name: request.params.name, arguments: request.params.arguments}, undefined, {signal: extra.signal, timeout: 60000})
 })
 server.fallbackNotificationHandler = async notification => {
