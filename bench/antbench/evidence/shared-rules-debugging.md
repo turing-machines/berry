@@ -55,3 +55,19 @@ reading. Debugged on tunnel and boulder only.
 The comparison of ants' rules still uses the load's travel, which the developer chose; only the
 learner's measure is the model's.
 
+## Fourth round: learning without a measure to learn from
+
+The exam of `ba6acc6` gave 42.7%, 51.1% and 33.5%. In `c38db4a` the interpreter learns what
+moving each way does to every quantity the ant senses, is drawn to places it has seldom been and
+to moves it cannot yet predict, and uses the model's measure only to weigh those outcomes.
+Debugged on tunnel and boulder only; not played on paper Gates.
+
+| Game | Task | Commit | What it showed | Change |
+| --- | --- | --- | --- | --- |
+| `20261218T191640Z-975530` | tunnel, 20 min | `c38db4a` | Every rule set used the learned direction. The load moved in about 13% of held readings, less than the 22–27% of the version that rewards going where the ant pulls, still back and forth, and not at all in the last three minutes. The eight directions ended nearly equal in worth for every ant. 16.5% of the way. | none |
+| `20261218T194243Z-bd2302` | boulder, 10 min cap | `c38db4a` | Success in 282 s. | none |
+
+Across the four rounds the tunnel games gave 10–18% of the way whatever the learner was. What
+moved a load in these games was ants pulling the way the load already went; each ant choosing
+its own direction, by any rule, leaves fewer than the required lifters pulling one way.
+

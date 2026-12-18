@@ -1,0 +1,12 @@
+{
+ "verified": true,
+ "success": true,
+ "ticks": 2824,
+ "runId": "58ff2f74ecb19005",
+ "progress": {
+  "wayToGoal": 0.6712,
+  "gates": 0,
+  "gatesTotal": 0
+ },
+ "expectedConfig": true
+}

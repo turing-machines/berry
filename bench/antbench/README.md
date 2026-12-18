@@ -70,11 +70,11 @@ the condition, and the manifest and report name them. Compare games only within 
 - `--culture` gives every seat the same model and no shell. The model writes rules for the ant's
   reflexes in a small rule language ([agent/revise.md](agent/revise.md)); an interpreter applies
   them to the ant's own senses at every reading ([agent/culture.mjs](agent/culture.mjs)). At
-  every reading the interpreter also learns what each body direction is worth to the ant. The
-  model writes a measure of how well things stand, from quantities the ant senses; when the
-  measure rose while the ant moved, the way it moved gains worth and the opposite way loses it,
-  and the direction the ant pulled in without going that way loses worth. Rules can act on the
-  direction learned, and the measure spreads and is undone with the rules. Every 90 s the seat
+  every reading the interpreter also learns, without a reward, what moving each way does to
+  every quantity the ant senses, how wrong its guesses were, and how seldom the ant has been
+  where a move took it. The model writes a measure from those quantities, which only weighs the
+  outcomes learned; rules can act on the direction worth most, and the measure spreads and is
+  undone with the rules. Every 90 s the seat
   measures the load's travel while the ant held it: how much nearer to or farther from the ant's
   own start the load carried the ant, with its sign, so going back and forth earns nothing. An
   ant shows its rules and their score in its signal, takes over a neighbour's rules when they
