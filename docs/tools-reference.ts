@@ -45,6 +45,8 @@ function parameters(schema: Readonly<Record<string, unknown>>): string {
         ...Array.isArray(branch.required) ? branch.required : []]})
     }).join(' **or** ')
   }
+  if (!isObject(schema.properties) && schema.type !== undefined && schema.type !== 'object')
+    return '`' + typeOf(schema).replaceAll('|', '\\|') + '`'
   const required = Array.isArray(schema.required) ? schema.required : []
   const fields = Object.entries((schema.properties ?? {}) as Record<string, Schema>)
   fields.sort(([a], [b]) => Number(required.includes(b)) - Number(required.includes(a)))

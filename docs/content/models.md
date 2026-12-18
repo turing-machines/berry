@@ -50,4 +50,4 @@ List a host operation, local routine or dependency entry under `tools`. For exam
 
 [Connect a routine to a tool](/routines#let-the-routine-choose-when-to-call) · [Native operations](/tools) · [Host tools](/external-tools)
 
-In [Berry Shell](/shell#models-and-packages), `/model` selects a session slot and `/effort` adjusts a supported setting. Runtime-wide defaults are managed separately in the Runtime panel.
+In [Berry Shell](/shell#models-and-packages), `/model` selects a session slot and `/effort` adjusts a supported setting. On `berry.code` chats, those choices also save as Shell-level preferences in `shell.sqlite` for subsequent new `berry.code` chats without mutating runtime-wide defaults, which are managed separately in `/runtime` (selecting a new runtime default generation model clears a saved Shell model override).

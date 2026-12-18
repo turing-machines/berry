@@ -63,7 +63,7 @@ greet.input = {
 }
 ```
 
-When a Markdown routine offers this function as a tool, the model receives its description and JSON Schema, including the required `name` argument. The JavaScript runner reads `description`, `input` and `output` from the export. TypeScript annotations are erased at execution.
+When a Markdown routine offers this function as a tool, the model receives its description and JSON Schema, including the required `name` argument. The JavaScript runner reads `description`, `input` and `output` from the export. TypeScript annotations are erased at execution. A tool whose `input` or `inputSchema` is a plain `string` (without `enum` or `const`, such as `files_edit`) stays provider-agnostic: provider adapters project it natively to custom string tool calls where supported and wrap it automatically elsewhere.
 
 ```sh
 berry run . --input '{"name":"Ada"}'
