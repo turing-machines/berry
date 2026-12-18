@@ -33,8 +33,8 @@ def learn(part, aim, velocity, changes, fresh):
             row[-1] += 0.1 * (fresh - row[-1])
         for at, change in enumerate(changes): row[at] += (0.1 if sign == 1 else 0.05) * (sign * change - row[at])
 # What each way is worth: the outcomes the measure asks for, the pull of the new and of the
-# not yet understood, less the ways that did not give, and what the ants near it hold their
-# own ways to be worth, turned into this ant's axes.
+# not yet understood, less the ways that did not give, and the ways the ants near it pull,
+# turned into this ant's axes: a way a neighbour is going counts twice a way it only pulls.
 def worths(part, weights, told=None):
     return [sum(weight * guess for weight, guess in zip(weights, row)) + 0.5 * row[-1] + 0.3 * part['miss'][index] - 0.5 * part['drag'][index]
             + (told[index] if told else 0.0) for index, row in enumerate(part['out'])]
@@ -214,8 +214,9 @@ else:
                 tool('action', json.dumps({'run_id': run, 'action_seq': now['command']['accepted_seq'] + 1, 'direction': list(aim), 'mode': mode}))
                 sent = (chosen, mode, aim)
         if 'signal' in now:
-            # While it holds the load the ant shows the way it pulls and what that way is worth to it alone.
-            pull = '%d:%.1f' % (WAYS.index(sent[2]), worths(model['holding'], weights)[WAYS.index(sent[2])]) if holding and sent and sent[2] in WAYS else ''
+            # While it holds the load the ant shows the way it pulls, and whether it is going that way.
+            going = sent is not None and sent[2] in WAYS and (body['velocity'][0] * sent[2][0] + body['velocity'][1] * sent[2][1]) / math.hypot(*sent[2]) >= 0.03
+            pull = '%d:%s' % (WAYS.index(sent[2]), '1' if going else '0.5') if holding and sent and sent[2] in WAYS else ''
             show = (read('prefix.txt') + '|' + tag + '|' + pull)[:250]
             if show != shown and show != now['signal'].get('value'):
                 tool('advertise', json.dumps({'run_id': run, 'signal_seq': now['signal']['accepted_seq'] + 1, 'advertisement': show}))

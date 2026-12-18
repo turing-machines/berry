@@ -58,8 +58,9 @@ has been where the move took it. Your measure only says which of those outcomes 
 A way is worth what the measure makes of its outcomes, plus the pull of places the ant has
 seldom been and of ways whose outcome it cannot yet guess, less the ways it pulled in without
 going that way. While it holds the load, an ant shows the ants near it the way it pulls and
-what that way is worth to it; each ant turns its neighbours' ways into its own axes and adds
-what they are worth to its own, so a team comes to pull one way. The ant changes direction when
+whether it is going that way; each ant turns its neighbours' ways into its own axes and counts
+them towards its own choice, a way a neighbour is going twice as much as one it only pulls, so
+a team comes to pull one way. The ant changes direction when
 another is clearly worth more. It learns one
 table for when it holds the load and one for when it does not. A measure made of quantities
 that no move changes teaches nothing.
