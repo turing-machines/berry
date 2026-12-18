@@ -18,11 +18,6 @@ function isSearchMatch(item: Value): item is Readonly<{path: string; line?: numb
     && (item.text === undefined || typeof item.text === 'string' && !item.text.includes('\n'))
 }
 
-function isAppliedEdit(item: Value): item is Readonly<{matches: number; locations: readonly Readonly<{old: number; next: number}>[]}> {
-  return isObject(item) && typeof item.matches === 'number' && Array.isArray(item.locations)
-    && item.locations.every(loc => isObject(loc) && typeof loc.old === 'number' && typeof loc.next === 'number')
-}
-
 // Text transports already frame one result per tool call. Keep metadata on
 // the first line and preserve raw bodies (content, stdout/stderr, listings,
 // search matches) instead of double-escaping them through nested JSON.
@@ -65,17 +60,17 @@ export function toolResponseText(result: ToolResult): string {
     const lines = matches.map(hit => hit.line !== undefined ? `${hit.path}:${hit.line}:${hit.text ?? ''}` : hit.path)
     return JSON.stringify({status: response.status, value}) + '\nmatches\n' + lines.join('\n')
   }
-  if (typeof raw.path === 'string' && typeof raw.version === 'string' && Array.isArray(raw.applied) && raw.applied.every(isAppliedEdit)) {
-    const applied = raw.applied.map(item => ({
-      matches: item.matches,
-      locations: item.locations.map(({old, next}) => ({old, next})),
-    }))
-    return JSON.stringify({status: response.status, value: {...raw, applied}})
-  }
   return JSON.stringify(response)
 }
 
-type Declaration = Readonly<{binding: string; description: string; parameters: Schema; strict?: true; output: Schema; wrapped: boolean}>
+type Declaration = Readonly<{binding: string; description: string; parameters: Schema; strict?: true; custom?: true; output: Schema; wrapped: boolean}>
+export type ModelFunctionOptions<Custom extends boolean = false> = Readonly<{
+  strictParameters?: (schema: Schema) => Schema | undefined
+  customText?: Custom
+}>
+type FunctionWireCall = Readonly<{id: string; name: string; custom?: false; arguments: Value}>
+type CustomWireCall = Readonly<{id: string; name: string; custom: true; input: string}>
+type PortableCall<Custom extends boolean> = Custom extends true ? FunctionWireCall | CustomWireCall : FunctionWireCall
 const portable = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
 // Strip annotations and redundant limits only at schema nodes. Property names
 // and literal values are application data.
@@ -91,15 +86,15 @@ function wireSchema(schema: Schema) {
 
 // A generation offers exactly one provider function per local binding. Reserve
 // exact names first so a dotted name can never shadow an actual underscore name.
-export class ModelFunctions {
+export class ModelFunctions<Custom extends boolean = false> {
   readonly declarations: ReadonlyMap<string, Declaration>
-  readonly #byBinding: ReadonlyMap<string, Readonly<{name: string; wrapped: boolean}>>
+  readonly #byBinding: ReadonlyMap<string, Readonly<{name: string; wrapped: boolean; custom: boolean}>>
 
-  constructor(tools: readonly Operation[], strictParameters?: (schema: Schema) => Schema | undefined) {
+  constructor(tools: readonly Operation[], options?: ModelFunctionOptions<Custom>) {
     const ids = new Set(tools.map(tool => tool.id))
     if (ids.size !== tools.length) throw new Error('Duplicate tool binding')
     const declarations = new Map<string, Declaration>()
-    const byBinding = new Map<string, Readonly<{name: string; wrapped: boolean}>>()
+    const byBinding = new Map<string, Readonly<{name: string; wrapped: boolean; custom: boolean}>>()
     for (const tool of tools) {
       let name = tool.id
       if (!portable.test(name)) {
@@ -110,18 +105,32 @@ export class ModelFunctions {
           name = stem.slice(0, 64 - suffix.length) + suffix
         }
       }
-      // Providers require an object argument. Only a non-object root needs
+      // When the provider supports unconstrained text tools, project pure string
+      // operations natively instead of wrapping them inside a JSON envelope.
+      const custom = Boolean(options?.customText && tool.input.type === 'string'
+        && !('enum' in tool.input) && !('const' in tool.input))
+      // Other providers require an object argument. Only a non-object root needs
       // an envelope, including a schema that admits both objects and scalars.
-      const wrapped = tool.input.type !== 'object'
+      const wrapped = !custom && tool.input.type !== 'object'
       // The model can also pass a binding as data to another operation. Its
       // literal ID remains visible even if the provider qualifies a portable name.
-      const description = name === tool.id ? tool.description
-        : [`Local binding ID: ${JSON.stringify(tool.id)}.`, tool.description].filter(Boolean).join(' ')
-      const parameters = wireSchema(wrapped ? envelopeSchema(tool.input, 'input') : tool.input)
-      const strict = strictParameters?.(parameters)
-      declarations.set(name, {binding: tool.id, description, parameters: strict ?? parameters,
-        ...(strict && {strict: true}), output: tool.output, wrapped})
-      byBinding.set(tool.id, {name, wrapped})
+      const inputDescription = custom && typeof tool.input.description === 'string' ? tool.input.description : ''
+      const description = [
+        ...(name === tool.id ? [] : [`Local binding ID: ${JSON.stringify(tool.id)}.`]),
+        ...(tool.description ? [tool.description] : []),
+        ...(inputDescription && !tool.description.includes(inputDescription) ? [inputDescription] : []),
+      ].join(' ')
+      if (custom) {
+        declarations.set(name, {binding: tool.id, description, parameters: wireSchema(tool.input),
+          custom: true, output: tool.output, wrapped: false})
+        byBinding.set(tool.id, {name, wrapped: false, custom: true})
+      } else {
+        const parameters = wireSchema(wrapped ? envelopeSchema(tool.input, 'input') : tool.input)
+        const strict = options?.strictParameters?.(parameters)
+        declarations.set(name, {binding: tool.id, description, parameters: strict ?? parameters,
+          ...(strict && {strict: true}), output: tool.output, wrapped})
+        byBinding.set(tool.id, {name, wrapped, custom: false})
+      }
     }
     this.declarations = declarations
     this.#byBinding = byBinding
@@ -129,25 +138,32 @@ export class ModelFunctions {
 
   // The provider owns native IDs. In a portable prefix, one position
   // identifies both the proposed call and its corresponding result.
-  portable({content, calls}: {content: Value; calls: readonly ToolCall[]}, turn: number) {
+  portable({content, calls}: {content: Value; calls: readonly ToolCall[]}, turn: number): Readonly<{text: string; wireCalls?: readonly PortableCall<Custom>[]}> {
     const text = typeof content === 'string' ? content : content === null ? '' : JSON.stringify(content)
-    const wireCalls = []
+    const wireCalls: (FunctionWireCall | CustomWireCall)[] = []
     for (const [index, call] of calls.entries()) {
       const target = this.#byBinding.get(call.binding)
       if (!target) {
         const proposals = calls.map(({id, ...proposal}) => proposal)
         return {text: JSON.stringify({...(text && {content: text}), calls: proposals})}
       }
-      const args = 'inputError' in call ? {} : target.wrapped || !isObject(call.input) ? {input: call.input} : call.input
-      wireCalls.push({id: `call_p${turn}_${index}`, name: target.name, arguments: args})
+      const id = `call_p${turn}_${index}`
+      if (target.custom) {
+        const input = 'inputError' in call ? '' : typeof call.input === 'string' ? call.input : JSON.stringify(call.input)
+        wireCalls.push({id, name: target.name, custom: true, input})
+      } else {
+        const args = 'inputError' in call ? {} : target.wrapped || !isObject(call.input) ? {input: call.input} : call.input
+        wireCalls.push({id, name: target.name, arguments: args})
+      }
     }
-    return {text, wireCalls}
+    return {text, wireCalls: wireCalls as readonly PortableCall<Custom>[]}
   }
 
   proposal(id: string, name: unknown, readArguments: (strict?: Schema) => unknown, bytes: number): ToolCall {
     if (typeof name !== 'string' || !name) throw new GenerationResponseError('incomplete_tool_call')
     const tool = this.declarations.get(name)
     if (!tool) return {id, binding: name, inputError: unavailableTool}
+    if (tool.custom) return {id, binding: tool.binding, inputError: 'Expected a freeform text tool call.'}
     // An identifiable proposal can receive correction feedback even when its
     // argument document cannot be decoded. Never fabricate executable input.
     let args: Record<string, unknown> | undefined
@@ -158,5 +174,13 @@ export class ModelFunctions {
     if (!args || tool.wrapped && !hasKeys(args, ['input'])) return {id, binding: tool.binding,
       inputError: tool.wrapped ? 'Expected a JSON object with a single input member.' : 'Expected a JSON object.'}
     return {id, binding: tool.binding, input: capture(tool.wrapped ? args.input : args, bytes)}
+  }
+
+  customProposal(id: string, name: unknown, input: string, bytes: number): ToolCall {
+    if (typeof name !== 'string' || !name) throw new GenerationResponseError('incomplete_tool_call')
+    const tool = this.declarations.get(name)
+    if (!tool) return {id, binding: name, inputError: unavailableTool}
+    if (!tool.custom) return {id, binding: tool.binding, inputError: 'Expected a JSON function call.'}
+    return {id, binding: tool.binding, input: capture(input, bytes)}
   }
 }

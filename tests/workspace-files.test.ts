@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {Workspace} from '../adapters/workspace/workspace.ts'
+import {formatPatch} from '../utils/workspace-patch.ts'
 
 test('file creation refuses an occupied destination before reading and preserves an intervening write', {timeout: 10000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-workspace-'))
@@ -103,8 +104,11 @@ test('a workspace publishes only edits to the observed version and refuses paths
   assert.deepEqual(workspace.reference, reopened.reference)
   assert.notDeepEqual(workspace.reference, neighborScope.reference)
   const original = await workspace.write('notes.txt', 'first', undefined, t.signal)
-  const edited = await workspace.edit('notes.txt', original.version, 'first', 'second', t.signal)
-  assert.notEqual(edited.version, original.version)
+  const edited = await workspace.patch(formatPatch([{path: 'notes.txt', version: original.version, hunks: [{rows: [
+    {kind: 'removed', text: 'first'},
+    {kind: 'added', text: 'second'},
+  ]}]}]), t.signal)
+  assert.notEqual(edited.files[0]!.version, original.version)
   await assert.rejects(workspace.write('notes.txt', 'stale', original.version, t.signal))
   assert.equal((await workspace.read('notes.txt', t.signal)).content, 'second')
 
@@ -189,13 +193,94 @@ test('a workspace publishes only edits to the observed version and refuses paths
   await assert.rejects(workspace.search('.', 'alphaOne|betaTwo', 'content', 10, t.signal, regexPage.next, false), /cursor/)
   assert.deepEqual((await workspace.search('.', 'alphaOne|betaTwo', 'content', 10, t.signal, regexPage.next, true)).matches.map(m => m.path), ['beta.ts'])
 
-  // Multi-edit applies atomically in one pass and reports exact one-based line numbers on ambiguity.
-  const dup = await workspace.write('dup.ts', 'const a = 1\nconst b = 2\nconst a = 1\n', undefined, t.signal)
-  await assert.rejects(workspace.edit('dup.ts', dup.version, 'const a = 1', 'const a = 9', t.signal), /multiple matches were found \(lines 1, 3\)/)
-  const multi = await workspace.editMany('dup.ts', dup.version, [
-    {oldText: 'const b = 2', newText: 'const b = 20'},
-    {oldText: 'const a = 1', newText: 'const a = 10', replaceAll: true},
-  ], t.signal)
-  assert.equal((await workspace.read('dup.ts', t.signal)).content, 'const a = 10\nconst b = 20\nconst a = 10\n')
-  assert.deepEqual(multi.applied.map(item => item.matches), [1, 2])
+  // Multi-file versioned patches apply atomically, preserve CRLF/spaces in paths,
+  // report exact one-based lines on ambiguity, and roll back completely if any file fails.
+  const dup = await workspace.write('dup.ts', 'function one() {\n  const a = 1\n}\nfunction two() {\n  const a = 1\n}\n', undefined, t.signal)
+  const spaced = await workspace.write('panel note.md', 'title\r\nkeep\r\nremove me\r\nend\r\n', undefined, t.signal)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: dup.ts ${dup.version}`,
+    '@@',
+    '-  const a = 1',
+    '+  const a = 9',
+    '*** End Patch',
+  ].join('\n'), t.signal), /multiple matches were found \(lines 2, 5\)/)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: dup.ts ${dup.version}`,
+    '@@',
+    '-const a = 1',
+    '+const a = 9',
+    '*** End Patch',
+  ].join('\n'), t.signal), /different indentation or trailing whitespace/)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: dup.ts ${dup.version}`,
+    '@@ function two() {',
+    '-  const a = 1',
+    '+  const a = 2',
+  ].join('\n'), t.signal), /must end with '\*\*\* End Patch'/)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    '*** Add File: extra.ts',
+    '+hello',
+    '*** End Patch',
+  ].join('\n'), t.signal), /use files_write/)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: dup.ts ${dup.version}`,
+    '@@',
+    ' function one() {',
+    '-  const a = 1',
+    '+  const a = 10',
+    `*** Update File: ./dup.ts ${dup.version}`,
+    '@@',
+    ' function two() {',
+    '-  const a = 1',
+    '+  const a = 20',
+    '*** End Patch',
+  ].join('\n'), t.signal), /Duplicate file in patch/)
+
+  // If the second file has a stale version, the first file remains untouched.
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: dup.ts ${dup.version}`,
+    '@@',
+    ' function one() {',
+    '-  const a = 1',
+    '+  const a = 10',
+    `*** Update File: panel note.md sha256:${'f'.repeat(64)}`,
+    '@@',
+    '-keep',
+    '+kept',
+    '*** End Patch',
+  ].join('\n'), t.signal), /Version conflict/)
+  assert.equal((await workspace.read('dup.ts', t.signal)).version, dup.version)
+
+  // Atomic multi-file patch with anchor disambiguation, pure line deletion, and CRLF preservation.
+  const multi = await workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: dup.ts ${dup.version}`,
+    '@@ function two() {',
+    '-  const a = 1',
+    '+  const a = 2',
+    '@@',
+    ' function one() {',
+    '-  const a = 1',
+    '+  const a = 10',
+    '+  const b = 11',
+    '',
+    `*** Update File: panel note.md ${spaced.version}`,
+    '@@',
+    ' keep',
+    '-remove me',
+    ' end',
+    '*** End Patch',
+  ].join('\n'), t.signal)
+  assert.equal(multi.files.length, 2)
+  assert.deepEqual(multi.files[0]!.hunks, [{old: 5, next: 6}, {old: 1, next: 1}])
+  assert.deepEqual(multi.files[1]!.hunks, [{old: 2, next: 2}])
+  assert.equal((await workspace.read('dup.ts', t.signal)).content,
+    'function one() {\n  const a = 10\n  const b = 11\n}\nfunction two() {\n  const a = 2\n}\n')
+  assert.equal((await workspace.read('panel note.md', t.signal)).content, 'title\r\nkeep\r\nend\r\n')
 })

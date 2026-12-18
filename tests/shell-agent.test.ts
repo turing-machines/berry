@@ -23,11 +23,12 @@ function chatLines(node: {props: {children: unknown}}) {
 }
 
 test('A long edit line wraps with its source indentation and no fold control', async () => {
-  const {editDiff} = await import(new URL('../cli/shell/diff.mjs', import.meta.url).href)
+  const {patchDiff} = await import(new URL('../cli/shell/diff.mjs', import.meta.url).href)
   const {messageRows} = await import(new URL('../cli/shell/messages.mjs', import.meta.url).href)
   const old = 'const label = "🌲 green";', next = 'const label = "🌸 pink";'
+  const patch = ['*** Begin Patch', `*** Update File: a.ts sha256:${'0'.repeat(64)}`, '@@', '-' + old, '+' + next, '*** End Patch'].join('\n')
   const message = {role: 'tool', call: 'edit', verb: 'Edited', target: 'a.ts', status: 'completed',
-    ...editDiff([{oldText: old, newText: next}], 'a.ts')}
+    ...patchDiff(patch)}
   const rows = messageRows(sdk, message, 20, new Set())
   assert.ok(rows.every((row: sdk.TranscriptRow) => !row.toggle))
   const source = rows.filter((row: sdk.TranscriptRow) => row.contentStart !== undefined)
@@ -81,9 +82,9 @@ test('a background turn delivers only its primary output through the granted his
 
 test('Shell replays edit locations and actual read ranges while leaving unrelated tool results in History', async t => {
   const {readSessionTranscript} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
-  const edits = [{oldText: 'alpha', newText: 'beta'}]
+  const patch = ['*** Begin Patch', `*** Update File: note.txt sha256:${'0'.repeat(64)}`, '@@', '-alpha', '+beta', '*** End Patch'].join('\n')
   const entries = [
-    {type: 'tool.call', call: 'edit', binding: 'files.edit', input: {path: 'note.txt', edits}},
+    {type: 'tool.call', call: 'edit', binding: 'files.edit', input: patch},
     {type: 'tool.result', call: 'edit', position: '2:0', outcome: {status: 'completed', value: {$ref: 'receipt'}}},
     {type: 'tool.call', call: 'read', binding: 'files.read_text', input: {path: 'note.txt', limit: 200}},
     {type: 'tool.call', call: 'tail', binding: 'files.read_text', input: {path: 'note.txt', offset: 189}},
@@ -103,7 +104,7 @@ test('Shell replays edit locations and actual read ranges while leaving unrelate
       reads.push(position + '/' + ref)
       if (ref === 'file') return {offset: 0, next: 144, total_lines: 225, content: 'large output'}
       if (ref === 'command') return {exitCode: 1, stdout: 'large output'}
-      return {applied: [{matches: 1, locations: [{old: 214, next: 214}]}]}
+      return {files: [{path: 'note.txt', version: 'sha256:' + '1'.repeat(64), bytes: 4, hunks: [{old: 214, next: 214}]}]}
     },
   }
   const [edit, read, tail, , command, timeout] = await readSessionTranscript(sdk, {history}, 'session', true, t.signal)
@@ -111,6 +112,7 @@ test('Shell replays edit locations and actual read ranges while leaving unrelate
   assert.deepEqual([read.target, tail.target], ['note.txt:1–144', 'note.txt:190–225'])
   assert.deepEqual([command.status, command.detail], ['failed', 'exit 1'])
   assert.deepEqual([timeout.status, timeout.detail], ['failed', 'timed out'])
+  assert.equal(edit.target, 'note.txt')
   assert.equal(edit.patch[0].old, 214)
   assert.equal(edit.patch[1].next, 214)
 })

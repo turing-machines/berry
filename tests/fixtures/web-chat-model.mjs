@@ -246,13 +246,28 @@ globalThis.fetch = async (resource, init) => {
       else response = stop('Missing reply.')
     } else if (message === 'Revise my note twice') {
       const path = 'note.txt'
-      const replacement = Array.from({length: 12}, (_, i) => 'Revision ' + (i + 1)).join('\n')
+      const replacement = Array.from({length: 12}, (_, i) => '+Revision ' + (i + 1)).join('\n')
       if (!turnLast) response = toolCall('files_inspect', {path})
       else if (result.status !== 'completed') response = stop('Revision failed.')
-      else if (turnLast.tool_call_id === 'files_inspect') response = toolCall('files_edit', {path, version: result.value.version,
-        edits: [{oldText: 'Workspace witness', newText: replacement}]})
-      else if (messages.slice(turnStart).filter(m => m.tool_call_id === 'files_edit').length === 1) response = toolCall('files_edit', {path, version: result.value.version,
-        edits: [{oldText: 'Revision 10\nRevision 11\nRevision 12', newText: 'Revised ten\nRevision 11\nFinal revision'}]})
+      else if (turnLast.tool_call_id === 'files_inspect') response = toolCall('files_edit', {input: [
+        '*** Begin Patch',
+        `*** Update File: ${path} ${result.value.version}`,
+        '@@',
+        '-    Workspace witness',
+        replacement,
+        '*** End Patch',
+      ].join('\n')})
+      else if (messages.slice(turnStart).filter(m => m.tool_call_id === 'files_edit').length === 1) response = toolCall('files_edit', {input: [
+        '*** Begin Patch',
+        `*** Update File: ${path} ${result.value.files[0].version}`,
+        '@@',
+        '-Revision 10',
+        '+Revised ten',
+        ' Revision 11',
+        '-Revision 12',
+        '+Final revision',
+        '*** End Patch',
+      ].join('\n')})
       else response = stop('Note revised twice.')
     } else if (message === 'Delete it' && sawNote) {
       if (!turnLast) response = toolCall('files_inspect', {path: 'note.txt'})

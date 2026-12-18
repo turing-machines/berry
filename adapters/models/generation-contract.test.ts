@@ -200,14 +200,42 @@ test('toolResponseText projects command, listing, search and edit outcomes compa
   assert.deepEqual(toolReceipt(search), {status: 'completed', value: {matches: [{path: 'a.ts', line: 7, text: 'const x = "hi"'}]}})
 
   const edited = toolResponseText({id: 'c5', outcome: {status: 'completed', value: {
-    path: 'a.ts', version: 'sha256:' + '0'.repeat(64), bytes: 12,
-    applied: [{matches: 1, locations: [{old: 3, next: 3, oldIndent: {spaces: 2, tabs: 0}, nextIndent: {spaces: 2, tabs: 0}}]}],
+    files: [{path: 'a.ts', version: 'sha256:' + '0'.repeat(64), bytes: 12, hunks: [{old: 3, next: 3}]}],
   }}})
-  assert.ok(!edited.includes('oldIndent') && !edited.includes('nextIndent'))
-  assert.deepEqual(JSON.parse(edited).value.applied, [{matches: 1, locations: [{old: 3, next: 3}]}])
+  assert.deepEqual(JSON.parse(edited).value.files, [{path: 'a.ts', version: 'sha256:' + '0'.repeat(64), bytes: 12, hunks: [{old: 3, next: 3}]}])
 
   const partial = toolResponseText({id: 'c6', outcome: {status: 'completed', partial: true, value: {call: 'c6', bytes: 99, preview: 'x', next: 1}}})
   assert.equal(JSON.parse(partial).partial, true)
+})
+
+test('ModelFunctions projects pure string tools to freeform custom tools only when customText is enabled', () => {
+  const tools = [
+    {id: 'files_edit', description: 'Apply patch.', input: {type: 'string', minLength: 1}, output: {type: 'object'}},
+    {id: 'choose', description: 'Pick one.', input: {type: 'string', enum: ['a', 'b']}, output: {type: 'string'}},
+    {id: 'read', description: 'Read file.', input: {type: 'object', additionalProperties: false, required: ['path'], properties: {path: {type: 'string'}}}, output: {type: 'object'}},
+  ]
+  const custom = new ModelFunctions(tools, {strictParameters, customText: true})
+  assert.equal(custom.declarations.get('files_edit')!.custom, true)
+  assert.equal(custom.declarations.get('files_edit')!.wrapped, false)
+  assert.equal(custom.declarations.get('choose')!.custom, undefined)
+  assert.equal(custom.declarations.get('choose')!.wrapped, true)
+  assert.equal(custom.declarations.get('read')!.custom, undefined)
+  assert.equal(custom.declarations.get('read')!.strict, true)
+
+  const accepted = custom.customProposal('c1', 'files_edit', '*** Begin Patch\n*** End Patch', 1024)
+  assert.deepEqual(accepted, {id: 'c1', binding: 'files_edit', input: '*** Begin Patch\n*** End Patch'})
+  assert.ok('inputError' in custom.customProposal('c2', 'read', 'raw', 1024))
+  assert.ok('inputError' in custom.proposal('c3', 'files_edit', () => ({input: 'raw'}), 1024))
+
+  const portableCustom = custom.portable({content: '', calls: [accepted]}, 0)
+  assert.deepEqual(portableCustom.wireCalls, [{id: 'call_p0_0', name: 'files_edit', custom: true, input: '*** Begin Patch\n*** End Patch'}])
+
+  // Replaying the same call onto a standard function-only provider wraps it transparently in {input}.
+  const standard = new ModelFunctions(tools, {strictParameters})
+  assert.equal(standard.declarations.get('files_edit')!.custom, undefined)
+  assert.equal(standard.declarations.get('files_edit')!.wrapped, true)
+  const portableStandard = standard.portable({content: '', calls: [accepted]}, 0)
+  assert.deepEqual(portableStandard.wireCalls, [{id: 'call_p0_0', name: 'files_edit', arguments: {input: '*** Begin Patch\n*** End Patch'}}])
 })
 
 test('strictParameters projects required and optional enum/const fields and readTokenUsage bounds extended counters', () => {

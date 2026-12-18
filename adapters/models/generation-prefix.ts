@@ -20,7 +20,7 @@ export class GenerationPrefix<T = Value> {
   readonly #limit: number
   #bytes: number
 
-  constructor(input: GenerationInput, functions: ModelFunctions, limit: number, instructions?: string) {
+  constructor(input: GenerationInput, functions: ModelFunctions<boolean>, limit: number, instructions?: string) {
     this.#limit = limit
     // Canonical key order is config, optional instructions, messages, output, tools.
     let head, tail

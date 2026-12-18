@@ -19,6 +19,7 @@ import {syncDirectory} from '../files/directory-sync.ts'
 import {FileBusy, replaceFile} from '../files/replace.ts'
 import {fileIdentity, fileReadFailure, openFile} from '../files/reader.ts'
 import {Refusal} from '../refusal.ts'
+import {applyFileHunks, parsePatch, PatchError, resolveHunkMatch, type HunkLocation, type PatchHunk} from '../../utils/workspace-patch.ts'
 
 export const workspacePath = {type: 'string', description: 'Workspace-relative or in-root absolute path ("." for root).'} as const
 
@@ -45,52 +46,9 @@ function workspaceText(...input: [Uint8Array] | [Uint8Array | undefined, TextDec
   catch {throw new Refusal('File is not valid UTF-8')}
 }
 
-// Keep the mutation receipt bounded even when replaceAll rewrites an entire volume.
-export const editLocationLimit = 64
-type Indent = {spaces: number; tabs: number}
-type EditLocation = {old: number; next: number; oldIndent: Indent; nextIndent: Indent}
-type EditResult = {matches: number; locations: EditLocation[]}
+export type PatchedFile = Readonly<{path: string; version: string; bytes: number; hunks: readonly HunkLocation[]}>
+export type PatchResult = Readonly<{files: readonly PatchedFile[]}>
 
-// Only the prefix before the matched text belongs in its first display line.
-class EditPosition {
-  line = 1
-  spaces = 0
-  tabs = 0
-  #leading = true
-
-  get indent(): Indent {return {spaces: this.spaces, tabs: this.tabs}}
-
-  advance(bytes: Buffer) {
-    let start = 0
-    for (let at = bytes.indexOf(10); at >= 0; at = bytes.indexOf(10, start)) {
-      this.line++
-      start = at + 1
-    }
-    if (start) {this.spaces = this.tabs = 0; this.#leading = true}
-    if (!this.#leading) return
-    for (let i = start; i < bytes.length; i++) {
-      if (bytes[i] === 32) this.spaces++
-      else if (bytes[i] === 9) this.tabs++
-      else {this.#leading = false; break}
-    }
-  }
-}
-
-function matchLines(buffer: Buffer, needle: Buffer, firstAt: number, firstLine: number): string {
-  const lines = [firstLine]
-  const pos = new EditPosition()
-  pos.line = firstLine
-  let prev = firstAt
-  for (let at = buffer.indexOf(needle, firstAt + 1); at >= 0; at = buffer.indexOf(needle, at + 1)) {
-    pos.advance(buffer.subarray(prev, at))
-    prev = at
-    if (lines.length < 5) lines.push(pos.line)
-    else return `${lines.join(', ')}+`
-  }
-  return lines.join(', ')
-}
-
-export type Edit = Readonly<{oldText: string; newText: string; replaceAll?: boolean}>
 // Filesystem capture and publication retain the same contract when a Computer
 // carries them across a host boundary. The transport cannot replace this
 // receipt with a pathname and make its callers reconstruct publication facts.
@@ -725,113 +683,148 @@ export class Workspace extends Resource implements WorkspaceFiles {
     }, signal)
   }
 
-  edit(path: string, version: string, oldText: string, newText: string, signal: AbortSignal) {
-    return this.editMany(path, version, [{oldText, newText}], signal)
-  }
-
-  editMany(path: string, version: string, edits: readonly Edit[], signal: AbortSignal) {
-    edits = edits.map(edit => ({...edit}))
+  patch(text: string, signal: AbortSignal): Promise<PatchResult> {
     return this.#serialize(async () => {
       signal.throwIfAborted()
-      this.#validateVersion(version)
-      if (!edits.length || edits.length > 64) throw new Refusal('Supply 1–64 edits for one atomic file change')
-      for (const {oldText, newText} of edits) for (const value of [oldText, newText])
-        if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0')) throw new Refusal('Expected UTF-8 text')
-      const target = await this.path(path)
-      const file = await openFile(target, signal)
-      let inMemory: Buffer | undefined
-      let prior: Observed
-      try {
-        if (file.size <= this.maxBytes) {
-          const observed = await readVersioned(file, signal)
-          inMemory = observed.content
-          prior = {version: observed.version, bytes: file.size, mode: file.mode}
-        } else {
-          prior = {version: await fileVersion(file, signal), bytes: file.size, mode: file.mode}
-        }
-      } finally {await file.close()}
-      this.#checkVersion(version, prior.version)
-      if (inMemory) {
-        workspaceText(inMemory)
-        const applied: EditResult[] = []
-        let current = inMemory
-        for (const [index, edit] of edits.entries()) {
-          const change = this.#applyEdit(current, edit, index, path)
-          applied.push(change.applied)
-          current = change.content
-        }
-        const staging = await this.#stage(target, 'edit')
-        try {
-          const output = join(staging, '0')
-          const handle = await open(output, 'wx', prior.mode)
-          try {
-            this.#disk?.observe()
-            await handle.writeFile(current)
-            await handle.sync()
-          } finally {await handle.close()}
-          await this.#publishFile(path, output, target, version, signal)
-          return {path, version: `sha256:${createHash('sha256').update(current).digest('hex')}`, bytes: current.length, applied}
-        } finally {await this.#discardStage(staging)}
+      let filePatches
+      try {filePatches = parsePatch(text)}
+      catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
+
+      // Phase 1: resolve every target, check uniqueness, verify every version,
+      // and apply all in-memory hunks before staging or publishing any file.
+      type PreparedFile = {
+        path: string
+        target: string
+        expectedVersion: string
+        mode: number
+        hunks: readonly PatchHunk[]
+        content?: Buffer
+        applied?: HunkLocation[]
+        version?: string
+        bytes?: number
       }
-      const staging = await this.#stage(target, 'edit')
-      try {
-        // Large files stream one pass per edit and fsync only the final staged output.
-        const applied: EditResult[] = []
-        let source = target, result = {bytes: prior.bytes, version: prior.version}
-        for (const [index, edit] of edits.entries()) {
-          const output = join(staging, String(index))
-          const change = await this.#replace(source, output, edit, index, path, prior.mode, index === 0, index === edits.length - 1, signal)
-          applied.push(change.applied)
-          result = change
-          source = output
+      const seenTargets = new Set<string>()
+      const prepared: PreparedFile[] = []
+      for (const filePatch of filePatches) {
+        this.#validateVersion(filePatch.version)
+        const target = await this.path(filePatch.path)
+        if (seenTargets.has(target)) {
+          throw new Refusal(`Duplicate file in patch: ${JSON.stringify(filePatch.path)}. Combine hunks for the same file under one '*** Update File:' header.`)
         }
-        await this.#publishFile(path, source, target, version, signal)
-        return {path, version: result.version, bytes: result.bytes, applied}
-      } finally {await this.#discardStage(staging)}
+        seenTargets.add(target)
+        const file = await openFile(target, signal)
+        let inMemory: Buffer | undefined
+        let prior: Observed
+        try {
+          if (file.size <= this.maxBytes) {
+            const observed = await readVersioned(file, signal)
+            inMemory = observed.content
+            prior = {version: observed.version, bytes: file.size, mode: file.mode}
+          } else {
+            prior = {version: await fileVersion(file, signal), bytes: file.size, mode: file.mode}
+          }
+        } finally {await file.close()}
+        this.#checkVersion(filePatch.version, prior.version)
+        if (inMemory) {
+          const source = workspaceText(inMemory)
+          let changed
+          try {changed = applyFileHunks(source, filePatch.hunks, filePatch.path)}
+          catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
+          const content = Buffer.from(changed.content, 'utf8')
+          prepared.push({
+            path: filePatch.path, target, expectedVersion: filePatch.version, mode: prior.mode,
+            hunks: filePatch.hunks, content, applied: changed.hunks,
+            version: `sha256:${createHash('sha256').update(content).digest('hex')}`, bytes: content.length,
+          })
+        } else {
+          prepared.push({
+            path: filePatch.path, target, expectedVersion: filePatch.version, mode: prior.mode,
+            hunks: filePatch.hunks,
+          })
+        }
+      }
+
+      // Phase 2: stage and fsync every file (streaming any > maxBytes files)
+      // before publishing any target path.
+      const stagings: string[] = []
+      const staged: {path: string; target: string; expectedVersion: string; output: string; version: string; bytes: number; hunks: readonly HunkLocation[]}[] = []
+      try {
+        for (const item of prepared) {
+          signal.throwIfAborted()
+          const staging = await this.#stage(item.target, 'edit')
+          stagings.push(staging)
+          if (item.content) {
+            const output = join(staging, '0')
+            const handle = await open(output, 'wx', item.mode)
+            try {
+              this.#disk?.observe()
+              await handle.writeFile(item.content)
+              await handle.sync()
+            } finally {await handle.close()}
+            staged.push({
+              path: item.path, target: item.target, expectedVersion: item.expectedVersion,
+              output, version: item.version!, bytes: item.bytes!, hunks: item.applied!,
+            })
+          } else {
+            const applied: {old: number; next: number}[] = []
+            const history: {at: number; oldLen: number; newLen: number; origMap: number[]}[] = []
+            let source = item.target, result = {bytes: 0, version: item.expectedVersion}
+            for (const [index, hunk] of item.hunks.entries()) {
+              const output = join(staging, String(index))
+              const change = await this.#patchStream(source, output, hunk, index, item.path, item.mode,
+                index === 0, index === item.hunks.length - 1, signal)
+              const start = change.line - 1
+              let orig = start
+              for (let k = history.length - 1; k >= 0; k--) {
+                const prev = history[k]!
+                if (orig >= prev.at + prev.newLen) orig -= prev.newLen - prev.oldLen
+                else if (orig >= prev.at) orig = prev.origMap[orig - prev.at]!
+              }
+              const delta = hunk.newLines.length - hunk.oldLines.length
+              for (const prior of applied) {
+                if (prior.next - 1 >= start + hunk.oldLines.length) prior.next += delta
+              }
+              applied.push({old: orig + 1, next: change.line})
+              const origMap: number[] = []
+              let oldCursor = 0
+              for (const row of hunk.rows) {
+                if (row.kind === 'removed') {oldCursor++; continue}
+                origMap.push(row.kind === 'context' ? start + oldCursor++ : start)
+              }
+              history.push({at: start, oldLen: hunk.oldLines.length, newLen: hunk.newLines.length, origMap})
+              result = {bytes: change.bytes, version: change.version}
+              source = output
+            }
+            staged.push({
+              path: item.path, target: item.target, expectedVersion: item.expectedVersion,
+              output: source, version: result.version, bytes: result.bytes, hunks: applied,
+            })
+          }
+        }
+
+        // Phase 3: re-confirm every version before publishing the first file,
+        // then publish each staged file cleanly.
+        for (const item of staged) await this.#confirm(item.path, item.expectedVersion, signal)
+        for (const item of staged) {
+          await this.#publishFile(item.path, item.output, item.target, item.expectedVersion, signal)
+        }
+        return {
+          files: staged.map(({path, version, bytes, hunks}) => ({path, version, bytes, hunks})),
+        }
+      } finally {
+        for (const staging of stagings) await this.#discardStage(staging)
+      }
     }, signal)
   }
 
-  #applyEdit(source: Buffer, {oldText, newText, replaceAll}: Edit, index: number, path: string): {content: Buffer; applied: EditResult} {
-    const needle = Buffer.from(oldText), replacement = Buffer.from(newText)
-    const refuse = (reason: string) => new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${reason}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
-    if (!oldText) throw refuse('it is empty')
-    const applied: EditResult = {matches: 0, locations: []}
-    const old = new EditPosition(), next = replaceAll ? new EditPosition() : old
-    const chunks: Buffer[] = []
-    let from = 0, firstAt = -1, firstLine = 1
-    for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, replaceAll ? from : at + 1)) {
-      if (applied.matches && !replaceAll) {
-        throw refuse(`multiple matches were found (lines ${matchLines(source, needle, firstAt, firstLine)}); include enough surrounding text to identify one occurrence, or set replaceAll to replace every one`)
-      }
-      const gap = source.subarray(from, at)
-      if (applied.locations.length < editLocationLimit && (!applied.matches || replaceAll)) {
-        old.advance(gap)
-        if (replaceAll) next.advance(gap)
-      }
-      if (!applied.matches) {firstAt = at; firstLine = old.line}
-      if (gap.length) chunks.push(gap)
-      if (applied.locations.length < editLocationLimit) {
-        applied.locations.push({old: old.line, next: next.line, oldIndent: old.indent, nextIndent: next.indent})
-        if (replaceAll) {old.advance(needle); next.advance(replacement)}
-      }
-      applied.matches++
-      if (replacement.length) chunks.push(replacement)
-      from = at + needle.length
-    }
-    if (!applied.matches) throw refuse('no match was found')
-    if (from < source.length) chunks.push(source.subarray(from))
-    return {content: Buffer.concat(chunks), applied}
-  }
-
-  // One edit over a streamed file. Its occurrences are counted overlapping, as
-  // indexOf finds them, and replaced non-overlapping, as split and join do; a
-  // valid UTF-8 needle matches its bytes only on character boundaries.
-  async #replace(source: string, output: string, {oldText, newText, replaceAll}: Edit, index: number, path: string, mode: number,
-    text: boolean, sync: boolean, signal: AbortSignal) {
-    const needle = Buffer.from(oldText), replacement = Buffer.from(newText), decoder = text ? createUtf8Decoder() : undefined
-    const refuse = (reason: string) => new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${reason}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
-    if (!oldText) throw refuse('it is empty')
-    const read = async function* () {
+  // Stream a single whole-line hunk across a file larger than maxBytes without
+  // buffering the file or any oversized line in memory.
+  async #patchStream(source: string, output: string, hunk: PatchHunk, index: number, path: string, mode: number,
+    checkUtf8: boolean, sync: boolean, signal: AbortSignal): Promise<{bytes: number; version: string; line: number}> {
+    const {oldLines, anchor, eof, rows} = hunk
+    const maxKeyBytes = Math.max(4096, ...oldLines.map(line => Buffer.byteLength(line) * 2),
+      anchor ? Buffer.byteLength(anchor) * 2 : 0)
+    const readChunks = async function* () {
       const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
         const buffer = Buffer.alloc(1_048_576)
@@ -841,13 +834,107 @@ export class Workspace extends Resource implements WorkspaceFiles {
           if (!bytesRead) return
           yield buffer.subarray(0, bytesRead)
         }
-      } finally { await handle.close() }
+      } finally {await handle.close()}
     }
-    // A match can span two reads: keep the bytes that could still begin one.
-    const tail = needle.length - 1
+
+    const decoder = checkUtf8 ? createUtf8Decoder() : undefined
+    const window: ({text: string; ending: '\n' | '\r\n' | ''} | null)[] = []
+    const exactMatches: number[] = []
+    const exactAnchors: number[] = []
+    const subAnchors: number[] = []
+    const matchedEndings = new Map<number, ('\n' | '\r\n' | '')[]>()
+    let trimmedMatch: number | undefined
+    let lf = 0, crlf = 0, totalLines = 0
+    let parts: Buffer[] = [], lineLen = 0, oversized = false, lastByte = -1
+
+    const onLine = (ending: '\n' | '\r\n' | '') => {
+      const lineIndex = totalLines++
+      if (ending === '\r\n') crlf++
+      else if (ending === '\n') lf++
+      let entry: {text: string; ending: '\n' | '\r\n' | ''} | null = null
+      if (!oversized) {
+        const raw = parts.length === 1 ? parts[0]! : Buffer.concat(parts, lineLen)
+        const text = decodeUtf8(ending === '\r\n' ? raw.subarray(0, raw.length - 1) : raw)
+        entry = {text, ending}
+        if (anchor) {
+          if (text.trim() === anchor) exactAnchors.push(lineIndex)
+          else if (text.includes(anchor)) subAnchors.push(lineIndex)
+        }
+      }
+      parts = []; lineLen = 0; oversized = false; lastByte = -1
+      window.push(entry)
+      if (window.length > oldLines.length) window.shift()
+      if (window.length === oldLines.length && window.every(item => item !== null)) {
+        const start = lineIndex - oldLines.length + 1
+        let exact = true
+        for (let k = 0; k < oldLines.length; k++) {
+          if (window[k]!.text !== oldLines[k]) {exact = false; break}
+        }
+        if (exact) {
+          exactMatches.push(start)
+          matchedEndings.set(start, window.map(item => item!.ending))
+        } else if (trimmedMatch === undefined) {
+          let trimmed = true
+          for (let k = 0; k < oldLines.length; k++) {
+            if (window[k]!.text.trim() !== oldLines[k]!.trim()) {trimmed = false; break}
+          }
+          if (trimmed) trimmedMatch = start
+        }
+      }
+    }
+
+    for await (const chunk of readChunks()) {
+      if (decoder) workspaceText(chunk, decoder)
+      let from = 0
+      for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, from)) {
+        const piece = chunk.subarray(from, at)
+        const cr = piece.length > 0 ? piece[piece.length - 1] === 13 : lastByte === 13
+        if (!oversized) {
+          if (lineLen + piece.length > maxKeyBytes) {oversized = true; parts = []}
+          else if (piece.length) {parts.push(Buffer.from(piece)); lineLen += piece.length}
+        }
+        onLine(cr ? '\r\n' : '\n')
+        from = at + 1
+      }
+      if (from < chunk.length) {
+        const tail = chunk.subarray(from)
+        lastByte = tail[tail.length - 1]!
+        if (!oversized) {
+          if (lineLen + tail.length > maxKeyBytes) {oversized = true; parts = []}
+          else {parts.push(Buffer.from(tail)); lineLen += tail.length}
+        }
+      }
+    }
+    if (decoder) workspaceText(undefined, decoder)
+    if (oversized || lineLen > 0) onLine('')
+
+    const matches = eof ? exactMatches.filter(start => start + oldLines.length === totalLines) : exactMatches
+    const anchors = exactAnchors.length ? exactAnchors : subAnchors
+    const trimmed = eof && trimmedMatch !== undefined && trimmedMatch + oldLines.length !== totalLines ? undefined : trimmedMatch
+    let start: number
+    try {start = resolveHunkMatch(matches, anchors, trimmed, index, path)}
+    catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
+
+    const endings = matchedEndings.get(start)!
+    const defaultEol: '\n' | '\r\n' = crlf > lf ? '\r\n' : '\n'
+    const sliceEol = endings.find(ending => ending !== '') || defaultEol
+    const lastEnding = endings[endings.length - 1]!
+    const repLines: {text: string; ending: '\n' | '\r\n' | ''}[] = []
+    let oldCursor = 0
+    for (const row of rows) {
+      if (row.kind === 'removed') {oldCursor++; continue}
+      if (row.kind === 'context') {
+        const existing = endings[oldCursor++]!
+        repLines.push({text: row.text, ending: existing || sliceEol})
+      } else {
+        repLines.push({text: row.text, ending: sliceEol})
+      }
+    }
+    if (repLines.length) repLines[repLines.length - 1]!.ending = lastEnding
+    const replacement = Buffer.from(repLines.map(line => line.text + line.ending).join(''), 'utf8')
+
     const handle = await open(output, 'wx', mode), hash = createHash('sha256'), pending: Uint8Array[] = []
     let bytes = 0, queued = 0
-    // Output leaves in whole chunks, however many replacements it holds.
     const flush = async () => {
       if (!queued) return
       this.#disk?.observe()
@@ -857,48 +944,31 @@ export class Workspace extends Resource implements WorkspaceFiles {
     const write = async (part: Uint8Array) => {
       if (!part.length) return
       hash.update(part); bytes += part.length
-      pending.push(part); queued += part.length
+      pending.push(Buffer.from(part)); queued += part.length
       if (queued >= 1_048_576) await flush()
     }
-    const applied: EditResult = {matches: 0, locations: []}
-    const old = new EditPosition(), next = replaceAll ? new EditPosition() : old
-    const copy = (part: Buffer) => {
-      if (applied.locations.length < editLocationLimit && (!applied.matches || replaceAll)) {
-        old.advance(part)
-        if (replaceAll) next.advance(part)
-      }
-      return write(part)
-    }
+    const end = start + oldLines.length
+    let lineIndex = 0, replaced = false
     try {
-      let rest = Buffer.alloc(0), emitted = 0
-      for await (const chunk of read()) {
-        if (decoder) workspaceText(chunk, decoder)
-        const window = Buffer.concat([rest, chunk])
-        let from = emitted
-        for (let at = window.indexOf(needle); at >= 0; at = window.indexOf(needle, replaceAll ? from : at + 1)) {
-          if (applied.matches && !replaceAll) throw refuse('multiple matches were found; include enough surrounding text to identify one occurrence, or set replaceAll to replace every one')
-          await copy(window.subarray(from, at))
-          if (applied.locations.length < editLocationLimit) {
-            applied.locations.push({old: old.line, next: next.line, oldIndent: old.indent, nextIndent: next.indent})
-            if (replaceAll) {old.advance(needle); next.advance(replacement)}
+      for await (const chunk of readChunks()) {
+        let from = 0
+        while (from < chunk.length) {
+          const at = chunk.indexOf(10, from)
+          if (lineIndex < start || lineIndex >= end) {
+            if (at < 0) {await write(chunk.subarray(from)); break}
+            await write(chunk.subarray(from, at + 1))
+            lineIndex++; from = at + 1
+          } else {
+            if (!replaced) {await write(replacement); replaced = true}
+            if (at < 0) break
+            lineIndex++; from = at + 1
           }
-          applied.matches++
-          await write(replacement)
-          from = at + needle.length
         }
-        // Unique edits must also reject an overlapping match across the next read.
-        const keep = Math.max(replaceAll ? from : 0, window.length - tail)
-        if (keep > from) await copy(window.subarray(from, keep))
-        emitted = Math.max(0, from - keep)
-        rest = Buffer.from(window.subarray(keep))
       }
-      if (decoder) workspaceText(undefined, decoder)
-      if (!applied.matches) throw refuse('no match was found')
-      await write(rest.subarray(emitted))
       await flush()
       if (sync) await handle.sync()
-    } finally { await handle.close() }
-    return {bytes, version: `sha256:${hash.digest('hex')}`, applied}
+    } finally {await handle.close()}
+    return {bytes, version: `sha256:${hash.digest('hex')}`, line: start + 1}
   }
 
   // Reads join earlier writes. A single file is fenced by its open descriptor.

@@ -15,7 +15,7 @@ const pureUtilities = new Set(['utils/json-schema.ts', 'utils/json-text.ts', 'ut
   'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/markdown.ts', 'utils/log.ts', 'utils/deadlines.ts', 'utils/pcm.ts', 'utils/semaphore.ts', 'utils/node-arguments.ts', 'utils/json-lines.ts', 'utils/directory-name.ts',
   'utils/decimal.ts', 'utils/lexical.ts', 'utils/schema-document.ts', 'utils/schema-diagnostic.ts', 'utils/pagination.ts',
   'utils/secret-name.ts', 'utils/money.ts', 'utils/bytes.ts', 'utils/email.ts',
-  'utils/promise.ts', 'utils/date.ts', 'utils/uuid.ts'])
+  'utils/promise.ts', 'utils/date.ts', 'utils/uuid.ts', 'utils/workspace-patch.ts'])
 const runtimeCore = (path: string) => path.startsWith('runtime/')
 
 const clientSource = (path: string) => clientPresentation(path)

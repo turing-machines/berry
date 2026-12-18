@@ -1,5 +1,6 @@
 import {chatEvent} from '../session-output.ts'
-import {editDiff} from './diff.mjs'
+import {patchPaths} from '../../utils/workspace-patch.ts'
+import {patchDiff} from './diff.mjs'
 import {HISTORY_PREFETCH_PAGES, HistoryWindow, isCommand, projectRawEntries, readField} from './history.mjs'
 import {composerMenu, selectedModel} from './composer-menu.mjs'
 import {formatDuration, formatTokenUsage, messageLayout, shortId} from './messages.mjs'
@@ -24,7 +25,12 @@ function formatToolParts(ev) {
   if (b === 'files.list') return ['Listing', 'Listed', inp.path || '.']
   if (b === 'files.inspect') return ['Inspecting', 'Inspected', inp.path || '.']
   if (b === 'files.search') return ['Searching', 'Searched', JSON.stringify(inp.query || '') + (inp.path && inp.path !== '.' ? ' in ' + inp.path : '')]
-  if (b === 'files.edit') return ['Editing', 'Edited', inp.path || '']
+  if (b === 'files.edit') {
+    const paths = patchPaths(ev.input)
+    const label = !paths.length ? '' : paths.length === 1 ? paths[0]
+      : `${paths[0]} (+${paths.length - 1} ${paths.length === 2 ? 'file' : 'files'})`
+    return ['Editing', 'Edited', label]
+  }
   if (b === 'files.write') return ['Writing', 'Wrote', inp.path || '']
   if (b === 'files.delete') return ['Deleting', 'Deleted', inp.path || '']
   if (b === 'files.create_directory') return ['Creating', 'Created', inp.path || '']
@@ -199,7 +205,7 @@ function createTranscript(sdk, {turnManaged = false, activeStatus = true} = {}) 
           ...((ev.binding === 'session_rename' || ev.binding === 'session_delete') && typeof ev.input?.sessionId === 'string' && {targetSessionId: ev.input.sessionId}),
           ...toolChanges(ev),
         }
-        state.pendingTools.set(ev.call, {entry, edits: ev.binding === 'files.edit' ? ev.input?.edits : undefined})
+        state.pendingTools.set(ev.call, {entry, patchText: ev.binding === 'files.edit' && typeof ev.input === 'string' ? ev.input : undefined})
         push(entry)
         return
       }
@@ -214,7 +220,7 @@ function createTranscript(sdk, {turnManaged = false, activeStatus = true} = {}) 
           if (ok && ev.binding === 'terminal.open' && typeof ev.outcome.value?.terminal_id === 'string') {
             entry.terminalId = ev.outcome.value.terminal_id
           }
-          if (ok && Array.isArray(pending.edits)) Object.assign(entry, editDiff(pending.edits, entry.target, ev.outcome.value?.applied))
+          if (ok && typeof pending.patchText === 'string') Object.assign(entry, patchDiff(pending.patchText, ev.outcome.value?.files))
           state.version++
         }
         if (ok && onSideEffect) {
@@ -593,12 +599,12 @@ export function createChatController(sdk, options) {
           if (event.value.usage) usage = event.value.usage
           applyConfiguration(event.value, signal)
         } else if (event.type === 'activity' && event.value.tool && event.value.binding === 'files.edit' && event.value.phase === 'started' && event.position) {
-          // The live activity stream can abbreviate long strings. Read the admitted edit at its recorded position.
+          // The live activity stream can abbreviate long strings. Read the admitted patch at its recorded position.
           const page = await api.history.readEntries(sessionId, {from: event.position, limit: 1}, signal).catch(() => null)
           signal.throwIfAborted()
           const record = page?.entries[0]
           const input = record?.position === event.position ? await readField(api.history, sessionId, record, 'input', signal) : undefined
-          applyLive({...event, value: {...event.value, input: input?.edits ? input : {path: event.value.input?.path}}}, handleSideEffect)
+          applyLive({...event, value: {...event.value, input: typeof input === 'string' ? input : event.value.input}}, handleSideEffect)
         } else applyLive(event, handleSideEffect)
         notify()
         if (event.type === 'outcome' || event.type === 'detached') {

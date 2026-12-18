@@ -90,7 +90,31 @@ export async function main(input, ctx) {
     const edit = completed(await (await ctx.call('propose', {goal, target, source, benchmark, ...(check && {check}), metric, direction, best, history})).wait())
     const {hypothesis, oldText, newText} = edit
     if (oldText === newText) return {hypothesis, status: 'discard', reason: 'No change'}
-    const edited = await (await ctx.call('files_edit', {path, version, edits: [{oldText, newText}]})).wait()
+    const at = source.indexOf(oldText)
+    if (at < 0) return {hypothesis, status: 'discard', reason: 'Proposed oldText did not match source'}
+    if (source.indexOf(oldText, at + 1) >= 0) return {hypothesis, status: 'discard', reason: 'Proposed oldText matched multiple locations'}
+    const lineStart = source.lastIndexOf('\n', at - 1) + 1
+    let oldLines, newLines
+    if (at + oldText.length === source.length && oldText.endsWith('\n')) {
+      const prefix = source.slice(lineStart, at)
+      oldLines = (prefix + oldText.replace(/\r?\n$/, '')).split(/\r?\n/)
+      newLines = prefix || newText ? (prefix + newText.replace(/\r?\n$/, '')).split(/\r?\n/) : []
+    } else {
+      const nextBreak = source.indexOf('\n', at + oldText.length)
+      let lineEnd = nextBreak < 0 ? source.length : nextBreak
+      if (lineEnd > lineStart && source.charCodeAt(lineEnd - 1) === 13) lineEnd--
+      oldLines = source.slice(lineStart, lineEnd).split(/\r?\n/)
+      newLines = (source.slice(lineStart, at) + newText + source.slice(at + oldText.length, lineEnd)).split(/\r?\n/)
+    }
+    const patch = [
+      '*** Begin Patch',
+      `*** Update File: ${path} ${version}`,
+      '@@',
+      ...oldLines.map(line => '-' + line),
+      ...newLines.map(line => '+' + line),
+      '*** End Patch',
+    ].join('\n')
+    const edited = await (await ctx.call('files_edit', patch)).wait()
     if (edited.status === 'failed') return {hypothesis, status: 'discard', reason: JSON.stringify(edited.value).slice(0, 1600)}
     completed(edited)
     // Pin exactly the proposed file before running project code that can write into the checkout.

@@ -331,3 +331,68 @@ test('OpenAI honors the first terminal stream event across SDK error and respons
   assert.ok('status' in result && result.status === 'completed')
   assert.equal((result.value as {content: string}).content, 'Complete')
 })
+
+test('OpenAI projects pure string tools as native custom_tool_call on GPT-5/6+ and wraps them on older models', async t => {
+  const {OpenAIGeneration} = await import('../adapters/models/openai/generation.ts')
+  const tool = {id: 'files_edit', description: 'Apply patch.', input: {type: 'string', minLength: 1}, output: {type: 'object'}}
+  const requests: Record<string, unknown>[] = []
+  const gpt6 = new OpenAIGeneration({model: 'gpt-6.2-astra', responseModel: 'gpt-6.2-astra', settings: {type: 'object'},
+    inputModalities: ['text'], maxOutputTokens: 128, requestBytes: 16384, responseBytes: 16384},
+  {identity: 'fixture', async key() {return 'key'}}, async (_, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    requests.push(body)
+    const output = requests.length === 1
+      ? [{type: 'custom_tool_call', call_id: 'call_patch_1', name: 'files_edit', input: '*** Begin Patch\n*** End Patch'}]
+      : [{type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Patched'}]}]
+    return new Response('data: ' + JSON.stringify({type: 'response.completed', response: {status: 'completed', output}}) + '\n\n',
+      {headers: {'content-type': 'text/event-stream'}})
+  })
+
+  const first = await gpt6.execute({signal: t.signal, input: {
+    instructions: 'Edit', input: 'Patch it', turns: [], notifications: [], tools: [tool], output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.ok('status' in first && first.status === 'completed')
+  assert.deepEqual(requests[0]!.tools, [{type: 'custom', name: 'files_edit', description: 'Apply patch.'}])
+  const firstValue = first.value as {calls: unknown[]; state: unknown; content: unknown}
+  assert.deepEqual(firstValue.calls, [{id: 'call_patch_1', binding: 'files_edit', input: '*** Begin Patch\n*** End Patch'}])
+
+  // Native signed-state turn replies with custom_tool_call_output.
+  const turn = {id: 't1', notifications: [], response: {content: firstValue.content, calls: firstValue.calls, state: firstValue.state, usage: null},
+    results: [{id: 'call_patch_1', outcome: {status: 'completed', value: {files: [{path: 'a.ts'}]}}}]}
+  const second = await gpt6.execute({signal: t.signal, input: {
+    instructions: 'Edit', input: 'Patch it', turns: [turn], notifications: [], tools: [tool], output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in second && second.status, 'completed')
+  const secondInput = requests[1]!.input as Record<string, unknown>[]
+  assert.ok(secondInput.some(item => item.type === 'custom_tool_call' && item.call_id === 'call_patch_1'))
+  assert.ok(secondInput.some(item => item.type === 'custom_tool_call_output' && item.call_id === 'call_patch_1'))
+
+  // Portable replay (portable: 1, null state) onto GPT-6 emits custom_tool_call + custom_tool_call_output.
+  const portableTurn = {...turn, response: {...turn.response, state: null}}
+  const third = await gpt6.execute({signal: t.signal, input: {
+    instructions: 'Edit', input: 'Patch it', portable: 1, turns: [portableTurn], notifications: [], tools: [tool], output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in third && third.status, 'completed')
+  const thirdInput = requests[2]!.input as Record<string, unknown>[]
+  assert.ok(thirdInput.some(item => item.type === 'custom_tool_call' && item.call_id === 'call_p0_0' && item.input === '*** Begin Patch\n*** End Patch'))
+  assert.ok(thirdInput.some(item => item.type === 'custom_tool_call_output' && item.call_id === 'call_p0_0'))
+
+  // Older models (e.g. gpt-4.1) declare standard function tool wrapped in {input} and replay portably as function_call.
+  let legacyBody: Record<string, unknown> | undefined
+  const gpt4 = new OpenAIGeneration({model: 'gpt-4.1', responseModel: 'gpt-4.1', settings: {type: 'object'},
+    inputModalities: ['text'], maxOutputTokens: 128, requestBytes: 16384, responseBytes: 16384},
+  {identity: 'fixture', async key() {return 'key'}}, async (_, init) => {
+    legacyBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+    const output = [{type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Done'}]}]
+    return new Response('data: ' + JSON.stringify({type: 'response.completed', response: {status: 'completed', output}}) + '\n\n',
+      {headers: {'content-type': 'text/event-stream'}})
+  })
+  const fourth = await gpt4.execute({signal: t.signal, input: {
+    instructions: 'Edit', input: 'Patch it', portable: 1, turns: [portableTurn], notifications: [], tools: [tool], output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in fourth && fourth.status, 'completed')
+  assert.equal((legacyBody!.tools as {type: string}[])[0]!.type, 'function')
+  const fourthInput = legacyBody!.input as Record<string, unknown>[]
+  assert.ok(fourthInput.some(item => item.type === 'function_call' && item.call_id === 'call_p0_0'))
+  assert.ok(fourthInput.some(item => item.type === 'function_call_output' && item.call_id === 'call_p0_0'))
+})

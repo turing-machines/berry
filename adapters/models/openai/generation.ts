@@ -32,6 +32,12 @@ const configuration = GenerationContract.selection(67108864, {
   inputModalities: {type: 'array', uniqueItems: true, items: {enum: ['text', 'image', 'file']}},
 })
 
+// GPT-5+ Responses models (excluding chat snapshots) support freeform custom tools.
+function supportsCustomTools(model: string): boolean {
+  const base = model.startsWith('ft:') ? model.split(':')[1] ?? model : model
+  return /^gpt-(?:5|6|7|8|9)(?:[-.]|$)/.test(base) && !/(?:^|-)chat(?:-|$)/.test(base)
+}
+
 export class OpenAIGeneration implements Executor {
   readonly #body: Content
   readonly #selected: GenerationConfiguration
@@ -57,11 +63,11 @@ export class OpenAIGeneration implements Executor {
 
   async execute(ctx: InvocationContext): ReturnType<Executor['execute']> {
     const log = this.#log?.with({rootId: ctx.sessionId, executionId: ctx.threadId, callId: ctx.id})
-    let input: GenerationInput, functions: ModelFunctions, prefix: string, output: Contract, body: Value
+    let input: GenerationInput, functions: ModelFunctions<boolean>, prefix: string, output: Contract, body: Value
     let prepare: <T extends {input: Value[]}>(request: T) => Promise<T>
     try {
       input = this.#contract.request(ctx.input)
-      functions = new ModelFunctions(input.tools, strictParameters)
+      functions = new ModelFunctions(input.tools, {strictParameters, customText: supportsCustomTools(this.#selected.model)})
       output = new Contract({output: input.output}, this.#selected.responseBytes)
       const projection = await generationMedia(input, this.#selected.inputModalities, this.#selected.requestBytes, ctx, userContent)
       prepare = request => projection.files.prepare(request, log)
@@ -162,20 +168,20 @@ export class OpenAIGeneration implements Executor {
     }
   }
 
-  #request(input: GenerationInput, functions: ModelFunctions, messages: readonly Value[], cacheKey?: string): Value {
+  #request(input: GenerationInput, functions: ModelFunctions<boolean>, messages: readonly Value[], cacheKey?: string): Value {
     return {model: this.#selected.model, input: messages, stream: true, store: false,
       include: ['reasoning.encrypted_content'], max_output_tokens: input.config.max_output_tokens ?? this.#selected.maxOutputTokens,
       ...(cacheKey && {prompt_cache_key: cacheKey}),
       ...(input.config.effort && {reasoning: {effort: input.config.effort}}),
       ...(structuredOutput(input.output) && {text: {format: {type: 'json_schema', name: 'result', strict: false, schema: envelopeSchema(input.output, 'result')}}}),
       ...(input.tools.length && finalAnswerOnly(input) ? {tool_choice: 'none'} : {}),
-      ...(input.tools.length ? {tools: Array.from(functions.declarations, ([name, tool]) => ({
-        type: 'function', name, description: tool.description, parameters: tool.parameters, strict: !!tool.strict,
-      }))} : {}),
+      ...(input.tools.length ? {tools: Array.from(functions.declarations, ([name, tool]) => tool.custom
+        ? {type: 'custom', name, description: tool.description}
+        : {type: 'function', name, description: tool.description, parameters: tool.parameters, strict: !!tool.strict})} : {}),
     }
   }
 
-  #messages(input: GenerationInput, functions: ModelFunctions, output: Contract, content: Value, media: ReadonlyMap<ToolResult, Value>) {
+  #messages(input: GenerationInput, functions: ModelFunctions<boolean>, output: Contract, content: Value, media: ReadonlyMap<ToolResult, Value>) {
     const portable = validateTurns(input)
     // Place instructions as the leading developer message in input[] so
     // Responses API prompt caching covers the full static prefix.
@@ -195,10 +201,12 @@ export class OpenAIGeneration implements Executor {
         if (wireCalls) {
           if (text) messages.push({type: 'message', role: 'assistant', content: text, phase: wireCalls.length ? 'commentary' : 'final_answer'})
           for (const wire of wireCalls) {
-            messages.push({type: 'function_call', call_id: wire.id, name: wire.name, arguments: JSON.stringify(wire.arguments)})
+            if (wire.custom) messages.push({type: 'custom_tool_call', call_id: wire.id, name: wire.name, input: wire.input})
+            else messages.push({type: 'function_call', call_id: wire.id, name: wire.name, arguments: JSON.stringify(wire.arguments)})
           }
           for (const [index, result] of turn.results.entries()) {
-            messages.push({type: 'function_call_output', call_id: wireCalls[index]!.id, output: toolResponseText(result)})
+            const wire = wireCalls[index]!
+            messages.push({type: wire.custom ? 'custom_tool_call_output' : 'function_call_output', call_id: wire.id, output: toolResponseText(result)})
             if (media.has(result)) messages.push({role: 'user', content: media.get(result)!})
           }
         } else {
@@ -213,9 +221,14 @@ export class OpenAIGeneration implements Executor {
       const stateContent = messages.verify(turn.response.state, this.#body.ref, 'content')
       const projected = this.#project(stateContent, input, functions, output)
       if (!sameValue(projected, {content: turn.response.content, calls: turn.response.calls})) throw new Error('Incoherent tool exchange')
+      const customCalls = new Set<string>()
+      for (const block of stateContent as Value[]) {
+        if (isObject(block) && block.type === 'custom_tool_call' && typeof block.call_id === 'string') customCalls.add(block.call_id)
+      }
       messages.push(...stateContent as Value[])
       for (const [index, result] of turn.results.entries()) {
-        messages.push({type: 'function_call_output', call_id: projected.calls[index]!.id, output: toolResponseText(result)})
+        const callId = projected.calls[index]!.id
+        messages.push({type: customCalls.has(callId) ? 'custom_tool_call_output' : 'function_call_output', call_id: callId, output: toolResponseText(result)})
         if (media.has(result)) messages.push({role: 'user', content: media.get(result)!})
       }
     }
@@ -223,7 +236,7 @@ export class OpenAIGeneration implements Executor {
     return messages.finish()
   }
 
-  #project(content: Value, input: GenerationInput, functions: ModelFunctions, output: Contract): Pick<GenerationResult, 'content' | 'calls'> {
+  #project(content: Value, input: GenerationInput, functions: ModelFunctions<boolean>, output: Contract): Pick<GenerationResult, 'content' | 'calls'> {
     if (!Array.isArray(content)) throw new GenerationResponseError('invalid_assistant_message')
     let text = ''
     const calls: ToolCall[] = []
@@ -238,6 +251,8 @@ export class OpenAIGeneration implements Executor {
       else if (block.type === 'function_call' && typeof block.call_id === 'string' && block.call_id && typeof block.arguments === 'string') {
         const args = block.arguments
         calls.push(functions.proposal(block.call_id, block.name, strict => readArguments(args, strict), this.#selected.responseBytes))
+      } else if (block.type === 'custom_tool_call' && typeof block.call_id === 'string' && block.call_id && typeof block.input === 'string') {
+        calls.push(functions.customProposal(block.call_id, block.name, block.input, this.#selected.responseBytes))
       } else throw new GenerationResponseError('invalid_assistant_message')
     }
     if (new Set(calls.map(call => call.id)).size !== calls.length) throw new GenerationResponseError('duplicate_tool_id')

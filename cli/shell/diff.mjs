@@ -1,5 +1,5 @@
 import {Box, h, ThemeProvider, useTheme} from './ink.mjs'
-import {diffLines} from './berry-ui.mjs'
+import {parsePatch} from '../../utils/workspace-patch.ts'
 import {Text} from './theme.mjs'
 import {detectLanguage, guessLanguage, highlightLines} from './syntax.mjs'
 import {lineGutter, renderSpanElements, wrapSpans} from './spans.mjs'
@@ -21,40 +21,47 @@ function highlightHunk(rows, oldLanguage, newLanguage) {
   styleSide(rows.filter(row => row.kind !== 'removed' && Object.hasOwn(signs, row.kind)), newLanguage)
 }
 
-export function editDiff(edits, path, applied) {
-  const language = detectLanguage(path)
+export function patchDiff(text, receiptFiles) {
+  let files
+  try {files = parsePatch(text)} catch {return {patch: [], preview: [], added: 0, removed: 0}}
   const patch = [], preview = []
   let added = 0, removed = 0
-  for (const [index, edit] of edits.entries()) {
-    if (typeof edit?.oldText !== 'string' || typeof edit.newText !== 'string') continue
-    const result = applied?.[index]
-    const relative = diffLines(edit.oldText, edit.newText)
-    let minus = 0, plus = 0
-    for (const row of relative) {
-      row.text = row.text.replace(/\r?\n$/, '').replace(/\r/g, ' ')
-      if (row.kind === 'removed') minus++
-      if (row.kind === 'added') plus++
+  const multi = files.length > 1
+  for (const [fileIndex, file] of files.entries()) {
+    const language = detectLanguage(file.path)
+    const locations = receiptFiles?.[fileIndex]?.hunks
+    if (multi) {
+      const header = {kind: 'header', text: file.path}
+      patch.push(header)
+      if (preview.length < previewLimit) preview.push(header)
     }
-    highlightHunk(relative, language, language)
-    const matches = result?.matches ?? 1
-    added += plus * matches
-    removed += minus * matches
-    for (const location of result?.locations ?? [undefined]) {
+    for (const [hunkIndex, hunk] of file.hunks.entries()) {
+      const location = locations?.[hunkIndex]
+      let oldOffset = 0, nextOffset = 0, minus = 0, plus = 0
+      const relative = hunk.rows.map(row => {
+        const line = row.text.replace(/\r/g, ' ')
+        const old = row.kind !== 'added' ? ++oldOffset : undefined
+        const next = row.kind !== 'removed' ? ++nextOffset : undefined
+        if (row.kind === 'removed') minus++
+        if (row.kind === 'added') plus++
+        return {kind: row.kind, text: line, old, next}
+      })
+      highlightHunk(relative, language, language)
+      added += plus
+      removed += minus
       const room = previewLimit - preview.length
       let oldRows = Math.min(minus, Math.max(Math.ceil(room / 2), room - plus))
       let newRows = Math.min(plus, room - oldRows)
       for (const line of relative) {
-        const indent = line.kind === 'removed' ? line.old === 1 && location?.oldIndent : line.next === 1 && location?.nextIndent
-        const row = {...line, indent,
+        const row = {
+          ...line,
           old: location && line.old ? location.old + line.old - 1 : undefined,
-          next: location && line.next ? location.next + line.next - 1 : undefined}
+          next: location && line.next ? location.next + line.next - 1 : undefined,
+        }
         patch.push(row)
         if (row.kind === 'removed' && oldRows) {preview.push(row); oldRows--}
         if (row.kind === 'added' && newRows) {preview.push(row); newRows--}
       }
-    }
-    if (result && matches > result.locations.length) {
-      patch.push({kind: 'annotation', text: (matches - result.locations.length) + ' further replacements applied'})
     }
   }
   return {patch, preview: patch.length <= previewLimit ? patch : preview, added, removed}
@@ -135,9 +142,8 @@ export function diffRows(sdk, rows, width, preview, digits = diffDigits(rows)) {
       continue
     }
     const gutter = lineGutter(row.next ?? row.old, digits)
-    const indent = row.indent ? ' '.repeat(row.indent.spaces) + '\t'.repeat(row.indent.tabs) : ''
     const marker = signs[row.kind]
-    const source = [{text: indent}, ...(row.spans ?? [{text: row.text}])]
+    const source = row.spans ?? [{text: row.text}]
     const wrapped = wrapSpans(sdk, source, width - gutter.length - marker.text.length)
     for (let i = 0; i < wrapped.length; i++) {
       const prefix = i ? ' '.repeat(gutter.length + marker.text.length) : gutter + marker.text
