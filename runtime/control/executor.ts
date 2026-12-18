@@ -109,6 +109,10 @@ export interface Executor {
   // This executor can only return a proposal. No external effect can occur
   // before its returned wait is admitted, including while restoring a body.
   readonly proposalsOnly?: true | typeof intrinsicWait
+  // Pure read-only observation: performs no external mutation, state write,
+  // content retention, or child admission. Control omits the pre-dispatch
+  // running barrier and treats crashes or failures as definite, never unknown.
+  readonly observation?: true
   // The host pins a selected worker independently of the authored language.
   readonly implementation?: string
   // Only the trusted host supplies this owner. Authored code and invocation

@@ -29,6 +29,7 @@ export function accessBindings(catalog: SessionCatalog, policy: AccessPolicy): r
       return check
     }
     return {...operation, ...(operation.id === 'content_retain' && {authorize}), body: requirement.value, executor: {
+      ...(operation.id !== 'content_retain' && {observation: true as const}),
       ...(operation.id === searchEntries.tool && !catalog.searchable && {validate() {throw new Error('History search requires a supplied implementation')}}),
       async execute(ctx) {
         try {

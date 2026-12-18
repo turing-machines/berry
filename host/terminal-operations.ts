@@ -65,7 +65,7 @@ export function terminalOperations(host: TerminalHostOps): readonly (readonly [s
           input: inputRecordSchema,
         }, ['terminal_id', 'cwd', 'command', 'state', 'cols', 'rows', 'held'])},
       }),
-      executor: {async execute(ctx) {
+      executor: {observation: true, async execute(ctx) {
         try {
           await host.requireGrant(ctx.sessionId, terminalListId, ctx.signal)
           return {status: 'completed', value: await requireTerminals().listPtys(ctx.sessionId)}
@@ -101,7 +101,7 @@ export function terminalOperations(host: TerminalHostOps): readonly (readonly [s
         wait_ms: {type: 'integer', minimum: 0, maximum: 10000, description: 'Wait up to this many ms for new output.'},
       }},
       output: screenSchema,
-      executor: {async execute(ctx) {
+      executor: {observation: true, async execute(ctx) {
         const {terminal_id, after, wait_ms} = ctx.input as {terminal_id: string; after?: number; wait_ms?: number}
         try {
           await host.requireGrant(ctx.sessionId, terminalReadId, ctx.signal)

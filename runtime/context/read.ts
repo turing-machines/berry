@@ -30,7 +30,7 @@ export const contextListOperation = {id: list, requirement: new Content({kind: l
     next: {anyOf: [call, end]}}}} as const
 
 export const contextBindings: readonly BindingDefinition[] = [contextOperation, contextListOperation].map(({requirement, ...operation}) => ({...operation, body: requirement.value,
-  executor: {readsCaller: true, async execute(ctx) {
+  executor: {observation: true, readsCaller: true, async execute(ctx) {
     try {
       const input = ctx.input as {file: Reference} | (ContextQuery & {parent?: true})
       if ('file' in input) {

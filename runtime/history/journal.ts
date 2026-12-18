@@ -76,6 +76,32 @@ export class JournalClosed extends CommitRefused {
   constructor() {super('Session activation has been unloaded')}
 }
 
+type PendingAccept = {
+  readonly kind: 'accept'
+  readonly coalesce: boolean
+  readonly prepare: () => Transition<unknown>
+  readonly resolve: (value: unknown) => void
+  readonly reject: (error: unknown) => void
+}
+type PendingExclusive = {
+  readonly kind: 'exclusive'
+  readonly run: () => Promise<unknown>
+  readonly resolve: (value: unknown) => void
+  readonly reject: (error: unknown) => void
+}
+type QueueItem = PendingAccept | PendingExclusive
+
+function isEmptyTransition(transition: Transition<unknown>): boolean {
+  return !transition.frames.length && !transition.events?.length && !transition.content?.length
+    && !transition.states?.length && !transition.retained?.length && !transition.session
+}
+
+function canCoalesce(transition: Transition<unknown>): boolean {
+  return !transition.base && !transition.states?.length && !transition.session && !transition.retained?.length
+}
+
+function frameKey(frame: Frame): string {return `${frame.entity}\0${frame.id}`}
+
 export class Journal {
   readonly #scope: Readonly<{kind: 'session'; id: string}>
   readonly #backend: JournalBackend
@@ -91,7 +117,8 @@ export class Journal {
   onChange: ((callsChanged: boolean, frames: readonly Frame[]) => void) | undefined
   statusProvider: ((frames: readonly Frame[]) => string) | undefined
   #pending = 0
-  #tail: Promise<unknown> = Promise.resolve()
+  readonly #queue: QueueItem[] = []
+  #draining = false
   #failure: Readonly<{error: unknown}> | undefined
   readonly #activation: AbortController | undefined
 
@@ -133,12 +160,10 @@ export class Journal {
     return this.#activation ? AbortSignal.any([signal, this.#activation.signal]) : signal
   }
 
-  accept<T>(prepare: () => Transition<T>): Promise<T> {
-    return this.#enqueue(async () => {
-      const transition = prepare()
-      if (!transition.frames.length && !transition.events?.length && !transition.content?.length && !transition.states?.length && !transition.retained?.length && !transition.session) return transition.apply()
-      return (await this.#commit(transition, false)).value
-    })
+  // Callers that set coalesce:true assert that prepare()/apply() depend only on
+  // the (entity, id) frames they emit, never on session-global counters or budgets.
+  accept<T>(prepare: () => Transition<T>, options?: Readonly<{coalesce?: true}>): Promise<T> {
+    return this.#push({kind: 'accept', coalesce: Boolean(options?.coalesce), prepare}) as Promise<T>
   }
 
   async prepareFile(source: ByteSource, metadata: FileMetadata, signal: AbortSignal): Promise<PreparedFile> {
@@ -219,16 +244,169 @@ export class Journal {
   }
 
   #enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    return this.#push({kind: 'exclusive', run: operation}) as Promise<T>
+  }
+
+  #push(entry: {kind: 'accept'; coalesce: boolean; prepare: () => Transition<unknown>} | {kind: 'exclusive'; run: () => Promise<unknown>}): Promise<unknown> {
     if (this.#pending >= this.#capacity) return Promise.reject(new CommitRefused('Session acceptance capacity is exhausted'))
     this.#pending++
-    const accepted = this.#tail.then(() => {
+    const deferred = Promise.withResolvers<unknown>()
+    this.#queue.push({...entry, resolve: deferred.resolve, reject: deferred.reject})
+    if (!this.#draining) {
+      this.#draining = true
+      queueMicrotask(() => {void this.#drain()})
+    }
+    return deferred.promise
+  }
+
+  async #drain(): Promise<void> {
+    try {
+      while (this.#queue.length) {
+        const first = this.#queue.shift()!
+        if (first.kind === 'exclusive') await this.#runExclusive(first)
+        else await this.#runAcceptBatch(first)
+      }
+    } finally {
+      this.#draining = false
+      if (this.#queue.length) {
+        this.#draining = true
+        queueMicrotask(() => {void this.#drain()})
+      }
+    }
+  }
+
+  async #runExclusive(item: PendingExclusive): Promise<void> {
+    try {
       this.#activation?.signal.throwIfAborted()
       if (this.#failure) throw this.#failure.error
-      return operation()
-    })
-    const release = () => {this.#pending--}
-    this.#tail = accepted.then(release, release)
-    return accepted
+      const value = await item.run()
+      this.#pending--
+      item.resolve(value)
+    } catch (error) {
+      this.#pending--
+      item.reject(error)
+    }
+  }
+
+  async #runAcceptBatch(first: PendingAccept): Promise<void> {
+    let firstTransition: Transition<unknown>
+    try {
+      this.#activation?.signal.throwIfAborted()
+      if (this.#failure) throw this.#failure.error
+      firstTransition = first.prepare()
+    } catch (error) {
+      this.#pending--
+      first.reject(error)
+      return
+    }
+    if (isEmptyTransition(firstTransition)) {
+      try {
+        const value = firstTransition.apply()
+        this.#pending--
+        first.resolve(value)
+      } catch (error) {
+        this.#pending--
+        first.reject(error)
+      }
+      return
+    }
+    if (!first.coalesce || this.#recording || !canCoalesce(firstTransition)
+      || this.#queue[0]?.kind !== 'accept' || !this.#queue[0].coalesce) {
+      try {
+        const value = (await this.#commit(firstTransition, false)).value
+        this.#pending--
+        first.resolve(value)
+      } catch (error) {
+        this.#pending--
+        first.reject(error)
+      }
+      return
+    }
+    // Coalesce queued disjoint call-local transitions into one atomic revision.
+    const limits = this.readable.limits
+    const content = new Map<string, Content>()
+    let frames: Frame[]
+    let events: StoredEventInput[]
+    let updatedAt = this.#activity(firstTransition.activity)
+    const seenFrames = new Set<string>()
+    try {
+      for (const item of firstTransition.content ?? []) content.set(item.ref, item)
+      const retain = this.#retain(content, undefined, limits.valueBytes)
+      frames = firstTransition.frames.map(snapshot => snapshot(retain))
+      events = firstTransition.events ? firstTransition.events.map(build => build(retain)) : []
+      for (const frame of frames) seenFrames.add(frameKey(frame))
+    } catch (error) {
+      this.#pending--
+      first.reject(error)
+      return
+    }
+    const batch: {item: PendingAccept; apply: () => unknown}[] = [{item: first, apply: firstTransition.apply}]
+    while (this.#queue[0]?.kind === 'accept' && this.#queue[0].coalesce) {
+      const next = this.#queue[0]
+      let nextTransition: Transition<unknown>
+      let nextFrames: Frame[]
+      let nextEvents: StoredEventInput[]
+      const nextContent = new Map<string, Content>()
+      try {
+        nextTransition = next.prepare()
+        if (isEmptyTransition(nextTransition) || !canCoalesce(nextTransition)) break
+        for (const item of nextTransition.content ?? []) {
+          if (!content.has(item.ref)) nextContent.set(item.ref, item)
+        }
+        const nextRetain: Retain = item => {
+          const value = item instanceof Content ? item : new Content(item.value, limits.valueBytes)
+          if (!this.#acceptedRefs.has(value.ref) && !content.has(value.ref) && !nextContent.has(value.ref)) {
+            nextContent.set(value.ref, value)
+          }
+          return value.ref
+        }
+        nextFrames = nextTransition.frames.map(snapshot => snapshot(nextRetain))
+        nextEvents = nextTransition.events ? nextTransition.events.map(build => build(nextRetain)) : []
+      } catch {
+        break
+      }
+      if (frames.length + nextFrames.length + content.size + nextContent.size + events.length + nextEvents.length > limits.entries) break
+      const nextKeys = new Set<string>()
+      let conflict = false
+      for (const frame of nextFrames) {
+        const key = frameKey(frame)
+        if (seenFrames.has(key) || nextKeys.has(key)) {conflict = true; break}
+        nextKeys.add(key)
+      }
+      if (conflict) break
+      this.#queue.shift()
+      for (const key of nextKeys) seenFrames.add(key)
+      for (const [ref, item] of nextContent) content.set(ref, item)
+      frames.push(...nextFrames)
+      events.push(...nextEvents)
+      updatedAt = this.#mergeActivity(updatedAt, this.#activity(nextTransition.activity))
+      batch.push({item: next, apply: nextTransition.apply})
+    }
+    try {
+      const {value: settled} = await this.#commitPrepared({
+        states: [],
+        retained: [],
+        frames,
+        events,
+        content,
+        updatedAt,
+        apply: () => batch.map(entry => {
+          try {return {ok: true as const, value: entry.apply()}}
+          catch (error) {return {ok: false as const, error}}
+        }),
+      }, false)
+      for (let i = 0; i < batch.length; i++) {
+        this.#pending--
+        const result = settled[i]!
+        if (result.ok) batch[i]!.item.resolve(result.value)
+        else batch[i]!.item.reject(result.error)
+      }
+    } catch (error) {
+      for (const entry of batch) {
+        this.#pending--
+        entry.item.reject(error)
+      }
+    }
   }
 
   #activity(at: number | false | undefined): number | null | undefined {
@@ -239,14 +417,25 @@ export class Journal {
     } catch {return null}
   }
 
+  #mergeActivity(current: number | null | undefined, next: number | null | undefined): number | null | undefined {
+    if (next === undefined) return current
+    if (next === null) return current === undefined ? null : current
+    return typeof current === 'number' ? Math.max(current, next) : next
+  }
+
+  #retain(content: Map<string, Content>, storedInputRef: string | undefined, valueBytes: number): Retain {
+    return item => {
+      const value = item instanceof Content ? item : new Content(item.value, valueBytes)
+      if (value.ref !== storedInputRef && !this.#acceptedRefs.has(value.ref) && !content.has(value.ref)) {
+        content.set(value.ref, value)
+      }
+      return value.ref
+    }
+  }
+
   async #commit<T>(transition: Transition<T>, claim: boolean, input?: Content, requestId?: string, signal?: AbortSignal): Promise<Readonly<{value: T; receipt: Receipt}>> {
-    if (this.#revision === Number.MAX_SAFE_INTEGER) throw new CommitRefused('Journal revisions are exhausted')
-    const storedInput = input && this.persist ? Content.verify(input, this.readable.limits.valueBytes) : undefined
-    const inputRef = storedInput?.ref ?? input?.ref ?? null
-    const revision = this.#revision + 1
-    const request = requestId ?? (claim && this.#claim ? this.#claim : `${this.#generation}/${revision}`)
-    const updatedAt = this.#activity(transition.activity)
     const limits = this.readable.limits
+    const storedInput = input && this.persist ? Content.verify(input, limits.valueBytes) : undefined
     const retained = transition.retained ?? []
     const content = new Map<string, Content>()
     for (const item of transition.content ?? []) content.set(item.ref, item)
@@ -254,36 +443,67 @@ export class Journal {
       const value = item instanceof PreparedFile ? item.content : item
       content.set(value.ref, value)
     }
-    const retain: Retain = item => {
-      const value = item instanceof Content ? item : new Content(item.value, limits.valueBytes)
-      if (value.ref !== storedInput?.ref && !this.#acceptedRefs.has(value.ref) && !content.has(value.ref)) {
-        content.set(value.ref, value)
-      }
-      return value.ref
-    }
+    const retain = this.#retain(content, storedInput?.ref, limits.valueBytes)
     const frames = transition.frames.map(snapshot => snapshot(retain))
-    const events = transition.events?.map(build => build(retain))
+    const events = transition.events ? transition.events.map(build => build(retain)) : []
+    return this.#commitPrepared({
+      ...(transition.base && {base: transition.base}),
+      ...(transition.session && {session: transition.session}),
+      states: transition.states ?? [],
+      retained,
+      frames,
+      events,
+      content,
+      updatedAt: this.#activity(transition.activity),
+      apply: transition.apply,
+    }, claim, input, storedInput, requestId, signal)
+  }
+
+  async #commitPrepared<T>(
+    prepared: Readonly<{
+      base?: BranchBase
+      session?: SessionMetaUpdate
+      states: readonly StateWrite[]
+      retained: readonly (Content | PreparedFile)[]
+      frames: Frame[]
+      events: readonly StoredEventInput[]
+      content: Map<string, Content>
+      updatedAt: number | null | undefined
+      apply(): T
+    }>,
+    claim: boolean,
+    input?: Content,
+    storedInput?: Content,
+    requestId?: string,
+    signal?: AbortSignal,
+  ): Promise<Readonly<{value: T; receipt: Receipt}>> {
+    if (this.#revision === Number.MAX_SAFE_INTEGER) throw new CommitRefused('Journal revisions are exhausted')
+    const inputRef = storedInput?.ref ?? input?.ref ?? null
+    const revision = this.#revision + 1
+    const request = requestId ?? (claim && this.#claim ? this.#claim : `${this.#generation}/${revision}`)
+    const limits = this.readable.limits
+    const {frames, events, content, retained, updatedAt} = prepared
     const callsChanged = writesSessionCalls(this.#scope, frames)
-    const nextStatus = callsChanged && !transition.session?.status ? this.statusProvider?.(frames) : undefined
-    const sessionUpdate: SessionMetaUpdate | undefined = transition.session || updatedAt !== undefined || nextStatus !== undefined
-      ? {...transition.session, ...(nextStatus !== undefined && {status: nextStatus}), ...(updatedAt !== undefined && {updatedAt})}
+    const nextStatus = callsChanged && !prepared.session?.status ? this.statusProvider?.(frames) : undefined
+    const sessionUpdate: SessionMetaUpdate | undefined = prepared.session || updatedAt !== undefined || nextStatus !== undefined
+      ? {...prepared.session, ...(nextStatus !== undefined && {status: nextStatus}), ...(updatedAt !== undefined && {updatedAt})}
       : undefined
-    const recording = this.#recording && await this.#recording.prepare(this.sessionId, frames, !!events?.length, claim,
+    const recording = this.#recording && await this.#recording.prepare(this.sessionId, frames, !!events.length, claim,
       (data, metadata, stop) => this.prepareFile(data, metadata, stop), signal ? this.residentSignal(signal) : this.#activation!.signal)
     if (recording?.file) content.set(recording.file.content.ref, recording.file.content)
     const proposal: JournalCommit = {
-      ...(transition.base && {base: transition.base}),
+      ...(prepared.base && {base: prepared.base}),
       request,
       revision,
       generation: this.#generation,
       claim,
-      durableReceipt: Boolean(requestId || claim || transition.states?.length),
+      durableReceipt: Boolean(requestId || claim || prepared.states.length),
       ...(storedInput && {input: storedInput}),
       inputRef,
       ...(sessionUpdate && {session: sessionUpdate}),
-      states: transition.states ?? [],
+      states: prepared.states,
       frames,
-      events: events ?? [],
+      events,
       content,
       retained: recording?.file ? [...retained, recording.file] : retained,
     }
@@ -300,7 +520,7 @@ export class Journal {
     this.#revision = revision
     if (claim) this.#generation++
     recording?.accept()
-    const value = transition.apply()
+    const value = prepared.apply()
     const moved = updatedAt !== undefined && updatedAt !== this.#updatedAt
     if (updatedAt !== undefined) this.#updatedAt = updatedAt
     if (moved || callsChanged) this.onChange?.(callsChanged, frames)

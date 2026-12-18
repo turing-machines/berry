@@ -34,9 +34,9 @@ const deployment = {deploymentId: {type: 'integer', minimum: 1}, digest: text}
 const installed = ({id, digest}: DeploymentRecord) => ({deploymentId: id, digest})
 
 function operation<Input>(id: string, description: string, properties: Record<string, Schema>, required: string[], output: Schema,
-  run: (input: Input, ctx: InvocationContext) => Value | Promise<Value>) {
+  run: (input: Input, ctx: InvocationContext) => Value | Promise<Value>, observation = false) {
   return Facilities.bind(id, {description, input: {...resultObject(properties, required), additionalProperties: false}, output,
-    executor: {async execute(ctx) {
+    executor: {...(observation && {observation: true as const}), async execute(ctx) {
       try {return {status: 'completed', value: await run(ctx.input as Input, ctx)}}
       catch (error) {return {status: 'failed', value: failure(error)}}
     }},
@@ -51,7 +51,7 @@ export function packageOperations(host: PackageOperationsHost) {
       async (options, ctx) => {
         const {items, next} = await host.list(options, ctx.signal)
         return {items: items.map(({name, description}) => ({name, ...(description && {description})})), next}
-      }),
+      }, true),
     operation<{name: string}>(packageReadId, 'Read the installed digest and input schemas for the default and named entries.',
       {name: text}, ['name'], resultObject({digest: text, input: {type: 'object'}, entries: {type: 'object'}}, ['digest']),
       async ({name}, {signal}) => {
@@ -65,7 +65,7 @@ export function packageOperations(host: PackageOperationsHost) {
         const input = (target: string) => description(pkg, target, name).input
         return {digest: ref.sha256, ...(main && {input: input(main)}),
           ...(entries && {entries: Object.fromEntries(Object.entries(entries).map(([key, target]) => [key, input(target)]))})}
-      }),
+      }, true),
     operation<Run>(packageRunId, 'Start an installed package. Returns sessionId and, when available, the browser URL of the web interface.',
       {name: text, entry: text, input: {}, persist: {type: 'boolean'}, title: text}, ['name'],
       resultObject({sessionId: text, url: text}, ['sessionId']), host.run),
@@ -84,6 +84,6 @@ export function packageOperations(host: PackageOperationsHost) {
       ({name, ...options}) => {
         const {items, next} = host.registry.history(name, options)
         return {items: items.map(record => ({...installed(record), createdAt: record.createdAt, active: record.active})), next}
-      }),
+      }, true),
   ]
 }

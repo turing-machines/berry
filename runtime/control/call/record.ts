@@ -213,9 +213,12 @@ export function readCallRecord(id: string, content: Content, byteLimit: number):
       if (wait.operation === 'call' && wait.io !== undefined) readConnection(wait.io)
     }
     if (wait.operation === 'call.batch') {
-      if (!hasKeys(wait, ['operation', 'ids']) || !Array.isArray(wait.ids) || !wait.ids.length
+      if (!hasKeys(wait, ['operation', 'ids'], ['wait', 'interruptible']) || !Array.isArray(wait.ids) || !wait.ids.length
+        || wait.wait !== undefined && wait.wait !== 'all'
+        || wait.interruptible !== undefined && wait.wait !== 'all'
         || wait.ids.some(id => typeof id !== 'string' || !id) || new Set(wait.ids).size !== wait.ids.length)
         throw new Error('Invalid retained child')
+      checkInterruptible(wait)
     }
     if (wait.operation === 'ready') {
       const choices = readReadiness(wait.choices)

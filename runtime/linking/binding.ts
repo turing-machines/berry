@@ -66,9 +66,14 @@ export class Binding {
     }
     // Pin the supplied implementation surface along with its body. A later
     // mutation of the definition cannot redirect an accepted call.
-    if (definition.executor) this.#executor = Object.freeze({execute: definition.executor.execute.bind(definition.executor),
+    if (definition.executor) {
+      if (definition.executor.observation && (definition.resource || definition.executor.releaseRetained || definition.executor.stateScope !== undefined)) {
+        throw new Error(`Observation binding ${id} cannot own resources or state`)
+      }
+      this.#executor = Object.freeze({execute: definition.executor.execute.bind(definition.executor),
       ...(definition.executor.implementation && {implementation: name(definition.executor.implementation)}),
       ...(definition.executor.proposalsOnly && {proposalsOnly: definition.executor.proposalsOnly} as const),
+      ...(definition.executor.observation && {observation: true as const}),
       ...(definition.executor.readsCaller && {readsCaller: true as const}),
       ...(definition.executor.fork && {fork: definition.executor.fork.bind(definition.executor)}),
       ...(definition.executor.forkResult && {forkResult: definition.executor.forkResult.bind(definition.executor)}),
@@ -82,6 +87,7 @@ export class Binding {
       ...(definition.executor.restoreRelease && {restoreRelease: definition.executor.restoreRelease.bind(definition.executor)}),
       ...(definition.executor.releaseRetained && {releaseRetained: definition.executor.releaseRetained.bind(definition.executor)}),
       ...(definition.executor.release && {release: definition.executor.release.bind(definition.executor)})})
+    }
     this.releaseRetained = definition.executor ? this.#executor!.releaseRetained : definition.releaseRetained
     const metadata = definition.executor ? this.#executor! : definition.metadata
     const origin = definition.packageOrigin

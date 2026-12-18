@@ -249,7 +249,11 @@ test('a durable call takes port updates during inference and while its original 
         const run = await client.startSession({binding: 'test.updates', requestId: 'start', input: null, persist: true}, t.signal, {attach: true})
         await t.waitFor(() => assert.equal(requests.length, 1))
         await client.writeSessionInput(run.sessionId, {value: 'Wait for the route', requestId: 'steer'}, t.signal)
-        await t.waitFor(() => assert.equal(run.attachment!.view.thread.call.suspension?.wait.operation, 'call.wait'))
+        await t.waitFor(() => {
+          const wait = run.attachment!.view.thread.call.suspension?.wait
+          assert.equal(wait?.operation, 'call.batch')
+          assert.equal(wait?.wait, 'all')
+        })
         await host.host.runtime.suspend(run.sessionId)
         const update = {destination: 'Oslo'}
         await client.writeSessionInput(run.sessionId, {value: update, requestId: 'route'}, t.signal)

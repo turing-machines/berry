@@ -41,10 +41,9 @@ export class Context {
 
   // The interrupted reply publishes bounded evidence. Original child
   // outcomes, including those completed during a wait, remain at their owner.
-  interruption(outcome: (id: string) => Outcome | null, pending?: PendingTool): Value {
+  interruption(outcome: (id: string) => Outcome | null, pending: readonly PendingTool[] = []): Value {
     const calls = [...this.epoch?.pending ?? [], ...this.turns.flatMap(turn =>
-      turn.results.flatMap((result, i) => result.id === null ? [] : [{id: result.id, binding: turn.response.calls[i]!.binding}]))]
-    if (pending) calls.push(pending)
+      turn.results.flatMap((result, i) => result.id === null ? [] : [{id: result.id, binding: turn.response.calls[i]!.binding}])), ...pending]
     const results = calls.slice(-8).map(({id, binding}) => {
       const observed = outcome(id)
       return {call: id, binding, outcome: observed && projectResult(id, observed, 512, 'preview')}

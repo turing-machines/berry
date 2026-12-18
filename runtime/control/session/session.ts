@@ -41,7 +41,7 @@ import {narrowState, readChildAccess, type ChildAccess, type StateCapability} fr
 import {Thread, type ThreadView} from '../thread.ts'
 import type {ThreadExposure} from '../thread.ts'
 import {writeOutput} from '../execution-operations.ts'
-import {SuspensionRefused, type CallSuspension, type StartSpec} from '../call/suspension.ts'
+import {SuspensionRefused, type BatchWaitOptions, type CallSuspension, type StartSpec} from '../call/suspension.ts'
 import {logError, type Logger} from '../../../utils/log.ts'
 import {isObject} from '../../../utils/object.ts'
 
@@ -744,7 +744,7 @@ export class Session {
     }
   }
 
-  async #admitBatch(threadId: string, parent: Call, specs: readonly StartSpec[], continuation: Content): Promise<readonly Call[]> {
+  async #admitBatch(threadId: string, parent: Call, specs: readonly StartSpec[], continuation: Content, options?: BatchWaitOptions): Promise<readonly Call[]> {
     try {
       this.#checkAdmission()
       const selections = specs.map(spec => ({
@@ -775,7 +775,7 @@ export class Session {
           prepared.push(item)
         }
         const ids = prepared.map(item => item.call.id)
-        const waiting = parent.prepareBatchWait(continuation, ids)
+        const waiting = parent.prepareBatchWait(continuation, ids, options)
         frames.push(...waiting.frames)
         return {
           frames,
@@ -957,7 +957,7 @@ export class Session {
       onOutcome: () => this.#publishTelemetry(),
       admit: (owner, target, value, delegated, suspension) => this.#admit(threadId, owner, target,
         new Content(value, this.#limits.valueBytes), delegated, suspension),
-      admitBatch: (owner, specs, continuation) => this.#admitBatch(threadId, owner, specs, continuation)})
+      admitBatch: (owner, specs, continuation, options) => this.#admitBatch(threadId, owner, specs, continuation, options)})
   }
 
   #releaseThread(threadId: string): void {

@@ -116,8 +116,14 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
       const state = continuation.state as State
       const tools = publicToolsFromBody(body)
       const context = new Context(state.turns, state.epoch, state.portable ?? 0)
-      const pending = (wait.operation === 'call' || wait.operation === 'call.start') && context.pending
-        ? {id: wait.id, binding: context.pending.binding} : undefined
+      const current = context.turns.at(-1)
+      const pending = wait.operation === 'call.batch' && current
+        ? wait.ids.flatMap((id, index) => {
+          const call = current.response.calls[current.results.length + index]
+          return call ? [{id, binding: call.binding}] : []
+        })
+        : (wait.operation === 'call' || wait.operation === 'call.start') && context.pending
+          ? [{id: wait.id, binding: context.pending.binding}] : []
       return context.interruption(id => outcome(id, tools, hidden), pending)
     },
 
@@ -292,16 +298,11 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
             }
             batch.push({binding: proposal.binding, input})
           }
-          if (batch.length === 1) {
+          if (batch.length) {
+            const joinAll = !context.outstanding.length && current.results.length + batch.length === current.response.calls.length
             return {
               continuation: {position: 'accepted', state: checkpoint()},
-              wait: {operation: 'call.start', binding: batch[0]!.binding, input: batch[0]!.input},
-            }
-          }
-          if (batch.length > 1) {
-            return {
-              continuation: {position: 'accepted', state: checkpoint()},
-              wait: {operation: 'call.batch', calls: batch},
+              wait: {operation: 'call.batch', calls: batch, ...(joinAll && {wait: 'all' as const, interruptible: true as const})},
             }
           }
         }
@@ -332,7 +333,7 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
               batchComplete = context.turns.at(-1)!.results.every(entry => entry.outcome !== null)
             } else notifications = [...notifications, receipt]
           }
-          if (calls.length && !batchComplete && !userInput && !correction && !overflow) {
+          if (calls.length && !batchComplete && !userInput && !ctx.pendingInput && !correction && !overflow) {
             const all = calls.length > 1 && calls.every(call => current?.results.some(entry => entry.id === call.id))
             return {continuation: {position: 'batch', state: checkpoint()},
               wait: {operation: 'call.wait', calls, interruptible: true, ...(all && {all: true})}}

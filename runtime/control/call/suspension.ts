@@ -54,7 +54,8 @@ export type CallSuspension = Readonly<{continuation: Content; wait:
   // Admission resumes with the accepted identity while the child progresses.
   // A later call.wait observes this same child, never a new invocation.
   | Readonly<{operation: 'call.start'; binding: string; input: Value; access?: ChildAccess}>}>
-type CallBatchWait = Readonly<{operation: 'call.batch'; calls: readonly StartSpec[]}>
+export type CallBatchWait = Readonly<{operation: 'call.batch'; calls: readonly StartSpec[]; wait?: 'all'; interruptible?: true}>
+export type BatchWaitOptions = Pick<CallBatchWait, 'wait' | 'interruptible'>
 // Readiness observes a port or child without consuming its value.
 export type Readiness = Readonly<{operation: 'io.read'} | {operation: 'call.read' | 'call.wait'; id: string}>
 export function readReadiness(value: unknown): readonly Readiness[] {
@@ -88,7 +89,7 @@ export type Suspended<Position = Continuation> = Readonly<{continuation: Positio
   | Readonly<{operation: 'timer.delay'; timer: TimerView}>
   | Readonly<{operation: 'call'; id: string; io?: Connection; interruptible?: true}>
   | Readonly<{operation: 'call.start'; id: string}>
-  | Readonly<{operation: 'call.batch'; ids: readonly string[]}>
+  | Readonly<{operation: 'call.batch'; ids: readonly string[]; wait?: 'all'; interruptible?: true}>
   | Readonly<{operation: 'call.wait'; interruptible?: true; all?: true; calls: readonly WaitingCall[]; selected: string | null}>
 }>
 
@@ -155,7 +156,10 @@ export function captureSuspension(input: unknown, byteLimit: number): Suspension
     return {continuation, wait: {operation: 'call.wait', calls: readWaitingCalls(wait.calls),
       ...(wait.interruptible && {interruptible: true}), ...(wait.all && {all: true})}}
   }
-  if (wait.operation === 'call.batch' && hasKeys(wait, ['operation', 'calls']) && Array.isArray(wait.calls) && wait.calls.length > 0) {
+  if (wait.operation === 'call.batch' && hasKeys(wait, ['operation', 'calls'], ['wait', 'interruptible']) && Array.isArray(wait.calls) && wait.calls.length > 0) {
+    if (wait.wait !== undefined && wait.wait !== 'all') throw new Error('Invalid wait')
+    if (wait.interruptible !== undefined && wait.wait !== 'all') throw new Error('Invalid wait')
+    checkInterruptible(wait)
     for (const item of wait.calls) {
       if (!isObject(item) || typeof item.binding !== 'string' || !item.binding || !hasKeys(item, ['binding', 'input'], ['access']))
         throw new Error('Invalid wait')

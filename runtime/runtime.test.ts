@@ -2491,3 +2491,91 @@ test('projectResult enforces strict serialized byte limit and epoch Compaction e
   assert.equal('exchanges' in wire, false)
 })
 
+test('Executor.observation skips running barrier with definite failure, and call.batch(wait:all) joins atomically and wakes on input', async t => {
+  const {mkdtempDisposable} = await import('node:fs/promises')
+  const {tmpdir} = await import('node:os')
+  const {join} = await import('node:path')
+  const {SQLiteStore} = await import('../adapters/storage/sqlite.ts')
+  const {History} = await import('./history/history.ts')
+  await using dir = await mkdtempDisposable(join(tmpdir(), 'berry-obs-batch-'))
+  const storeOpts = {entries: 128, valueBytes: 65536, pending: 16, timeoutMs: 5000} as const
+  const store = await SQLiteStore.open(join(dir.path, 'history.sqlite'), storeOpts)
+  t.after(() => store.close())
+  const records: LogRecord[] = []
+  const log = new Logger({level: 'debug', monotonic: () => performance.now(), timestamp: () => new Date().toISOString(),
+    sink: {write(r) {records.push(r)}}})
+  const history = new History('obs-batch', store, storeOpts, log)
+  const releaseSlow = Promise.withResolvers<void>()
+  const slowStarted = Promise.withResolvers<void>()
+  const clock = manualClock()
+  const runtime = assembleControl({
+    id: 'obs-batch', identify: randomUUID, history, log, clock,
+    limits: {sessions: 2, calls: 16, dispatches: 4, receipts: 16, cleanupMs: 1000, valueBytes: 8192, io: {messages: 4, bytes: 4096}},
+    bindings: [
+      {id: 'obs_ok', body: null, executor: {observation: true, async execute(ctx) {return {status: 'completed', value: {seen: ctx.input}}}}},
+      {id: 'obs_fail', body: null, executor: {observation: true, async execute() {throw new Error('read boom')}}},
+      {id: 'obs_effect', body: null, executor: {observation: true, async execute(ctx) {await ctx.timer.delay(1); return {status: 'completed', value: null}}}},
+      {id: 'slow_bg', body: null, executor: {observation: true, async execute() {
+        slowStarted.resolve()
+        await releaseSlow.promise
+        return {status: 'completed', value: 'done-bg'}
+      }}},
+      {id: 'runner', body: null, imports: {obs_ok: 'obs_ok', obs_fail: 'obs_fail', obs_effect: 'obs_effect', slow_bg: 'slow_bg'},
+        executor: {proposalsOnly: true, async execute(ctx) {
+          if (!ctx.continuation) {
+            return {
+              continuation: {position: 'joined', state: null},
+              wait: {operation: 'call.batch', wait: 'all', interruptible: true, calls: [
+                {binding: 'obs_ok', input: 1},
+                {binding: 'obs_fail', input: 2},
+                {binding: 'obs_effect', input: 3},
+              ]},
+            }
+          }
+          if (ctx.continuation.position === 'joined' && ctx.resumption?.operation === 'call.batch') {
+            const outcomes = ctx.resumption.ids.map(id => ctx.completed(id, 'drained'))
+            return {
+              continuation: {position: 'interrupt-test', state: outcomes},
+              wait: {operation: 'call.batch', wait: 'all', interruptible: true, calls: [{binding: 'slow_bg', input: null}]},
+            }
+          }
+          if (ctx.continuation.position === 'interrupt-test' && ctx.resumption?.operation === 'call.batch') {
+            const bgId = ctx.resumption.ids[0]!
+            assert.equal(ctx.pendingInput, true, 'interruptible call.batch(wait:all) must wake when user input arrives')
+            assert.equal(ctx.completed(bgId, 'settled'), null, 'background child keeps running after interruptible wakeup')
+            return {continuation: {position: 'poll', state: {outcomes: ctx.continuation.state, bgId}}, wait: {operation: 'io.poll'}}
+          }
+          if (ctx.continuation.position === 'poll' && ctx.resumption?.operation === 'io.poll') {
+            const {outcomes, bgId} = ctx.continuation.state as {outcomes: Value; bgId: string}
+            releaseSlow.resolve()
+            return {continuation: {position: 'finish', state: {outcomes, input: ctx.resumption.values}},
+              wait: {operation: 'call.wait', calls: [{id: bgId}]}}
+          }
+          if (ctx.continuation.position === 'finish' && ctx.resumption?.operation === 'call.wait') {
+            const {outcomes, input} = ctx.continuation.state as {outcomes: Value; input: Value}
+            return {status: 'completed', value: {outcomes, input, bg: ctx.resumption.outcome}}
+          }
+          throw new Error('Unexpected state')
+        }}},
+    ],
+  })
+  t.after(() => runtime.close())
+  const client = runtime.connect({scope: 'owner', entries: ['runner'], permissions: ['runner', 'obs_ok', 'obs_fail', 'obs_effect', 'slow_bg'], deadline: 5000})
+  const started = await client.startSession({binding: 'runner', input: null, requestId: 'obs-batch-1', persist: true}, t.signal, {attach: true})
+  await slowStarted.promise
+  await client.writeSessionInput(started.sessionId, {value: 'wake up', requestId: 'req-wake'}, t.signal)
+  const done = await started.attachment!.done
+  const value = done.thread.call.outcome?.value as {outcomes: {status: string; value: Value}[]; input: Value[]; bg: {status: string; value: Value}}
+  assert.equal(done.thread.call.outcome?.status, 'completed')
+  assert.deepEqual(value.outcomes[0], {status: 'completed', value: {seen: 1}})
+  assert.equal(value.outcomes[1]?.status, 'failed')
+  assert.match(String((value.outcomes[1]?.value as {error: string}).error), /read boom/)
+  assert.equal(value.outcomes[2]?.status, 'failed')
+  assert.match(String((value.outcomes[2]?.value as {error: string}).error), /observation executor/)
+  assert.deepEqual(value.input, ['wake up'])
+  assert.deepEqual(value.bg, {status: 'completed', value: 'done-bg'})
+  // Observation tools never commit phase:'running', and call.batch(wait:all) uses one suspension commit.
+  const commits = records.filter(r => r.name === 'history.commit')
+  assert.ok(commits.length <= 10, `Expected <= 10 commits with observation + coalescing + batch join, got ${commits.length}`)
+})
+

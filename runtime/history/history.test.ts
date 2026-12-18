@@ -551,3 +551,48 @@ test('History diagnostics expose acceptance boundaries without payloads or obser
     [record.severityText, record.attributes.outcome, record.attributes.count]), [['trace', 'completed', 1], ['warn', 'failed', 2]])
   assert.doesNotMatch(JSON.stringify(records), /private payload|secret request|private missing ref/)
 })
+
+test('Journal coalesces disjoint call-local transitions while serializing conflicts, exclusive writes and failures', async t => {
+  const {history, store} = await storage(t, {...options, entries: 16})
+  const scope = {kind: 'session' as const, id: 'coalesce'}
+  const journal = new Journal(scope.id, Date.now, {pending: 8, receipts: 8}, history, 0, 0, 'writer')
+  await journal.claim(() => ({frames: [], apply() {}}))
+  let commits = 0
+  const rawCommit = store.commit.bind(store)
+  store.commit = write => {commits++; return rawCommit(write)}
+  const callFrame = (id: string, value: Value) => () => ({
+    entity: 'call' as const, id, status: 'completed', deadline: null, content: new Content(value, 256),
+  })
+  const applied: string[] = []
+  // 1. Disjoint coalescable accepts commit in one revision and preserve FIFO apply order.
+  const [a, b, c] = await Promise.all([
+    journal.accept(() => ({frames: [callFrame('c1', {v: 1})], apply() {applied.push('a'); return 'A'}}), {coalesce: true}),
+    journal.accept(() => ({frames: [callFrame('c2', {v: 2})], apply() {applied.push('b'); return 'B'}}), {coalesce: true}),
+    journal.accept(() => ({frames: [callFrame('c3', {v: 3})], apply() {applied.push('c'); return 'C'}}), {coalesce: true}),
+  ])
+  assert.deepEqual([a, b, c], ['A', 'B', 'C'])
+  assert.deepEqual(applied, ['a', 'b', 'c'])
+  assert.equal(commits, 1)
+  assert.equal(journal.revision, 2)
+
+  // 2. Conflicting (entity, id) frames and default exclusive accepts stay serialized across revisions.
+  let state = 0
+  const [d, e, f] = await Promise.all([
+    journal.accept(() => ({frames: [callFrame('c1', {v: state + 1})], apply() {return ++state}}), {coalesce: true}),
+    journal.accept(() => ({frames: [callFrame('c1', {v: state + 1})], apply() {return ++state}}), {coalesce: true}),
+    journal.accept(() => ({frames: [callFrame('c4', {v: state + 1})], apply() {return ++state}})),
+  ])
+  assert.deepEqual([d, e, f], [1, 2, 3])
+  assert.equal(commits, 4)
+
+  // 3. A failing prepare in a queued coalescable item never aborts earlier coalesced transitions.
+  const results = await Promise.allSettled([
+    journal.accept(() => ({frames: [callFrame('c5', {v: 5})], apply() {return 'ok-5'}}), {coalesce: true}),
+    journal.accept(() => {throw new Error('bad transition')}, {coalesce: true}),
+    journal.accept(() => ({frames: [callFrame('c6', {v: 6})], apply() {return 'ok-6'}}), {coalesce: true}),
+  ])
+  assert.deepEqual(results.map(r => r.status), ['fulfilled', 'rejected', 'fulfilled'])
+  assert.equal((results[0] as PromiseFulfilledResult<string>).value, 'ok-5')
+  assert.match(String((results[1] as PromiseRejectedResult).reason), /bad transition/)
+  assert.equal((results[2] as PromiseFulfilledResult<string>).value, 'ok-6')
+})

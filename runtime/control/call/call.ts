@@ -32,7 +32,7 @@ import type {Operation} from '../../linking/contract.ts'
 import type {Scheduler} from '../../scheduler/scheduler.ts'
 import {now, waitUntil, type Clock} from '../../time/clock.ts'
 import {Timer, type TimerView} from '../../time/timer.ts'
-import {captureSuspension, mapWait, readContinuation, SuspensionRefused, type Continuation, type Readiness, type Suspended, type Resumption, type CallSuspension, type StartSpec} from './suspension.ts'
+import {captureSuspension, mapWait, readContinuation, SuspensionRefused, type BatchWaitOptions, type Continuation, type Readiness, type Suspended, type Resumption, type CallSuspension, type StartSpec} from './suspension.ts'
 export type ReadMode = 'status' | 'output' | 'wait'
 import type {Executor, CallHandle, FileAccess, ForkState} from '../executor.ts'
 import type {ChildAccess, StateCapability} from './child-access.ts'
@@ -78,7 +78,7 @@ export class Call implements RetainedUse {
   readonly #resources: () => SessionResources
   readonly #queue: RunQueue
   readonly #admit: (parent: Call, binding: string, input: Value, access: ChildAccess, suspension?: CallSuspension) => Promise<Call>
-  readonly #admitBatch: (parent: Call, calls: readonly StartSpec[], continuation: Content) => Promise<readonly Call[]>
+  readonly #admitBatch: (parent: Call, calls: readonly StartSpec[], continuation: Content, options?: BatchWaitOptions) => Promise<readonly Call[]>
   readonly #child: (id: string) => Call
   readonly #callOutcome: CallOutcomeLookup
   readonly #threadPublished: (threadId: string) => Readonly<{call: string}> | null
@@ -100,6 +100,7 @@ export class Call implements RetainedUse {
   #timer: Timer | undefined
   #timerSequence = 0
   #native = 0
+  #inExecute = false
   #writing = false
   #reading = false
   #waitingForInput = false
@@ -136,7 +137,7 @@ export class Call implements RetainedUse {
     linkage: Linkage; selection: () => SlotConfiguration; resources: () => SessionResources; policy?: ConfigSource | undefined;
     callerInput: boolean; callerOutput: boolean; inputPort?: Port; outputPort?: Port; timerSequence?: number; effects?: boolean;
     admit: (parent: Call, binding: string, input: Value, access: ChildAccess, suspension?: CallSuspension) => Promise<Call>;
-    admitBatch: (parent: Call, calls: readonly StartSpec[], continuation: Content) => Promise<readonly Call[]>;
+    admitBatch: (parent: Call, calls: readonly StartSpec[], continuation: Content, options?: BatchWaitOptions) => Promise<readonly Call[]>;
     callOutcome: CallOutcomeLookup;
     threadPublished: (threadId: string) => Readonly<{call: string}> | null;
     primaryInput: () => Value;
@@ -374,9 +375,11 @@ export class Call implements RetainedUse {
     // A returned continuation already relinquished the native body. The
     // Session checks every descendant; waiting on a child does not hide its use.
     if (wait.operation === 'timer.delay') return Math.max(0, Math.min(this.deadline, wait.timer.deadline))
-    if (wait.operation === 'call.start' || wait.operation === 'call.batch' || wait.operation === 'call.read' || wait.operation === 'io.write') return 0
+    if (wait.operation === 'call.start' || wait.operation === 'call.batch' && !wait.wait || wait.operation === 'call.read' || wait.operation === 'io.write') return 0
     if (wait.operation === 'ready') return wait.selected !== null ? 0 : wait.choices.reduce((at, choice) => Math.min(at, this.#readyAt(choice)), this.deadline)
-    if ((wait.operation === 'call' || wait.operation === 'call.wait') && wait.interruptible && this.#selectableInput()?.view.messages) return 0
+    if ((wait.operation === 'call' || wait.operation === 'call.wait' || wait.operation === 'call.batch') && wait.interruptible && this.#selectableInput()?.view.messages) return 0
+    if (wait.operation === 'call.batch' && (wait.ids.every(id => this.#child(id).#state.outcome !== null)
+      || wait.ids.some(id => this.#child(id).#output.view.messages > 0))) return 0
     if (wait.operation === 'call.wait' && (wait.selected !== null
       || (wait.all
         ? wait.calls.every(call => this.#child(call.id).#state.outcome !== null)
@@ -464,7 +467,7 @@ export class Call implements RetainedUse {
         if (!change) return {frames: [], apply: () => null}
         if ('content' in change) return {frames: [], apply: () => 0}
         return {activity: false, frames: [this.#port('output', change.state)], apply: () => {change.apply(); return change.count}}
-      })
+      }, {coalesce: true})
       if (count !== null) return count
       await this.#output.wait(signal)
     }
@@ -501,7 +504,7 @@ export class Call implements RetainedUse {
         const next = accept?.(received, change.content)
         const frames = change.content === null ? [] : [this.#port('output', change.state)]
         return {activity: false, frames: [...frames, ...next?.frames ?? []], apply: () => {if (change.content !== null) change.apply(); next?.apply(); return received}}
-      })
+      }, {coalesce: true})
       if (message) return message
       await this.#output.wait(signal)
     }
@@ -621,6 +624,7 @@ export class Call implements RetainedUse {
     return this.#running
   }
 
+  get #pure() {return Boolean(this.#binding.executor.proposalsOnly || this.#binding.executor.observation)}
   get #mayExecute() {return this.#effects || !!this.#binding.executor.proposalsOnly}
 
   #release(signal: AbortSignal) {
@@ -697,7 +701,7 @@ export class Call implements RetainedUse {
     if (this.#journal.closed) {
       const cleanupStop = new AbortController()
       const releaseStop = new AbortController()
-      const localRelease = this.#native || this.#state.phase === 'running'
+      const localRelease = this.#native || this.#inExecute || this.#state.phase === 'running'
         ? Promise.resolve().then(() => this.#release(releaseStop.signal)).catch(() => {})
         : undefined
       await Promise.race([
@@ -710,7 +714,7 @@ export class Call implements RetainedUse {
       released()
       return
     }
-    if (this.#state.phase === 'ready' && !this.#childrenDone) {
+    if (this.#state.phase === 'ready' && !this.#childrenDone && !this.#inExecute) {
       await execution
       if (executionFailure) {released(); throw executionFailure.error}
       await this.#finish(released)
@@ -781,11 +785,11 @@ export class Call implements RetainedUse {
         this.checkOpen()
         // Only executors that may perform external effects need a pre-dispatch
         // running barrier so crash recovery can mark their outcome unknown.
-        if (!this.#binding.executor.proposalsOnly) {
+        if (!this.#pure) {
           await this.#journal.accept(() => {
             this.checkOpen()
             return this.#prepare({phase: 'running'})
-          })
+          }, {coalesce: true})
         }
         this.checkOpen()
         if (this.#binding.resource) {
@@ -820,7 +824,7 @@ export class Call implements RetainedUse {
           await this.#journal.accept(() => {
             this.checkOpen()
             return this.#prepare({phase: 'ready', retry, ...(admissionWaits && {admissionWaits})})
-          })
+          }, {coalesce: true})
           continue
         }
         if ('state' in result) {
@@ -844,6 +848,7 @@ export class Call implements RetainedUse {
           await this.#accept(outcome, bytes)
           break
         }
+        if (this.#binding.executor.observation) throw new Error('An observation executor cannot suspend')
         const {continuation: next, wait} = captureSuspension(result, this.#limits.valueBytes)
         const continuation = new Content(next, this.#limits.valueBytes)
         this.#checkSuspension()
@@ -854,7 +859,10 @@ export class Call implements RetainedUse {
         this.checkOpen()
         if (wait.operation === 'call.batch') {
           operation = wait.operation
-          await this.#admitBatch(this, wait.calls, continuation)
+          await this.#admitBatch(this, wait.calls, continuation, {
+            ...(wait.wait && {wait: wait.wait}),
+            ...(wait.interruptible && {interruptible: true}),
+          })
         } else if (wait.operation === 'call' || wait.operation === 'call.start') {
           operation = wait.operation
           await this.#admit(this, wait.binding, wait.input, wait.access ?? {}, {continuation, wait})
@@ -895,10 +903,10 @@ export class Call implements RetainedUse {
       }
       const reason = failure(error)
       await this.#change({error: reason})
-      const status = phase === 'execute' && !this.#binding.executor.proposalsOnly ? 'unknown' : this.#state.cancellation ?? 'failed'
+      const status = phase === 'execute' && !this.#pure ? 'unknown' : this.#state.cancellation ?? 'failed'
       if (status !== 'cancelled' && !this.#state.cancellation) this.#log?.emit('error', 'call.failed', () => ({phase, ...(operation && {operation}), ...logError(error)}))
       await this.#accept({status,
-        value: phase === 'activate' || (phase === 'execute' || phase === 'continuation') && this.#binding.executor.proposalsOnly && !this.#state.cancellation || !this.#state.cancellation && (error instanceof CallBudgetExhausted || phase === 'wait' && error instanceof PortReadPending)
+        value: phase === 'activate' || (phase === 'execute' || phase === 'continuation') && this.#pure && !this.#state.cancellation || !this.#state.cancellation && (error instanceof CallBudgetExhausted || phase === 'wait' && error instanceof PortReadPending)
           ? {error: reason} : null})
     } finally {
       if (!this.#journal.closed) {
@@ -912,6 +920,13 @@ export class Call implements RetainedUse {
     const wait = this.#state.suspension!.wait
     if (wait.operation === 'call.batch') {
       for (const id of wait.ids) void this.#ownedBackground(id).run().catch(() => {})
+      if (wait.wait === 'all') {
+        await this.#firstResult({
+          operation: 'call.wait', all: true, selected: null,
+          ...(wait.interruptible && {interruptible: true}),
+          calls: wait.ids.map(id => ({id, output: true as const})),
+        })
+      }
       await this.#resume()
     } else if (wait.operation === 'call.start') {
       void this.#ownedBackground(wait.id).run().catch(() => {})
@@ -1087,7 +1102,7 @@ export class Call implements RetainedUse {
               return {status: 'forwarded'}
             },
           }
-        })
+        }, {coalesce: true})
         if (step.status === 'eof') break
         if (step.status === 'empty') await child.#output.wait(signal)
         else if (step.status === 'blocked') await this.#output.writable(step.content, signal)
@@ -1158,9 +1173,11 @@ export class Call implements RetainedUse {
     const effect = () => {
       check()
       if (this.#binding.executor.proposalsOnly) throw new Error('This executor must yield its operation before dispatch')
+      if (this.#binding.executor.observation) throw new Error('An observation executor cannot perform stateful operations')
     }
     const resume = async () => {await this.#resume(); check()}
     const execution = this.#state.tool ? this.#log?.start('tool.execute', {attempt: this.#attempt}) : undefined
+    this.#inExecute = true
     try {
       if (execution) check()
       const ownedState = this.#ownedState(effect)
@@ -1230,6 +1247,7 @@ export class Call implements RetainedUse {
         }})}))
     } finally {
       // Old callbacks cannot publish or admit work after this body returned.
+      this.#inExecute = false
       active = false
       files?.abort(yielded())
       execution?.end('debug')
@@ -1593,7 +1611,7 @@ export class Call implements RetainedUse {
       const change = this.#state.outcome.status === 'unknown' ? this.#prepare({evidence: accepted}) : null
       const events = change ? [this.#evidenceEvent(accepted)] : []
       return {frames: change?.frames ?? [], events, apply: () => {change?.apply(); return false}}
-    })
+    }, !this.#children.size && !this.#binding.executor.interruption && !this.#binding.executor.snapshot ? {coalesce: true} : undefined)
     if (original) {
       this.#clearAttempt()
       // Record primary token usage only at the leaf Call that produced it.
@@ -1699,8 +1717,12 @@ export class Call implements RetainedUse {
     this.#timer?.close(reason)
   }
 
-  prepareBatchWait(continuation: Content, ids: readonly string[]): Transition<void> {
-    const waiting = this.#prepare({phase: 'waiting', suspension: {continuation, wait: {operation: 'call.batch', ids: Object.freeze([...ids])}}})
+  prepareBatchWait(continuation: Content, ids: readonly string[], options?: BatchWaitOptions): Transition<void> {
+    const waiting = this.#prepare({phase: 'waiting', suspension: {continuation, wait: {
+      operation: 'call.batch', ids: Object.freeze([...ids]),
+      ...(options?.wait && {wait: options.wait}),
+      ...(options?.interruptible && {interruptible: true}),
+    }}})
     return {frames: waiting.frames, apply: () => {waiting.apply(); this.#observers.notifyActivity()}}
   }
 
@@ -1744,8 +1766,8 @@ export class Call implements RetainedUse {
     if (outcome || (phase !== 'running' && !parentEnded)) return null
     // A proposal lost its computations, but has no external dispatch to
     // reconcile. The original wait still identifies its exact accepted reply.
-    if (this.#binding.executor.proposalsOnly && !parentEnded && !this.#state.cancellation) return null
-    const uncertain = phase === 'running' && !this.#binding.executor.proposalsOnly
+    if (this.#pure && !parentEnded && !this.#state.cancellation) return null
+    const uncertain = phase === 'running' && !this.#pure
     const recovered: Outcome = {status: uncertain ? 'unknown' : this.#state.cancellation ?? 'cancelled', value: null}
     const transition = this.#prepare({outcome: recovered,
       cleanup: uncertain ? 'Previous native execution was lost' : null})
@@ -1814,7 +1836,7 @@ export class Call implements RetainedUse {
   }
 
   #change(update: Partial<CallState>): Promise<void> {
-    return this.#journal.accept(() => this.#prepare(update))
+    return this.#journal.accept(() => this.#prepare(update), {coalesce: true})
   }
 }
 
