@@ -19,8 +19,8 @@ import {Call} from './call/call.ts'
 import {callCheckpointBytes, decodeCallFrame} from './call/record.ts'
 import {SessionResources, withCleanupDeadline} from './session/resources.ts'
 import {configurationFromCheckpoint, resolveSessionModels, resolveSlotConfigureInput} from './session/model-slots.ts'
-import {Session, type SessionHandle, type SessionView, type SessionAdmission, type SessionConfiguration, type SessionConfigureRequest, type SessionModelOption, type SessionModelResolver, type SessionModelsView, type SessionObservation, type Activation} from './session/session.ts'
-export type {SessionConfigureRequest, SessionModelOption, SessionModelResolver, SessionModelsView}
+import {Session, type IdleSessionEntry, type SessionEntryUpgrade, type SessionHandle, type SessionView, type SessionAdmission, type SessionConfiguration, type SessionConfigureRequest, type SessionModelOption, type SessionModelResolver, type SessionModelsView, type SessionObservation, type Activation} from './session/session.ts'
+export type {IdleSessionEntry, SessionConfigureRequest, SessionEntryUpgrade, SessionModelOption, SessionModelResolver, SessionModelsView}
 import {checkExpectedTitle, sessionTitle} from './session/summary.ts'
 import {checkAccessFields, type Access, type ForkPoint} from './access.ts'
 import {name} from '../history/name.ts'
@@ -42,6 +42,8 @@ import {isObject} from '../../utils/object.ts'
 
 export type Limits = SessionLimits & Readonly<{sessions: number; dispatches: number; admission?: Pick<SessionLimits, 'calls' | 'io'>}>
 
+export type PrepareSessionEntry = (entry: IdleSessionEntry, signal: AbortSignal) => Promise<SessionEntryUpgrade | undefined>
+
 export type ControlOptions = Readonly<{
   id: string
   clock: Clock
@@ -56,6 +58,7 @@ export type ControlOptions = Readonly<{
   releaseSession?: (id: string, signal: AbortSignal) => Promise<void> | undefined
   describeBindings?: BindingLabels
   models?: SessionModelResolver
+  refreshEntry?: PrepareSessionEntry
 }>
 
 function executionSessionId(id: string, persist: boolean, incarnation: string) {
@@ -81,6 +84,7 @@ export class Control {
   readonly #identify: () => string
   readonly #releaseSession: ControlOptions['releaseSession']
   readonly #models: SessionModelResolver | undefined
+  readonly #refreshEntry: PrepareSessionEntry | undefined
   readonly #custody: string | undefined
   readonly #uploads = new Set<Promise<unknown>>()
   #closing: Promise<readonly SessionView[]> | undefined
@@ -100,6 +104,7 @@ export class Control {
     this.#policy = options.policy
     this.#releaseSession = options.releaseSession
     this.#models = options.models
+    this.#refreshEntry = options.refreshEntry
     this.#limits = readSessionLimits(limits)
     this.#admission = limits.admission ? readSessionLimits({...this.#limits, calls: limits.admission.calls, io: limits.admission.io}, this.#limits) : this.#limits
     if (history) {
@@ -532,7 +537,7 @@ export class Control {
         recipient = history ? await publishedRecipient(history, id, thread, signal) : Thread.input()
       }
     }
-    const send = (input: Value, files: readonly PreparedFile[]) => this.#send(id, recipient, input, requestId, files)
+    const send = (input: Value, files: readonly PreparedFile[]) => this.#send(id, recipient, input, requestId, files, signal)
     return attachments ? this.#files(id, value, attachments, signal, send, history) : send(value, [])
   }
 
@@ -549,11 +554,16 @@ export class Control {
     try {return await upload} finally {this.#uploads.delete(upload)}
   }
 
-  async #send(id: string, recipient: string, value: Value, requestId: string, files: readonly PreparedFile[]): Promise<Receipt> {
+  async #send(id: string, recipient: string, value: Value, requestId: string, files: readonly PreparedFile[], signal?: AbortSignal): Promise<Receipt> {
     const request = new Request(recipient, requestId, value, this.#limits.valueBytes, files)
     this.#checkAdmission()
     const history = this.#storage(id)
-    const deliver = () => this.#deliver(id, session => (recipient === id ? session.primaryCall : session.call(recipient)).acceptInput(request))
+    const deliver = () => this.#deliver(id, async session => {
+      if (recipient !== id) return session.call(recipient).acceptInput(request)
+      const idle = this.#refreshEntry && session.idleEntry()
+      const upgrade = idle && await this.#refreshEntry!(idle, this.#active(signal))
+      return session.acceptInput(request, upgrade && {expected: idle.selection, ...upgrade})
+    })
     if (!history) return deliver()
     const journal = {kind: 'session' as const, id}
     let receipt: Receipt | null
@@ -618,7 +628,7 @@ export class Control {
 
   async configureSession(id: string, update: SessionConfigureRequest, signal: AbortSignal): Promise<SessionConfiguration> {
     return this.#deliver(id, async session =>
-      session.configure(await resolveSlotConfigureInput(update, slot => session.modelSlotKind(slot), session.deferredSlots, this.#models, signal)))
+      session.configure(await resolveSlotConfigureInput(update, slot => session.modelSlot(slot), session.deferredSlots, this.#models, signal)))
   }
 
   async stopSession(id: string): Promise<void> {

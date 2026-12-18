@@ -634,9 +634,8 @@ export function createSurfaceFactory(sdk, env) {
   function openSession({id: sessionId, title, status, agent}) {
     const chat = chatSurface({sessionId, title, agent})
     if (!env.host?.available || !sdk.activeSessionStatuses.includes(status)) return chat
-    let route = chat.route
     return {
-      get route() {return route},
+      get route() {return chat.route},
       get title() {return chat.title},
       applyTitle: chat.applyTitle,
       sessionId,
@@ -644,7 +643,6 @@ export function createSurfaceFactory(sdk, env) {
       async mount(viewport, control, signal) {
         const ptyUrl = await env.host.openSession(sessionId, viewport.columns, viewport.rows, signal)
         if (ptyUrl) {
-          route = ['session', sessionId, 'terminal']
           control.setTitle(title || shortId(sessionId))
           await ptySurface(sdk, title || shortId(sessionId), async () => ptyUrl, {sessionId}).mount(viewport, control, signal)
           return
@@ -1494,7 +1492,7 @@ export function createSurfaceFactory(sdk, env) {
       case 'session': {
         try {
           const row = await env.api.readSession(id, signal)
-          return route[2] === 'terminal' ? openSession({...row, id}) : chatSurface({sessionId: id, title: row.title, agent: row.agent})
+          return openSession({...row, id})
         } catch (err) {
           if (!sessionGone(err)) throw err
         }

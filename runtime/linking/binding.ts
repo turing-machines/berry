@@ -132,14 +132,14 @@ export class Binding {
     return this.#rebind(contract, this.imports, byteLimit)
   }
 
-  withImports(imports: Readonly<Record<string, string>>, byteLimit: number): Binding {
-    return this.#rebind(this.contract, imports, byteLimit)
+  withImports(imports: Readonly<Record<string, string>>, byteLimit: number, body: Value = this.body.value): Binding {
+    return this.#rebind(this.contract, imports, byteLimit, body)
   }
 
-  #rebind(contract: Contract, imports: Readonly<Record<string, string>>, byteLimit: number): Binding {
+  #rebind(contract: Contract, imports: Readonly<Record<string, string>>, byteLimit: number, body: Value = this.body.value): Binding {
     return new Binding({
       id: this.id,
-      body: this.body.value,
+      body,
       executor: this.executor,
       ...(this.resource && {resource: this.resource}),
       ...(this.authorize && {authorize: this.authorize}),

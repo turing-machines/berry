@@ -13,7 +13,7 @@ import {problemOf} from '../adapters/http/problem.ts'
 import {isModelKind, type ModelKind} from '../runtime/models/kind.ts'
 import {isObject} from '../utils/object.ts'
 import type {ModelChoice, ModelConfig, ModelOption, ModelSettings} from '../server/model-settings.ts'
-import {type DeploymentRecord, type PackageDetails} from '../server/routes.ts'
+import {type DeploymentPage, type DeploymentRecord, type PackageDetails} from '../server/routes.ts'
 
 const bundledSource = resolve(packageRoot, defaultPackage)
 
@@ -74,6 +74,7 @@ export class RuntimeTarget {
   }
 
   #defaultAgent?: Promise<string | undefined>
+  #bundledClosure: Promise<readonly Readonly<{manifest: PackageManifest; bytes: Uint8Array; sha256: string}>[]> | undefined
   defaultAgent() {
     return this.#defaultAgent ??= this.#bundledName()
   }
@@ -83,16 +84,53 @@ export class RuntimeTarget {
     return (await readPackageManifest(bundledSource, {requireName: true})).name
   }
 
+  #packBundled(signal: AbortSignal) {
+    if (!this.#bundledClosure) {
+      const pending = import('./source.ts').then(({packSourceClosure}) => packSourceClosure(bundledSource, signal))
+      this.#bundledClosure = pending.catch(error => {
+        if (this.#bundledClosure === pending) this.#bundledClosure = undefined
+        throw error
+      })
+    }
+    return this.#bundledClosure
+  }
+
+  // Deploy the bundled default agent on first use and on CLI updates without
+  // overwriting an explicit operator deployment or rollback.
+  async syncDefaultAgent(signal: AbortSignal, installIfMissing = true): Promise<string | undefined> {
+    if (this.location.kind !== 'local') return
+    const name = await this.defaultAgent()
+    if (!name) return
+    if (!await LocalEndpoint.current()) {
+      if (!installIfMissing) return
+      await LocalEndpoint.ensure(signal)
+    }
+    const manage = await this.management(signal)
+    const details = await this.#installed(name, manage)
+    if (!details && !installIfMissing) return
+    const closure = await this.#packBundled(signal)
+    const root = closure.at(-1)
+    if (!root) return
+    if (details) {
+      if (details.activeDigest === root.sha256) return name
+      let before: number | undefined
+      for (;;) {
+        const query = new URLSearchParams({limit: '200', ...(before !== undefined ? {before: String(before)} : {})})
+        const page = await manage('packages.history', name, undefined, {query}) as DeploymentPage
+        if (page.items.some(item => item.digest === root.sha256)) return name
+        if (page.next === null) break
+        before = page.next
+      }
+    }
+    return (await this.deployClosure(closure, signal)).name
+  }
+
   async installedEntry(name: string, entry: string | undefined, signal: AbortSignal): Promise<string> {
     if (!isPackageName(name)) throw new UsageError('Invalid installed package name.')
-    const localMain = this.location.kind === 'local' && !entry
-    if (localMain && !await LocalEndpoint.current() && name === await this.defaultAgent()) await LocalEndpoint.ensure(signal)
-    const details = await this.#installed(name, await this.management(signal))
-    if (!details && localMain && name === await this.defaultAgent()) {
-      const {packSourceClosure} = await import('./source.ts')
-      const closure = await packSourceClosure(bundledSource, signal)
-      return (await this.deployClosure(closure, signal)).name
+    if (this.location.kind === 'local' && !entry && name === await this.defaultAgent()) {
+      await this.syncDefaultAgent(signal, true)
     }
+    const details = await this.#installed(name, await this.management(signal))
     if (!details) throw new UsageError(`No package is deployed as ${name}.`)
     if (entry) {
       if (!details.entries || !Object.hasOwn(details.entries, entry)) {

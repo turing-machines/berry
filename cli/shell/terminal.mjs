@@ -57,7 +57,10 @@ export async function runShell(runtime, signal) {
     const warnings = []
     try {if (local) workspace = openWorkspace(local.directory)}
     catch (error) {warnings.push(error.message)}
-    try {defaultAgent = await runtime.defaultAgent()}
+    try {
+      defaultAgent = await runtime.defaultAgent()
+      if (local) await runtime.syncDefaultAgent(lifetime, false)
+    }
     catch (error) {warnings.push(error.message)}
 
     const listeners = new Set()

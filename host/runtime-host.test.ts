@@ -1837,34 +1837,352 @@ test('ModelDefaults persists default config across host restarts, inherits into 
   })
 })
 
-test('RuntimeHost suppresses legacy berry.shell and workspace terminal launchers while keeping single-session TUIs', {timeout: 15000}, async t => {
+test('RuntimeHost suppresses workspace terminal launchers and resolves active package UIs read-only', {timeout: 15000}, async t => {
   await withTempDir(async dir => {
     const stateDir = join(dir, 'state')
     const host = await RuntimeHost.open({id: 'terminal-launch', stateDir, database: join(stateDir, 'history.sqlite')}, t.signal)
     t.after(() => host.close())
-    const deployPkg = async (folder: string, name: string, launch: Record<string, unknown>) => {
+    const deployPkg = async (folder: string, name: string, launch?: Record<string, unknown>) => {
       const root = join(dir, folder)
-      await mkdir(join(root, 'ui'), {recursive: true})
-      await writeFile(join(root, 'berry.json'), JSON.stringify({name, main: 'main.mjs#main', ui: 'ui'}))
+      await mkdir(root, {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({name, main: 'main.mjs#main', ...(launch && {ui: 'ui'})}))
       await writeFile(join(root, 'main.mjs'), `export function main() {return {resume: done, state: null, wait: {operation: 'call', binding: 'io_read', input: {}}}}\nexport function done() {return 'ok'}\n`)
-      await writeFile(join(root, 'launch.json'), JSON.stringify(launch))
-      await writeFile(join(root, 'ui', 'app.mjs'), 'export {}\n')
-      await host.deploy(name, root, t.signal)
+      if (launch) {
+        await mkdir(join(root, 'ui'), {recursive: true})
+        await writeFile(join(root, 'launch.json'), JSON.stringify(launch))
+        await writeFile(join(root, 'ui', 'app.mjs'), 'export {}\n')
+      }
+      return host.deploy(name, root, t.signal)
     }
-    await deployPkg('legacy-shell', 'berry.shell', {command: ['node', 'app.mjs']})
     await deployPkg('retired-workbench', 'acme/workbench', {workspace: true, command: ['node', 'app.mjs']})
-    await deployPkg('ordinary-tui', 'acme/tui', {command: ['node', 'app.mjs']})
+    const tuiV1 = await deployPkg('ordinary-tui-v1', 'acme/tui', {command: ['node', 'app.mjs']})
 
     const client = host.connect('operator', Number.MAX_SAFE_INTEGER)
     t.after(() => client.dispose())
-    const legacyShell = await client.startSession({binding: 'berry.shell', input: null, persist: true, requestId: 'legacy-shell'}, t.signal)
     const retiredWorkbench = await client.startSession({binding: 'acme/workbench', input: null, persist: true, requestId: 'retired-workbench'}, t.signal)
     const ordinaryTui = await client.startSession({binding: 'acme/tui', input: null, persist: true, requestId: 'ordinary-tui'}, t.signal)
 
-    assert.equal(await host.sessionTerminalLaunch(legacyShell.sessionId, 'operator', t.signal), null)
     assert.equal(await host.sessionTerminalLaunch(retiredWorkbench.sessionId, 'operator', t.signal), null)
-    const tuiLaunch = await host.sessionTerminalLaunch(ordinaryTui.sessionId, 'operator', t.signal)
-    assert.ok(tuiLaunch)
-    assert.deepEqual(tuiLaunch.command, ['node', 'app.mjs'])
+    const tuiLaunchV1 = await host.sessionTerminalLaunch(ordinaryTui.sessionId, 'operator', t.signal)
+    assert.ok(tuiLaunchV1)
+    assert.deepEqual(tuiLaunchV1.command, ['node', 'app.mjs'])
+
+    // Updating the active package updates sessionTerminalLaunch read-only without mutating the session journal.
+    const revisionBefore = (await client.readSession(ordinaryTui.sessionId, t.signal)).revision
+    await deployPkg('ordinary-tui-v2', 'acme/tui', {command: ['node', 'app.mjs', '--v2']})
+    const tuiLaunchV2 = await host.sessionTerminalLaunch(ordinaryTui.sessionId, 'operator', t.signal)
+    assert.deepEqual(tuiLaunchV2?.command, ['node', 'app.mjs', '--v2'])
+    assert.equal((await client.readSession(ordinaryTui.sessionId, t.signal)).revision, revisionBefore)
+
+    // Removing the UI in a later version suppresses the terminal launcher cleanly; rollback restores it.
+    await deployPkg('ordinary-tui-v3', 'acme/tui')
+    assert.equal(await host.sessionTerminalLaunch(ordinaryTui.sessionId, 'operator', t.signal), null)
+    await host.rollback('acme/tui', tuiV1.id, t.signal)
+    assert.deepEqual((await host.sessionTerminalLaunch(ordinaryTui.sessionId, 'operator', t.signal))?.command, ['node', 'app.mjs'])
+  })
+})
+
+test('RuntimeHost adopts compatible package deployments and rollbacks on idle sessions while keeping replay stacks and restricted grants safe', {timeout: 30000}, async t => {
+  await withTempDir(async dir => {
+    const stateDir = join(dir, 'state')
+    const dbPath = join(stateDir, 'history.sqlite')
+    const send = (async (rawUrl: unknown, init?: RequestInit) => {
+      const url = typeof rawUrl === 'string' ? rawUrl : rawUrl instanceof URL ? rawUrl.href : (rawUrl as Request).url
+      if (url.includes('/v1/models') && url.includes('openai')) return Response.json({data: [{id: 'gpt-6.2-astra'}]})
+      if (url.includes('/v1/models') && url.includes('anthropic')) {
+        return Response.json({data: [
+          {id: 'claude-opus-5-5', max_input_tokens: 200000, max_tokens: 32000, capabilities: {effort: {supported: true, low: {supported: true}, medium: {supported: true}, high: {supported: true}}}},
+        ]})
+      }
+      if (url.endsWith('/v1/responses')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        const serialized = JSON.stringify(body.input ?? '') + JSON.stringify(body.instructions ?? '')
+        const promptTag = /PROMPT:(v\d+)/.exec(serialized)?.[1] ?? 'none'
+        const items = Array.isArray(body.input) ? body.input : []
+        const priorItems = JSON.stringify(items.slice(0, -1))
+        const sawPrior = priorItems.includes('turn-1-marker')
+        const text = `openai:${body.model}:effort=${body.reasoning?.effort ?? 'default'}:prompt=${promptTag}:prior=${sawPrior}`
+        const sse = `event: response.completed\ndata: ${JSON.stringify({type: 'response.completed', response: {
+          id: 'resp-1', object: 'response', status: 'completed', model: body.model,
+          output: [{id: 'msg', type: 'message', role: 'assistant', status: 'completed', content: [{type: 'output_text', text, annotations: []}]}],
+          usage: {input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: {cached_tokens: 0}},
+        }})}\n\n`
+        return new Response(sse, {status: 200, headers: {'content-type': 'text/event-stream'}})
+      }
+      if (url.endsWith('/v1/messages')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        const msgs = Array.isArray(body.messages) ? body.messages : []
+        const sys = JSON.stringify(body.system ?? '')
+        const promptTag = /PROMPT:(v\d+)/.exec(sys)?.[1] ?? 'none'
+        const toolResults = msgs.flatMap((m: {content?: unknown}) => Array.isArray(m.content) ? m.content : [])
+          .filter((b: {type?: string}) => b.type === 'tool_result')
+        const latestUserIndex = msgs.findLastIndex((m: {role?: string; content?: unknown}) => m.role === 'user' && typeof m.content === 'string')
+        const latestText = String(latestUserIndex >= 0 ? msgs[latestUserIndex]?.content ?? '' : '')
+        const sawPrior = JSON.stringify(msgs.slice(0, Math.max(0, latestUserIndex))).includes('turn-1-marker')
+        const wantsHelper = latestText.includes('call-helper') && !toolResults.some((r: {tool_use_id?: string}) => r.tool_use_id === 'call-' + latestText)
+        const sse = wantsHelper
+          ? `event: message_start\ndata: ${JSON.stringify({type: 'message_start', message: {id: 'm1', type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 10, output_tokens: 0}}})}\n\n`
+            + `event: content_block_start\ndata: ${JSON.stringify({type: 'content_block_start', index: 0, content_block: {type: 'tool_use', id: 'call-' + latestText, name: body.tools?.[0]?.name ?? 'run', input: {}}})}\n\n`
+            + `event: content_block_stop\ndata: ${JSON.stringify({type: 'content_block_stop', index: 0})}\n\n`
+            + `event: message_delta\ndata: ${JSON.stringify({type: 'message_delta', delta: {stop_reason: 'tool_use', stop_sequence: null}, usage: {output_tokens: 5}})}\n\n`
+            + `event: message_stop\ndata: ${JSON.stringify({type: 'message_stop'})}\n\n`
+          : (() => {
+            const lastTool = toolResults.at(-1) as {content?: string} | undefined
+            const text = `anthropic:${body.model}:effort=${body.output_config?.effort ?? 'default'}:prompt=${promptTag}:prior=${sawPrior}`
+              + (lastTool ? `:tool=${lastTool.content}` : '')
+            return `event: message_start\ndata: ${JSON.stringify({type: 'message_start', message: {id: 'm2', type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: {input_tokens: 10, output_tokens: 0}}})}\n\n`
+              + `event: content_block_start\ndata: ${JSON.stringify({type: 'content_block_start', index: 0, content_block: {type: 'text', text: ''}})}\n\n`
+              + `event: content_block_delta\ndata: ${JSON.stringify({type: 'content_block_delta', index: 0, delta: {type: 'text_delta', text}})}\n\n`
+              + `event: content_block_stop\ndata: ${JSON.stringify({type: 'content_block_stop', index: 0})}\n\n`
+              + `event: message_delta\ndata: ${JSON.stringify({type: 'message_delta', delta: {stop_reason: 'end_turn', stop_sequence: null}, usage: {output_tokens: 5}})}\n\n`
+              + `event: message_stop\ndata: ${JSON.stringify({type: 'message_stop'})}\n\n`
+          })()
+        return new Response(sse, {status: 200, headers: {'content-type': 'text/event-stream'}})
+      }
+      throw new Error('Unexpected fetch: ' + url)
+    }) as typeof fetch
+
+    const extraTool = (id: string, value: string) => ({
+      id, description: id, body: {}, input: {type: 'object', properties: {}}, output: {type: 'string'},
+      executor: {async execute() {return {status: 'completed' as const, value}}},
+    })
+    const openHost = async () => {
+      const models = new LocalModels({provider: 'openai', model: 'gpt-6.2-astra'}, undefined, stateDir,
+        {OPENAI_API_KEY: 'oa-key', ANTHROPIC_API_KEY: 'an-key'},
+        {funding: () => async () => ({async settle() {}, [Symbol.dispose]() {}}), send})
+      return RuntimeHost.open({
+        id: 'rt-upgrade', stateDir, database: dbPath, models,
+        bindings: [extraTool('host_v1_tool', 'v1-host'), extraTool('host_v2_tool', 'v2-host')],
+      }, t.signal)
+    }
+
+    const waitOutput = async (client: ReturnType<RuntimeHost['connect']>, sessionId: string, after?: string) => {
+      const stream = await client.streamSessionEvents(sessionId, {after}, t.signal)
+      for await (const ev of stream) {
+        if (ev.type === 'output') return {value: ev.value, next: ev.position}
+      }
+      throw new Error('Stream closed before output')
+    }
+    const waitIdle = async (h: RuntimeHost, sessionId: string) => {
+      const stop = AbortSignal.any([t.signal, AbortSignal.timeout(10000)])
+      const obs = await h.host.runtime.waitSession('operator', sessionId, undefined, stop, 'settled')
+      assert.equal(obs.status, 'waiting-for-input')
+    }
+
+    // 1. Explicit-continuation JS agent (v1 -> v2 -> restart -> reset model -> rollback to v1 -> incompatible v3 fail-closed)
+    const writeCodeAgent = async (folder: string, version: string, options: {
+      declareAgentModel?: boolean
+      useV2Tool?: boolean
+      resumeName?: string
+    } = {}) => {
+      const root = join(dir, folder)
+      await mkdir(root, {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({
+        name: 'acme/code-agent', main: 'main.mjs#main',
+        ...(options.declareAgentModel && {models: {default: {provider: 'openai', model: 'gpt-6.2-astra'}}}),
+      }))
+      await writeFile(join(root, 'assistant.md'), `---\nname: assistant\n---\nPROMPT:${version}\n`)
+      const resumeFn = options.resumeName ?? 'onInput'
+      await writeFile(join(root, 'main.mjs'), `
+        export function main() {
+          return {resume: ${resumeFn}, state: {last: null}, wait: {operation: 'call', binding: 'io_read', input: {}}}
+        }
+        export async function ${resumeFn}(step, ctx) {
+          if (step.outcome.status !== 'completed') return 'done'
+          const msg = step.outcome.value
+          if (msg === null) return 'bye'
+          let extra = ''
+          ${options.useV2Tool ? `try {
+            const t = await (await ctx.call('host_v2_tool', {})).wait()
+            extra = ':v2tool=' + (t.status === 'completed' ? t.value : t.status)
+          } catch (e) { extra = ':v2tool=denied' }` : ''}
+          const fork = step.state.last ? {call: step.state.last} : undefined
+          const child = await ctx.call('./assistant.md', msg, fork ? {fork} : undefined)
+          const out = await child.wait()
+          if (out.status !== 'completed') throw out
+          await ctx.io.write('${version}:' + out.value + extra)
+          return {resume: ${resumeFn}, state: {last: child.id}, wait: {operation: 'call', binding: 'io_read', input: {}}}
+        }
+      `)
+      return root
+    }
+
+    let host = await openHost()
+    t.after(() => host.close())
+    const depV1 = await host.deploy('acme/code-agent', await writeCodeAgent('code-v1', 'v1'), t.signal)
+    let client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    t.after(() => client.dispose())
+
+    const s1 = await client.startSession({binding: 'acme/code-agent', input: null, persist: true, requestId: 'code-1'}, t.signal)
+    await waitIdle(host, s1.sessionId)
+    let cur: string | undefined
+    await client.writeSessionInput(s1.sessionId, {value: 'turn-1-marker', requestId: 'm1'}, t.signal)
+    const out1 = await waitOutput(client, s1.sessionId, cur)
+    cur = out1.next
+    assert.equal(out1.value, 'v1:openai:gpt-6.2-astra:effort=default:prompt=v1:prior=false')
+    await waitIdle(host, s1.sessionId)
+
+    // User sets an explicit session model override and effort on v1.
+    const configured = await client.configureSession(s1.sessionId, {
+      model: {provider: 'anthropic', model: 'claude-opus-5-5'},
+      config: {effort: 'high'},
+    }, t.signal)
+    assert.equal(configured.slots?.default?.source, 'session')
+
+    // Deploy v2 declaring an agent default model (openai) AND using a newly added host tool.
+    await host.deploy('acme/code-agent', await writeCodeAgent('code-v2', 'v2', {declareAgentModel: true, useV2Tool: true}), t.signal)
+    await client.writeSessionInput(s1.sessionId, {value: 'turn-2', requestId: 'm2'}, t.signal)
+    const out2 = await waitOutput(client, s1.sessionId, cur)
+    cur = out2.next
+    assert.equal(out2.value, 'v2:anthropic:claude-opus-5-5:effort=high:prompt=v2:prior=true:v2tool=v2-host')
+    await waitIdle(host, s1.sessionId)
+
+    // Restart RuntimeHost: upgraded session restores cleanly with session override intact and supports model:null reset.
+    client.dispose()
+    await host.close()
+    host = await openHost()
+    client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    const restoredView = await client.listSessionModels(s1.sessionId, t.signal)
+    assert.equal(restoredView.current?.model, 'claude-opus-5-5')
+    assert.equal(restoredView.slots?.default?.source, 'session')
+    assert.deepEqual(restoredView.config, {effort: 'high'})
+
+    const resetCfg = await client.configureSession(s1.sessionId, {model: null}, t.signal)
+    assert.equal(resetCfg.model?.model, 'gpt-6.2-astra')
+    assert.equal(resetCfg.slots?.default?.source, 'runtime')
+
+    // Deploy incompatible v3 (renamed resume handler): idle session fails closed and retains v2 cleanly.
+    await host.deploy('acme/code-agent', await writeCodeAgent('code-v3-broken', 'v3', {resumeName: 'renamedHandler'}), t.signal)
+    await client.writeSessionInput(s1.sessionId, {value: 'turn-3-compat', requestId: 'm3'}, t.signal)
+    const out3 = await waitOutput(client, s1.sessionId, cur)
+    cur = out3.next
+    assert.match(String(out3.value), /^v2:openai:gpt-6\.2-astra:.*:prompt=v2:prior=true:v2tool=v2-host$/)
+    await waitIdle(host, s1.sessionId)
+
+    // Roll back to v1: idle session adopts v1 again while keeping prior context!
+    await host.rollback('acme/code-agent', depV1.id, t.signal)
+    await client.writeSessionInput(s1.sessionId, {value: 'turn-4-rollback', requestId: 'm4'}, t.signal)
+    const out4 = await waitOutput(client, s1.sessionId, cur)
+    assert.match(String(out4.value), /^v1:openai:gpt-6\.2-astra:.*:prompt=v1:prior=true$/)
+    await waitIdle(host, s1.sessionId)
+
+    // 2. Interactive Markdown routine (md-v1) + "*" dependency adopts both dep and root updates.
+    const writeHelper = async (folder: string, tag: string) => {
+      const root = join(dir, folder)
+      await mkdir(root, {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({name: 'acme/helper', main: 'helper.mjs#run'}))
+      await writeFile(join(root, 'helper.mjs'), `export const run = {description: 'helper', input: {type: 'object', properties: {}}, output: {type: 'string'}, run: () => 'helper-${tag}'}\n`)
+      return root
+    }
+    const writeMdChat = async (folder: string, tag: string) => {
+      const root = join(dir, folder)
+      await mkdir(root, {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({
+        name: 'acme/md-chat', main: 'agent.md',
+        dependencies: {'acme/helper': '*'},
+        models: {default: {provider: 'anthropic', model: 'claude-opus-5-5'}},
+      }))
+      await writeFile(join(root, 'agent.md'), `---\nname: md-chat\ninteractive: true\ntools:\n  - acme/helper\n---\nPROMPT:${tag}\n`)
+      return root
+    }
+    await host.deploy('acme/helper', await writeHelper('helper-v1', 'v1'), t.signal)
+    await host.deploy('acme/md-chat', await writeMdChat('md-v1', 'v1'), t.signal)
+    client.dispose()
+    client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    const mdSession = await client.startSession({binding: 'acme/md-chat', input: 'turn-1-marker call-helper', persist: true, requestId: 'md-1'}, t.signal)
+    let mdCur: string | undefined
+    const mdOut1 = await waitOutput(client, mdSession.sessionId, mdCur)
+    mdCur = mdOut1.next
+    assert.match(String(mdOut1.value), /prompt=v1:prior=false:tool=.*helper-v1/)
+    await waitIdle(host, mdSession.sessionId)
+
+    // Update only the "*" dependency: root digest unchanged, idle session adopts helper-v2!
+    await host.deploy('acme/helper', await writeHelper('helper-v2', 'v2'), t.signal)
+    await client.writeSessionInput(mdSession.sessionId, {value: 'turn-2 call-helper', requestId: 'md-2'}, t.signal)
+    const mdOut2 = await waitOutput(client, mdSession.sessionId, mdCur)
+    mdCur = mdOut2.next
+    assert.match(String(mdOut2.value), /prompt=v1:prior=true:tool=.*helper-v2/)
+    await waitIdle(host, mdSession.sessionId)
+
+    // Update root interactive md-v1 package: adopts prompt=v2 while preserving context!
+    await host.deploy('acme/md-chat', await writeMdChat('md-v2', 'v2'), t.signal)
+    await client.writeSessionInput(mdSession.sessionId, {value: 'turn-3', requestId: 'md-3'}, t.signal)
+    const mdOut3 = await waitOutput(client, mdSession.sessionId, mdCur)
+    assert.match(String(mdOut3.value), /prompt=v2:prior=true/)
+    await waitIdle(host, mdSession.sessionId)
+
+    // 3. Restricted session (withheld host tool) upgrades without escalating to withheld or newly added host tools, and restores cleanly.
+    const writeRestricted = async (folder: string, version: string, includeV2Tool: boolean) => {
+      const root = join(dir, folder)
+      await mkdir(root, {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({name: 'acme/restricted', main: 'main.mjs#main'}))
+      await writeFile(join(root, 'main.mjs'), `
+        export function main() {
+          return {resume: step, state: null, wait: {operation: 'call', binding: 'io_read', input: {}}}
+        }
+        export async function step(ev, ctx) {
+          if (ev.outcome.status !== 'completed' || ev.outcome.value === null) return 'done'
+          const check = async (name) => {
+            try { return (await (await ctx.call(name, {})).wait()).status }
+            catch { return 'denied' }
+          }
+          const r1 = await check('host_v1_tool')
+          const r2 = ${includeV2Tool ? `await check('host_v2_tool')` : `'absent'`}
+          await ctx.io.write('${version}:v1=' + r1 + ':v2=' + r2)
+          return {resume: step, state: null, wait: {operation: 'call', binding: 'io_read', input: {}}}
+        }
+      `)
+      return root
+    }
+    await host.deploy('acme/restricted', await writeRestricted('restricted-v1', 'v1', false), t.signal)
+    client.dispose()
+    client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    const rs = await client.startSession({
+      binding: 'acme/restricted', input: null, persist: true, requestId: 'restricted-1',
+      permissions: ['acme/restricted', 'io_read', 'io_write'],
+    }, t.signal)
+    await waitIdle(host, rs.sessionId)
+    let rCur: string | undefined
+    await client.writeSessionInput(rs.sessionId, {value: 'go', requestId: 'r1'}, t.signal)
+    const rOut1 = await waitOutput(client, rs.sessionId, rCur)
+    rCur = rOut1.next
+    assert.equal(rOut1.value, 'v1:v1=denied:v2=absent')
+    await waitIdle(host, rs.sessionId)
+
+    await host.deploy('acme/restricted', await writeRestricted('restricted-v2', 'v2', true), t.signal)
+    await client.writeSessionInput(rs.sessionId, {value: 'go', requestId: 'r2'}, t.signal)
+    const rOut2 = await waitOutput(client, rs.sessionId, rCur)
+    assert.equal(rOut2.value, 'v2:v1=denied:v2=denied')
+    await waitIdle(host, rs.sessionId)
+
+    // Restart RuntimeHost to prove restricted upgraded sessions restore without PermissionDenied on newly added host bindings.
+    client.dispose()
+    await host.close()
+    host = await openHost()
+    client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    assert.equal((await client.readSession(rs.sessionId, t.signal)).status, 'waiting-for-input')
+
+    // 4. Imperative __replay__ session stays strictly pinned to its admitted digest.
+    const writeReplay = async (folder: string, version: string) => {
+      const root = join(dir, folder)
+      await mkdir(root, {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({name: 'acme/replay', main: 'main.mjs#main'}))
+      await writeFile(join(root, 'main.mjs'), `
+        export async function main(_input, ctx) {
+          const msg = await ctx.io.read()
+          return '${version}:' + msg.value
+        }
+      `)
+      return root
+    }
+    await host.deploy('acme/replay', await writeReplay('replay-v1', 'v1'), t.signal)
+    client.dispose()
+    client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    const rep = await client.startSession({binding: 'acme/replay', input: null, persist: true, requestId: 'replay-1'}, t.signal)
+    await waitIdle(host, rep.sessionId)
+    await host.deploy('acme/replay', await writeReplay('replay-v2', 'v2'), t.signal)
+    await client.writeSessionInput(rep.sessionId, {value: 'hello', requestId: 'rep-in'}, t.signal)
+    const repDone = await host.host.runtime.waitSession('operator', rep.sessionId, undefined, t.signal)
+    assert.deepEqual(repDone.outcome, {status: 'completed', value: 'v1:hello'})
   })
 })

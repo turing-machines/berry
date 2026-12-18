@@ -412,16 +412,15 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
     const evidence = savedCallOutcome(record.evidence, content)
     Call.checkOutcome(outcome, contract)
     Call.checkOutcome(evidence, contract)
-    let delegated = (issuer?.permissions ?? authority.permissions)
+    let basePermissions = issuer?.permissions ?? authority.permissions
+    if (graph !== inherited) {
+      const added = [...graph.bindings.keys()].filter(id =>
+        !inherited.bindings.has(id) && authority.permissions.bindings.includes(id) && !basePermissions.bindings.includes(id))
+      if (added.length) basePermissions = new Permissions([...basePermissions.bindings, ...added], limits.valueBytes)
+    }
+    const delegated = basePermissions
       .delegate(record.access.permissions, limits.valueBytes)
       .without(record.access.deny, limits.valueBytes)
-    if (graph !== inherited) {
-      for (const id of graph.bindings.keys()) {
-        if (!inherited.bindings.has(id)) authority.permissions.check(id)
-      }
-      const added = [...graph.bindings.keys()].filter(id => !inherited.bindings.has(id) && !delegated.bindings.includes(id))
-      if (added.length) delegated = new Permissions([...delegated.bindings, ...added], limits.valueBytes)
-    }
     delegated.check(record.binding)
     const allowance = (issuer?.budget ?? rootBudget).forInput(inputBudget(record.admissionInput))
     const budget = allowance.delegate(record.access.calls)

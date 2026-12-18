@@ -445,7 +445,7 @@ export class Call implements RetainedUse {
     return this.acceptInput(new Request(this.#parent ? this.id : this.#journal.sessionId, requestId, value, this.#limits.valueBytes, files))
   }
 
-  async acceptInput(request: Request): Promise<Receipt> {
+  async acceptInput(request: Request, onInput = this.#onInput): Promise<Receipt> {
     request.checkLimit(this.#limits.valueBytes)
     const receipt = await this.#journal.command(request, () => {
       if (this.#state.outcome && !this.#parent) throw SessionRefused.finished(this.#state.outcome.status)
@@ -460,7 +460,7 @@ export class Call implements RetainedUse {
         retained: request.files,
         apply: () => {change.apply(); grant.apply()},
       }
-      return this.#onInput ? this.#onInput(request.body.value, accepted) : accepted
+      return onInput ? onInput(request.body.value, accepted) : accepted
     })
     return receipt
   }

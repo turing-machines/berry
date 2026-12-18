@@ -8,6 +8,7 @@ import {checkExpectedTitle, sessionTitle} from './summary.ts'
 import {RecordingJournal, type Recorder, type RecordedFiles} from '../../history/recording.ts'
 import {Journal, JournalClosed, type Transition} from '../../history/journal.ts'
 import type {Receipt} from '../../history/receipt.ts'
+import type {Request} from '../../history/request.ts'
 import {type History} from '../../history/history.ts'
 import {CommitRefused, frameCustody, type Checkpoint, type Frame, type StateWrite, type Wake} from '../../history/store.ts'
 import type {Linker, Loaded} from '../../linking/linker.ts'
@@ -21,7 +22,7 @@ import {confirmReleases, SessionResources, withCleanupDeadline} from './resource
 import {checkpointCallCapacity, checkpointLimits, readSessionCheckpoint, readSessionLimits, type SessionLimits, sessionCheckpointFormat, sessionMetadata} from './checkpoint.ts'
 import {SessionAuthority} from './authority.ts'
 import type {SessionBudget, SessionSummary, SessionUsage} from './summary.ts'
-import {borrowsInput} from '../../io/connection.ts'
+import {borrowsInput, readInputId} from '../../io/connection.ts'
 import {activeSessionStatuses, callActivity, sessionStatus} from './activity.ts'
 import {branchCut, projectBranch, type ForkAdmission} from './branch.ts'
 import type {Access, Admission, SessionOrigin} from '../access.ts'
@@ -79,6 +80,8 @@ function inheritedResult(origin?: SessionOrigin, state?: Pick<CallState, 'outcom
 export type SessionObservation = SessionSummary & Readonly<{call: CallObservation; origin?: SessionOrigin; recordWorkspace?: true; budget?: SessionBudget; usage?: SessionUsage}>
 
 export type Activation = 'suspended' | (Pick<Wake, 'revision' | 'generation'> & Readonly<{custody?: string}>)
+export type IdleSessionEntry = Readonly<{selection: SlotConfiguration; baseline: Linkage; position: string | null; recording?: Value}>
+export type SessionEntryUpgrade = Readonly<{linkage: Linkage; permissions: readonly string[]; slotConfigs?: Readonly<Record<string, Readonly<Record<string, Value>>>>}>
 
 export class Session {
   get id(): string {return this.#journal.sessionId}
@@ -290,12 +293,11 @@ export class Session {
       ...(this.recording !== undefined && {recordWorkspace: true as const}), ...(usage && {usage})})
   }
 
-  modelSlotKind(slot?: string): ModelKind {
-    const {kind, primary} = this.#selection
+  modelSlot(slot?: string): Readonly<{kind: ModelKind; hasOriginal: boolean}> | undefined {
+    const {kind, original, primary} = this.#selection
     const target = slot ?? primary ?? defaultModelSlot
     const slotKind = kind.get(target)
-    if (!slotKind) throw new SessionRefused('Unknown model slot: ' + target, 'MODEL_UNAVAILABLE')
-    return slotKind
+    return slotKind ? {kind: slotKind, hasOriginal: original.has(target)} : undefined
   }
 
   get deferredSlots(): Readonly<{primary: string | undefined; slots: readonly DeferredSlot[]}> {
@@ -340,6 +342,60 @@ export class Session {
       return this.#update(next, this.#title)
     })
     return this.configuration
+  }
+
+  idleEntry(): IdleSessionEntry | undefined {
+    const root = this.primaryCall
+    const {suspension, inputQueue} = root.view
+    if (this.status !== 'waiting-for-input' || !suspension || inputQueue.messages
+      || [...this.#unfinished].some(call => call !== root && call.binding !== readInputId)) return undefined
+    return {
+      selection: this.#selection,
+      baseline: this.#linkage,
+      position: suspension.continuation.position,
+      ...(this.recording !== undefined && {recording: this.recording}),
+    }
+  }
+
+  acceptInput(request: Request, upgrade?: Readonly<{expected: SlotConfiguration} & SessionEntryUpgrade>): Promise<Receipt> {
+    return this.primaryCall.acceptInput(request, (value, change) => this.#onPrimaryInput(value, change, upgrade))
+  }
+
+  #adoptEntry({expected, linkage, permissions, slotConfigs}: Readonly<{expected: SlotConfiguration} & SessionEntryUpgrade>): SlotConfiguration {
+    const current = this.#selection
+    const root = this.primaryCall
+    if (current !== expected || !this.idleEntry()) return current
+    const active = linkage.content.ref === this.#linkage.content.ref ? this.#linkage : linkage
+    const entry = active.resolve(active.root)
+    if (active.root !== root.binding || !entry.contract.acceptsRetained(root.target().contract)) return current
+    const authority = current.authority.withPermissions(permissions, this.#limits.valueBytes)
+    if (!authority.permissions.bindings.includes(active.root)) return current
+    const merged = new Map(toSlotConfigMap(slotConfigs))
+    for (const [slot, cfg] of current.slotConfigs) merged.set(slot, cfg)
+    const next = deriveSlots(this.#linkage, active, authority, merged)
+    const cleaned = new Map<string, Readonly<Record<string, Value>>>()
+    for (const [slot, cfg] of merged) {
+      const target = next.target.get(slot)
+      const pruned = target && pruneIncompatibleConfig(target, cfg)
+      if (pruned) cleaned.set(slot, pruned)
+    }
+    return cleaned.size === merged.size && [...cleaned].every(([slot, cfg]) => merged.get(slot) === cfg)
+      ? next : deriveSlots(this.#linkage, active, authority, cleaned)
+  }
+
+  #onPrimaryInput(value: Value, change: Transition<void>, upgrade?: Readonly<{expected: SlotConfiguration} & SessionEntryUpgrade>): Transition<void> {
+    // A new turn at an idle boundary can adopt the active package deployment
+    // and operator connection. Retained calls keep their admitted graphs.
+    let next = upgrade ? this.#adoptEntry(upgrade) : this.#selection
+    if (this.#refresh) {
+      const {target, views} = next
+      for (const [slot, binding] of target) {
+        const model = !views[slot]?.pinned && this.#refresh(binding)
+        if (model && ![...this.#unfinished].some(call => bindingSlotMeta(call.linkage.resolve(call.binding))?.slot === slot))
+          next = computeSlotConfiguration(this.#linkage, next, {slot, model, preserveSource: true}, this.#limits.valueBytes)
+      }
+    }
+    return this.#update(next, this.#title ?? sessionTitle(value), change)
   }
 
   #update(next: SlotConfiguration, title: string | undefined, input?: Transition<void>): Transition<void> {
@@ -921,20 +977,7 @@ export class Session {
     const id = callId(this.id, this.#calls.size + 1 + sequenceOffset)
     if (binding.releaseRetained) this.#uses()
     return new Call({id, ...(this.access.scope && {scope: this.access.scope}), threadId, parent,
-      ...(!parent && {onInput: (value: Value, change: Transition<void>) => {
-        // A new turn can adopt the operator's current connection. Retained
-        // calls and their retries keep their original binding and portable boundary.
-        let next = this.#selection
-        if (this.#refresh) {
-          const {target, views} = this.#selection
-          for (const [slot, binding] of target) {
-            const model = !views[slot]?.pinned && this.#refresh(binding)
-            if (model && ![...this.#unfinished].some(call => bindingSlotMeta(call.linkage.resolve(call.binding))?.slot === slot))
-              next = computeSlotConfiguration(this.#linkage, next, {slot, model}, this.#limits.valueBytes)
-          }
-        }
-        return this.#update(next, this.#title ?? sessionTitle(value), change)
-      }}),
+      ...(!parent && {onInput: (value: Value, change: Transition<void>) => this.#onPrimaryInput(value, change)}),
       onWaitInput: () => {
         const previous = this.#status
         this.#status = undefined

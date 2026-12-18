@@ -384,9 +384,10 @@ test('Shell reads existing session config from listSessionModels and persists co
   await run2
 })
 
-test('Shell falls back to chat and heals saved terminal routes when host suppresses a legacy workbench launcher', async t => {
+test('Shell routes every session restore through openSession and keeps canonical session routes', async t => {
   const {createSurfaceFactory} = await import(new URL('../cli/shell/panes.mjs', import.meta.url).href)
   const opened: string[] = []
+  let nextPty: string | null = null
   const api = {
     readSession: async () => ({status: 'waiting-for-input', agent: 'berry.shell', title: 'Legacy coding chat'}),
     history: {readEntries: async () => ({session: 'sha256:legacy', revision: 1, entries: [], next: null})},
@@ -407,25 +408,27 @@ test('Shell falls back to chat and heals saved terminal routes when host suppres
       available: true,
       async openSession(sessionId: string) {
         opened.push(sessionId)
-        return null
+        return nextPty
       },
     },
   })
-  const surface = await factory.restore(['session', 'sha256:legacy', 'terminal'], t.signal)
-  assert.ok(surface)
-  assert.deepEqual(surface.route, ['session', 'sha256:legacy'])
-  const stop = new AbortController()
-  let lastDraw = ''
-  const running = surface.mount({
-    columns: 90, rows: 14, remember() {}, onResize: () => () => {},
-    draw(content: unknown, _cursor: unknown, footer: unknown) {lastDraw = JSON.stringify([content, footer])},
-    listen: () => () => {},
-  }, {setTitle() {}, notice() {}}, stop.signal)
-  await t.waitFor(() => assert.ok(lastDraw.includes('gpt-6.2-astra'), 'Expected chat surface draw: ' + lastDraw))
-  assert.deepEqual(opened, ['sha256:legacy'])
-  assert.deepEqual(surface.route, ['session', 'sha256:legacy'])
-  stop.abort()
-  await running
+  for (const savedRoute of [['session', 'sha256:legacy', 'terminal'], ['session', 'sha256:legacy']]) {
+    const surface = await factory.restore(savedRoute, t.signal)
+    assert.ok(surface)
+    assert.deepEqual(surface.route, ['session', 'sha256:legacy'])
+    const stop = new AbortController()
+    let lastDraw = ''
+    const running = surface.mount({
+      columns: 90, rows: 14, remember() {}, onResize: () => () => {},
+      draw(content: unknown, _cursor: unknown, footer: unknown) {lastDraw = JSON.stringify([content, footer])},
+      listen: () => () => {},
+    }, {setTitle() {}, notice() {}}, stop.signal)
+    await t.waitFor(() => assert.ok(lastDraw.includes('gpt-6.2-astra'), 'Expected chat surface draw: ' + lastDraw))
+    assert.deepEqual(surface.route, ['session', 'sha256:legacy'])
+    stop.abort()
+    await running
+  }
+  assert.deepEqual(opened, ['sha256:legacy', 'sha256:legacy'])
 })
 
 test('Shell reads history ahead of a touchpad fling and keeps its visible rows anchored', async t => {
@@ -2263,7 +2266,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\x03')
   await key('\x1b[F')
   await key('Inspect workspace revision\r')
-  await see(/Original assistant with previous context\./)
+  await see(/Updated assistant with previous context\./)
   await key('\x1b[1;3C')
   await key('\x1bq')
   await term.done

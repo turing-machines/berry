@@ -13,9 +13,9 @@ import type {StartSession} from '../runtime/control/access.ts'
 import {activeModelFromBody, readModelSettingsSpec} from '../runtime/control/call/telemetry.ts'
 import {SessionAuthority} from '../runtime/control/session/authority.ts'
 import {confirmReleases} from '../runtime/control/session/resources.ts'
-import type {SessionConfiguration} from '../runtime/control/session/model-slots.ts'
+import {bindingSlotMeta, configurationOf, type SessionConfiguration} from '../runtime/control/session/model-slots.ts'
 import type {Client} from '../runtime/control/client.ts'
-import {Control, type ControlOptions} from '../runtime/control/control.ts'
+import {Control, type ControlOptions, type IdleSessionEntry, type SessionEntryUpgrade} from '../runtime/control/control.ts'
 import {SessionRefused} from '../runtime/control/session-refused.ts'
 import type {Executor} from '../runtime/control/executor.ts'
 import type {Outcome} from '../runtime/control/outcome.ts'
@@ -53,7 +53,7 @@ import {runtimeSettings} from './runtime-operations.ts'
 import {packageOperations} from './package-operations.ts'
 import {packageStorage, PackageRegistry, type GCResult} from './package-registry.ts'
 import {PackageStore, type OpenedPackage, type PackageRef, type PackageStoreLimits} from './package-store.ts'
-import {packageExecutionFormat, preparePackageBindings, type PackagePin} from './package-linker.ts'
+import {canResumeEntry, packageExecutionFormat, preparePackageBindings, type PackagePin} from './package-linker.ts'
 import {RunnerRegistry} from './runners.ts'
 import {RuntimeConfiguration} from './runtime-configuration.ts'
 import {UIHost} from './ui/host.ts'
@@ -392,6 +392,7 @@ export class RuntimeHost {
             identify: () => randomUUID(),
             bindings: options.generation ? [...extraBindings, options.generation] : extraBindings,
             ...(sessionModels && {models: sessionModels}),
+            refreshEntry: (idle, sig) => instance.#refreshEntry(idle, sig),
             describeBindings: async (ids) => {
               const out = new Map<string, string>()
               for (const id of ids) {
@@ -480,9 +481,10 @@ export class RuntimeHost {
     target: string,
     entryId: string,
     signal: AbortSignal,
-    {models: startModels, inherited, workspace}: {
+    {models: startModels, inherited, keepSessionSlots, workspace}: {
       models?: StartSession['models']
       inherited?: SessionConfiguration['slots'] | undefined
+      keepSessionSlots?: boolean | undefined
       workspace?: PackagePin['workspace']
     },
   ): Promise<{
@@ -492,7 +494,7 @@ export class RuntimeHost {
   }> {
     const models = new Map<string, BindingDefinition>()
     const {bindings, slotConfigs} = await preparePackageBindings(opened, target, entryId, signal, {
-      loader: this.store, registry: this.registry, imports: this.#baseImports, inherited, workspace, ...this.#descriptions(signal),
+      loader: this.store, registry: this.registry, imports: this.#baseImports, inherited, keepSessionSlots, workspace, ...this.#descriptions(signal),
       model: async choice => {
         const binding = await this.#resolveModelBinding(choice, signal, Boolean(opened.manifest.ui))
         models.set(binding.id, binding)
@@ -680,12 +682,93 @@ export class RuntimeHost {
     }
   }
 
+  async #refreshEntry(idle: IdleSessionEntry, signal: AbortSignal): Promise<SessionEntryUpgrade | undefined> {
+    const current = idle.selection.active
+    const root = current.resolve(current.root)
+    const origin = root.definition.packageOrigin
+    if (!origin) return undefined
+    const deployed = this.registry.resolve(origin.name)
+    if (!deployed) return undefined
+    if (deployed === origin.root) {
+      const activePackages = new Map<string, string>([[origin.name, origin.root]])
+      for (const binding of current.bindings.values()) {
+        const depOrigin = binding.definition.packageOrigin
+        if (depOrigin) activePackages.set(depOrigin.name, depOrigin.root)
+      }
+      const depChanged = [...activePackages].some(([pkgName, pkgDigest]) => {
+        if (this.registry.resolve(pkgName) !== pkgDigest) return false
+        const deps = this.#packageIndex.get(pkgName)?.dependencies
+        return Boolean(deps && Object.entries(deps).some(([dep, spec]) => {
+          if (spec !== '*') return false
+          const nextDep = this.registry.resolve(dep)
+          return Boolean(nextDep && activePackages.has(dep) && activePackages.get(dep) !== nextDep)
+        }))
+      })
+      if (!depChanged) return undefined
+    }
+    const entryName = current.root === origin.name ? undefined
+      : current.root.startsWith(origin.name + '/') ? current.root.slice(origin.name.length + 1) : null
+    if (entryName === null) return undefined
+    try {
+      const opened = await this.store.open({kind: 'digest', sha256: deployed}, signal)
+      const target = packageTarget(opened.manifest, entryName)
+      const currentPin = (isObject(root.body.value) ? root.body.value : {}) as PackagePin
+      if (!await canResumeEntry(opened, target, currentPin.target, idle.position, signal, this.#descriptions(signal))) return undefined
+      const workspace = (idle.recording !== undefined ? idle.recording : currentPin.workspace) as PackagePin['workspace']
+      const sessionSlots = Object.fromEntries(
+        Object.entries(configurationOf(idle.selection).slots ?? {}).filter(([, view]) => view.source === 'session'),
+      )
+      const linked = await this.#linkPackage(opened, target, current.root, signal, {
+        ...(Object.keys(sessionSlots).length && {inherited: sessionSlots, keepSessionSlots: true}),
+        workspace,
+      })
+      const granted = new Set(idle.selection.authority.permissions.bindings)
+      const unrestricted = [...idle.baseline.bindings.keys()].every(id => granted.has(id))
+      let permissions: readonly string[]
+      if (unrestricted) {
+        permissions = linked.permissions
+      } else {
+        const permittedTargets = new Set<string>()
+        const permittedModelSlots = new Set<string>()
+        for (const binding of current.bindings.values()) {
+          const pkgOrigin = binding.definition.packageOrigin
+          if (!pkgOrigin || !granted.has(binding.id)) continue
+          if (isObject(binding.body.value) && typeof binding.body.value.target === 'string') {
+            permittedTargets.add(`${pkgOrigin.name}\0${binding.body.value.target}`)
+          }
+          const meta = bindingSlotMeta(binding)
+          if (meta && granted.has(current.import(binding.id, meta.importKey).id)) permittedModelSlots.add(meta.slot)
+        }
+        const allowed = new Set<string>()
+        for (const binding of linked.linkage.bindings.values()) {
+          const pkgOrigin = binding.definition.packageOrigin
+          const keep = granted.has(binding.id)
+            || Boolean(pkgOrigin && isObject(binding.body.value) && typeof binding.body.value.target === 'string'
+              && permittedTargets.has(`${pkgOrigin.name}\0${binding.body.value.target}`))
+          if (!keep) continue
+          allowed.add(binding.id)
+          const meta = bindingSlotMeta(binding)
+          if (meta && permittedModelSlots.has(meta.slot)) allowed.add(linked.linkage.import(binding.id, meta.importKey).id)
+        }
+        permissions = [...allowed]
+      }
+      this.#log?.emit('info', 'session.entry.upgraded', {targetId: origin.name, valueId: deployed})
+      return {linkage: linked.linkage, permissions, ...(linked.slotConfigs && {slotConfigs: linked.slotConfigs})}
+    } catch (error) {
+      signal.throwIfAborted()
+      this.#log?.emit('warn', 'session.entry.retained', {targetId: origin.name, valueId: deployed, ...logError(error)})
+      return undefined
+    }
+  }
+
   async #sessionPackage(session: string, signal: AbortSignal) {
     const pin = await this.#sessionPin(session, signal)
     if (!isObject(pin) || !isDigest(pin.package)) return null
-    const opened = await this.store.open({kind: 'digest', sha256: pin.package}, signal)
-    if (!opened.manifest.name) return null
-    return {name: opened.manifest.name, digest: pin.package, opened, directory: (pin as PackagePin).workspace}
+    const pinned = await this.store.open({kind: 'digest', sha256: pin.package}, signal)
+    if (!pinned.manifest.name) return null
+    const digest = this.registry.resolve(pinned.manifest.name) ?? pin.package
+    const opened = digest === pin.package ? pinned : await this.store.open({kind: 'digest', sha256: digest}, signal)
+    return {name: pinned.manifest.name, digest, opened, directory: (pin as PackagePin).workspace}
   }
 
   async sessionTerminalLaunch(sessionId: string, scope: string, signal: AbortSignal) {
@@ -705,10 +788,7 @@ export class RuntimeHost {
   }
 
   async #packageTerminal(opened: OpenedPackage) {
-    // Historical berry.shell sessions predate the CLI workbench split, including
-    // archives written before launch.json marked workspace: true. Present them
-    // through the chat surface instead of spawning a nested legacy shell.
-    if (opened.manifest.name === 'berry.shell' || !opened.manifest.ui || await hasWebInterface(join(opened.rootDir, opened.manifest.ui))) return null
+    if (!opened.manifest.ui || await hasWebInterface(join(opened.rootDir, opened.manifest.ui))) return null
     return terminalLaunch(join(opened.rootDir, opened.manifest.ui), opened.rootDir)
   }
 

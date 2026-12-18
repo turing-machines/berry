@@ -2,6 +2,7 @@ import {readdir, readFile} from 'node:fs/promises'
 import {basename, dirname, join, posix} from 'node:path'
 import {splitTarget, type RunnerEnvironment} from '../adapters/runners/contract.ts'
 import {parseMarkdownRoutine} from '../adapters/runners/md-v1.ts'
+import {replayPosition} from '../adapters/runners/replay.ts'
 import type {StartSession} from '../runtime/control/access.ts'
 import {defaultModelSlot, pinnedSlotPrefix, type ModelResolutionSource, type SessionSlotView} from '../runtime/control/call/telemetry.ts'
 import type {BindingDefinition} from '../runtime/linking/binding.ts'
@@ -126,11 +127,39 @@ export function packageDescriptions(options: DescriptionOptions, signal: AbortSi
   return {describe, description, environmentFor}
 }
 
+// A suspended routine can adopt a new package version only when its execution
+// kind matches and the replacement exports the saved explicit continuation.
+// Imperative replay stacks stay pinned to their admitted package digest.
+export async function canResumeEntry(
+  opened: OpenedPackage,
+  target: string,
+  previousTarget: string | undefined,
+  position: string | null,
+  signal: AbortSignal,
+  options: DescriptionOptions,
+): Promise<boolean> {
+  if (!position || position === replayPosition || position.includes('#')) return false
+  const nextMd = target.endsWith('.md')
+  const prevMd = typeof previousTarget === 'string' && previousTarget.endsWith('.md')
+  if (nextMd !== prevMd) return false
+  if (nextMd) {
+    const routine = parseMarkdownRoutine(await readFile(join(opened.rootDir, target), 'utf8'), basename(target, '.md'))
+    return routine.kind === 'generation' && routine.interactive
+  }
+  const {file} = splitTarget(target)
+  const runner = await options.runners.resolve(file, opened.manifest.runner, signal)
+  if (!runner.describe) return false
+  const {describe} = packageDescriptions(options, signal)
+  await describe([{pkg: opened, target: `${file}#${position}`}])
+  return true
+}
+
 export async function preparePackageBindings(opened: OpenedPackage, target: string, entryId: string, signal: AbortSignal,
   options: ResolverOptions & DescriptionOptions & {
     namespace?: string
     workspace?: PackagePin['workspace']
     inherited?: Readonly<Record<string, SessionSlotView>> | undefined
+    keepSessionSlots?: boolean | undefined
     model(choice: {kind: ModelKind; provider?: string; model?: string}): Promise<string>
     defaultConfig?(kind: ModelKind, bindingId: string): Promise<Readonly<Record<string, Value>> | undefined>
   }, startModels?: StartSession['models']) {
@@ -195,7 +224,7 @@ export async function preparePackageBindings(opened: OpenedPackage, target: stri
       const requested = startModels?.[slotId]
       const declared = pinned ? routine : slot
       const parent = options.inherited?.[slotId]
-      const inherited = !requested?.model && !declared?.model && parent && !parent.pinned
+      const inherited = !requested?.model && (options.keepSessionSlots || !declared?.model) && parent && !parent.pinned
         && (parent.source === 'session' || parent.source === 'runtime' && parent.config)
         && (parent.kind ?? 'generation') === kind ? parent : undefined
       const override = requested?.model ? requested : inherited

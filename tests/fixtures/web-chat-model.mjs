@@ -204,8 +204,9 @@ globalThis.fetch = async (resource, init) => {
     else if (message === 'Inspect workspace revision') {
       const updated = messages.some(m => m.role === 'system' && m.content.includes('Revision witness'))
       const prior = messages.some(m => typeof m.content === 'string' && m.content.includes('Agent terminal size:'))
-      response = stop(updated === prior ? 'Wrong revision or context.'
-        : updated ? 'Updated assistant with fresh context.' : 'Original assistant with previous context.')
+      response = stop(updated
+        ? prior ? 'Updated assistant with previous context.' : 'Updated assistant with fresh context.'
+        : prior ? 'Original assistant with previous context.' : 'Original assistant with fresh context.')
     }
     else if (message === 'Which agents are installed?') response = turnLast
       ? stop('Installed agents: ' + result.value.items.map(r => r.name).join(', ')) : toolCall('package_list', {runnable: true})

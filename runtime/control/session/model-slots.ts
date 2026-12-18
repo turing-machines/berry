@@ -48,6 +48,8 @@ export type SessionConfigureInput = Readonly<{
   model?: BindingDefinition | null
   config?: Readonly<Record<string, Value>>
   validateBinding?: BindingDefinition
+  preserveSource?: boolean
+  reset?: boolean
 }>
 
 type DeclaredSlot = Readonly<{
@@ -111,7 +113,7 @@ export function pruneIncompatibleConfig(binding: Binding, config: Readonly<Recor
 
 // Apply the selected targets to every owner in a single graph capture.
 // Local routine IDs can change with package content. Slot names survive it.
-export function bindModels(graph: Linkage, targets: ReadonlyMap<string, Binding>, valueBytes: number): Linkage {
+export function bindModels(graph: Linkage, targets: ReadonlyMap<string, Binding>, valueBytes: number, markSource?: ModelResolutionSource): Linkage {
   const changed = new Map<string, Binding>()
   for (const binding of graph.bindings.values()) {
     const meta = bindingSlotMeta(binding)
@@ -119,9 +121,11 @@ export function bindModels(graph: Linkage, targets: ReadonlyMap<string, Binding>
     const next = targets.get(meta.slot)
     if (!next) continue
     const original = graph.import(binding.id, meta.importKey)
-    if (original.id === next.id) continue
+    const mark = Boolean(markSource && meta.baselineSource !== markSource && isObject(binding.body.value))
+    if (original.id === next.id && !mark) continue
     if (!original.contract.sameRequiredEnvelope(next.contract)) throw new Error(`Replacement ${next.id} does not match contract of ${meta.importKey}`)
-    changed.set(binding.id, binding.withImports({...binding.imports, [meta.importKey]: next.id}, valueBytes))
+    const body = mark ? {...(binding.body.value as Record<string, Value>), modelSource: markSource!} : binding.body.value
+    changed.set(binding.id, binding.withImports({...binding.imports, [meta.importKey]: next.id}, valueBytes, body))
     changed.set(next.id, next)
   }
   return changed.size ? Linkage.prepare(graph.root, {get: id => changed.get(id) ?? graph.get(id)}, valueBytes).capture() : graph
@@ -134,10 +138,6 @@ export function deriveSlots(baseline: Linkage, active: Linkage, authority: Sessi
   const target = new Map<string, Binding>()
   let firstConfigurable: string | undefined
   const original = active === baseline ? target : new Map<string, Binding>()
-  if (active !== baseline) for (const binding of baseline.bindings.values()) {
-    const meta = bindingSlotMeta(binding)
-    if (meta && !original.has(meta.slot)) original.set(meta.slot, baseline.import(binding.id, meta.importKey))
-  }
   for (const binding of active.bindings.values()) {
     const meta = bindingSlotMeta(binding)
     if (!meta || target.has(meta.slot)) continue
@@ -146,6 +146,13 @@ export function deriveSlots(baseline: Linkage, active: Linkage, authority: Sessi
     const config = slotConfigs.get(meta.slot)
     kind.set(meta.slot, slotKind)
     target.set(meta.slot, activeTarget)
+    if (active !== baseline) {
+      const base = baseline.get(binding.id)
+      if (base && base.definition.packageOrigin?.root === binding.definition.packageOrigin?.root) {
+        const baseMeta = bindingSlotMeta(base)
+        if (baseMeta?.slot === meta.slot) original.set(meta.slot, baseline.import(base.id, baseMeta.importKey))
+      }
+    }
     if (!meta.pinned) firstConfigurable ??= meta.slot
     const info = activeModelFromBody(activeTarget.id, activeTarget.body.value)
     const body = isObject(activeTarget.body.value) ? activeTarget.body.value : undefined
@@ -164,7 +171,8 @@ export function deriveSlots(baseline: Linkage, active: Linkage, authority: Sessi
       contextTokens: body.contextTokens,
       maxOutputTokens: body.maxOutputTokens,
     } : undefined)
-    const source: ModelResolutionSource = activeTarget.id !== original.get(meta.slot)?.id ? 'session' : meta.baselineSource
+    const baseTarget = original.get(meta.slot)
+    const source: ModelResolutionSource = baseTarget && activeTarget.id !== baseTarget.id ? 'session' : meta.baselineSource
     views[meta.slot] = Object.freeze({
       slot: meta.slot,
       ...(meta.kind && {kind: meta.kind}),
@@ -230,8 +238,10 @@ export function computeSlotConfiguration(baseline: Linkage, current: SlotConfigu
 
   if (update.model !== undefined) {
     const bound = update.model && new Binding(update.model, valueBytes)
-    targetBinding = bound ?? current.original.get(targetSlot)!
-    const rebound = bindModels(active, new Map([[targetSlot, targetBinding]]), valueBytes)
+    targetBinding = bound ?? current.original.get(targetSlot) ?? current.target.get(targetSlot)!
+    const markSource: ModelResolutionSource | undefined = bound && !update.preserveSource && !current.original.has(targetSlot)
+      ? (update.reset ? 'runtime' : 'session') : undefined
+    const rebound = bindModels(active, new Map([[targetSlot, targetBinding]]), valueBytes, markSource)
     nextLinkage = rebound.content.ref === baseline.content.ref ? baseline : rebound
     if (bound) nextAuthority = authority.withPermissions([bound.id], valueBytes)
   }
@@ -290,7 +300,7 @@ export async function resolveSessionModels(
 
 export async function resolveSlotConfigureInput(
   update: SessionConfigureRequest,
-  slotKind: (slot?: string) => ModelKind,
+  slotInfo: (slot?: string) => Readonly<{kind: ModelKind; hasOriginal: boolean}> | undefined,
   deferred: Readonly<{primary: string | undefined; slots: readonly DeferredSlot[]}>,
   resolver: SessionModelResolver | undefined,
   signal: AbortSignal,
@@ -298,11 +308,18 @@ export async function resolveSlotConfigureInput(
   const slot = deferred.slots.find(item => item.slot === (update.slot ?? deferred.primary))
   if (update.model) {
     if (!resolver) throw new SessionRefused('Dynamic model selection is unavailable on this runtime', 'MODEL_UNAVAILABLE')
-    const {binding, validation} = await resolver.resolve(update.model, signal, slotKind(update.slot), !!slot)
+    const info = slotInfo(update.slot)
+    if (!info) throw new SessionRefused('Unknown model slot: ' + (update.slot ?? deferred.primary ?? defaultModelSlot), 'MODEL_UNAVAILABLE')
+    const {binding, validation} = await resolver.resolve(update.model, signal, info.kind, !!slot)
     return {...update, model: binding, ...(validation && {validateBinding: validation})}
   }
   const {model, ...rest} = update
-  if (model === null) return {...rest, model}
+  if (model === null) {
+    const info = slotInfo(update.slot)
+    if (!info || info.hasOriginal || !resolver) return {...rest, model}
+    const {binding, validation} = await resolver.resolve(undefined, signal, info.kind, !!slot)
+    return {...rest, model: binding, reset: true, ...(validation && {validateBinding: validation})}
+  }
   if (!slot || update.config === undefined || !resolver) return rest
   return {...rest, validateBinding: (await resolver.resolve(slot.model, signal, slot.kind, false)).binding}
 }
