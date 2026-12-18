@@ -34,12 +34,16 @@ Directions: `f fl l bl b br r fr` are the ant's body directions and `0` is no fo
 way the ant is moving and `-m` the opposite. `+w` is towards the nearest wall a ray meets and
 `-w` away from it. `+L` and `-L` are towards and away from the nearest point of the load, `+a`
 and `-a` towards and away from the nearest ant. `?` is a random direction, held for five
-seconds. `k` keeps the command the ant already has. A direction that needs something the ant
+seconds. `k` keeps the command the ant already has. `~` is the direction the ant has learned
+pays best. The interpreter learns it at every reading, without you: a direction is worth the
+speed the ant had along it, the direction the ant pulled in without going that way loses worth,
+and the ant changes direction when another is clearly worth more. It learns one table for when
+it holds the load and one for when it does not, and forgets within about a minute. A direction that needs something the ant
 does not sense at that moment leaves the command as it is.
 
 Every ant's signal shows `score|rules|tag`: what its rules earned, the rules, and its tag. The
-score is the load's travel per minute while the ant held it: how far the load carried the ant
-towards or away from the ant's own start. An ant takes over a neighbour's rules when they show
+score is the load's travel per minute while the ant held it: how much nearer to or farther from
+the ant's own start the load carried the ant over a window. Going back and forth earns nothing. An ant takes over a neighbour's rules when they show
 a clearly better score, and otherwise joins the rules most of the ants around it follow, so
 rules you write can spread to the team. A revision
 that earns less than the rules before it is undone.

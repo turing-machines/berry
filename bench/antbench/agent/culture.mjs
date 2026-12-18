@@ -1,5 +1,6 @@
 // A seat whose reflexes are rules it writes for itself. A small interpreter applies the rules
-// twice a second from the ant's own senses. Every window the seat measures what the rules
+// twice a second from the ant's own senses, and learns from every reading what each direction
+// is worth: a direction pays by the speed the ant had along it. Every window the seat measures what the rules
 // earned, and then does one of three things: takes over a neighbour's rules that earned more,
 // has its model revise the rules when the load is not gaining ground, or leaves them alone. A
 // revision that earns less than the rules before it is undone. An ant shows its rules and what
@@ -9,7 +10,16 @@
 const program = `import json, math, os, random, subprocess, sys, time
 HOME = os.path.expanduser('~')
 BODY = {'f': (1, 0), 'fl': (1, 1), 'l': (0, 1), 'bl': (-1, 1), 'b': (-1, 0), 'br': (-1, -1), 'r': (0, -1), 'fr': (1, -1), '0': (0, 0)}
-SENSED = ('+m', '-m', '+w', '-w', '+L', '-L', '+a', '-a', '?', 'k')
+SENSED = ('+m', '-m', '+w', '-w', '+L', '-L', '+a', '-a', '?', 'k', '~')
+WAYS = list(BODY.values())[:8]
+# What every direction is worth to this ant, learned from every reading: a direction is worth
+# the speed the ant had along it, and the direction the ant pulled in without going that way
+# is worth less than nothing. What paid is learned fast and forgotten slowly.
+def learn(table, aim, velocity):
+    for index, way in enumerate(WAYS):
+        along = (velocity[0] * way[0] + velocity[1] * way[1]) / math.hypot(*way)
+        worth = -0.5 if way == aim and along < 0.03 else math.tanh(along / 0.05)
+        table[index] += (0.1 if way == aim or worth > table[index] else 0.02) * (worth - table[index])
 def path(name): return os.path.join(HOME, name)
 def read(name, default=''):
     try:
@@ -63,13 +73,19 @@ elif sys.argv[1] == 'stats':
     except ValueError: heard = {}
     try: state = json.loads(read('state.json', '{}'))
     except ValueError: state = {}
+    try: learned = json.loads(read('learned.json', '{}'))
+    except ValueError: learned = {}
     print(json.dumps({'state': state, 'samples': len(rows), 'held': len(held), 'moving': sum(1 for row in held if row['v'] > 0.03),
-                      'far': max((row['far'] for row in held), default=None), 'near': min((row['far'] for row in held), default=None), 'fired': fired,
+                      'first': held[0]['far'] if held else None, 'last': held[-1]['far'] if held else None, 'fired': fired, 'learned': learned,
                       'heard': [text for text, seen in heard.items() if state.get('t', 0) - seen < 60]}))
 else:
     until = time.monotonic() + float(sys.argv[2]); sent = None; shown = None; stalled = 0.0; pick = None; picked = -1e9; heard = {}
     try: heard = json.loads(read('heard.json', '{}'))
     except ValueError: pass
+    try: tables = json.loads(read('learned.json', '{}'))
+    except ValueError: tables = {}
+    tables = {key: tables[key] if isinstance(tables.get(key), list) and len(tables[key]) == 8 else [0.0] * 8 for key in ('holding', 'free')}
+    bent = {}; was = None
     done = False
     while time.monotonic() < until:
         started = time.monotonic()
@@ -85,6 +101,11 @@ else:
             time.sleep(1); continue
         speed = math.hypot(*body['velocity']); holding = body['attached']
         stalled = stalled + 0.5 if holding and speed <= 0.03 else 0.0
+        state = 'holding' if holding else 'free'
+        if sent and was == state and sent[2] != (0, 0):
+            learn(tables[state], sent[2], body['velocity'])
+            write('learned.json', json.dumps({key: [round(worth, 3) for worth in table] for key, table in tables.items()}))
+        was = state
         walls = [(r['distance'], i) for i, r in enumerate(seen['rays']) if r['kind'] == 'wall']
         loads = [(r['distance'], i) for i, r in enumerate(seen['rays']) if r['kind'] == 'load']
         tags = set()
@@ -113,6 +134,11 @@ else:
             terms, mode, way, tag = rules[chosen]
             if way in BODY: aim = BODY[way]
             elif way == 'k': aim = None
+            elif way == '~':
+                table = tables[state]; best = max(table)
+                if bent.get(state) is None or table[bent[state]] < best - 0.2 or random.random() < 0.02:
+                    bent[state] = random.choice([index for index, worth in enumerate(table) if worth >= best - 0.05])
+                aim = WAYS[bent[state]]
             elif way == '?':
                 if pick is None or t - picked >= 5 or sent is None or sent[0] != chosen: pick = random.choice(list(BODY.values())[:8]); picked = t
                 aim = pick
@@ -163,7 +189,7 @@ function run(state) {
 export function running(step) {
   const state = {...step.state, slice: step.id}
   // An ant begins without rules, so its first act is to have some written.
-  if (!state.begun) return revise({...state, begun: true}, {heard: []}, {fired: {}, held: 0, samples: 0, moving: 0, ground: 0})
+  if (!state.begun) return revise({...state, begun: true}, {heard: []}, {fired: {}, held: 0, samples: 0, moving: 0, ground: 0, learned: {}})
   return state.timer ? attend(state) : clock(state)
 }
 
@@ -236,10 +262,11 @@ export function measured(step) {
   const stats = parsed(step.outcome)
   if (!stats || stats.state.done || stats.state.phase !== 'running') return state.slice ? clock(state) : finish(state)
   const minutes = state.culture.windowMs / 60000
-  // Travel: how far the load carried the ant towards or away from the ant's own start within the
-  // window. Every ant on the load can measure it, wherever it started and whichever way the load goes.
-  const ground = stats.far === null ? 0 : (stats.far - stats.near) / minutes
-  const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired}
+  // Travel: how much nearer to or farther from the ant's own start the load had carried the ant
+  // by the end of the window. Going back and forth earns nothing. Every ant on the load can
+  // measure it, wherever it started and whichever way the load goes.
+  const ground = stats.first === null ? 0 : Math.abs(stats.last - stats.first) / minutes
+  const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired, learned: stats.learned}
   state = {...state, windows: [...state.windows, window], windowFrom: stats.state.t}
   // A revision is judged by its first full window against the window before it.
   if (state.trial && state.windows.length - state.changedAt >= 2) {
@@ -290,7 +317,8 @@ function revise(state, stats, window) {
     'Task as the ant received it:', state.task, '',
     'Your rules now: ' + (state.rules || 'none yet'),
     `Last window (${state.culture.windowMs / 1000} s): held the load in ${window.held} of ${window.samples} readings, the load moved in ${window.moving} of them, travel per minute ${window.ground}.`,
-    ...fired, '',
+    ...fired,
+    'What each body direction (f fl l bl b br r fr) is worth to the ant now, from -1 to 1: ' + JSON.stringify(window.learned ?? {}), '',
     'Your journal, oldest first:', ...(state.journal.slice(-12).map(entry => JSON.stringify(entry)).join('\n') || 'empty').split('\n'), '',
     'Signals of nearby ants (score|rules|tag): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
   ].join('\n')
