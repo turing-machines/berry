@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {mkdir, readdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import type {LocalAccess} from '../cli/local-endpoint.ts'
@@ -87,6 +88,15 @@ export function resume(step) { return step.message.value }`)
     await run('runtime', 'stop')
     const inspection = await client(['--inspect-store', store])
     assert.equal(inspection.code, 0, 'Candidate refused the retained session: ' + inspection.errors)
+    // Exercise the packaged candidate's real --inspect-store gate against frozen historical stores.
+    for (const fixture of ['build-10511-v2.sql', 'schema-v1.sql']) {
+      const frozen = join(directory, fixture + '.sqlite')
+      const sql = await readFile(fileURLToPath(new URL('../tests/fixtures/storage-corpus/' + fixture, import.meta.url)), 'utf8')
+      const db = new DatabaseSync(frozen)
+      try {db.exec(sql)} finally {db.close()}
+      const corpusInspection = await client(['--inspect-store', frozen])
+      assert.equal(corpusInspection.code, 0, `Candidate refused frozen corpus ${fixture}: ${corpusInspection.errors}`)
+    }
     await startRuntime()
     assert.deepEqual((await start()).value, {status: 'completed', value: {message: 'Hello, upgrade!'}})
     await retained()

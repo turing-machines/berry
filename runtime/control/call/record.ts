@@ -5,7 +5,7 @@ import {Content} from '../../memory/content.ts'
 import {isDigest} from '../../memory/reference.ts'
 import {readOperands, type Operands} from '../../memory/operands.ts'
 import {capture, type Value} from '../../memory/value.ts'
-import {dehydratePosition, ownsModelTurns, type CallOutcomeLookup} from '../../models/turn-refs.ts'
+import {dehydratePosition, isCallInputEncoding, ownsModelTurns, type CallInputEncoding, type CallOutcomeLookup} from '../../models/turn-refs.ts'
 import {readTimer} from '../../time/timer.ts'
 import {hasKeys, isObject} from '../../../utils/object.ts'
 import {readChildAccess, type ChildAccess} from './child-access.ts'
@@ -31,6 +31,7 @@ export type CallState<Position = Content> = Readonly<{
   binding: string
   linkage?: string
   input: string
+  inputEncoding?: CallInputEncoding
   operands: Operands
   readRefs?: readonly string[]
   admissionInput?: number
@@ -102,6 +103,7 @@ export function encodeCallFrame(
     admittedRevision: state.admittedRevision,
     deadline: header.deadline,
     input: state.input,
+    ...(state.inputEncoding !== undefined && {inputEncoding: state.inputEncoding}),
     phase: state.phase,
     release: state.release,
     ...(state.background && {background: true}),
@@ -182,6 +184,8 @@ export function readCallRecord(id: string, content: Content, byteLimit: number):
     error: base.error ?? null,
     cleanup: base.cleanup ?? null,
   } as unknown as CallRecord
+  if (record.inputEncoding !== undefined && !isCallInputEncoding(record.inputEncoding))
+    throw new Error('Unsupported retained Call input encoding: ' + String(record.inputEncoding))
   if (record.tool !== undefined && record.tool !== true || record.internal !== undefined && record.internal !== true
     || record.toolName !== undefined && (typeof record.toolName !== 'string' || !record.toolName)
     || typeof record.background !== 'boolean' || (record.parent === null && record.background)

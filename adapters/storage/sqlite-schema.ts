@@ -1,32 +1,67 @@
+import {existsSync, renameSync, rmSync} from 'node:fs'
 import type {DatabaseSync} from 'node:sqlite'
 
 const applicationId = 1112693081, schemaVersion = 2
 
-// Runtime identity is stable across a one-way storage upgrade. The stopped
+type SchemaMigration = Readonly<{from: number; to: number; sql: string}>
+
+// Runtime identity is stable across ordered one-way storage upgrades. The stopped
 // host can select it without opening a writer or changing the operator's data.
 export function schemaState(db: DatabaseSync) {
   const app = Number(db.prepare('PRAGMA application_id').get()!.application_id)
   const ver = Number(db.prepare('PRAGMA user_version').get()!.user_version)
   if (app === applicationId && ver === schemaVersion) return 'current'
-  if (app === applicationId && ver === 1) return 'upgrade'
+  if (app === applicationId && ver > schemaVersion) {
+    throw new Error(`Unsupported storage schema: database version ${ver} is newer than supported version ${schemaVersion}`)
+  }
+  if (app === applicationId && migrations.some(step => step.from === ver)) return 'upgrade'
   if (!app && !ver && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) return 'empty'
   throw new Error('Unsupported storage schema')
 }
 
-export function prepareSchema(db: DatabaseSync, writable: boolean) {
+// Snapshot the live pre-migration database into a standalone SQLite file via
+// VACUUM INTO so an interrupted or incompatible upgrade always has a clean restore point.
+function backupBeforeUpgrade(db: DatabaseSync, path: string, fromVersion: number) {
+  const target = `${path}.v${fromVersion}.backup`
+  if (existsSync(target)) return
+  const temporary = `${target}.${process.pid}.${Date.now()}.tmp`
+  try {
+    rmSync(temporary, {force: true})
+    db.prepare('VACUUM INTO ?').run(temporary)
+    // Another opener may have completed the migration before VACUUM INTO acquired its read lock.
+    if (Number(db.prepare('PRAGMA user_version').get()!.user_version) === fromVersion && !existsSync(target)) {
+      renameSync(temporary, target)
+    }
+  } finally {
+    rmSync(temporary, {force: true})
+  }
+}
+
+export function prepareSchema(db: DatabaseSync, writable: boolean, options?: Readonly<{backupPath?: string}>) {
   db.exec('BEGIN')
   try {
     const state = schemaState(db)
     if (state !== 'current') {
       if (!writable) throw new Error('Unsupported storage schema')
+      const fromVersion = Number(db.prepare('PRAGMA user_version').get()!.user_version)
       db.exec('ROLLBACK')
       if (state === 'empty' && Number(db.prepare('PRAGMA page_count').get()!.page_count) === 0)
         db.exec('PRAGMA auto_vacuum = INCREMENTAL')
+      if (state === 'upgrade' && options?.backupPath) backupBeforeUpgrade(db, options.backupPath, fromVersion)
       db.exec('BEGIN IMMEDIATE')
       // Another opener can finish installation between observation and lock.
       const current = schemaState(db)
       if (current === 'empty') db.exec(schema)
-      if (current === 'upgrade') db.exec(upgrade)
+      if (current === 'upgrade') {
+        let version = Number(db.prepare('PRAGMA user_version').get()!.user_version)
+        while (version < schemaVersion) {
+          const step = migrations.find(candidate => candidate.from === version)
+          if (!step) throw new Error(`Unsupported storage schema: no migration from version ${version}`)
+          db.exec(step.sql)
+          db.exec(`PRAGMA user_version = ${step.to}`)
+          version = step.to
+        }
+      }
     }
     db.exec('COMMIT')
   } catch (error) {
@@ -73,7 +108,13 @@ CREATE INDEX state_blobs ON state(blob_id) WHERE blob_id IS NOT NULL;`
 // A storage upgrade preserves recovery and all retained evidence. Missing
 // transitions cannot be reconstructed. Only a session mutation receipt
 // (never the start predicate or a facility) identifies private State.
-const upgrade = `
+// Ordered contiguous migration chain. Each step executes inside BEGIN IMMEDIATE
+// and advances PRAGMA user_version atomically.
+const migrations: readonly SchemaMigration[] = [
+  {
+    from: 1,
+    to: 2,
+    sql: `
 ALTER TABLE sessions ADD COLUMN recorded_from INTEGER NOT NULL DEFAULT 1;
 UPDATE sessions SET recorded_from=revision;
 ALTER TABLE session_blobs ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
@@ -100,8 +141,9 @@ DELETE FROM namespaces WHERE EXISTS (
 );
 DROP TABLE previous_entities;
 DROP TABLE previous_state;
-PRAGMA user_version = ${schemaVersion};
-`
+`,
+  },
+]
 
 export const schema = `
 CREATE TABLE runtime_identity (

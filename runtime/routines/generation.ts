@@ -43,12 +43,12 @@ const stateContract = new Contract({input: {
     recovery: {type: 'object', additionalProperties: false, required: ['pressure', 'summary'], properties: {
       pressure: {enum: ['bytes', 'tokens']}, summary: {type: 'boolean'}, bytes: {type: 'integer', minimum: 0}, limit: {type: 'integer', minimum: 1},
     }}},
-}}, 8192)
+}}, 65536)
 
 const snapshotContract = new Contract({input: {
   type: 'object', additionalProperties: false, required: ['input', 'turns'],
   properties: {...prefixProperties, input: {}, userInput: turnObservationProperties.userInput},
-}}, 8192)
+}}, 65536)
 
 function stringList(value: Value, field: string): readonly string[] {
   return isObject(value) && Array.isArray(value[field])

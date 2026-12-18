@@ -3,8 +3,8 @@ import {isDigest} from '../memory/reference.ts'
 import {name} from '../history/name.ts'
 import {InvalidCallInput} from './invalid-call-input.ts'
 import type {Value} from '../memory/value.ts'
-import {documentValidator, schemaConstraints} from '../../utils/schema-document.ts'
-import {hasKeys, isObject, sameValue} from '../../utils/object.ts'
+import {documentValidator, isAdditiveSchemaExtension, requiredSchemaKeys} from '../../utils/schema-document.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
 
 // The host supplies the name and content root of a package routine at linkage.
 // Keeping the root as an identifier grants no access to the rest of the package.
@@ -65,9 +65,23 @@ export class Contract {
 
   get definition(): Required<ContractDefinition> {return this.content.value as Required<ContractDefinition>}
 
-  sameConstraints(other: Contract): boolean {
+  // A live host contract can execute a retained pending Call when every input
+  // admitted under the retained contract remains valid here (contravariant) and
+  // every output produced here satisfies the retained contract (covariant).
+  acceptsRetained(retained: Contract): boolean {
+    const live = this.definition, saved = retained.definition
+    return isAdditiveSchemaExtension(saved.input, live.input) && isAdditiveSchemaExtension(live.output, saved.output)
+  }
+
+  // Model slot substitution permits provider-specific config schemas while
+  // keeping the required input and output envelope keys identical.
+  sameRequiredEnvelope(other: Contract): boolean {
+    if (this.content.ref === other.content.ref) return true
     const a = this.definition, b = other.definition
-    return sameValue(schemaConstraints(a.input), schemaConstraints(b.input)) && sameValue(schemaConstraints(a.output), schemaConstraints(b.output))
+    const aIn = requiredSchemaKeys(a.input), bIn = requiredSchemaKeys(b.input)
+    const aOut = requiredSchemaKeys(a.output), bOut = requiredSchemaKeys(b.output)
+    return aIn !== null && bIn !== null && aIn.length === bIn.length && aIn.every((k, i) => k === bIn[i])
+      && aOut !== null && bOut !== null && aOut.length === bOut.length && aOut.every((k, i) => k === bOut[i])
   }
 
   // Producers can check a proposal against the advertised schema. Only the

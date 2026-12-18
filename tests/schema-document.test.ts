@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Ajv2020} from 'ajv/dist/2020.js'
 import {Ajv} from 'ajv'
-import {schemaDocument, documentValidator} from '../utils/schema-document.ts'
+import {schemaDocument, documentValidator, isAdditiveSchemaExtension, requiredSchemaKeys} from '../utils/schema-document.ts'
 import {envelopeSchema} from '../utils/json-schema.ts'
 import type {Schema} from '../runtime/linking/contract.ts'
 import type {Value} from '../runtime/memory/value.ts'
@@ -117,4 +117,56 @@ test('protocol envelopes preserve value constraints, references and literal sche
     assert.equal(wire({}), false)
     assert.equal(wire({[property]: valid, extra: 1}), false)
   }
+})
+
+test('additive schema extension permits sound evolution while rejecting widening or breaking changes', () => {
+  const closed = (properties: Record<string, Value>, required = ['a']) => ({
+    type: 'object', additionalProperties: false, required, properties,
+  })
+  const intCount = {type: 'integer', minimum: 0}
+  const typedOpen = (properties: Record<string, Value>) => ({
+    type: 'object', additionalProperties: intCount, required: ['inputTokens', 'totalTokens'], properties,
+  })
+
+  // Description edits and adding optional properties to closed objects are sound.
+  assert.equal(isAdditiveSchemaExtension(
+    closed({a: {type: 'string', description: 'old'}}),
+    closed({a: {type: 'string', description: 'new'}, b: {type: 'integer'}}),
+  ), true)
+  // Adding a required property, removing a property, or changing a scalar type is rejected.
+  assert.equal(isAdditiveSchemaExtension(
+    closed({a: {type: 'string'}}),
+    closed({a: {type: 'string'}, b: {type: 'integer'}}, ['a', 'b']),
+  ), false)
+  assert.equal(isAdditiveSchemaExtension(
+    closed({a: {type: 'string'}, b: {type: 'integer'}}),
+    closed({a: {type: 'string'}}),
+  ), false)
+  assert.equal(isAdditiveSchemaExtension({type: 'integer'}, {type: 'number'}), false)
+  // Adding a typed optional property to an untyped open object could reject prior valid values.
+  assert.equal(isAdditiveSchemaExtension(
+    {type: 'object', required: ['a'], properties: {a: {type: 'string'}}},
+    {type: 'object', required: ['a'], properties: {a: {type: 'string'}, b: {type: 'integer'}}},
+  ), false)
+  // Relaxing a closed object to an explicit typed extension point is backward-compatible,
+  // and evolving optional counters on that typed extension point is both backward- and forward-compatible.
+  const closedUsage = {anyOf: [{type: 'null'}, {type: 'object', additionalProperties: false, required: ['inputTokens', 'totalTokens'],
+    properties: {inputTokens: intCount, totalTokens: intCount, cachedTokens: intCount}}]}
+  const openUsageV1 = {anyOf: [{type: 'null'}, typedOpen({inputTokens: intCount, totalTokens: intCount, cachedTokens: intCount})]}
+  const openUsageV2 = {anyOf: [{type: 'null'}, typedOpen({inputTokens: intCount, totalTokens: intCount, cachedTokens: intCount, reasoningTokens: intCount})]}
+  const invalidUsage = {anyOf: [{type: 'null'}, typedOpen({inputTokens: intCount, totalTokens: intCount, label: {type: 'string'}})]}
+  assert.equal(isAdditiveSchemaExtension(closedUsage, openUsageV2), true)
+  assert.equal(isAdditiveSchemaExtension(openUsageV2, closedUsage), false)
+  assert.equal(isAdditiveSchemaExtension(openUsageV1, openUsageV2), true)
+  assert.equal(isAdditiveSchemaExtension(openUsageV2, openUsageV1), true)
+  assert.equal(isAdditiveSchemaExtension(invalidUsage, openUsageV1), false)
+  // Covariant recursion through array items.
+  assert.equal(isAdditiveSchemaExtension(
+    {type: 'array', items: closed({a: {type: 'string'}})},
+    {type: 'array', items: closed({a: {type: 'string'}, note: {type: 'string'}})},
+  ), true)
+  // Required envelope helper normalizes key order and rejects empty/invalid lists.
+  assert.deepEqual(requiredSchemaKeys({required: ['b', 'a']}), ['a', 'b'])
+  assert.equal(requiredSchemaKeys({required: []}), null)
+  assert.equal(requiredSchemaKeys({}), null)
 })

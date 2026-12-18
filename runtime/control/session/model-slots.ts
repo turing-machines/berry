@@ -80,23 +80,6 @@ export type SlotConfiguration = Readonly<{
   target: ReadonlyMap<string, Binding>
 }>
 
-function requiredKeys(schema: unknown): readonly string[] | null {
-  if (!isObject(schema) || !Array.isArray(schema.required) || !schema.required.length) return null
-  if (!schema.required.every((key): key is string => typeof key === 'string')) return null
-  return [...schema.required].sort()
-}
-
-function sameRequired(left: unknown, right: unknown): boolean {
-  const a = requiredKeys(left), b = requiredKeys(right)
-  return a !== null && b !== null && a.length === b.length && a.every((key, i) => key === b[i])
-}
-
-function compatibleBinding(original: Binding, replacement: Binding): boolean {
-  if (original.contract.content.ref === replacement.contract.content.ref) return true
-  const a = original.contract.definition, b = replacement.contract.definition
-  return sameRequired(a.input, b.input) && sameRequired(a.output, b.output)
-}
-
 export function bindingSlotMeta(binding: Binding): DeclaredSlot | undefined {
   const value = binding.body.value
   if (!isObject(value) || typeof value.modelSlot !== 'string' || typeof value.modelImport !== 'string') return undefined
@@ -137,7 +120,7 @@ export function bindModels(graph: Linkage, targets: ReadonlyMap<string, Binding>
     if (!next) continue
     const original = graph.import(binding.id, meta.importKey)
     if (original.id === next.id) continue
-    if (!compatibleBinding(original, next)) throw new Error(`Replacement ${next.id} does not match contract of ${meta.importKey}`)
+    if (!original.contract.sameRequiredEnvelope(next.contract)) throw new Error(`Replacement ${next.id} does not match contract of ${meta.importKey}`)
     changed.set(binding.id, binding.withImports({...binding.imports, [meta.importKey]: next.id}, valueBytes))
     changed.set(next.id, next)
   }

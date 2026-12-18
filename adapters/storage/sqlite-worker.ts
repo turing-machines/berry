@@ -311,7 +311,7 @@ try {
   }
   try {
     port.postMessage([{id: 0, phase: 'schema'} satisfies Reply])
-    prepareSchema(database, !options.readOnly)
+    prepareSchema(database, !options.readOnly, !options.readOnly ? {backupPath: path} : undefined)
     if (!options.readOnly) incrementalVacuum = Number(rows('PRAGMA auto_vacuum')[0]?.auto_vacuum) === 2
   } catch (error) {database.close(); throw error}
   if (!options.readOnly) {

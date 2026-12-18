@@ -123,12 +123,12 @@ export class Binding {
     return this.imports[name]!
   }
 
-  // Historical calls keep the exact contract they accepted. Only a call that
-  // can still execute needs its original validation constraints from the host.
+  // Historical calls keep the exact contract they accepted. A call that can
+  // still execute requires a host contract compatible with its retained one.
   retained(expected: Binding['definition'], contracts: ReadonlyMap<string, Contract>, byteLimit: number, pending: boolean): Binding | undefined {
     if (this.contract.content.ref === expected.contract.$ref) return sameValue(this.definition, expected) ? this : undefined
     const contract = contracts.get(expected.contract.$ref)
-    if (!contract || !sameValue({...this.definition, contract: expected.contract}, expected) || pending && !this.contract.sameConstraints(contract)) return
+    if (!contract || !sameValue({...this.definition, contract: expected.contract}, expected) || pending && !this.contract.acceptsRetained(contract)) return
     return this.#rebind(contract, this.imports, byteLimit)
   }
 

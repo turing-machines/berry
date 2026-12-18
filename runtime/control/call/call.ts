@@ -1735,8 +1735,8 @@ export class Call implements RetainedUse {
     const toolName = isTool && name && name !== this.#binding.id ? name : undefined
     const internal = wait?.operation === 'call' ? wait.internal : undefined
     const admittedOperands = files.length ? extendOperands(this.#state.operands, fileOperands(files)) : this.#state.operands
-    const {events, inputRef, content} = buildAdmissionEvents(this.#eventContext(isTool, !!internal, admittedOperands, internal ?? toolName), this.input)
-    const initial = this.#prepare({input: inputRef, ...(issuer && {issuer: issuer.id}), ...(isTool && {tool: true}),
+    const {events, inputRef, inputEncoding, content} = buildAdmissionEvents(this.#eventContext(isTool, !!internal, admittedOperands, internal ?? toolName), this.input)
+    const initial = this.#prepare({input: inputRef, ...(inputEncoding && {inputEncoding}), ...(issuer && {issuer: issuer.id}), ...(isTool && {tool: true}),
       ...(toolName !== undefined && {toolName}),
       ...(internal && {internal: true}),
       ...(files.length && {operands: admittedOperands}), ...(callerPosition && {callerPosition})}, content)
@@ -1756,7 +1756,7 @@ export class Call implements RetainedUse {
     if (this.#state.outcome) throw new Error('Cannot claim a settled call')
     const announce = this.#state.phase === 'ready' && !this.#state.suspension
     const entry = announce ? buildAdmissionEvents(this.#eventContext(), this.input) : undefined
-    const change = this.#prepare(entry ? {input: entry.inputRef} : {}, entry?.content)
+    const change = this.#prepare(entry ? {input: entry.inputRef, ...(entry.inputEncoding && {inputEncoding: entry.inputEncoding})} : {}, entry?.content)
     return entry ? {...change, events: entry.events} : change
   }
 

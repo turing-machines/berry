@@ -7,6 +7,15 @@ import {portableTurn, type Turn} from './turn.ts'
 import type {CompletedToolResult, ToolResult} from './tool-result.ts'
 import {isObject, sameValue} from '../../utils/object.ts'
 
+// Explicit storage encoding tag for dehydrated generation Call inputs.
+// Persisting the encoding on the Call frame decouples blob hydration from
+// live domain schema evolution.
+export const generationInputEncoding = 'generation-refs-v1' as const
+export type CallInputEncoding = typeof generationInputEncoding
+export function isCallInputEncoding(value: unknown): value is CallInputEncoding {
+  return value === generationInputEncoding
+}
+
 // Compact persisted forms for growing model trajectories. Every model response,
 // tool outcome, bounded partial preview, instruction body and tool catalog is
 // stored ONCE at its owning Call or content-addressed blob instead of copied

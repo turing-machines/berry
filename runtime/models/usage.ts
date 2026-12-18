@@ -15,13 +15,30 @@ export type TokenUsage = Readonly<{
   cacheWriteTokens?: number
   reasoningTokens?: number
 }>
-export const tokenUsageSchema: Schema = {anyOf: [{type: 'null'}, {type: 'object', additionalProperties: false,
+const tokenCountSchema = {type: 'integer', minimum: 0} as const
+
+// Explicit typed extension point: optional future non-negative integer
+// counters remain backward- and forward-compatible while non-integer or
+// negative values are strictly rejected.
+export const tokenUsageSchema: Schema = {anyOf: [{type: 'null'}, {type: 'object', additionalProperties: tokenCountSchema,
   required: ['inputTokens', 'totalTokens'], properties: {
-    inputTokens: {type: 'integer', minimum: 0}, totalTokens: {type: 'integer', minimum: 0},
-    cachedTokens: {type: 'integer', minimum: 0},
-    cacheWriteTokens: {type: 'integer', minimum: 0},
-    reasoningTokens: {type: 'integer', minimum: 0},
+    inputTokens: tokenCountSchema, totalTokens: tokenCountSchema,
+    cachedTokens: tokenCountSchema,
+    cacheWriteTokens: tokenCountSchema,
+    reasoningTokens: tokenCountSchema,
   }}]}
+
+// Recognizes every historical and future TokenUsage schema regardless of
+// optional measurement counters or closed/typed-extension additionalProperties.
+export function isTokenUsageSchema(schema: unknown): boolean {
+  if (!isObject(schema) || !Array.isArray(schema.anyOf) || schema.anyOf.length !== 2) return false
+  const hasNull = schema.anyOf.some(branch => isObject(branch) && branch.type === 'null')
+  const object = schema.anyOf.find(branch => isObject(branch) && branch.type === 'object')
+  if (!hasNull || !isObject(object) || !Array.isArray(object.required) || !isObject(object.properties)) return false
+  return ['inputTokens', 'totalTokens'].every(key =>
+    (object.required as readonly Value[]).includes(key) && isObject((object.properties as Schema)[key])
+    && ((object.properties as Schema)[key] as Schema).type === 'integer')
+}
 const contract = new Contract({input: tokenUsageSchema}, 8192)
 
 function boundedCount(value: unknown, maximum: number): number | undefined {

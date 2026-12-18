@@ -7,7 +7,7 @@ import type {Value} from '../../memory/value.ts'
 import {isGenerationContract, type GenerationInput} from '../../models/generation.ts'
 import {readGenerationResult} from '../../models/generation-result.ts'
 import {turnObservation} from '../../models/turn-observation.ts'
-import {dehydrateGenerationInput, type CallOutcomeLookup} from '../../models/turn-refs.ts'
+import {dehydrateGenerationInput, generationInputEncoding, type CallInputEncoding, type CallOutcomeLookup} from '../../models/turn-refs.ts'
 export type {CallOutcomeLookup}
 import {isObject, sameValue} from '../../../utils/object.ts'
 import type {Outcome} from '../outcome.ts'
@@ -140,7 +140,7 @@ export function buildAdmissionEvents(ctx: CallEventContext, argument: Content) {
         body: {role: 'user', content: projectEventField(new Content(msg, ctx.byteLimit), retain)},
       }))
     }
-    return {events, content, inputRef}
+    return {events, content, inputRef, inputEncoding: generationInputEncoding as CallInputEncoding}
   }
   const typed = isGenerationContract(ctx.contract)
   const files = eventFiles(argument.value, ctx.operands)
@@ -167,7 +167,7 @@ export function buildAdmissionEvents(ctx: CallEventContext, argument: Content) {
       body: {binding: ctx.bindingId},
     }))
   }
-  return {events, content: [argument], inputRef: argument.ref}
+  return {events, content: [argument], inputRef: argument.ref, inputEncoding: undefined as CallInputEncoding | undefined}
 }
 
 export function buildOutcomeEvents(

@@ -5,8 +5,8 @@ export function storageSchema(namespace?: string): string {
   return namespace === undefined ? 'berry_store' : 'berry_' + createHash('sha224').update(namespace).digest('hex')
 }
 
-const previousFormat = 'berry-runtime-store/1'
 export const format = 'berry-runtime-store/2'
+type PostgresMigration = Readonly<{from: string; to: string; sql: string}>
 export function storageIdentity(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
 }
@@ -29,12 +29,11 @@ CREATE UNIQUE INDEX session_state ON state(sid, namespace, key, until_revision) 
 CREATE INDEX state_versions ON state(sid,namespace,version DESC) WHERE sid IS NOT NULL;
 CREATE INDEX branch_parent ON sessions(base_sid,recorded_from) WHERE base_sid IS NOT NULL;`
 
-export async function upgradeSchema(client: PoolClient, name: string, previous: string | null, expected?: string) {
-  const identity = previous?.slice(previousFormat.length + 1)
-  if (previous !== previousFormat + ' ' + identity || !storageIdentity(identity)) return
-  if (expected !== undefined && expected !== identity) throw new Error('The original PostgreSQL storage identity is unavailable')
-  await client.query(`
-    SET LOCAL search_path TO ${name}, pg_catalog, pg_temp;
+const migrations: readonly PostgresMigration[] = [
+  {
+    from: 'berry-runtime-store/1',
+    to: 'berry-runtime-store/2',
+    sql: `
     ALTER TABLE sessions ADD COLUMN recorded_from bigint NOT NULL DEFAULT 1;
     UPDATE sessions SET recorded_from=revision;
     ALTER TABLE session_blobs ADD COLUMN revision bigint NOT NULL DEFAULT 1;
@@ -54,8 +53,25 @@ export async function upgradeSchema(client: PoolClient, name: string, previous: 
       GROUP BY j.runtime,j.sid,j.recorded_from,m->>'namespace'
     ) own WHERE item.runtime=own.runtime AND item.namespace=own.namespace;
     DELETE FROM namespaces n USING state s WHERE s.runtime=n.runtime AND s.namespace=n.namespace AND s.sid IS NOT NULL;
-    ${versionIndexes}
-    ${identifySchema(name, identity)}`)
+    ${versionIndexes}`,
+  },
+]
+
+export async function upgradeSchema(client: PoolClient, name: string, previous: string | null, expected?: string) {
+  if (!previous) return
+  const space = previous.indexOf(' ')
+  if (space <= 0) return
+  let current = previous.slice(0, space)
+  const identity = previous.slice(space + 1)
+  if (!storageIdentity(identity) || !migrations.some(step => step.from === current)) return
+  if (expected !== undefined && expected !== identity) throw new Error('The original PostgreSQL storage identity is unavailable')
+  while (current !== format) {
+    const step = migrations.find(candidate => candidate.from === current)
+    if (!step) throw new Error(`Unsupported PostgreSQL storage schema: no migration from ${current}`)
+    await client.query(`SET LOCAL search_path TO ${name}, pg_catalog, pg_temp;${step.sql}`)
+    current = step.to
+  }
+  await client.query(identifySchema(name, identity))
 }
 
 export const schema = (schemaName: string, identity: string) => `

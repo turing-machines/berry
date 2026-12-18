@@ -2,7 +2,7 @@ import {Ajv2020} from 'ajv/dist/2020.js'
 import {Ajv} from 'ajv'
 import {schemaDiagnostic} from './schema-diagnostic.ts'
 import {fullFormats} from 'ajv-formats/dist/formats.js'
-import {isObject} from './object.ts'
+import {isObject, sameValue} from './object.ts'
 import type {Value} from '../runtime/memory/value.ts'
 import {readJsonText} from './json-text.ts'
 import {mapSchema} from './json-schema.ts'
@@ -11,6 +11,79 @@ import {mapSchema} from './json-schema.ts'
 // operand, e.g. under const or enum, is part of the constraint.
 export function schemaConstraints(schema: Value): Value {
   return mapSchema(schema, node => {delete node.description})
+}
+
+export function requiredSchemaKeys(schema: unknown): readonly string[] | null {
+  if (!isObject(schema) || !Array.isArray(schema.required) || !schema.required.length) return null
+  if (!schema.required.every((key): key is string => typeof key === 'string')) return null
+  return [...schema.required].sort()
+}
+
+// Sound structural compatibility check: returns true only when every JSON value
+// accepted by `previous` is guaranteed to be accepted by `next` under safe
+// additive evolution (description edits, new optional properties on closed or
+// typed-extension objects, covariant array items, and monotonic anyOf/allOf).
+const evolutionKeywords = new Set(['properties', 'additionalProperties', 'items', 'anyOf', 'allOf'])
+
+export function isAdditiveSchemaExtension(previous: Value, next: Value): boolean {
+  return additiveSubschema(schemaConstraints(previous), schemaConstraints(next))
+}
+
+function additiveSubschema(a: Value, b: Value): boolean {
+  if (sameValue(a, b)) return true
+  if (!isObject(a) || !isObject(b)) return false
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (!evolutionKeywords.has(key) && !sameValue(a[key], b[key])) return false
+  }
+  if ('properties' in a || 'properties' in b || 'additionalProperties' in a || 'additionalProperties' in b) {
+    if (!additiveObject(a, b)) return false
+  }
+  if ('items' in a || 'items' in b) {
+    if (isObject(a.items) && isObject(b.items)) {
+      if (!additiveSubschema(a.items, b.items)) return false
+    } else if (!sameValue(a.items, b.items)) return false
+  }
+  for (const keyword of ['anyOf', 'allOf'] as const) {
+    if (keyword in a || keyword in b) {
+      if (!Array.isArray(a[keyword]) || !Array.isArray(b[keyword]) || a[keyword].length !== b[keyword].length) return false
+      if (!a[keyword].every((branch, index) => additiveSubschema(branch, (b[keyword] as readonly Value[])[index]!))) return false
+    }
+  }
+  return true
+}
+
+function additiveObject(a: Readonly<Record<string, Value>>, b: Readonly<Record<string, Value>>): boolean {
+  if (a.type !== 'object' || b.type !== 'object' || !isObject(a.properties) || !isObject(b.properties)) {
+    return sameValue(a.additionalProperties, b.additionalProperties) && sameValue(a.properties, b.properties)
+  }
+  const required = new Set(Array.isArray(a.required) ? a.required.filter((k): k is string => typeof k === 'string') : [])
+  const aProps = a.properties, bProps = b.properties
+  const aAdd = a.additionalProperties, bAdd = b.additionalProperties
+  if (aAdd === false) {
+    // A closed object admits no keys outside aProps, so adding optional
+    // properties or relaxing additionalProperties cannot reject any prior value.
+    for (const key of Object.keys(aProps)) {
+      if (!Object.hasOwn(bProps, key) || !additiveSubschema(aProps[key]!, bProps[key]!)) return false
+    }
+    for (const key of Object.keys(bProps)) {
+      if (!Object.hasOwn(aProps, key) && required.has(key)) return false
+    }
+    return true
+  }
+  if (isObject(aAdd) && isObject(bAdd) && sameValue(aAdd, bAdd)) {
+    // An explicit typed extension point (e.g. additionalProperties: {type: 'integer', minimum: 0})
+    // stays both backward- and forward-compatible as optional typed properties evolve.
+    for (const key of Object.keys(aProps)) {
+      if (Object.hasOwn(bProps, key)) {
+        if (!additiveSubschema(aProps[key]!, bProps[key]!)) return false
+      } else if (required.has(key) || !additiveSubschema(aProps[key]!, bAdd)) return false
+    }
+    for (const key of Object.keys(bProps)) {
+      if (!Object.hasOwn(aProps, key) && (required.has(key) || !additiveSubschema(aAdd, bProps[key]!))) return false
+    }
+    return true
+  }
+  return sameValue(aAdd, bAdd) && sameValue(aProps, bProps)
 }
 
 // Protocol documents have their own reference namespace. No resolution against

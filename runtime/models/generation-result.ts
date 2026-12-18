@@ -1,7 +1,7 @@
-import {isObject, sameValue} from '../../utils/object.ts'
+import {isObject} from '../../utils/object.ts'
 import type {Value} from '../memory/value.ts'
 import {Contract, type Schema} from '../linking/contract.ts'
-import {tokenUsage, tokenUsageSchema, type TokenUsage} from './usage.ts'
+import {isTokenUsageSchema, tokenUsage, tokenUsageSchema, type TokenUsage} from './usage.ts'
 import {toolCallSchema, type ToolCall} from './tool-result.ts'
 
 export const invalidOutputSchema = 'invalid_output_schema'
@@ -31,15 +31,16 @@ export const generationResultSchema: Schema = {
   type: 'object', additionalProperties: false, required: ['content', 'calls', 'state', 'usage'],
   properties: {content: {}, state: {}, inputCapacity: {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER}, usage: tokenUsageSchema, calls: {type: 'array', items: toolCallSchema}},
 }
-// History identifies the generation envelope. A supplier's argument schemas
-// and optional measurements cannot change the privacy of its retained state.
+// History identifies the generation envelope by its stable structural invariants.
+// A supplier's argument schemas and optional measurements cannot alter identification.
 export function isGenerationOutput(schema: Schema): boolean {
   const required = generationResultSchema.required as readonly string[]
-  const fields = generationResultSchema.properties as Schema
   const properties = schema.properties
-  return sameValue(schema.required, required) && isObject(properties)
-    && required.every(key => key === 'calls' ? isObject(properties.calls) && properties.calls.type === 'array'
-      : sameValue(properties[key], fields[key]))
+  if (schema.type !== 'object' || !Array.isArray(schema.required) || schema.required.length !== required.length
+    || !required.every(key => (schema.required as readonly Value[]).includes(key)) || !isObject(properties)) return false
+  return isObject(properties.content) && isObject(properties.state)
+    && isObject(properties.calls) && properties.calls.type === 'array'
+    && isTokenUsageSchema(properties.usage)
 }
 
 const contract = new Contract({output: generationResultSchema}, 8192)

@@ -20,7 +20,7 @@ import {callId, executionAddress, primaryCallId, sequenceOf} from '../call/id.ts
 import {isModelExchangeCall} from '../call/events.ts'
 import {callCheckpointBytes, decodeCallFrame, readCallCustody, savedCallOutcome, type CallCustody, type CallRecord} from '../call/record.ts'
 import {bindingProjection, ExecutionLineage, localFrameId, projectRecord} from './lineage.ts'
-import {branchPosition, collectDehydratedDeps, hydrateGenerationInput, hydratePosition, ownsModelTurns, type BlobLookup, type CallOutcomeLookup} from '../../models/turn-refs.ts'
+import {branchPosition, collectDehydratedDeps, generationInputEncoding, hydrateGenerationInput, hydratePosition, ownsModelTurns, type BlobLookup, type CallInputEncoding, type CallOutcomeLookup} from '../../models/turn-refs.ts'
 import {narrowState, type StateCapability} from '../call/child-access.ts'
 import {readContinuation} from '../call/suspension.ts'
 import {Thread, savedThread, type ThreadRecord} from '../thread.ts'
@@ -85,8 +85,28 @@ function savedPort({value}: Content): SavedPort {
   return value as SavedPort
 }
 
-export function sessionMetadata(value: unknown): Saved {
-  if (!isObject(value) || value.format !== sessionCheckpointFormat) throw new Error('Unsupported session checkpoint format')
+// Single owner of persisted session checkpoint format evolution.
+// Historical formats upcast sequentially to the single canonical Saved shape
+// before entering runtime domain logic.
+const checkpointFormats = [sessionCheckpointFormat] as const
+type CheckpointFormat = (typeof checkpointFormats)[number]
+
+function upcastSessionMetadata(raw: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  if (typeof raw.format !== 'string') throw new Error('Unsupported session checkpoint format')
+  const format = raw.format as CheckpointFormat
+  switch (format) {
+    case sessionCheckpointFormat:
+      return raw
+    default: {
+      const unsupported: never = format
+      throw new Error(`Unsupported session checkpoint format: ${String(unsupported)}`)
+    }
+  }
+}
+
+export function sessionMetadata(raw: unknown): Saved {
+  if (!isObject(raw)) throw new Error('Unsupported session checkpoint format')
+  const value = upcastSessionMetadata(raw)
   if (value.title !== undefined && typeof value.title !== 'string' || !value.limits || typeof value.linkage !== 'string'
     || value.program !== undefined && (value.origin === undefined || typeof value.program !== 'string')
     || value.activeLinkage !== undefined && typeof value.activeLinkage !== 'string'
@@ -311,8 +331,9 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
     contracts.set(ref, bound?.content.ref === ref && value.bytes <= limits.valueBytes ? bound : Contract.restore(value, limits.valueBytes))
   }
   // Only an admitted model exchange owns compact input references. Other arguments are opaque.
+  // Explicit inputEncoding on the Call frame is authoritative; pre-encoding v1 frames fall back once to exchange detection.
   const sources = new Map<string, {graph: RetainedLinkage; contract: Contract; imports: Readonly<Record<string, string>>
-    exchange: boolean; input: Content; outcome: Outcome | null}>()
+    exchange: boolean; inputEncoding: CallInputEncoding | undefined; input: Content; outcome: Outcome | null}>()
   const pending = new Set<Binding['definition']>()
   const resources = new Set<Binding['definition']>()
   const dependencies = new Set<string>()
@@ -326,10 +347,12 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
     if (!record.outcome || record.release !== 'released' || record.fork) pending.add(binding)
     if (needsRelease(record)) resources.add(binding)
     const contract = contracts.get(binding.contract.$ref)!
-    const exchange = isModelExchangeCall({contract: contract.definition, parentImports: parent?.imports, bindingId: binding.id,
+    const detected = isModelExchangeCall({contract: contract.definition, parentImports: parent?.imports, bindingId: binding.id,
       isTool: !!record.tool, isInternal: !!record.internal})
-    sources.set(record.id, {graph, contract, imports: binding.imports, exchange, input, outcome: savedCallOutcome(record.outcome, content)})
-    if (exchange) collectDehydratedDeps(input.value, dependencies)
+    const inputEncoding = record.inputEncoding ?? (detected ? generationInputEncoding : undefined)
+    const exchange = detected || inputEncoding === generationInputEncoding
+    sources.set(record.id, {graph, contract, imports: binding.imports, exchange, inputEncoding, input, outcome: savedCallOutcome(record.outcome, content)})
+    if (inputEncoding === generationInputEncoding) collectDehydratedDeps(input.value, dependencies)
     if (record.callerPosition && ownsModelTurns(parent?.imports)) collectDehydratedDeps(content.get(record.callerPosition)!.value, dependencies)
     if (ownsModelTurns(binding.imports)) for (const ref of [record.suspension?.continuation, record.snapshot, record.fork]) {
       if (ref) collectDehydratedDeps(content.get(ref)!.value, dependencies)
@@ -375,11 +398,11 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
     if ((record.parent !== null && !parent) || (!parent && (calls.size !== 0 || record.thread !== primaryThread || record.binding !== retained.root))
       || record.deadline > (issuer?.record.deadline ?? authority.value.deadline)) throw new Error('Invalid retained Call ownership')
     const inherited = parent?.graph ?? retained
-    const {graph, contract, imports, outcome, exchange, input: rawInput} = sources.get(record.id)!
+    const {graph, contract, imports, outcome, exchange, inputEncoding, input: rawInput} = sources.get(record.id)!
     if (rawInput.bytes > limits.valueBytes) throw new Error('Retained call input exceeds byte limit')
     const original = past.get(record.id)
     const portable = !!original && original !== retained.content.ref
-    const hydrated = exchange ? hydrateGenerationInput(rawInput.value, blobLookup, outcomeLookup) : rawInput.value
+    const hydrated = inputEncoding === generationInputEncoding ? hydrateGenerationInput(rawInput.value, blobLookup, outcomeLookup) : rawInput.value
     const value = original && exchange ? branchPosition(hydrated, move, portable) : hydrated
     if (contract.input(value) !== value) throw new Error('Invalid retained call argument')
     // Settled model calls share their validated turns. Only a reader of a
