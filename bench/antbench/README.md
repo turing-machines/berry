@@ -69,12 +69,16 @@ the condition, and the manifest and report name them. Compare games only within 
   reads only what `observe` returns to its own ant.
 - `--culture` gives every seat the same model and no shell. The model writes rules for the ant's
   reflexes in a small rule language ([agent/revise.md](agent/revise.md)); an interpreter applies
-  them twice a second to the ant's own senses ([agent/culture.mjs](agent/culture.mjs)). Every
-  90 s the seat measures the load's travel while the ant held it: how far the load carried the ant
-  towards or away from the ant's own start. An ant shows its
-  rules and their score in its signal and takes over a neighbour's rules when they score clearly
-  better, and otherwise joins the larger group around it; when the load rests the model revises the rules, and a revision that earns
-  less than the rules before it is undone. An ant begins without rules and nothing is carried
+  them to the ant's own senses at every reading ([agent/culture.mjs](agent/culture.mjs)). At
+  every reading the interpreter also learns what each body direction is worth to the ant: a
+  direction is worth the speed the ant had along it, and the direction the ant pulled in without
+  going that way loses worth. Rules can act on the direction learned. Every 90 s the seat
+  measures the load's travel while the ant held it: how much nearer to or farther from the ant's
+  own start the load carried the ant, with its sign, so going back and forth earns nothing. An
+  ant shows its rules and their score in its signal, takes over a neighbour's rules when they
+  score clearly better, and otherwise joins the larger group around it. When the load gets
+  nowhere the model revises the rules, and a revision that earns less than the rules before it
+  is undone. An ant begins without rules and with nothing learned, and nothing is carried
   between games. Needs `--comms text`.
 - `--game-seconds N` ends the game after N seconds of game time through the dataset's own cap,
   `ANT_STOP_AFTER_S`. A capped game is a shorter trial, not the benchmark's one-hour game.

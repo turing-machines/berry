@@ -18,3 +18,23 @@ than the rules before it.
 
 Paper Gates had been played eight times with other seats before this work, so the developer
 knew where teams stall there.
+
+## Second round: learning at every reading
+
+After the three paper Gates games of `c2e8def`, the seat was changed again and debugged on
+tunnel and boulder only. The ants in those Gates games held the load 86–98% of the time while it
+moved in 5–35% of it, and their rules were revised once or twice an hour. The developer had seen
+those games, and nothing below names anything about an arena.
+
+| Game | Task | Commit | What it showed | Change |
+| --- | --- | --- | --- | --- |
+| `20261218T103436Z-051c39` | tunnel, 20 min | `407f620` | The interpreter learns a worth for each direction at every reading and most rule sets used it. The load moved in 6–9% of held readings: rules waited for enough lifters in view, a condition that was false in every reading because an ant sees only the ants close to it. 15.4% of the way. | The reviser is told how often each condition held, and that the lifters condition counts only ants in view. |
+| `20261218T110114Z-d2838c` | tunnel, 20 min | `485bdfc` | No rule set waited for that condition. The load moved in 22–27% of held readings, back and forth: the travel of one window was undone by the next, and one revision per ant. 14.8% of the way. | Travel carries its sign, so windows that undo each other earn nothing together; an ant whose load gets nowhere over two windows revises. The reviser is told that the learner knows what moves, not where the load must go. |
+| `20261218T112759Z-50486e` | tunnel, 20 min | `efac240` | Signed travel shows the back and forth in every ant, and one revision was undone. The load moved in 13–19% of held readings. 15.7% of the way. | none |
+| `20261218T115336Z-2560b5` | boulder, 10 min cap | `efac240` | Same version on a second task: success in 160 s. | none |
+
+The three tunnel games gave 15.4%, 14.8% and 15.7% of the way, against 14% and 10.2% in the first
+round: learning at every reading made the load move more often but did not move it farther on
+this task. `efac240` is the version played on paper Gates after this round, unchanged between
+its games.
+
