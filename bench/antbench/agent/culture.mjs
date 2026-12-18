@@ -34,10 +34,12 @@ def learn(part, aim, velocity, changes, fresh):
         for at, change in enumerate(changes): row[at] += (0.1 if sign == 1 else 0.05) * (sign * change - row[at])
 # What each way is worth: the outcomes the measure asks for, the pull of the new and of the
 # not yet understood, less the ways that did not give, and the ways the ants near it pull,
-# turned into this ant's axes: a way a neighbour is going counts twice a way it only pulls.
-def worths(part, weights, told=None):
+# turned into this ant's axes: a way a neighbour is going counts four times a way it only
+# pulls. A way some ant on the load found a wall in is worth less the nearer that ant is in
+# hops, and the way opposite it more.
+def worths(part, weights, told=None, barred=None):
     return [sum(weight * guess for weight, guess in zip(weights, row)) + 0.5 * row[-1] + 0.3 * part['miss'][index] - 0.5 * part['drag'][index]
-            + (told[index] if told else 0.0) for index, row in enumerate(part['out'])]
+            + (told[index] if told else 0.0) + (0.5 * barred[(index + 4) % 8] - barred[index] if barred else 0.0) for index, row in enumerate(part['out'])]
 def gauge(text):
     terms = []
     for part in text.replace(',', ' ').split():
@@ -116,7 +118,7 @@ else:
     if not all(isinstance(model.get(key), dict) and len(model[key].get('out', [])) == 8 for key in ('holding', 'free')):
         model = {'holding': blank(), 'free': blank(), 'seen': {}, 'swing': {}}
     if len(model.get('told', [])) != 8: model['told'] = [0.0] * 8
-    bent = {}; was = None; before = None; weights = [0.0] * len(QUANTITIES)
+    bent = {}; was = None; before = None; weights = [0.0] * len(QUANTITIES); walled = {}; barred = [0.0] * 8
     done = False
     while time.monotonic() < until:
         started = time.monotonic()
@@ -170,11 +172,23 @@ else:
             if len(parts) > 3: tags.add(parts[3])
             if len(parts) > 4 and holding:
                 # A neighbour's way is in its own axes; its heading as this ant sees it turns it into this ant's.
-                way, _, worth = parts[4].partition(':')
-                try: x, y = WAYS[int(way)]; turn = float(ant.get('heading', 0.0)); worth = max(-1.0, min(1.0, float(worth)))
-                except (ValueError, IndexError, TypeError): continue
-                said[WAYS.index(snap(x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn)))] += worth; tellers += 1
+                def turned(way):
+                    x, y = WAYS[int(way)]; turn = float(ant.get('heading', 0.0))
+                    return WAYS.index(snap(x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn)))
+                pulls, _, wall = parts[4].partition(',')
+                way, _, worth = pulls.partition(':')
+                try: said[turned(way)] += max(0.0, min(1.0, float(worth))); tellers += 1
+                except (ValueError, IndexError, TypeError): pass
+                # A wall one ant met is passed along the load, at most three ants on, and forgotten in three seconds.
+                way, _, hops = wall[1:].partition('.')
+                try:
+                    mine = turned(way); hops = int(hops) + 1
+                    if wall[:1] == 'b' and 1 <= hops <= 3 and (mine not in walled or walled[mine][0] >= hops): walled[mine] = [hops, t]
+                except (ValueError, IndexError, TypeError): pass
         for index in range(8): model['told'][index] += 0.2 * ((said[index] / tellers if tellers else 0.0) - model['told'][index])
+        if holding and walls and min(walls)[0] < 0.6: walled[WAYS.index(snap(*ray(min(walls)[1])))] = [0, t]
+        walled = {index: met for index, met in walled.items() if t - met[1] <= 3 and holding}
+        barred = [0.7 ** walled[index][0] if index in walled else 0.0 for index in range(8)]
         heard = {text: at for text, at in heard.items() if t - at < 120}
         write('heard.json', json.dumps(heard))
         need = now['settings']['required_lifters'] - (1 if holding else 0)
@@ -196,7 +210,7 @@ else:
             if way in BODY: aim = BODY[way]
             elif way == 'k': aim = None
             elif way == '~':
-                table = worths(model[state], weights, model['told'] if holding else None); best = max(table)
+                table = worths(model[state], weights, model['told'] if holding else None, barred if holding else None); best = max(table)
                 if bent.get(state) is None or table[bent[state]] < best - 0.2 or random.random() < 0.02:
                     bent[state] = random.choice([index for index, worth in enumerate(table) if worth >= best - 0.05])
                 aim = WAYS[bent[state]]
@@ -214,9 +228,11 @@ else:
                 tool('action', json.dumps({'run_id': run, 'action_seq': now['command']['accepted_seq'] + 1, 'direction': list(aim), 'mode': mode}))
                 sent = (chosen, mode, aim)
         if 'signal' in now:
-            # While it holds the load the ant shows the way it pulls, and whether it is going that way.
+            # While it holds the load the ant shows the way it pulls, whether it is going that way, and the nearest wall it knows of.
             going = sent is not None and sent[2] in WAYS and (body['velocity'][0] * sent[2][0] + body['velocity'][1] * sent[2][1]) / math.hypot(*sent[2]) >= 0.03
-            pull = '%d:%s' % (WAYS.index(sent[2]), '1' if going else '0.5') if holding and sent and sent[2] in WAYS else ''
+            pull = '%d:%s' % (WAYS.index(sent[2]), '1' if going else '0.25') if holding and sent and sent[2] in WAYS else ''
+            nearest = min(walled.items(), key=lambda met: (met[1][0], -met[1][1]))[0] if walled else None
+            if pull and nearest is not None and walled[nearest][0] < 3: pull += ',b%d.%d' % (nearest, walled[nearest][0])
             show = (read('prefix.txt') + '|' + tag + '|' + pull)[:250]
             if show != shown and show != now['signal'].get('value'):
                 tool('advertise', json.dumps({'run_id': run, 'signal_seq': now['signal']['accepted_seq'] + 1, 'advertisement': show}))

@@ -59,8 +59,10 @@ A way is worth what the measure makes of its outcomes, plus the pull of places t
 seldom been and of ways whose outcome it cannot yet guess, less the ways it pulled in without
 going that way. While it holds the load, an ant shows the ants near it the way it pulls and
 whether it is going that way; each ant turns its neighbours' ways into its own axes and counts
-them towards its own choice, a way a neighbour is going twice as much as one it only pulls, so
-a team comes to pull one way. The ant changes direction when
+them towards its own choice, a way a neighbour is going four times as much as one it only
+pulls, so a team comes to pull one way. An ant that holds the load and meets a wall shows the
+way the wall lies; that is passed along the load from ant to ant, and each ant holds the way
+towards the wall to be worth less and the way from it more. The ant changes direction when
 another is clearly worth more. It learns one
 table for when it holds the load and one for when it does not. A measure made of quantities
 that no move changes teaches nothing.
