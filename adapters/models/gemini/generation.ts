@@ -85,7 +85,7 @@ export class GeminiGeneration implements Executor {
     let input: GenerationInput, functions: ModelFunctions, contents: ProviderContent[], prefix: string, output: Contract
     try {
       input = this.#contract.request(ctx.input)
-      functions = new ModelFunctions(input.tools)
+      functions = new ModelFunctions(input.tools, input.deferredTools ? {deferredTools: input.deferredTools} : undefined)
       output = new Contract({output: input.output}, this.#selected.responseBytes)
       const projection = await generationMedia(input, this.#selected.inputModalities, this.#selected.requestBytes, ctx, userContent)
       const request = this.#contents(projection.input, functions, output, userContent(projection.content), projection.media)

@@ -228,3 +228,61 @@ for (const privateRoute of [false, true]) test(privateRoute ? 'A ZDR route never
   assert.deepEqual(JSON.parse(requests[0]!).messages[1], JSON.parse(requests[1]!).messages[1])
   assert.ok(requests[2]!.includes(image) && requests[2]!.includes('write receipt') && !requests[2]!.includes('or_file_test'))
 })
+
+test('Anthropic projects deferredTools via BM25 tool search, accepts server blocks and reports cache usage', async t => {
+  const requests: Record<string, unknown>[] = []
+  const model = new AnthropicGeneration({model: 'claude-sonnet-4-6', responseModel: 'claude-sonnet-4-6', settings: {type: 'object'},
+    inputModalities: ['text'], maxOutputTokens: 128, requestBytes: 16384, responseBytes: 16384},
+  access, async (_, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    requests.push(body)
+    const first = requests.length === 1
+    const events = first ? [
+      {type: 'message_start', message: {type: 'message', id: 'msg-1', role: 'assistant', model: 'claude-sonnet-4-6', content: [], stop_reason: null,
+        usage: {input_tokens: 100, cache_read_input_tokens: 800, cache_creation_input_tokens: 50, output_tokens: 0}}},
+      {type: 'content_block_start', index: 0, content_block: {type: 'server_tool_use', id: 'srvtoolu_1', name: 'tool_search_tool_bm25'}},
+      {type: 'content_block_delta', index: 0, delta: {type: 'input_json_delta', partial_json: '{"query":"terminal_list"}'}},
+      {type: 'content_block_stop', index: 0},
+      {type: 'content_block_start', index: 1, content_block: {type: 'tool_search_tool_result', tool_use_id: 'srvtoolu_1',
+        content: {type: 'tool_search_tool_search_result', tool_references: [{type: 'tool_reference', tool_name: 'terminal_list'}]}}},
+      {type: 'content_block_stop', index: 1},
+      {type: 'content_block_start', index: 2, content_block: {type: 'tool_use', id: 'toolu_1', name: 'terminal_list', input: {}, caller: {type: 'direct'}}},
+      {type: 'content_block_stop', index: 2},
+      {type: 'message_delta', delta: {stop_reason: 'tool_use'}, usage: {output_tokens: 25}},
+      {type: 'message_stop'},
+    ] : [
+      {type: 'message_start', message: {type: 'message', id: 'msg-2', role: 'assistant', model: 'claude-sonnet-4-6', content: [], stop_reason: null,
+        usage: {input_tokens: 40, cache_read_input_tokens: 960, output_tokens: 0}}},
+      {type: 'content_block_start', index: 0, content_block: {type: 'text', text: 'Done'}},
+      {type: 'content_block_stop', index: 0},
+      {type: 'message_delta', delta: {stop_reason: 'end_turn'}, usage: {output_tokens: 5}},
+      {type: 'message_stop'},
+    ]
+    return new Response(events.map(event => 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join(''),
+      {headers: {'content-type': 'text/event-stream'}})
+  })
+  const core = {id: 'files_read', description: 'Read file.', input: {type: 'object'}, output: {type: 'object'}}
+  const extra = {id: 'terminal_list', description: 'List terminals.', input: {type: 'object'}, output: {type: 'object'}}
+  const first = await model.execute({signal: t.signal, input: {
+    instructions: 'Work', input: 'List terminals', turns: [], notifications: [], tools: [core, extra], deferredTools: ['terminal_list'],
+    output: {type: 'string'}, config: {},
+  }} as unknown as Parameters<AnthropicGeneration['execute']>[0])
+  assert.ok('status' in first && first.status === 'completed')
+  assert.deepEqual(requests[0]!.tools, [
+    {type: 'tool_search_tool_bm25_20251119', name: 'tool_search_tool_bm25'},
+    {name: 'files_read', description: 'Read file.', input_schema: {type: 'object'}},
+    {name: 'terminal_list', description: 'List terminals.', input_schema: {type: 'object'}, defer_loading: true},
+  ])
+  const val = first.value as {calls: unknown[]; state: unknown; content: unknown; usage: unknown}
+  assert.deepEqual(val.calls, [{id: 'toolu_1', binding: 'terminal_list', input: {}}])
+  assert.deepEqual(val.usage, {inputTokens: 950, totalTokens: 975, cachedTokens: 800, cacheWriteTokens: 50})
+  const second = await model.execute({signal: t.signal, input: {
+    instructions: 'Work', input: 'List terminals', notifications: [], tools: [core, extra], deferredTools: ['terminal_list'],
+    output: {type: 'string'}, config: {},
+    turns: [{id: 't1', notifications: [], response: {content: val.content, calls: val.calls, state: val.state, usage: val.usage},
+      results: [{id: 'toolu_1', outcome: {status: 'completed', value: {terminals: []}}}]}],
+  }} as unknown as Parameters<AnthropicGeneration['execute']>[0])
+  assert.equal('status' in second && second.status, 'completed')
+  const replayAssistant = (requests[1]!.messages as {role: string; content: {type: string}[]}[])[1]!
+  assert.deepEqual(replayAssistant.content.map(block => block.type), ['server_tool_use', 'tool_search_tool_result', 'tool_use'])
+})

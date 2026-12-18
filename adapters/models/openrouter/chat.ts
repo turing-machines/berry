@@ -29,7 +29,7 @@ export class Chat {
   readonly #initialPrefix: string
 
   constructor(input: GenerationInput, binding: string, limits: ChatLimits, content: Value, media: ReadonlyMap<ToolResult, Value> = new Map()) {
-    this.#functions = new ModelFunctions(input.tools)
+    this.#functions = new ModelFunctions(input.tools, input.deferredTools ? {deferredTools: input.deferredTools} : undefined)
     this.#binding = binding
     this.#limits = limits
     this.#output = new Contract({output: input.output}, limits.responseBytes)

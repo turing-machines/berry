@@ -38,6 +38,22 @@ function supportsCustomTools(model: string): boolean {
   return /^gpt-(?:5|6|7|8|9)(?:[-.]|$)/.test(base) && !/(?:^|-)chat(?:-|$)/.test(base)
 }
 
+// GPT-5.4+ Responses models (excluding chat snapshots) support hosted tool search and deferred namespaces.
+function supportsToolSearch(model: string): boolean {
+  const base = model.startsWith('ft:') ? model.split(':')[1] ?? model : model
+  return /^gpt-(?:5\.(?:[4-9]|\d{2,})|[6-9])(?:[-.]|$)/.test(base) && !/(?:^|-)chat(?:-|$)/.test(base)
+}
+
+// Choose one deterministic namespace name that cannot collide with declared tool names.
+function deferredNamespace(functions: ModelFunctions<boolean>): string | undefined {
+  if (!functions.hasDeferred) return undefined
+  if (!functions.declarations.has('deferred')) return 'deferred'
+  for (let n = 2; ; n++) {
+    const candidate = '_deferred_' + n
+    if (!functions.declarations.has(candidate)) return candidate
+  }
+}
+
 export class OpenAIGeneration implements Executor {
   readonly #body: Content
   readonly #selected: GenerationConfiguration
@@ -67,13 +83,16 @@ export class OpenAIGeneration implements Executor {
     let prepare: <T extends {input: Value[]}>(request: T) => Promise<T>
     try {
       input = this.#contract.request(ctx.input)
-      functions = new ModelFunctions(input.tools, {strictParameters, customText: supportsCustomTools(this.#selected.model)})
+      functions = new ModelFunctions(input.tools, {strictParameters, customText: supportsCustomTools(this.#selected.model),
+        ...(input.deferredTools && {deferredTools: input.deferredTools}), deferTools: supportsToolSearch(this.#selected.model)})
       output = new Contract({output: input.output}, this.#selected.responseBytes)
       const projection = await generationMedia(input, this.#selected.inputModalities, this.#selected.requestBytes, ctx, userContent)
       prepare = request => projection.files.prepare(request, log)
       const request = this.#messages(projection.input, functions, output, userContent(projection.content), projection.media)
       prefix = request.prefix
-      const cacheKey = ctx.sessionId ? GenerationPrefix.cacheKey(ctx.sessionId, this.#selected.model) : undefined
+      // Route KV-cache affinity by the shared static prefix (model + instructions + tools)
+      // so new sessions reuse warm Turn-1 prefixes; WebSocket previous_response_id pins later turns.
+      const cacheKey = GenerationPrefix.cacheKey(this.#selected.model, input.instructions, [...functions.declarations])
       body = this.#request(input, functions, request.messages, cacheKey)
     } catch (error) {
       ctx.signal.throwIfAborted()
@@ -168,6 +187,29 @@ export class OpenAIGeneration implements Executor {
     }
   }
 
+  #tools(functions: ModelFunctions<boolean>): Value[] {
+    const eager: Value[] = []
+    const deferred: Value[] = []
+    const deferredNames: string[] = []
+    for (const [name, tool] of functions.declarations) {
+      const wire = tool.custom
+        ? {type: 'custom', name, description: tool.description, ...(tool.deferred && {defer_loading: true})}
+        : {type: 'function', name, description: tool.description, parameters: tool.parameters, strict: !!tool.strict,
+          ...(tool.deferred && {defer_loading: true})}
+      if (tool.deferred) {
+        deferred.push(wire)
+        deferredNames.push(name)
+      } else eager.push(wire)
+    }
+    const namespace = deferredNamespace(functions)
+    if (!namespace) return eager
+    return [
+      ...eager,
+      {type: 'namespace', name: namespace, description: 'Additional tools (load via tool_search): ' + deferredNames.join(', '), tools: deferred},
+      {type: 'tool_search'},
+    ]
+  }
+
   #request(input: GenerationInput, functions: ModelFunctions<boolean>, messages: readonly Value[], cacheKey?: string): Value {
     return {model: this.#selected.model, input: messages, stream: true, store: false,
       include: ['reasoning.encrypted_content'], max_output_tokens: input.config.max_output_tokens ?? this.#selected.maxOutputTokens,
@@ -175,9 +217,7 @@ export class OpenAIGeneration implements Executor {
       ...(input.config.effort && {reasoning: {effort: input.config.effort}}),
       ...(structuredOutput(input.output) && {text: {format: {type: 'json_schema', name: 'result', strict: false, schema: envelopeSchema(input.output, 'result')}}}),
       ...(input.tools.length && finalAnswerOnly(input) ? {tool_choice: 'none'} : {}),
-      ...(input.tools.length ? {tools: Array.from(functions.declarations, ([name, tool]) => tool.custom
-        ? {type: 'custom', name, description: tool.description}
-        : {type: 'function', name, description: tool.description, parameters: tool.parameters, strict: !!tool.strict})} : {}),
+      ...(input.tools.length ? {tools: this.#tools(functions)} : {}),
     }
   }
 
@@ -200,9 +240,11 @@ export class OpenAIGeneration implements Executor {
         const {text, wireCalls} = functions.portable(turn.response, turnIndex)
         if (wireCalls) {
           if (text) messages.push({type: 'message', role: 'assistant', content: text, phase: wireCalls.length ? 'commentary' : 'final_answer'})
+          const namespace = deferredNamespace(functions)
           for (const wire of wireCalls) {
-            if (wire.custom) messages.push({type: 'custom_tool_call', call_id: wire.id, name: wire.name, input: wire.input})
-            else messages.push({type: 'function_call', call_id: wire.id, name: wire.name, arguments: JSON.stringify(wire.arguments)})
+            const scoped = wire.deferred && namespace ? {namespace} : {}
+            if (wire.custom) messages.push({type: 'custom_tool_call', call_id: wire.id, ...scoped, name: wire.name, input: wire.input})
+            else messages.push({type: 'function_call', call_id: wire.id, ...scoped, name: wire.name, arguments: JSON.stringify(wire.arguments)})
           }
           for (const [index, result] of turn.results.entries()) {
             const wire = wireCalls[index]!
@@ -238,6 +280,7 @@ export class OpenAIGeneration implements Executor {
 
   #project(content: Value, input: GenerationInput, functions: ModelFunctions<boolean>, output: Contract): Pick<GenerationResult, 'content' | 'calls'> {
     if (!Array.isArray(content)) throw new GenerationResponseError('invalid_assistant_message')
+    const namespace = deferredNamespace(functions)
     let text = ''
     const calls: ToolCall[] = []
     for (const block of content) {
@@ -248,10 +291,13 @@ export class OpenAIGeneration implements Executor {
           text += part.text
         }
       } else if (block.type === 'reasoning' && typeof block.encrypted_content === 'string') continue
+      else if ((block.type === 'tool_search_call' || block.type === 'tool_search_output') && block.execution === 'server') continue
       else if (block.type === 'function_call' && typeof block.call_id === 'string' && block.call_id && typeof block.arguments === 'string') {
+        if (block.namespace !== undefined && (!namespace || block.namespace !== namespace)) throw new GenerationResponseError('invalid_assistant_message')
         const args = block.arguments
         calls.push(functions.proposal(block.call_id, block.name, strict => readArguments(args, strict), this.#selected.responseBytes))
       } else if (block.type === 'custom_tool_call' && typeof block.call_id === 'string' && block.call_id && typeof block.input === 'string') {
+        if (block.namespace !== undefined && (!namespace || block.namespace !== namespace)) throw new GenerationResponseError('invalid_assistant_message')
         calls.push(functions.customProposal(block.call_id, block.name, block.input, this.#selected.responseBytes))
       } else throw new GenerationResponseError('invalid_assistant_message')
     }

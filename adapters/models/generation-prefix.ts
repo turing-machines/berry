@@ -1,17 +1,16 @@
 import {createHash} from 'node:crypto'
-import {Content} from '../../runtime/memory/content.ts'
 import type {GenerationInput} from '../../runtime/models/generation.ts'
 import type {ModelFunctions} from './model-functions.ts'
 import {RequestSizeError} from './generation-contract.ts'
-import {captureEncoded, checkValueBytes, type Value} from '../../runtime/memory/value.ts'
+import {captureEncoded, checkValueBytes, encode, type Value} from '../../runtime/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 
 // Each native turn authenticates the exact canonical request that preceded it.
 // Only messages grow during replay. Keep the digest open inside that array,
 // closing a copy for each check so earlier media is encoded and hashed once.
 export class GenerationPrefix<T = Value> {
-  static cacheKey(session: string, model: string) {
-    return new Content([session, model], 1024).ref.slice(7, 39)
+  static cacheKey(...parts: readonly Value[]) {
+    return createHash('sha256').update(encode(parts)).digest('hex').slice(0, 32)
   }
 
   readonly #hash = createHash('sha256')

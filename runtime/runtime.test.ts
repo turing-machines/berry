@@ -2478,6 +2478,41 @@ test('projectResult enforces strict serialized byte limit and epoch Compaction e
   const handoff2 = {...handoff1, next: 'Merge to main'}
   const epoch2Ctx = stage2b.resume(cursor2, 'sha256:abcd/compact/2', summary(handoff2))
   assert.ok(epoch2Ctx instanceof Context)
+
+  // Multi-file freeform patches record crisp file trails in the artifact ledger.
+  const {detectLoop} = await import('./models/turn.ts')
+  const patchTurn = (n: number, status: 'completed' | 'failed', input: Value, value: Value) => ({
+    id: `sha256:loop/gen/${n}`,
+    notifications: [],
+    response: {content: '', calls: [{id: `c${n}`, binding: 'files_edit', input}], state: null, usage: {inputTokens: 5000 * n, totalTokens: 5000 * n + 50}, inputCapacity: 20_000},
+    results: [{id: `sha256:loop/tool/${n}`, outcome: {status, value}}],
+  })
+  const patchText = '*** Begin Patch\n*** Update File: src/a.ts sha256:' + '0'.repeat(64) + '\n@@\n-x\n+y\n*** Update File: src/b.ts sha256:' + '1'.repeat(64) + '\n@@\n-1\n+2\n*** End Patch'
+  const patchCtx = new Context([
+    patchTurn(1, 'completed', patchText, {files: [{path: 'src/a.ts'}, {path: 'src/b.ts'}]}),
+    patchTurn(2, 'completed', 'other', {ok: true}),
+    patchTurn(3, 'completed', 'other2', {ok: true}),
+    patchTurn(4, 'completed', 'other3', {ok: true}),
+  ])
+  const patchEpoch = new Compaction(patchCtx, 'Sys', 'In').resume({count: 1, required: true}, 'sha256:loop/compact/1', summary(handoff1))
+  assert.ok(patchEpoch instanceof Context)
+  assert.deepEqual(patchEpoch.epoch?.ledger[0], {call: 'sha256:loop/tool/1', binding: 'files_edit', ref: 'files=src/a.ts, src/b.ts', status: 'completed'})
+
+  // Loop guard triggers on >=2 consecutive identical failures or >=3 consecutive identical completed results, never on progress.
+  assert.equal(detectLoop([patchTurn(1, 'failed', patchText, 'mismatch')]), undefined)
+  assert.match(detectLoop([patchTurn(1, 'failed', patchText, 'mismatch'), patchTurn(2, 'failed', patchText, 'mismatch')])!, /failed with the same input in 2 consecutive turns/)
+  assert.equal(detectLoop([patchTurn(1, 'failed', patchText, 'mismatch'), patchTurn(2, 'failed', 'fixed patch', 'mismatch')]), undefined)
+  assert.equal(detectLoop([patchTurn(1, 'completed', {path: 'a.ts'}, {offset: 0}), patchTurn(2, 'completed', {path: 'a.ts'}, {offset: 0})]), undefined)
+  assert.match(detectLoop([
+    patchTurn(1, 'completed', {path: 'a.ts'}, {offset: 0}),
+    patchTurn(2, 'completed', {path: 'a.ts'}, {offset: 0}),
+    patchTurn(3, 'completed', {path: 'a.ts'}, {offset: 0}),
+  ])!, /exact same result for identical inputs in 3 consecutive turns/)
+  assert.equal(detectLoop([
+    patchTurn(1, 'completed', {path: 'a.ts'}, {offset: 0}),
+    patchTurn(2, 'completed', {path: 'a.ts'}, {offset: 100}),
+    patchTurn(3, 'completed', {path: 'a.ts'}, {offset: 200}),
+  ]), undefined)
   assert.equal(epoch2Ctx.epoch?.epoch, 2)
   assert.deepEqual(epoch2Ctx.epoch?.directives, [
     directive,

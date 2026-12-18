@@ -65,7 +65,7 @@ export class AnthropicGeneration implements Executor {
     let input: GenerationInput, functions: ModelFunctions, prefix: string, output: Contract, body: Value
     try {
       input = this.#contract.request(ctx.input)
-      functions = new ModelFunctions(input.tools)
+      functions = new ModelFunctions(input.tools, {...(input.deferredTools && {deferredTools: input.deferredTools}), deferTools: true})
       output = new Contract({output: input.output}, this.#selected.responseBytes)
       const projection = await generationMedia(input, this.#selected.inputModalities, this.#selected.requestBytes, ctx, userContent)
       const request = this.#messages(projection.input, functions, output, userContent(projection.content), projection.media)
@@ -155,9 +155,13 @@ export class AnthropicGeneration implements Executor {
       ...(input.config.temperature === undefined ? {} : {temperature: input.config.temperature}),
       ...(Object.keys(output).length ? {output_config: output} : {}),
       ...(input.tools.length && finalAnswerOnly(input) ? {tool_choice: {type: 'none'}} : {}),
-      ...(input.tools.length ? {tools: Array.from(functions.declarations, ([name, tool]) => ({
-        name, description: tool.description, input_schema: tool.parameters,
-      }))} : {}),
+      ...(input.tools.length ? {tools: [
+        ...(functions.hasDeferred ? [{type: 'tool_search_tool_bm25_20251119', name: 'tool_search_tool_bm25'}] : []),
+        ...Array.from(functions.declarations, ([name, tool]) => ({
+          name, description: tool.description, input_schema: tool.parameters,
+          ...(tool.deferred && {defer_loading: true}),
+        })),
+      ]} : {}),
     }
   }
 
@@ -225,7 +229,10 @@ export class AnthropicGeneration implements Executor {
       else if (block.type === 'thinking' && hasKeys(block, ['type', 'thinking', 'signature'])
         && typeof block.thinking === 'string' && typeof block.signature === 'string' && block.signature) continue
       else if (block.type === 'redacted_thinking' && hasKeys(block, ['type', 'data']) && typeof block.data === 'string' && block.data) continue
-      else if (block.type === 'tool_use' && hasKeys(block, ['type', 'id', 'name', 'input']) && typeof block.id === 'string' && block.id) {
+      else if (block.type === 'server_tool_use' && typeof block.id === 'string' && block.id && block.name === 'tool_search_tool_bm25') continue
+      else if (block.type === 'tool_search_tool_result' && typeof block.tool_use_id === 'string' && block.tool_use_id && isObject(block.content)) continue
+      else if (block.type === 'tool_use' && hasKeys(block, ['type', 'id', 'name', 'input'], ['caller']) && typeof block.id === 'string' && block.id
+        && (block.caller === undefined || isObject(block.caller) && block.caller.type === 'direct')) {
         calls.push(functions.proposal(block.id, block.name, () => block.input, this.#selected.responseBytes))
       } else throw new GenerationResponseError('invalid_assistant_message')
     }

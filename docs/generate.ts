@@ -141,8 +141,9 @@ export async function generateDocumentation(directory: string, origins: Publicat
     }
     const body = source.body.replace(/^```markdown\n(---\n[\s\S]*?)\n```$/gm, (block, routine: string) => {
       const parsed = parseMarkdownRoutine(routine, id)
+      const allTools = [...parsed.tools, ...parsed.deferredTools]
       return '**Required for `' + parsed.name + '`**' +
-        (parsed.tools.length ? ' — tools ' + parsed.tools.map(name => '`' + name + '`').join(', ') : '') + '.\n\n' + block
+        (allTools.length ? ' — tools ' + allTools.map(name => '`' + name + '`').join(', ') : '') + '.\n\n' + block
     })
     const name = patternNames[id] ?? id.charAt(0).toUpperCase() + id.slice(1).replaceAll('_', ' ')
     await page('patterns/' + id, name + ' agent pattern', description,

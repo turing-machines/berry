@@ -91,8 +91,14 @@ function summaryTurn(turn: Turn) {
 
 function scalarArgs(input: Value): string {
   if (!isObject(input)) {
-    if (typeof input === 'string' && input.trim()) return input.trim().slice(0, 64)
-    return ''
+    if (typeof input !== 'string' || !input.trim()) return ''
+    const files = [...input.matchAll(/^\*\*\* Update File:\s+(\S+)/gm)].map(match => match[1]!)
+    if (files.length) {
+      const joined = files.join(', ')
+      return 'files=' + (joined.length > 58 ? joined.slice(0, 55) + '...' : joined)
+    }
+    const text = input.trim().replace(/\s+/g, ' ')
+    return text.length > 64 ? text.slice(0, 61) + '...' : text
   }
   const parts: string[] = []
   for (const [key, val] of Object.entries(input)) {

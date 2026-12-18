@@ -50,7 +50,7 @@ test('GenerationContract.refused surfaces sanitized schema diagnostics and logs 
     inputModalities: ['text'], maxOutputTokens: 65536, requestBytes: 8192, responseBytes: 8192,
     settings: {type: 'object', properties: {max_output_tokens: {}}, additionalProperties: false},
     defaults: {max_output_tokens: 4096},
-  }, {effort: {enum: ['low', 'high']}}, 8192)
+  }, {effort: {enum: ['low', 'high']}}, 32768)
   let caught: unknown
   try {
     contract.request({instructions: 'Answer', input: 'Hello', turns: [], notifications: [], tools: [], output: {}, config: {effort: 'low'}})
@@ -236,6 +236,14 @@ test('ModelFunctions projects pure string tools to freeform custom tools only wh
   assert.equal(standard.declarations.get('files_edit')!.wrapped, true)
   const portableStandard = standard.portable({content: '', calls: [accepted]}, 0)
   assert.deepEqual(portableStandard.wireCalls, [{id: 'call_p0_0', name: 'files_edit', arguments: {input: '*** Begin Patch\n*** End Patch'}}])
+
+  // Deferred tool validation fails closed regardless of whether deferTools is enabled.
+  assert.throws(() => new ModelFunctions(tools, {deferredTools: ['missing']}), /Unknown deferred tool/)
+  assert.throws(() => new ModelFunctions(tools, {deferredTools: ['read', 'read']}), /Duplicate deferred tool/)
+  const deferred = new ModelFunctions(tools, {deferredTools: ['read'], deferTools: true})
+  assert.equal(deferred.hasDeferred, true)
+  assert.equal(deferred.declarations.get('read')!.deferred, true)
+  assert.equal(deferred.declarations.get('choose')!.deferred, undefined)
 })
 
 test('strictParameters projects required and optional enum/const fields and readTokenUsage bounds extended counters', () => {

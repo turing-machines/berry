@@ -396,3 +396,86 @@ test('OpenAI projects pure string tools as native custom_tool_call on GPT-5/6+ a
   assert.ok(fourthInput.some(item => item.type === 'function_call' && item.call_id === 'call_p0_0'))
   assert.ok(fourthInput.some(item => item.type === 'function_call_output' && item.call_id === 'call_p0_0'))
 })
+
+test('OpenAI projects deferredTools into a hosted tool_search namespace on GPT-5.4+ and shares static prompt_cache_key across sessions', async t => {
+  const {OpenAIGeneration} = await import('../adapters/models/openai/generation.ts')
+  const core = {id: 'files_read', description: 'Read file.', input: {type: 'object', additionalProperties: false, required: ['path'], properties: {path: {type: 'string'}}}, output: {type: 'object'}}
+  const extra = {id: 'terminal_list', description: 'List terminals.', input: {type: 'object', additionalProperties: false, properties: {}}, output: {type: 'object'}}
+  const requests: Record<string, unknown>[] = []
+  const gpt6 = new OpenAIGeneration({model: 'gpt-6.1-terra', responseModel: 'gpt-6.1-terra', settings: {type: 'object'},
+    inputModalities: ['text'], maxOutputTokens: 128, requestBytes: 16384, responseBytes: 16384},
+  {identity: 'fixture', async key() {return 'key'}}, async (_, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    requests.push(body)
+    const output = requests.length === 1
+      ? [
+        {type: 'tool_search_call', id: 'tsc_1', call_id: null, execution: 'server', status: 'completed', arguments: {paths: ['deferred'], query: 'terminal_list'}},
+        {type: 'tool_search_output', id: 'tso_1', call_id: null, execution: 'server', status: 'completed', tools: []},
+        {type: 'function_call', call_id: 'call_term_1', namespace: 'deferred', name: 'terminal_list', arguments: '{}'},
+      ]
+      : [{type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'None'}]}]
+    return new Response('data: ' + JSON.stringify({type: 'response.completed', response: {status: 'completed', output}}) + '\n\n',
+      {headers: {'content-type': 'text/event-stream'}})
+  })
+
+  const first = await gpt6.execute({sessionId: 'session-alpha', signal: t.signal, input: {
+    instructions: 'Work', input: 'List terminals', turns: [], notifications: [], tools: [core, extra], deferredTools: ['terminal_list'],
+    output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.ok('status' in first && first.status === 'completed')
+  assert.deepEqual(requests[0]!.tools, [
+    {type: 'function', name: 'files_read', description: 'Read file.', parameters: {type: 'object', additionalProperties: false, required: ['path'], properties: {path: {type: 'string'}}}, strict: true},
+    {type: 'namespace', name: 'deferred', description: 'Additional tools (load via tool_search): terminal_list', tools: [
+      {type: 'function', name: 'terminal_list', description: 'List terminals.', parameters: {type: 'object', additionalProperties: false, properties: {}, required: []}, strict: true, defer_loading: true},
+    ]},
+    {type: 'tool_search'},
+  ])
+  const firstValue = first.value as {calls: unknown[]; state: unknown; content: unknown}
+  assert.deepEqual(firstValue.calls, [{id: 'call_term_1', binding: 'terminal_list', input: {}}])
+
+  // A different session with the exact same static prefix shares prompt_cache_key.
+  const otherSession = await gpt6.execute({sessionId: 'session-beta', signal: t.signal, input: {
+    instructions: 'Work', input: 'Different user task', turns: [], notifications: [], tools: [core, extra], deferredTools: ['terminal_list'],
+    output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in otherSession && otherSession.status, 'completed')
+  assert.equal(requests[0]!.prompt_cache_key, requests[1]!.prompt_cache_key)
+
+  // Portable replay onto GPT-6 preserves the deferred namespace on function_call; native replay preserves server search blocks.
+  const turn = {id: 't1', notifications: [], response: {content: firstValue.content, calls: firstValue.calls, state: firstValue.state, usage: null},
+    results: [{id: 'call_term_1', outcome: {status: 'completed', value: {terminals: []}}}]}
+  const nativeReplay = await gpt6.execute({sessionId: 'session-alpha', signal: t.signal, input: {
+    instructions: 'Work', input: 'List terminals', turns: [turn], notifications: [], tools: [core, extra], deferredTools: ['terminal_list'],
+    output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in nativeReplay && nativeReplay.status, 'completed')
+  const nativeInput = requests[2]!.input as Record<string, unknown>[]
+  assert.ok(nativeInput.some(item => item.type === 'tool_search_call') && nativeInput.some(item => item.type === 'tool_search_output'))
+
+  const portableReplay = await gpt6.execute({sessionId: 'session-alpha', signal: t.signal, input: {
+    instructions: 'Work', input: 'List terminals', portable: 1, turns: [{...turn, response: {...turn.response, state: null}}],
+    notifications: [], tools: [core, extra], deferredTools: ['terminal_list'], output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in portableReplay && portableReplay.status, 'completed')
+  const portableInput = requests[3]!.input as Record<string, unknown>[]
+  assert.ok(portableInput.some(item => item.type === 'function_call' && item.namespace === 'deferred' && item.name === 'terminal_list'))
+
+  // Changing instructions changes prompt_cache_key; older models (gpt-4.1) flatten deferredTools without tool_search.
+  let legacyBody: Record<string, unknown> | undefined
+  const gpt4 = new OpenAIGeneration({model: 'gpt-4.1', responseModel: 'gpt-4.1', settings: {type: 'object'},
+    inputModalities: ['text'], maxOutputTokens: 128, requestBytes: 16384, responseBytes: 16384},
+  {identity: 'fixture', async key() {return 'key'}}, async (_, init) => {
+    legacyBody = JSON.parse(String(init?.body)) as Record<string, unknown>
+    return new Response('data: ' + JSON.stringify({type: 'response.completed', response: {status: 'completed', output: [
+      {type: 'message', role: 'assistant', content: [{type: 'output_text', text: 'Ok'}]}]}}) + '\n\n',
+    {headers: {'content-type': 'text/event-stream'}})
+  })
+  const legacy = await gpt4.execute({sessionId: 'session-alpha', signal: t.signal, input: {
+    instructions: 'Different', input: 'Hi', turns: [], notifications: [], tools: [core, extra], deferredTools: ['terminal_list'],
+    output: {type: 'string'}, config: {},
+  }} as unknown as InvocationContext)
+  assert.equal('status' in legacy && legacy.status, 'completed')
+  assert.notEqual(legacyBody!.prompt_cache_key, requests[0]!.prompt_cache_key)
+  assert.deepEqual((legacyBody!.tools as {type: string; name: string}[]).map(tool => [tool.type, tool.name]),
+    [['function', 'files_read'], ['function', 'terminal_list']])
+})

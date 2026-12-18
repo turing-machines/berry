@@ -8,6 +8,7 @@ import {turnObservationProperties, type TurnObservation} from './turn-observatio
 
 export type GenerationInput = TurnObservation & Readonly<{instructions: string; input: Value;
   epoch?: EpochState; portable?: number; turns: readonly Turn[]; tools: readonly Operation[];
+  deferredTools?: readonly string[];
   // The routine supplies its result contract; adapters translate it and the
   // selected model settings without changing provider/access selection.
   output: Schema; config: Readonly<Record<string, Value>>;
@@ -35,7 +36,8 @@ export const generation: ContractDefinition = {
     properties: {epoch: epochStateSchema, portable: {type: 'integer', minimum: 0}, instructions: {type: 'string'}, input: {}, stream: {type: 'boolean'},
       turns: {type: 'array', items: turnSchema}, output: {type: 'object'}, config: {type: 'object'},
       ...turnObservationProperties,
-      tools: {type: 'array', items: operationSchema}}},
+      tools: {type: 'array', items: operationSchema},
+      deferredTools: {type: 'array', uniqueItems: true, items: {type: 'string', minLength: 1}}}},
   output: generationResultSchema,
 }
 

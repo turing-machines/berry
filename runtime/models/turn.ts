@@ -1,5 +1,6 @@
 import type {Value} from '../memory/value.ts'
 import {Contract, type Schema} from '../linking/contract.ts'
+import {sameValue} from '../../utils/object.ts'
 import {generationResultSchema, readGenerationResult, type GenerationResult} from './generation-result.ts'
 import {turnObservation, turnObservationProperties, type TurnObservation} from './turn-observation.ts'
 import {toolResultSchema, type ToolResult, type PendingTool, type CompletedToolResult} from './tool-result.ts'
@@ -85,4 +86,38 @@ export function completeTool(turn: Turn, result: ToolResult): Turn {
   }
   if (!turn.response.calls[turn.results.length]) throw new Error('No pending tool proposal')
   return Object.freeze({...turn, results: Object.freeze([...turn.results, Object.freeze(result)])})
+}
+
+// Detect consecutive identical tool calls that fail repeatedly (>=2 turns) or
+// return the exact same result (>=3 turns) so the next turn redirects instead
+// of burning budget in a doom loop, without mutating prior prefix history.
+export function detectLoop(turns: readonly Turn[]): string | undefined {
+  const last = turns.at(-1)
+  if (turns.length < 2 || !last || !last.response.calls.length || last.results.length !== last.response.calls.length) return undefined
+  const callInput = (call: Turn['response']['calls'][number]) => 'input' in call ? call.input : call.inputError
+  for (let i = 0; i < last.response.calls.length; i++) {
+    const call = last.response.calls[i]!
+    const outcome = last.results[i]?.outcome
+    if (!outcome) continue
+    const input = callInput(call)
+    const failed = outcome.status !== 'completed'
+    let streak = 1
+    for (let t = turns.length - 2; t >= 0; t--) {
+      const prev = turns[t]!
+      const matched = prev.response.calls.some((other, j) => {
+        const prevOutcome = prev.results[j]?.outcome
+        if (!prevOutcome || other.binding !== call.binding || !sameValue(callInput(other), input)) return false
+        return failed ? prevOutcome.status !== 'completed' : prevOutcome.status === 'completed' && sameValue(prevOutcome.value, outcome.value)
+      })
+      if (!matched) break
+      streak++
+    }
+    if (failed && streak >= 2) {
+      return `Tool ${JSON.stringify(call.binding)} failed with the same input in ${streak} consecutive turns. Inspect the error and visible evidence, then change arguments or approach instead of repeating it.`
+    }
+    if (!failed && streak >= 3) {
+      return `Tool ${JSON.stringify(call.binding)} returned the exact same result for identical inputs in ${streak} consecutive turns. Reuse the visible evidence and take a different step.`
+    }
+  }
+  return undefined
 }

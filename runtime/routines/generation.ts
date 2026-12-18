@@ -15,7 +15,7 @@ import {inputOverflow, invalidOutputSchema, unofferedTool, type Pressure} from '
 import type {GenerationInput} from '../models/generation.ts'
 import {finalAnswerOnly, responseCorrection, turnObservationProperties, type TurnObservation} from '../models/turn-observation.ts'
 import {canReopenFiles, unavailableTool, type CompletedToolResult} from '../models/tool-result.ts'
-import {portableTurn, publicTurn, toolProgress, turnSchema, type Turn} from '../models/turn.ts'
+import {detectLoop, portableTurn, publicTurn, toolProgress, turnSchema, type Turn} from '../models/turn.ts'
 import {isObject, sameValue} from '../../utils/object.ts'
 import type {RoutineSpec} from './spec.ts'
 
@@ -50,11 +50,14 @@ const snapshotContract = new Contract({input: {
   properties: {...prefixProperties, input: {}, userInput: turnObservationProperties.userInput},
 }}, 8192)
 
-function publicToolsFromBody(body: Content): readonly string[] {
-  const value = body.value
-  return isObject(value) && Array.isArray(value.tools)
-    ? value.tools.filter((item): item is string => typeof item === 'string')
+function stringList(value: Value, field: string): readonly string[] {
+  return isObject(value) && Array.isArray(value[field])
+    ? value[field].filter((item): item is string => typeof item === 'string')
     : []
+}
+
+function publicToolsFromBody(body: Content): readonly string[] {
+  return stringList(body.value, 'tools')
 }
 
 export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instructions' | 'stream' | 'interactive' | 'config'>): Executor {
@@ -388,18 +391,23 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
         // budget wastes tokens and breaks tool_result -> assistant alternation.
         const lowCalls = ctx.remainingCalls <= 10
         const lowTime = ctx.deadline < Number.MAX_SAFE_INTEGER && ctx.remainingTimeMs <= 30000
+        const loopNotice = !summary && !correction && tools.length ? detectLoop(context.turns) : undefined
         const exchange: TurnObservation = !summary && tools.length
           ? {...observation,
+            ...(loopNotice && {loopNotice}),
             ...(lowCalls && {remainingCalls: ctx.remainingCalls}),
             ...(lowTime && {remainingTimeMs: ctx.remainingTimeMs})}
           : observation
 
+        const offeredIds = new Set(tools.map(tool => tool.id))
+        const deferredTools = [...new Set(stringList(ctx.body.value, 'deferredTools').filter(id => offeredIds.has(id)))]
         const input: GenerationInput = summary ?? {
           instructions: routine.instructions,
           input: effectiveInput,
           turns: context.turns,
           ...exchange,
           tools,
+          ...(deferredTools.length && {deferredTools}),
           ...(context.epoch && {epoch: context.epoch}),
           ...(context.portable > 0 && {portable: context.portable}),
           output: ctx.contract.output,

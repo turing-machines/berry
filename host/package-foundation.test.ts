@@ -74,6 +74,11 @@ test('package manifest validates minimal flat schema and rejects legacy sugar', 
   assert.throws(() => parseMarkdownRoutine('---\nprovider: anthropic\n---\nBad.', 'bad'), /both provider and model/)
   assert.throws(() => parseMarkdownRoutine('---\nmodelSlot: fast\nprovider: anthropic\nmodel: x\n---\nBad.', 'bad'), /cannot specify both modelSlot and provider\/model/)
   assert.throws(() => parseMarkdownRoutine('---\nmodelSlot: BAD\n---\nBad.', 'bad'), /Invalid frontmatter modelSlot/)
+  const deferredRoutine = parseMarkdownRoutine('---\ntools:\n  - files_read_text\ndeferredTools:\n  - terminal_list\n---\nWork.', 'work')
+  assert.deepEqual(deferredRoutine.tools, ['files_read_text'])
+  assert.deepEqual(deferredRoutine.deferredTools, ['terminal_list'])
+  assert.throws(() => parseMarkdownRoutine('---\ntools:\n  - files_read_text\ndeferredTools:\n  - files_read_text\n---\nBad.', 'bad'), /both eager and deferred/)
+  assert.throws(() => parseMarkdownRoutine('---\nkind: classification\ndeferredTools:\n  - terminal_list\n---\nBad.', 'bad'), /does not accept tools/)
 
   // Rejects legacy fields & .bundle dependencies & grants/requires boilerplate
   assert.throws(() => parsePackageManifest({name: 'a', main: 'm.mjs', exports: {a: 'm.mjs'}}), /unsupported fields/)

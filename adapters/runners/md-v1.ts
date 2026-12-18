@@ -14,6 +14,7 @@ export type MarkdownRoutine = RoutineSpec & Readonly<{
   name: string
   description: string
   tools: readonly string[]
+  deferredTools: readonly string[]
   modelSlot?: string
   provider?: string
   model?: string
@@ -48,6 +49,10 @@ export function parseMarkdownRoutine(source: string, fallbackName: string): Mark
     : fallbackName
   const description = typeof frontmatter.description === 'string' ? frontmatter.description.trim() : ''
   const tools = parseToolList(frontmatter.tools, 'tool')
+  const deferredTools = parseToolList(frontmatter.deferredTools, 'deferredTool')
+  const eager = new Set(tools)
+  const overlap = deferredTools.find(item => eager.has(item))
+  if (overlap) throw new Error(`Markdown frontmatter tool cannot be both eager and deferred: ${overlap}`)
   const stream = frontmatter.stream === true
   const interactive = frontmatter.interactive === true
   let modelSlot: string | undefined
@@ -79,12 +84,13 @@ export function parseMarkdownRoutine(source: string, fallbackName: string): Mark
   const inputSchema = isObject(frontmatter.inputSchema) ? frontmatter.inputSchema as Schema : {}
   const outputSchema = isObject(frontmatter.outputSchema) ? frontmatter.outputSchema as Schema : undefined
 
-  if (kind === 'classification' && (tools.length || stream || interactive)) throw new Error('Classification is a finite decision and does not accept tools, streaming or interaction')
+  if (kind === 'classification' && (tools.length || deferredTools.length || stream || interactive)) throw new Error('Classification is a finite decision and does not accept tools, streaming or interaction')
   return Object.freeze({
     kind, name,
     description,
     instructions: body.trim(),
     tools,
+    deferredTools,
     stream,
     interactive,
     ...(modelSlot !== undefined && {modelSlot}),

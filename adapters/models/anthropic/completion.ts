@@ -26,11 +26,7 @@ export class Completion {
 
   get finished(): boolean {return this.#phase === 'finished'}
   get terminalUsage(): Value {return this.finished ? this.#terminalUsage : null}
-  get usage(): TokenUsage | null {
-    if (this.#counts.input_tokens === undefined || this.#counts.output_tokens === undefined) return null
-    const inputTokens = this.#counts.input_tokens + (this.#counts.cache_read_input_tokens ?? 0) + (this.#counts.cache_creation_input_tokens ?? 0)
-    return tokenUsage({inputTokens, totalTokens: inputTokens + this.#counts.output_tokens})
-  }
+  get usage(): TokenUsage | null {return this.#readUsage(this.#counts)}
 
   append(value: unknown): string {
     const event = capture(value, this.#bytes)
@@ -66,10 +62,13 @@ export class Completion {
       if (!(block.type === 'text' && typeof block.text === 'string'
         || block.type === 'thinking' && typeof block.thinking === 'string' && typeof block.signature === 'string'
         || block.type === 'redacted_thinking' && typeof block.data === 'string'
-        || block.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && Object.hasOwn(block, 'input'))) {
+        || block.type === 'tool_use' && typeof block.id === 'string' && block.id && typeof block.name === 'string' && Object.hasOwn(block, 'input')
+        || block.type === 'server_tool_use' && typeof block.id === 'string' && block.id && block.name === 'tool_search_tool_bm25'
+        || block.type === 'tool_search_tool_result' && typeof block.tool_use_id === 'string' && block.tool_use_id && isObject(block.content))) {
         throw new Error('Unsupported generation block')
       }
-      this.#block = {...block} as Record<string, Value>
+      this.#block = (block.type === 'server_tool_use' && !Object.hasOwn(block, 'input')
+        ? {...block, input: {}} : {...block}) as Record<string, Value>
       this.#arguments = undefined
       return block.type === 'text' ? block.text as string : ''
     }
@@ -87,7 +86,7 @@ export class Completion {
     if (event.type !== 'content_block_delta' || !isObject(event.delta)) throw new Error('Unsupported generation event')
     const delta = event.delta
     if (delta.type === 'input_json_delta') {
-      if (block.type !== 'tool_use' || !isObject(block.input) || Object.keys(block.input).length
+      if ((block.type !== 'tool_use' && block.type !== 'server_tool_use') || !isObject(block.input) || Object.keys(block.input).length
         || !hasKeys(delta, ['type', 'partial_json']) || typeof delta.partial_json !== 'string') throw new Error('Invalid function fragment')
       this.#arguments = (this.#arguments ?? '') + delta.partial_json
       return ''
@@ -110,6 +109,19 @@ export class Completion {
     return {content: capture(this.#content, this.#bytes), usage: this.usage}
   }
 
+  #readUsage(counts: Record<string, number>): TokenUsage | null {
+    if (counts.input_tokens === undefined || counts.output_tokens === undefined) return null
+    const cachedTokens = counts.cache_read_input_tokens
+    const cacheWriteTokens = counts.cache_creation_input_tokens
+    const inputTokens = counts.input_tokens + (cachedTokens ?? 0) + (cacheWriteTokens ?? 0)
+    return tokenUsage({
+      inputTokens,
+      totalTokens: inputTokens + counts.output_tokens,
+      ...(cachedTokens !== undefined && {cachedTokens}),
+      ...(cacheWriteTokens !== undefined && {cacheWriteTokens}),
+    })
+  }
+
   #usage(value: unknown): void {
     if (!isObject(value)) throw new Error('Invalid generation usage')
     const counts = {...this.#counts}
@@ -119,10 +131,7 @@ export class Completion {
       counts[key] = Number(value[key])
     }
     // Counts in message_delta are cumulative, not additional charges.
-    if (counts.input_tokens !== undefined && counts.output_tokens !== undefined) {
-      const inputTokens = counts.input_tokens + (counts.cache_read_input_tokens ?? 0) + (counts.cache_creation_input_tokens ?? 0)
-      tokenUsage({inputTokens, totalTokens: inputTokens + counts.output_tokens})
-    }
+    this.#readUsage(counts)
     this.#counts = counts
   }
 }

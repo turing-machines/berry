@@ -63,13 +63,15 @@ export function toolResponseText(result: ToolResult): string {
   return JSON.stringify(response)
 }
 
-type Declaration = Readonly<{binding: string; description: string; parameters: Schema; strict?: true; custom?: true; output: Schema; wrapped: boolean}>
+type Declaration = Readonly<{binding: string; description: string; parameters: Schema; strict?: true; custom?: true; deferred?: true; output: Schema; wrapped: boolean}>
 export type ModelFunctionOptions<Custom extends boolean = false> = Readonly<{
   strictParameters?: (schema: Schema) => Schema | undefined
   customText?: Custom
+  deferredTools?: readonly string[]
+  deferTools?: boolean
 }>
-type FunctionWireCall = Readonly<{id: string; name: string; custom?: false; arguments: Value}>
-type CustomWireCall = Readonly<{id: string; name: string; custom: true; input: string}>
+type FunctionWireCall = Readonly<{id: string; name: string; custom?: false; deferred?: true; arguments: Value}>
+type CustomWireCall = Readonly<{id: string; name: string; custom: true; deferred?: true; input: string}>
 type PortableCall<Custom extends boolean> = Custom extends true ? FunctionWireCall | CustomWireCall : FunctionWireCall
 const portable = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/
 // Strip annotations and redundant limits only at schema nodes. Property names
@@ -88,13 +90,18 @@ function wireSchema(schema: Schema) {
 // exact names first so a dotted name can never shadow an actual underscore name.
 export class ModelFunctions<Custom extends boolean = false> {
   readonly declarations: ReadonlyMap<string, Declaration>
-  readonly #byBinding: ReadonlyMap<string, Readonly<{name: string; wrapped: boolean; custom: boolean}>>
+  readonly hasDeferred: boolean
+  readonly #byBinding: ReadonlyMap<string, Readonly<{name: string; wrapped: boolean; custom: boolean; deferred: boolean}>>
 
   constructor(tools: readonly Operation[], options?: ModelFunctionOptions<Custom>) {
     const ids = new Set(tools.map(tool => tool.id))
     if (ids.size !== tools.length) throw new Error('Duplicate tool binding')
+    const deferredIds = new Set(options?.deferredTools ?? [])
+    if (deferredIds.size !== (options?.deferredTools?.length ?? 0)) throw new Error('Duplicate deferred tool binding')
+    for (const id of deferredIds) if (!ids.has(id)) throw new Error('Unknown deferred tool binding: ' + id)
     const declarations = new Map<string, Declaration>()
-    const byBinding = new Map<string, Readonly<{name: string; wrapped: boolean; custom: boolean}>>()
+    const byBinding = new Map<string, Readonly<{name: string; wrapped: boolean; custom: boolean; deferred: boolean}>>()
+    let hasDeferred = false
     for (const tool of tools) {
       let name = tool.id
       if (!portable.test(name)) {
@@ -109,6 +116,8 @@ export class ModelFunctions<Custom extends boolean = false> {
       // operations natively instead of wrapping them inside a JSON envelope.
       const custom = Boolean(options?.customText && tool.input.type === 'string'
         && !('enum' in tool.input) && !('const' in tool.input))
+      const deferred = Boolean(options?.deferTools && deferredIds.has(tool.id))
+      if (deferred) hasDeferred = true
       // Other providers require an object argument. Only a non-object root needs
       // an envelope, including a schema that admits both objects and scalars.
       const wrapped = !custom && tool.input.type !== 'object'
@@ -122,17 +131,18 @@ export class ModelFunctions<Custom extends boolean = false> {
       ].join(' ')
       if (custom) {
         declarations.set(name, {binding: tool.id, description, parameters: wireSchema(tool.input),
-          custom: true, output: tool.output, wrapped: false})
-        byBinding.set(tool.id, {name, wrapped: false, custom: true})
+          custom: true, ...(deferred && {deferred: true}), output: tool.output, wrapped: false})
+        byBinding.set(tool.id, {name, wrapped: false, custom: true, deferred})
       } else {
         const parameters = wireSchema(wrapped ? envelopeSchema(tool.input, 'input') : tool.input)
         const strict = options?.strictParameters?.(parameters)
         declarations.set(name, {binding: tool.id, description, parameters: strict ?? parameters,
-          ...(strict && {strict: true}), output: tool.output, wrapped})
-        byBinding.set(tool.id, {name, wrapped, custom: false})
+          ...(strict && {strict: true}), ...(deferred && {deferred: true}), output: tool.output, wrapped})
+        byBinding.set(tool.id, {name, wrapped, custom: false, deferred})
       }
     }
     this.declarations = declarations
+    this.hasDeferred = hasDeferred
     this.#byBinding = byBinding
   }
 
@@ -150,10 +160,10 @@ export class ModelFunctions<Custom extends boolean = false> {
       const id = `call_p${turn}_${index}`
       if (target.custom) {
         const input = 'inputError' in call ? '' : typeof call.input === 'string' ? call.input : JSON.stringify(call.input)
-        wireCalls.push({id, name: target.name, custom: true, input})
+        wireCalls.push({id, name: target.name, custom: true, ...(target.deferred && {deferred: true}), input})
       } else {
         const args = 'inputError' in call ? {} : target.wrapped || !isObject(call.input) ? {input: call.input} : call.input
-        wireCalls.push({id, name: target.name, arguments: args})
+        wireCalls.push({id, name: target.name, ...(target.deferred && {deferred: true}), arguments: args})
       }
     }
     return {text, wireCalls: wireCalls as readonly PortableCall<Custom>[]}

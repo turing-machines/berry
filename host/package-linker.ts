@@ -25,6 +25,7 @@ export type PackagePin = Readonly<{
   workspace?: Readonly<{root: string; version: string}>
   runner?: string
   tools?: readonly string[]
+  deferredTools?: readonly string[]
   modelSlot?: string
   modelKind?: ModelKind
   modelImport?: string
@@ -163,6 +164,7 @@ export async function preparePackageBindings(opened: OpenedPackage, target: stri
     const imports: Record<string, string> = sharedImports ?? {}
     const pending: Child[] = []
     const publicToolIds: string[] = []
+    const deferredToolIds: string[] = []
     let slotMeta: Pick<PackagePin, 'modelSlot' | 'modelKind' | 'modelImport' | 'modelPinned' | 'modelSource' | 'modelDescription' | 'modelConfig'> | undefined
 
     const registerChild = (alias: string, childId: string, childPkg: OpenedPackage, target: string) => {
@@ -221,8 +223,10 @@ export async function preparePackageBindings(opened: OpenedPackage, target: stri
         ...(slot?.description && {modelDescription: slot.description}),
         ...(slot?.config && {modelConfig: slot.config}),
       }
-      if (routine.tools.length) {
-        const tools = await Array.fromAsync(resolver.tools(routine.tools, pkg, signal))
+      const eagerToolIds = new Set<string>()
+      const linkTools = async (specifiers: readonly string[], deferred: boolean) => {
+        if (!specifiers.length) return
+        const tools = await Array.fromAsync(resolver.tools(specifiers, pkg, signal))
         await describe(tools.flatMap(tool => !tool.id && tool.resolved ? [tool.resolved] : []))
         for (const tool of tools) {
           const resolved = tool.resolved
@@ -231,6 +235,14 @@ export async function preparePackageBindings(opened: OpenedPackage, target: stri
             id = description(resolved.pkg, resolved.target, resolved.name).id
           }
           const name = id ?? tool.specifier
+          if (deferred) {
+            if (eagerToolIds.has(name)) {
+              throw new InvalidCallInput(`Routine "${target}" declares tool "${name}" as both eager and deferred.`)
+            }
+            if (!deferredToolIds.includes(name)) deferredToolIds.push(name)
+          } else {
+            eagerToolIds.add(name)
+          }
           publicToolIds.push(name)
           const hostTarget = options.imports[tool.specifier]
           if (!resolved || hostTarget) {
@@ -246,6 +258,8 @@ export async function preparePackageBindings(opened: OpenedPackage, target: stri
           registerChild(name, childId, childPkg, resolved.target)
         }
       }
+      await linkTools(routine.tools, false)
+      await linkTools(routine.deferredTools, true)
     } else if (!sharedImports) {
       Object.assign(imports, options.imports)
       for (const rel of await localRoutines(pkg)) {
@@ -288,6 +302,7 @@ export async function preparePackageBindings(opened: OpenedPackage, target: stri
       package: pkgId, target, ...(options.workspace && {workspace: options.workspace}),
       ...(pkg.manifest.runner && {runner: pkg.manifest.runner}),
       ...(publicToolIds.length ? {tools: Object.freeze([...new Set(publicToolIds)])} : {}),
+      ...(deferredToolIds.length ? {deferredTools: Object.freeze(deferredToolIds)} : {}),
       ...(slotMeta ?? {}),
     })
     definitions.set(bindingId, {
