@@ -38,3 +38,20 @@ round: learning at every reading made the load move more often but did not move 
 this task. `efac240` is the version played on paper Gates after this round, unchanged between
 its games.
 
+## Third round: a measure the model writes
+
+The exam of `efac240` gave 59.9% with one gate cleared, 42.4% and 43.3%. In that version the
+developer had fixed what the learner rewards: speed along a direction. The task reaches an ant
+only through its model, so in `ba6acc6` the model writes a measure from quantities the ant
+senses, and the learner credits the way the ant moved with the measure's change at every
+reading. Debugged on tunnel and boulder only.
+
+| Game | Task | Commit | What it showed | Change |
+| --- | --- | --- | --- | --- |
+| `20261218T152116Z-8fc1c0` | tunnel, 20 min | `ba6acc6` | Every ant wrote a measure from the task text, mostly holding, distance from its start, walls on both sides and nearness of the load. Measures spread with the rules: four distinct at the end. The load still went back and forth. 18.4% of the way. | none |
+| `20261218T154725Z-dfe3f2` | boulder, 10 min cap | `ba6acc6` | Same version on a second task: success in 292 s. | none |
+
+`ba6acc6` is the version played on paper Gates after this round, unchanged between its games.
+The comparison of ants' rules still uses the load's travel, which the developer chose; only the
+learner's measure is the model's.
+
