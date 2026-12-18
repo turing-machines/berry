@@ -2,7 +2,7 @@
 
 Paper Gates (`antbench-ant-paper-gates`), ten seats, one hour of game time, seat model
 `deepseek/deepseek-v4.1-flash-1214` served by Fireworks through OpenRouter. No game ended in
-success, and the world counted no gate as cleared in any of them.
+success, and the world counted a gate as cleared in one of them only.
 
 Each directory holds a game's report, manifest, isolation probe, relayed-route counts, replay
 verdict and the world's result. The transcripts and seat journals are too large for the
@@ -23,6 +23,9 @@ played before the launcher reported it, the same replay computed it afterwards.
 | `20261217T215554Z-276a30` | text signals, shared rules (exam 1) | `c2e8def` | valid | 27.0% | $0.04 |
 | `20261217T230103Z-27a9fa` | text signals, shared rules (exam 2) | `c2e8def` | valid | 27.6% | not read |
 | `20261218T005828Z-658e7d` | text signals, shared rules (exam 3) | `c2e8def` | degraded: one seat's session failed 173 s before the end; clock at 0.979 | 51.0% | $0.07 |
+| `20261218T120143Z-712569` | text signals, shared rules, learning at every reading (exam 1) | `efac240` | degraded: one seat's session failed 1384 s before the end | 59.9%, 1 of 2 gates | $0.17 |
+| `20261218T130657Z-4a68c0` | text signals, shared rules, learning at every reading (exam 2) | `efac240` | valid | 42.4% | $0.12 |
+| `20261218T141216Z-d26b00` | text signals, shared rules, learning at every reading (exam 3) | `efac240` | valid | 43.3% | $0.10 |
 
 Not counted:
 
@@ -46,4 +49,11 @@ rules, which is why they cost cents. The key's spend was not read around the sec
 second game and the stopped attempt together cost under $0.25. In the third game seat 7's
 session failed with `Runtime resource release is unconfirmed` after a command call returned no
 outcome; its ant stopped receiving commands for the last 173 s.
+
+The three games of `efac240` are the exam of the second round (`shared-rules-debugging.md`),
+again unchanged between games. The first of them is the only game in this table in which the
+world counted a gate as cleared; it is also degraded, because seat 6's session failed with the
+same `Runtime resource release is unconfirmed` and the team played its last 1384 s with nine
+ants. Three games per version do not separate the versions: 27.0%, 27.6% and 51.0% before,
+59.9%, 42.4% and 43.3% after.
 

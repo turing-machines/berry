@@ -1,0 +1,17 @@
+{
+ "world": {
+  "relayed": {
+   "/v1/observe": 29900,
+   "/v1/ready": 10,
+   "/v1/advertise": 766,
+   "/v1/action": 8100
+  },
+  "refused": {}
+ },
+ "egress": {
+  "tunnelled": {
+   "openrouter.ai:443": 31
+  },
+  "refused": {}
+ }
+}

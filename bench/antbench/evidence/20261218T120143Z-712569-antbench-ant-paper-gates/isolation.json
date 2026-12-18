@@ -1,0 +1,21 @@
+{
+ "gatewayPorts": [
+  8000,
+  8001
+ ],
+ "internet": false,
+ "neighbour": false,
+ "resolvesNames": false,
+ "toolWorks": [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true
+ ]
+}
