@@ -25,8 +25,9 @@ near it while that rule acts.
 Conditions, joined by `&`, each may be negated with `!`:
 `H` the ant holds the load. `M` the ant is moving. `S` the ant has held the load without moving
 for five seconds. `L` a ray meets the load. `W` a ray meets a wall closer than 0.6. `N` enough
-other ants near it are lifting for the load to move. `A` an ant is near. `T:word` a nearby ant
-shows the tag `word`. `R30` true at random in 30% of readings. `*` always.
+other ants within the ant's view are lifting for the load to move; an ant sees only the ants
+close to it, so on a long load `N` can stay false while the whole team is lifting. `A` an ant
+is near. `T:word` a nearby ant shows the tag `word`. `R30` true at random in 30% of readings. `*` always.
 
 Modes: `walk`, `lift`, `push`, as the task describes them.
 

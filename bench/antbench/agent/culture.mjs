@@ -77,6 +77,7 @@ elif sys.argv[1] == 'stats':
     except ValueError: learned = {}
     print(json.dumps({'state': state, 'samples': len(rows), 'held': len(held), 'moving': sum(1 for row in held if row['v'] > 0.03),
                       'first': held[0]['far'] if held else None, 'last': held[-1]['far'] if held else None, 'fired': fired, 'learned': learned,
+                      'true': {name: sum(1 for row in rows if name in row.get('c', '')) for name in 'HMSLWNA'},
                       'heard': [text for text, seen in heard.items() if state.get('t', 0) - seen < 60]}))
 else:
     until = time.monotonic() + float(sys.argv[2]); sent = None; shown = None; stalled = 0.0; pick = None; picked = -1e9; heard = {}
@@ -158,7 +159,7 @@ else:
                 tool('advertise', json.dumps({'run_id': run, 'signal_seq': now['signal']['accepted_seq'] + 1, 'advertisement': show}))
             shown = show
         with open(path('measure.jsonl'), 'a') as log:
-            log.write(json.dumps({'t': t, 'h': int(holding), 'v': round(speed, 3), 'far': round(math.hypot(*body['odometry']), 3), 'r': chosen}) + '\\n')
+            log.write(json.dumps({'t': t, 'h': int(holding), 'v': round(speed, 3), 'far': round(math.hypot(*body['odometry']), 3), 'r': chosen, 'c': ''.join(name for name in 'HMSLWNA' if facts[name])}) + '\\n')
         time.sleep(max(0.05, 0.5 - (time.monotonic() - started)))
     print(json.dumps({'done': done}))
 `
@@ -266,7 +267,7 @@ export function measured(step) {
   // by the end of the window. Going back and forth earns nothing. Every ant on the load can
   // measure it, wherever it started and whichever way the load goes.
   const ground = stats.first === null ? 0 : Math.abs(stats.last - stats.first) / minutes
-  const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired, learned: stats.learned}
+  const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired, learned: stats.learned, conditions: stats.true}
   state = {...state, windows: [...state.windows, window], windowFrom: stats.state.t}
   // A revision is judged by its first full window against the window before it.
   if (state.trial && state.windows.length - state.changedAt >= 2) {
@@ -318,6 +319,7 @@ function revise(state, stats, window) {
     'Your rules now: ' + (state.rules || 'none yet'),
     `Last window (${state.culture.windowMs / 1000} s): held the load in ${window.held} of ${window.samples} readings, the load moved in ${window.moving} of them, travel per minute ${window.ground}.`,
     ...fired,
+    `Readings in which each condition held, of ${window.samples}: ` + JSON.stringify(window.conditions ?? {}),
     'What each body direction (f fl l bl b br r fr) is worth to the ant now, from -1 to 1: ' + JSON.stringify(window.learned ?? {}), '',
     'Your journal, oldest first:', ...(state.journal.slice(-12).map(entry => JSON.stringify(entry)).join('\n') || 'empty').split('\n'), '',
     'Signals of nearby ants (score|rules|tag): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
