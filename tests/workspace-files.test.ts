@@ -173,4 +173,29 @@ test('a workspace publishes only edits to the observed version and refuses paths
   assert.equal(cursor, undefined)
   assert.equal(skipped, 1)
   assert.deepEqual(pages, all.matches)
+
+  // Regex search supports literal alternation pre-filtering, full JS regex, cursor binding and refusal on invalid syntax.
+  await workspace.write('alpha.ts', 'export function alphaOne() {}\nconst keep = 1\n', undefined, t.signal)
+  await workspace.write('beta.ts', 'export function betaTwo() {}\n', undefined, t.signal)
+  const alt = await workspace.search('.', 'alphaOne|betaTwo', 'content', 10, t.signal, undefined, true)
+  assert.deepEqual(alt.matches.map(m => `${m.path}:${m.line}`), ['alpha.ts:1', 'beta.ts:1'])
+  const pat = await workspace.search('.', 'export\\s+function\\s+\\w+Two', 'content', 10, t.signal, undefined, true)
+  assert.deepEqual(pat.matches.map(m => m.path), ['beta.ts'])
+  const pathPat = await workspace.search('.', '^(alpha|beta)\\.ts$', 'path', 10, t.signal, undefined, true)
+  assert.deepEqual(pathPat.matches.map(m => m.path), ['alpha.ts', 'beta.ts'])
+  await assert.rejects(workspace.search('.', '[invalid', 'content', 10, t.signal, undefined, true), /Invalid regular expression/)
+  const regexPage = await workspace.search('.', 'alphaOne|betaTwo', 'content', 1, t.signal, undefined, true)
+  assert.ok(regexPage.next)
+  await assert.rejects(workspace.search('.', 'alphaOne|betaTwo', 'content', 10, t.signal, regexPage.next, false), /cursor/)
+  assert.deepEqual((await workspace.search('.', 'alphaOne|betaTwo', 'content', 10, t.signal, regexPage.next, true)).matches.map(m => m.path), ['beta.ts'])
+
+  // Multi-edit applies atomically in one pass and reports exact one-based line numbers on ambiguity.
+  const dup = await workspace.write('dup.ts', 'const a = 1\nconst b = 2\nconst a = 1\n', undefined, t.signal)
+  await assert.rejects(workspace.edit('dup.ts', dup.version, 'const a = 1', 'const a = 9', t.signal), /multiple matches were found \(lines 1, 3\)/)
+  const multi = await workspace.editMany('dup.ts', dup.version, [
+    {oldText: 'const b = 2', newText: 'const b = 20'},
+    {oldText: 'const a = 1', newText: 'const a = 10', replaceAll: true},
+  ], t.signal)
+  assert.equal((await workspace.read('dup.ts', t.signal)).content, 'const a = 10\nconst b = 20\nconst a = 10\n')
+  assert.deepEqual(multi.applied.map(item => item.matches), [1, 2])
 })

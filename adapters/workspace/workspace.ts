@@ -4,7 +4,7 @@ import {interrupted} from '../../utils/promise.ts'
 import { compare } from '../../utils/string.ts'
 import {createUtf8Decoder, decodeUtf8} from '../../utils/utf8.ts'
 import {isUtf8} from 'node:buffer'
-import { constants, type Stats, realpathSync, statSync, watch } from 'node:fs'
+import { constants, realpathSync, statSync, watch } from 'node:fs'
 import { lstat, open, opendir, readdir, mkdtemp, mkdir, link, rename, rm, unlink, rmdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -20,7 +20,7 @@ import {FileBusy, replaceFile} from '../files/replace.ts'
 import {fileIdentity, fileReadFailure, openFile} from '../files/reader.ts'
 import {Refusal} from '../refusal.ts'
 
-export const workspacePath = {type: 'string', description: 'Path relative to the workspace root, or an absolute path inside it. Use "." for the root. A relative name such as "workspace" names a child directory, not the root.'} as const
+export const workspacePath = {type: 'string', description: 'Workspace-relative or in-root absolute path ("." for root).'} as const
 
 const ignoredDirs = new Set([
   '.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv',
@@ -74,6 +74,20 @@ class EditPosition {
       else {this.#leading = false; break}
     }
   }
+}
+
+function matchLines(buffer: Buffer, needle: Buffer, firstAt: number, firstLine: number): string {
+  const lines = [firstLine]
+  const pos = new EditPosition()
+  pos.line = firstLine
+  let prev = firstAt
+  for (let at = buffer.indexOf(needle, firstAt + 1); at >= 0; at = buffer.indexOf(needle, at + 1)) {
+    pos.advance(buffer.subarray(prev, at))
+    prev = at
+    if (lines.length < 5) lines.push(pos.line)
+    else return `${lines.join(', ')}+`
+  }
+  return lines.join(', ')
 }
 
 export type Edit = Readonly<{oldText: string; newText: string; replaceAll?: boolean}>
@@ -159,29 +173,18 @@ export class Workspace extends Resource implements WorkspaceFiles {
     return target
   }
 
-  path(path: string, absent = false) {return this.#path(path, absent)}
-
-  async #path(path: string, absent: boolean, parents?: Map<string, Promise<Stats>>): Promise<string> {
-    // Sibling reads in a single batch share only the ancestor observations.
-    // The leaf, opened descriptor and final name are always checked separately.
-    function ancestor(name: string) {
-      const current = parents?.get(name)
-      if (current) return current
-      const stat = lstat(name)
-      parents?.set(name, stat)
-      return stat
-    }
+  async path(path: string, absent = false): Promise<string> {
     this.#disk?.observe()
     const target = this.#resolve(path), rel = relative(this.root, target)
     for (const staging of this.#writes.staging.keys()) if (target === staging || target.startsWith(staging + sep))
       throw new Refusal('Path belongs to an unfinished workspace publication')
-    const root = await ancestor(this.root)
+    const root = await lstat(this.root)
     if (!root.isDirectory() || `${root.dev}:${root.ino}` !== this.#inode) throw new Refusal('Workspace root has changed')
     const parts = rel ? rel.split(sep) : []
     let current = this.root
     for (const [index, part] of parts.entries()) {
       current = join(current, part)
-      const stat = await (index < parts.length - 1 ? ancestor(current) : lstat(current)).catch(error => {
+      const stat = await lstat(current).catch(error => {
         if (absent && index === parts.length - 1 && error.code === 'ENOENT') return undefined
         if (error.code === 'ENOENT') throw new Refusal(`Path does not exist: ${JSON.stringify(relative(this.root, current))}. Paths are relative to workspace root ${JSON.stringify(this.root)}; use "." to access that root.`)
         throw error
@@ -255,53 +258,117 @@ export class Workspace extends Resource implements WorkspaceFiles {
   }
 
   // Visit the requested folder before any subtree can exhaust the page.
-  async *#searchEntries(folder: string, signal: AbortSignal) {
-    const directories = []
-    for await (const entry of this.#entries(await this.directory(folder), signal)) {
+  async *#searchEntries(folder: string, directory: string, signal: AbortSignal) {
+    const directories: {child: string; full: string}[] = []
+    for await (const entry of this.#entries(directory, signal)) {
       if (!entry.isDirectory() && !entry.isFile()) continue
       const child = folder ? folder + '/' + entry.name : entry.name
-      if (entry.isDirectory() && !ignoredDirs.has(entry.name)) directories.push(child)
-      yield {child, descend: false, file: entry.isFile()}
+      const full = join(directory, entry.name)
+      if (entry.isDirectory() && !ignoredDirs.has(entry.name)) directories.push({child, full})
+      yield {child, full, descend: false, file: entry.isFile()}
     }
-    for (const child of directories) yield {child, descend: true, file: false}
+    for (const item of directories) yield {...item, descend: true, file: false}
   }
 
-  async search(path: string, query: string, mode: 'path' | 'content', limit: number, signal: AbortSignal, cursor?: string) {
+  async search(path: string, query: string, mode: 'path' | 'content', limit: number, signal: AbortSignal, cursor?: string, regex = false) {
     signal.throwIfAborted()
+    let pattern: RegExp | undefined
+    let textPattern: RegExp | undefined
+    if (regex) {
+      try {
+        pattern = new RegExp(query, 'u')
+        if (!query.includes('(?<')) textPattern = new RegExp(query, 'mu')
+      } catch (error) {
+        throw new Refusal('Invalid regular expression: ' + (error instanceof Error ? error.message : String(error)))
+      }
+    }
     const target = await this.path(path || '.')
+    const rootStat = await lstat(this.root)
+    if (!rootStat.isDirectory() || `${rootStat.dev}:${rootStat.ino}` !== this.#inode) throw new Refusal('Workspace root has changed')
+    const rootDev = rootStat.dev
     const root = relative(this.root, target).split(sep).join('/')
     const page = (offsets: readonly number[]) => {
-      const key = createHash('sha256').update(JSON.stringify([this.version, root, mode, query, offsets])).digest('hex')
+      const key = createHash('sha256').update(JSON.stringify([this.version, root, mode, query, regex, offsets])).digest('hex')
       return offsets.join('.') + '-' + key.slice(0, 16)
     }
     const resume = cursor?.split('-')[0]!.split('.').map(Number) ?? []
     if (cursor !== undefined && (!resume.every(n => Number.isSafeInteger(n) && n >= 0) || page(resume) !== cursor))
-      throw new Refusal('Invalid search cursor. Keep path, mode and query unchanged or start without a cursor.')
+      throw new Refusal('Invalid search cursor. Keep path, mode, query and regex unchanged or start without a cursor.')
 
     const matches: {path: string; line?: number; text?: string}[] = []
     let remaining = 10000, bytes = 32 * this.maxBytes, skipped = 0
     let version: string | undefined
-    const needle = Buffer.from(query)
-    const read = async (child: string, parents: Map<string, Promise<Stats>>) => {
-      const file = await openFile(await this.#path(child, false, parents), signal)
+    const literalBranches = regex && !/[\\^$.*+?()[\]{}]/.test(query) ? query.split('|') : undefined
+    const needles = !regex ? [Buffer.from(query)]
+      : literalBranches && literalBranches.every(branch => branch.length > 0)
+        ? literalBranches.map(branch => Buffer.from(branch))
+        : undefined
+    const pool: Buffer[] = []
+    const checkUnstaged = (full: string) => {
+      for (const staging of this.#writes.staging.keys()) {
+        if (full === staging || full.startsWith(staging + sep)) throw new Refusal('Path belongs to an unfinished workspace publication')
+      }
+    }
+    const read = async (child: string, full: string, slot: number): Promise<{size: number; skipped?: true; text?: string}> => {
+      if (child === root) {
+        const file = await openFile(await this.path(child), signal)
+        try {
+          if (file.size > this.maxBytes) return {size: 0, skipped: true}
+          if (file.size > bytes) return {size: file.size}
+          const observed = await readVersioned(file, signal)
+          const data = observed.content
+          if (data.includes(0) || !isUtf8(data)) return {size: file.size, skipped: true}
+          version = observed.version
+          if (needles && !needles.some(needle => data.includes(needle))) return {size: file.size}
+          const text = decodeUtf8(data)
+          if (textPattern && !needles && !textPattern.test(text)) return {size: file.size}
+          return {size: file.size, text}
+        } finally {await file.close()}
+      }
+      signal.throwIfAborted()
+      this.#disk?.observe()
+      if (this.#writes.staging.size) checkUnstaged(full)
+      const handle = await open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code
+        if (code === 'ELOOP' || code === 'ENXIO') throw new Refusal('Links and special files are not supported')
+        if (code === 'EISDIR') throw new Refusal('Expected a regular file')
+        fileReadFailure(error)
+      })
       try {
-        if (file.size > this.maxBytes) return {size: 0, skipped: true}
-        if (file.size > bytes) return {size: file.size}
-        const observed = child === root ? await readVersioned(file, signal) : undefined
-        const data = observed?.content ?? await file.block(0, file.size, signal)
-        if (data.includes(0) || !isUtf8(data)) return {size: file.size, skipped: true}
-        if (observed) version = observed.version
-        if (!data.includes(needle)) return {size: file.size}
-        return {size: file.size, text: decodeUtf8(data)}
-      } finally {await file.close()}
+        const stat = await handle.stat()
+        if (!stat.isFile()) return {size: 0, skipped: true}
+        if (this.#disk && stat.dev !== rootDev) throw new Refusal('Path leaves the bounded workspace filesystem')
+        const size = stat.size
+        if (size > this.maxBytes) return {size: 0, skipped: true}
+        if (size > bytes) return {size}
+        if (size === 0) return {size: 0}
+        let buffer = pool[slot]
+        if (!buffer || buffer.length < size) {
+          let capacity = buffer?.length || 16384
+          while (capacity < size) capacity = Math.min(this.maxBytes, capacity * 2)
+          buffer = pool[slot] = Buffer.allocUnsafe(capacity)
+        }
+        let at = 0
+        while (at < size) {
+          signal.throwIfAborted()
+          const {bytesRead} = await handle.read(buffer, at, size - at, at)
+          if (!bytesRead) break
+          at += bytesRead
+        }
+        const data = buffer.subarray(0, at)
+        if (data.includes(0) || !isUtf8(data)) return {size: at, skipped: true}
+        if (needles && !needles.some(needle => data.includes(needle))) return {size: at}
+        const text = decodeUtf8(data)
+        if (textPattern && !needles && !textPattern.test(text)) return {size: at}
+        return {size: at, text}
+      } finally {await handle.close()}
     }
 
     // Reserve room for the worst case before starting parallel reads. Only
     // consume results in traversal order, including skips and page boundaries.
-    type Entry = {child: string; at: number; line: number}
+    type Entry = {child: string; full: string; at: number; line: number}
     const scan = async (batch: Entry[]) => {
-      const parents = new Map<string, Promise<Stats>>()
-      const results = await Promise.allSettled(batch.map(({child}) => read(child, parents)))
+      const results = await Promise.allSettled(batch.map(({child, full}, slot) => read(child, full, slot)))
       signal.throwIfAborted()
       for (const [i, result] of results.entries()) {
         const {child, at, line} = batch[i]!
@@ -320,10 +387,16 @@ export class Workspace extends Resource implements WorkspaceFiles {
         while (start < text.length) {
           const end = text.indexOf('\n', start)
           const value = text.slice(start, end < 0 ? text.length : end)
-          const found = index++ >= line ? value.indexOf(query) : -1
+          let found = -1, length = query.length
+          if (index++ >= line) {
+            if (pattern) {
+              const hit = pattern.exec(value)
+              if (hit) {found = hit.index; length = hit[0].length}
+            } else found = value.indexOf(query)
+          }
           if (found >= 0) {
             if (matches.length === limit) return [at, index - 1]
-            matches.push({path: child, line: index, text: value.slice(Math.max(0, found - 80), found + query.length + 80)})
+            matches.push({path: child, line: index, text: value.slice(Math.max(0, found - 80), found + length + 80)})
           }
           if (end < 0) break
           start = end + 1
@@ -332,16 +405,25 @@ export class Workspace extends Resource implements WorkspaceFiles {
       return null
     }
 
+    const childDirectory = async (full: string) => {
+      this.#disk?.observe()
+      if (this.#writes.staging.size) checkUnstaged(full)
+      const stat = await lstat(full).catch(fileReadFailure)
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Refusal('Links and special files are not supported')
+      if (this.#disk && stat.dev !== rootDev) throw new Refusal('Path leaves the bounded workspace filesystem')
+      return full
+    }
+
     // Resume ancestors cost no page budget. Never accept a path from the cursor.
-    const visit = async (folder: string, offsets: readonly number[]): Promise<number[] | null> => {
+    const visit = async (folder: string, directory: string, offsets: readonly number[]): Promise<number[] | null> => {
       const offset = offsets[0] ?? 0
       let index = 0
       const batch: Entry[] = []
-      for await (const {child, descend, file} of this.#searchEntries(folder, signal)) {
+      for await (const {child, full, descend, file} of this.#searchEntries(folder, directory, signal)) {
         const at = index++
         if (at < offset) continue
         const inside = at === offset && offsets.length > 1
-        if (batch.length && (!file || !remaining || batch.length >= Math.min(8, Math.floor(bytes / this.maxBytes)))) {
+        if (batch.length && (!file || !remaining || batch.length >= Math.min(32, Math.floor(bytes / this.maxBytes)))) {
           const next = await scan(batch)
           if (next) return next
           batch.length = 0
@@ -352,7 +434,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
         }
         if (descend) {
           try {
-            const next = await visit(child, inside ? offsets.slice(1) : [])
+            const next = await visit(child, await childDirectory(full), inside ? offsets.slice(1) : [])
             if (next) return [at, ...next]
           } catch (error) {
             signal.throwIfAborted()
@@ -360,15 +442,15 @@ export class Workspace extends Resource implements WorkspaceFiles {
             skipped++
           }
         } else if (mode === 'path') {
-          if (child.includes(query)) matches.push({path: child})
-        } else if (file) batch.push({child, at, line: inside ? offsets[1]! : 0})
+          if (pattern ? pattern.test(child) : child.includes(query)) matches.push({path: child})
+        } else if (file) batch.push({child, full, at, line: inside ? offsets[1]! : 0})
       }
       return batch.length ? scan(batch) : null
     }
     let next = null
-    if ((await lstat(target)).isDirectory()) next = await visit(root, resume)
-    else if (mode === 'content') next = (await scan([{child: root, at: 0, line: resume[0] ?? 0}]))?.slice(1) ?? null
-    else if (root.includes(query)) matches.push({path: root})
+    if ((await lstat(target)).isDirectory()) next = await visit(root, target, resume)
+    else if (mode === 'content') next = (await scan([{child: root, full: target, at: 0, line: resume[0] ?? 0}]))?.slice(1) ?? null
+    else if (pattern ? pattern.test(root) : root.includes(query)) matches.push({path: root})
     return {matches, skipped, next: next && page(next), ...(version && {version})}
   }
 
@@ -656,17 +738,49 @@ export class Workspace extends Resource implements WorkspaceFiles {
       for (const {oldText, newText} of edits) for (const value of [oldText, newText])
         if (typeof value !== 'string' || !value.isWellFormed() || value.includes('\0')) throw new Refusal('Expected UTF-8 text')
       const target = await this.path(path)
-      const prior = await this.#observe(path, signal)
+      const file = await openFile(target, signal)
+      let inMemory: Buffer | undefined
+      let prior: Observed
+      try {
+        if (file.size <= this.maxBytes) {
+          const observed = await readVersioned(file, signal)
+          inMemory = observed.content
+          prior = {version: observed.version, bytes: file.size, mode: file.mode}
+        } else {
+          prior = {version: await fileVersion(file, signal), bytes: file.size, mode: file.mode}
+        }
+      } finally {await file.close()}
       this.#checkVersion(version, prior.version)
+      if (inMemory) {
+        workspaceText(inMemory)
+        const applied: EditResult[] = []
+        let current = inMemory
+        for (const [index, edit] of edits.entries()) {
+          const change = this.#applyEdit(current, edit, index, path)
+          applied.push(change.applied)
+          current = change.content
+        }
+        const staging = await this.#stage(target, 'edit')
+        try {
+          const output = join(staging, '0')
+          const handle = await open(output, 'wx', prior.mode)
+          try {
+            this.#disk?.observe()
+            await handle.writeFile(current)
+            await handle.sync()
+          } finally {await handle.close()}
+          await this.#publishFile(path, output, target, version, signal)
+          return {path, version: `sha256:${createHash('sha256').update(current).digest('hex')}`, bytes: current.length, applied}
+        } finally {await this.#discardStage(staging)}
+      }
       const staging = await this.#stage(target, 'edit')
       try {
-        // Each edit is one streamed pass over the previous result, so edits
-        // apply in order and nothing is written unless every edit applies.
+        // Large files stream one pass per edit and fsync only the final staged output.
         const applied: EditResult[] = []
         let source = target, result = {bytes: prior.bytes, version: prior.version}
         for (const [index, edit] of edits.entries()) {
           const output = join(staging, String(index))
-          const change = await this.#replace(source, output, edit, index, path, prior.mode, index === 0, signal)
+          const change = await this.#replace(source, output, edit, index, path, prior.mode, index === 0, index === edits.length - 1, signal)
           applied.push(change.applied)
           result = change
           source = output
@@ -677,11 +791,43 @@ export class Workspace extends Resource implements WorkspaceFiles {
     }, signal)
   }
 
+  #applyEdit(source: Buffer, {oldText, newText, replaceAll}: Edit, index: number, path: string): {content: Buffer; applied: EditResult} {
+    const needle = Buffer.from(oldText), replacement = Buffer.from(newText)
+    const refuse = (reason: string) => new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${reason}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
+    if (!oldText) throw refuse('it is empty')
+    const applied: EditResult = {matches: 0, locations: []}
+    const old = new EditPosition(), next = replaceAll ? new EditPosition() : old
+    const chunks: Buffer[] = []
+    let from = 0, firstAt = -1, firstLine = 1
+    for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, replaceAll ? from : at + 1)) {
+      if (applied.matches && !replaceAll) {
+        throw refuse(`multiple matches were found (lines ${matchLines(source, needle, firstAt, firstLine)}); include enough surrounding text to identify one occurrence, or set replaceAll to replace every one`)
+      }
+      const gap = source.subarray(from, at)
+      if (applied.locations.length < editLocationLimit && (!applied.matches || replaceAll)) {
+        old.advance(gap)
+        if (replaceAll) next.advance(gap)
+      }
+      if (!applied.matches) {firstAt = at; firstLine = old.line}
+      if (gap.length) chunks.push(gap)
+      if (applied.locations.length < editLocationLimit) {
+        applied.locations.push({old: old.line, next: next.line, oldIndent: old.indent, nextIndent: next.indent})
+        if (replaceAll) {old.advance(needle); next.advance(replacement)}
+      }
+      applied.matches++
+      if (replacement.length) chunks.push(replacement)
+      from = at + needle.length
+    }
+    if (!applied.matches) throw refuse('no match was found')
+    if (from < source.length) chunks.push(source.subarray(from))
+    return {content: Buffer.concat(chunks), applied}
+  }
+
   // One edit over a streamed file. Its occurrences are counted overlapping, as
   // indexOf finds them, and replaced non-overlapping, as split and join do; a
   // valid UTF-8 needle matches its bytes only on character boundaries.
   async #replace(source: string, output: string, {oldText, newText, replaceAll}: Edit, index: number, path: string, mode: number,
-    text: boolean, signal: AbortSignal) {
+    text: boolean, sync: boolean, signal: AbortSignal) {
     const needle = Buffer.from(oldText), replacement = Buffer.from(newText), decoder = text ? createUtf8Decoder() : undefined
     const refuse = (reason: string) => new Refusal(`Edit ${index}: oldText must match ${replaceAll ? 'at least once' : 'exactly once'} in ${JSON.stringify(path)}; ${reason}. No edits were written. Read the current file before editing again. Edits in a batch apply in order.`)
     if (!oldText) throw refuse('it is empty')
@@ -750,7 +896,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
       if (!applied.matches) throw refuse('no match was found')
       await write(rest.subarray(emitted))
       await flush()
-      await handle.sync()
+      if (sync) await handle.sync()
     } finally { await handle.close() }
     return {bytes, version: `sha256:${hash.digest('hex')}`, applied}
   }

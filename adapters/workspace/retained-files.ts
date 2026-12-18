@@ -31,10 +31,11 @@ export function fileTransfers(base: Workspace, limits: ArchiveLimits, log?: Logg
     perform: (ctx: InvocationContext, workspace: Workspace) => Promise<Value>, observation = false) {
     const kind = 'files.' + id, requirement = new Content({kind}, 1024)
     const directory = id === 'retain_directory' || id === 'export_directory'
+    const hasRetain = id === 'retain' || id === 'retain_directory' || id === 'read_media'
     files.set(requirement.ref, {id: kind, description, body: {kind, version: base.version, ...(directory && {limits})},
       input: {type: 'object', required, additionalProperties: false, properties}, output,
-      ...((id === 'retain' || id === 'retain_directory' || id === 'read_media') && {imports: {'content_retain': 'content_retain'}}),
-      executor: {async execute(ctx): Promise<Outcome> {
+      ...(hasRetain && {imports: {'content_retain': 'content_retain'}}),
+      executor: {...(observation && !hasRetain && {observation: true as const}), async execute(ctx): Promise<Outcome> {
         log?.emit('trace', kind, {callId: ctx.id})
         try {return {status: 'completed', value: await perform(ctx, select ? await select(ctx.sessionId, ctx.signal) : base)}}
         catch (error) {
@@ -53,17 +54,17 @@ export function fileTransfers(base: Workspace, limits: ArchiveLimits, log?: Logg
     return workspace.list(path, limit, ctx.signal, offset)
   }, true)
   const cursor = {type: 'string', minLength: 1, maxLength: 16384} as const
-  bind('search', 'Locate a filename with mode=path or literal UTF-8 text with mode=content (one-based lines). A content search on one file returns its version for editing. Continue the same path, mode and query with cursor=next, even on an empty page, until next is null. Check skipped. Changes can shift later pages.',
+  bind('search', 'Locate a filename with mode=path or UTF-8 text with mode=content (one-based lines). Literal by default; set regex=true for a JS regular expression (e.g. a|b). Content search on one file returns its version. Continue with cursor=next, even on an empty page, until next is null. Check skipped.',
     {path, cursor, query: {type: 'string', minLength: 1, maxLength: 512}, mode: {enum: ['path', 'content']},
-      limit: {type: 'integer', minimum: 1, maximum: 100}}, ['query', 'mode'], resultObject({matches: {type: 'array', items: resultObject({path, line: {type: 'integer', minimum: 1}, text: string}, ['path'])}, skipped: count, next: {anyOf: [cursor, {type: 'null'}]}, version}, ['matches', 'skipped', 'next']), async (ctx, workspace) => {
-      const {path = '.', query, mode, limit = 50, cursor} = ctx.input as {path?: string; query: string; mode: 'path' | 'content'; limit?: number; cursor?: string}
-      return workspace.search(path, query, mode, limit, ctx.signal, cursor)
+      regex: {type: 'boolean'}, limit: {type: 'integer', minimum: 1, maximum: 100}}, ['query', 'mode'], resultObject({matches: {type: 'array', items: resultObject({path, line: {type: 'integer', minimum: 1}, text: string}, ['path'])}, skipped: count, next: {anyOf: [cursor, {type: 'null'}]}, version}, ['matches', 'skipped', 'next']), async (ctx, workspace) => {
+      const {path = '.', query, mode, regex = false, limit = 50, cursor} = ctx.input as {path?: string; query: string; mode: 'path' | 'content'; regex?: boolean; limit?: number; cursor?: string}
+      return workspace.search(path, query, mode, limit, ctx.signal, cursor, regex)
     }, true)
   bind('create_directory', 'Create the requested workspace directory and any missing parents.', {path}, ['path'], resultObject({path}), async (ctx, workspace) =>
     workspace.createDirectory((ctx.input as {path: string}).path, ctx.signal))
-  bind('read_text', 'Read a UTF-8 window (default 100 lines) and the whole-file version. Offsets start at zero. Continue at next. For overlapping reads, unseen lists only new ranges. Use context_read with call for the full result.',
+  bind('read_text', 'Read a UTF-8 window (default 200 lines) and the whole-file version. Offsets start at zero. Continue at next. For overlapping reads, unseen lists only new ranges. Use context_read with call for the full result.',
     {path, offset: {type: 'integer', minimum: 0}, limit: {type: 'integer', minimum: 1, maximum: 1000}}, ['path'], resultObject({path, content: string, version, bytes: count, total_lines: count, offset: count, next: count}, ['path', 'content', 'version', 'bytes', 'total_lines', 'offset']), async (ctx, workspace) => {
-      const {path, offset = 0, limit = 100} = ctx.input as {path: string; offset?: number; limit?: number}
+      const {path, offset = 0, limit = 200} = ctx.input as {path: string; offset?: number; limit?: number}
       return workspace.window(path, offset, limit, ctx.signal)
     }, true)
   bind('inspect', 'Inspect one file or small directory tree and return its current version, size and entry count. Use files_list to browse directories.', {path}, ['path'], resultObject({path, kind: {enum: ['file', 'directory']}, version, bytes: count, entries: count}), async (ctx, workspace) =>
