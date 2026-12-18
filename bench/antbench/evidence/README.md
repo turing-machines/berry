@@ -21,8 +21,8 @@ played before the launcher reported it, the same replay computed it afterwards.
 | `20261217T145135Z-4d2ff8` | text signals, learning seat (first rule) | `77e6b7e` | valid | 24.5% | $3.15 |
 | `20261217T155910Z-1cad36` | text signals, learning seat (revised rule) | `4267d83` | valid | 46.1% | $3.28 |
 | `20261217T215554Z-276a30` | text signals, shared rules (exam 1) | `c2e8def` | valid | 27.0% | $0.04 |
-| `20261217T230103Z-27a9fa` | text signals, shared rules (exam 2) | `c2e8def` | valid | 27.6% | under $0.10 |
-| `20261218T005828Z-658e7d` | text signals, shared rules (exam 3) | `c2e8def` | degraded: one seat's session failed 173 s before the end; clock at 0.979 | 51.0% | under $0.10 |
+| `20261217T230103Z-27a9fa` | text signals, shared rules (exam 2) | `c2e8def` | valid | 27.6% | not read |
+| `20261218T005828Z-658e7d` | text signals, shared rules (exam 3) | `c2e8def` | degraded: one seat's session failed 173 s before the end; clock at 0.979 | 51.0% | $0.07 |
 
 Not counted:
 
@@ -42,8 +42,8 @@ conditions here.
 The three shared-rules games are the exam of the frozen commit `c2e8def`: the seat was debugged
 only on the tunnel and boulder tasks (`shared-rules-debugging.md`), and nothing was changed
 between the three games. In these games the model is called only to write or revise an ant's
-rules, which is why they cost cents. The key's spend was read per game only for the first; the
-second, the stopped attempt and the third together cost under $0.20. In the third game seat 7's
+rules, which is why they cost cents. The key's spend was not read around the second game; the
+second game and the stopped attempt together cost under $0.25. In the third game seat 7's
 session failed with `Runtime resource release is unconfirmed` after a command call returned no
 outcome; its ant stopped receiving commands for the last 173 s.
 
