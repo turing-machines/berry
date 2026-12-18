@@ -7,7 +7,10 @@ import {Logger, type LogRecord} from '../../utils/log.ts'
 import {readFileSync} from 'node:fs'
 import {parseYaml} from '../../utils/yaml.ts'
 import {orderEffortLevels} from '../../runtime/models/effort.ts'
-import {ModelFunctions} from './model-functions.ts'
+import {ModelFunctions, toolResponseText} from './model-functions.ts'
+import {readArguments, strictParameters} from './openai/parameters.ts'
+import {readTokenUsage} from '../../runtime/models/usage.ts'
+import {toolReceipt} from '../../tests/fixtures/openrouter-server.ts'
 import {GenerationPrefix} from './generation-prefix.ts'
 import {GenerationContract} from './generation-contract.ts'
 import {AnthropicGeneration} from './anthropic/generation.ts'
@@ -169,4 +172,59 @@ test('defaultOutputTokens gives reasoning models 32K headroom while respecting m
   assert.equal(defaultOutputTokens(16384, 128000), 16384)
   assert.equal(defaultOutputTokens(32768, 32768), 8192)
   assert.equal(defaultOutputTokens(65536), 32768)
+})
+
+test('toolResponseText projects command, listing, search and edit outcomes compactly while remaining lossless', () => {
+  const execBoth = toolResponseText({id: 'c1', outcome: {status: 'completed', value: {
+    exitCode: 1, signal: null, timedOut: false, truncated: false, stdout: 'out\nstderr\nfake', stderr: 'err line\n',
+  }}})
+  assert.ok(!execBoth.includes('"signal"') && !execBoth.includes('"timedOut"') && !execBoth.includes('"truncated"'))
+  assert.deepEqual(toolReceipt(execBoth), {status: 'completed', value: {exitCode: 1, stdout: 'out\nstderr\nfake', stderr: 'err line\n'}})
+
+  const execEmpty = toolResponseText({id: 'c2', outcome: {status: 'completed', value: {
+    exitCode: 0, signal: null, timedOut: false, truncated: false, stdout: '', stderr: '',
+  }}})
+  assert.equal(execEmpty, '{"status":"completed","value":{"exitCode":0}}')
+  assert.deepEqual(toolReceipt(execEmpty), {status: 'completed', value: {exitCode: 0, stdout: '', stderr: ''}})
+
+  const listing = toolResponseText({id: 'c3', outcome: {status: 'completed', value: {
+    path: 'src', next: null, entries: [{name: 'sub', type: 'directory'}, {name: 'index.ts', type: 'file'}],
+  }}})
+  assert.equal(listing, '{"status":"completed","value":{"path":"src"}}\nentries\nsub/\nindex.ts')
+  assert.deepEqual(toolReceipt(listing), {status: 'completed', value: {path: 'src', entries: [{name: 'sub', type: 'directory'}, {name: 'index.ts', type: 'file'}]}})
+
+  const search = toolResponseText({id: 'c4', outcome: {status: 'completed', value: {
+    skipped: 0, next: null, matches: [{path: 'a.ts', line: 7, text: 'const x = "hi"'}],
+  }}})
+  assert.equal(search, '{"status":"completed","value":{}}\nmatches\na.ts:7:const x = "hi"')
+  assert.deepEqual(toolReceipt(search), {status: 'completed', value: {matches: [{path: 'a.ts', line: 7, text: 'const x = "hi"'}]}})
+
+  const edited = toolResponseText({id: 'c5', outcome: {status: 'completed', value: {
+    path: 'a.ts', version: 'sha256:' + '0'.repeat(64), bytes: 12,
+    applied: [{matches: 1, locations: [{old: 3, next: 3, oldIndent: {spaces: 2, tabs: 0}, nextIndent: {spaces: 2, tabs: 0}}]}],
+  }}})
+  assert.ok(!edited.includes('oldIndent') && !edited.includes('nextIndent'))
+  assert.deepEqual(JSON.parse(edited).value.applied, [{matches: 1, locations: [{old: 3, next: 3}]}])
+
+  const partial = toolResponseText({id: 'c6', outcome: {status: 'completed', partial: true, value: {call: 'c6', bytes: 99, preview: 'x', next: 1}}})
+  assert.equal(JSON.parse(partial).partial, true)
+})
+
+test('strictParameters projects required and optional enum/const fields and readTokenUsage bounds extended counters', () => {
+  const projected = strictParameters({
+    type: 'object', additionalProperties: false, required: ['mode'],
+    properties: {mode: {enum: ['path', 'content']}, order: {enum: ['asc', 'desc']}, until: {const: 'exit'}},
+  })
+  assert.ok(projected)
+  const props = projected.properties as Record<string, unknown>
+  assert.deepEqual(projected.required, ['mode', 'order', 'until'])
+  assert.deepEqual(props.mode, {type: 'string', enum: ['path', 'content']})
+  assert.deepEqual(props.order, {type: ['string', 'null'], enum: ['asc', 'desc', null]})
+  assert.deepEqual(props.until, {type: ['string', 'null'], enum: ['exit', null]})
+  assert.deepEqual(readArguments('{"mode":"content","order":null,"until":"exit"}', projected), {mode: 'content', until: 'exit'})
+
+  assert.deepEqual(readTokenUsage({inputTokens: 100, totalTokens: 140, cachedTokens: 80, cacheWriteTokens: 10, reasoningTokens: 25}),
+    {inputTokens: 100, totalTokens: 140, cachedTokens: 80, cacheWriteTokens: 10, reasoningTokens: 25})
+  assert.deepEqual(readTokenUsage({inputTokens: 100, totalTokens: 140, reasoningTokens: 999, cacheWriteTokens: -1}),
+    {inputTokens: 100, totalTokens: 140})
 })

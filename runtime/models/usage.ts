@@ -8,23 +8,42 @@ export function inputCapacity(contextTokens: number | undefined, outputTokens: n
   return contextTokens === undefined ? {} : {inputCapacity: Math.max(0, contextTokens - outputTokens)}
 }
 
-export type TokenUsage = Readonly<{inputTokens: number; totalTokens: number; cachedTokens?: number}>
+export type TokenUsage = Readonly<{
+  inputTokens: number
+  totalTokens: number
+  cachedTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+}>
 export const tokenUsageSchema: Schema = {anyOf: [{type: 'null'}, {type: 'object', additionalProperties: false,
   required: ['inputTokens', 'totalTokens'], properties: {
     inputTokens: {type: 'integer', minimum: 0}, totalTokens: {type: 'integer', minimum: 0},
     cachedTokens: {type: 'integer', minimum: 0},
+    cacheWriteTokens: {type: 'integer', minimum: 0},
+    reasoningTokens: {type: 'integer', minimum: 0},
   }}]}
 const contract = new Contract({input: tokenUsageSchema}, 8192)
 
+function boundedCount(value: unknown, maximum: number): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= maximum ? value : undefined
+}
+
 export function readTokenUsage(value: unknown): TokenUsage | null {
   if (!isObject(value)) return null
-  const {inputTokens, totalTokens, cachedTokens} = value
+  const {inputTokens, totalTokens, cachedTokens, cacheWriteTokens, reasoningTokens} = value
   if (typeof inputTokens !== 'number' || typeof totalTokens !== 'number'
     || !Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(totalTokens)
     || inputTokens < 0 || totalTokens < inputTokens) return null
-  const cached = typeof cachedTokens === 'number' && Number.isSafeInteger(cachedTokens) && cachedTokens >= 0 && cachedTokens <= inputTokens
-    ? cachedTokens : undefined
-  return {inputTokens, totalTokens, ...(cached !== undefined && {cachedTokens: cached})}
+  const cached = boundedCount(cachedTokens, inputTokens)
+  const cacheWrite = boundedCount(cacheWriteTokens, inputTokens)
+  const reasoning = boundedCount(reasoningTokens, totalTokens - inputTokens)
+  return {
+    inputTokens,
+    totalTokens,
+    ...(cached !== undefined && {cachedTokens: cached}),
+    ...(cacheWrite !== undefined && {cacheWriteTokens: cacheWrite}),
+    ...(reasoning !== undefined && {reasoningTokens: reasoning}),
+  }
 }
 
 // Missing measurement stays unknown. These are observed token counts, neither
@@ -33,7 +52,9 @@ export function tokenUsage(value: Value): TokenUsage | null {
   contract.input(value)
   const usage = value as TokenUsage | null
   if (usage && (!readTokenUsage(usage)
-    || usage.cachedTokens !== undefined && (!Number.isSafeInteger(usage.cachedTokens) || usage.cachedTokens > usage.inputTokens)))
+    || usage.cachedTokens !== undefined && boundedCount(usage.cachedTokens, usage.inputTokens) === undefined
+    || usage.cacheWriteTokens !== undefined && boundedCount(usage.cacheWriteTokens, usage.inputTokens) === undefined
+    || usage.reasoningTokens !== undefined && boundedCount(usage.reasoningTokens, usage.totalTokens - usage.inputTokens) === undefined))
     throw new Error('Invalid token usage')
   return usage
 }

@@ -13,16 +13,55 @@ export function completion(response: ServerResponse, model: string, delta: objec
 
 type ChatMessage = {role: string; content: string; tool_call_id?: string}
 
-// A native tool message has one metadata line. Its content, when present,
-// runs to the end of that message and may itself contain arbitrary lines.
+// A native tool message has one metadata line. Framed text sections (content,
+// stdout/stderr, entries, matches) follow the first newline without double-escaping.
 export function toolReceipt(text: string) {
   const end = text.indexOf('\n')
-  if (end < 0) return JSON.parse(text)
+  if (end < 0) {
+    const receipt = JSON.parse(text)
+    if (receipt.status === 'completed' && receipt.value && typeof receipt.value === 'object' && 'exitCode' in receipt.value) {
+      receipt.value.stdout ??= ''
+      receipt.value.stderr ??= ''
+    }
+    return receipt
+  }
   const receipt = JSON.parse(text.slice(0, end))
-  const separator = '\ncontent\n'
   assert.equal(receipt.status, 'completed')
-  assert.ok(text.startsWith(separator, end))
-  receipt.value.content = text.slice(end + separator.length)
+  const tagEnd = text.indexOf('\n', end + 1)
+  assert.ok(tagEnd > end)
+  const tag = text.slice(end + 1, tagEnd)
+  const body = text.slice(tagEnd + 1)
+  if (tag === 'content') {
+    receipt.value.content = body
+  } else if (tag === 'stdout') {
+    if (typeof receipt.value.stdoutChars === 'number') {
+      const len = receipt.value.stdoutChars
+      delete receipt.value.stdoutChars
+      receipt.value.stdout = body.slice(0, len)
+      assert.ok(body.startsWith('\nstderr\n', len))
+      receipt.value.stderr = body.slice(len + '\nstderr\n'.length)
+    } else {
+      receipt.value.stdout = body
+      receipt.value.stderr = ''
+    }
+  } else if (tag === 'stderr') {
+    receipt.value.stdout = ''
+    receipt.value.stderr = body
+  } else if (tag === 'entries') {
+    receipt.value.entries = body.split('\n').map(line => {
+      if (line.endsWith('/')) return {name: line.slice(0, -1), type: 'directory'}
+      if (line.endsWith('@')) return {name: line.slice(0, -1), type: 'symlink'}
+      if (line.endsWith('?')) return {name: line.slice(0, -1), type: 'special'}
+      return {name: line, type: 'file'}
+    })
+  } else if (tag === 'matches') {
+    receipt.value.matches = body.split('\n').map(line => {
+      const hit = /^([^:]+):(\d+):(.*)$/.exec(line)
+      return hit ? {path: hit[1], line: Number(hit[2]), text: hit[3]} : {path: line}
+    })
+  } else {
+    assert.fail('Unexpected tool receipt section: ' + tag)
+  }
   return receipt
 }
 

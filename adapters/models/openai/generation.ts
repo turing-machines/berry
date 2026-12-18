@@ -108,8 +108,16 @@ export class OpenAIGeneration implements Executor {
         }
         if (event.type === 'response.completed' || event.type === 'response.incomplete') {
           const measured = event.response.usage
-          if (measured) usage = readTokenUsage({inputTokens: measured.input_tokens, totalTokens: measured.total_tokens,
-            cachedTokens: measured.input_tokens_details?.cached_tokens})
+          if (measured) {
+            const inputDetails = measured.input_tokens_details as {cached_tokens?: number; cache_write_tokens?: number} | undefined
+            usage = readTokenUsage({
+              inputTokens: measured.input_tokens,
+              totalTokens: measured.total_tokens,
+              cachedTokens: inputDetails?.cached_tokens,
+              cacheWriteTokens: inputDetails?.cache_write_tokens,
+              reasoningTokens: measured.output_tokens_details?.reasoning_tokens,
+            })
+          }
           if (event.type === 'response.completed') {
             completed = event.response
             break
