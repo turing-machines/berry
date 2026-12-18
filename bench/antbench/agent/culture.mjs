@@ -12,14 +12,32 @@ HOME = os.path.expanduser('~')
 BODY = {'f': (1, 0), 'fl': (1, 1), 'l': (0, 1), 'bl': (-1, 1), 'b': (-1, 0), 'br': (-1, -1), 'r': (0, -1), 'fr': (1, -1), '0': (0, 0)}
 SENSED = ('+m', '-m', '+w', '-w', '+L', '-L', '+a', '-a', '?', 'k', '~')
 WAYS = list(BODY.values())[:8]
-# What every direction is worth to this ant, learned from every reading: a direction is worth
-# the speed the ant had along it, and the direction the ant pulled in without going that way
-# is worth less than nothing. What paid is learned fast and forgotten slowly.
-def learn(table, aim, velocity):
+QUANTITIES = ('far', 'speed', 'hold', 'wall', 'walls', 'sides', 'ahead', 'behind', 'load', 'loads', 'ants', 'lifters')
+# What every direction is worth to this ant, learned from every reading. The ant's model writes
+# a measure of how well things stand; a reading in which the measure rose while the ant moved
+# makes the way it moved worth more and the opposite way worth less, and the other way round
+# when it fell. Without a measure a direction is worth the speed the ant had along it. The
+# direction the ant pulled in without going that way is worth less than nothing. What paid is
+# learned fast and forgotten slowly.
+def learn(table, aim, velocity, change):
+    moved = snap(*velocity) if math.hypot(*velocity) > 0.03 else None
     for index, way in enumerate(WAYS):
         along = (velocity[0] * way[0] + velocity[1] * way[1]) / math.hypot(*way)
-        worth = -0.5 if way == aim and along < 0.03 else math.tanh(along / 0.05)
-        table[index] += (0.1 if way == aim or worth > table[index] else 0.02) * (worth - table[index])
+        if way == aim and along < 0.03: worth = -0.5
+        elif change is None: worth = math.tanh(along / 0.05)
+        elif moved == way: worth = change
+        elif moved == (-way[0], -way[1]): worth = -change
+        else: worth = 0.0
+        table[index] += (0.1 if way == aim or abs(worth) > abs(table[index]) else 0.02) * (worth - table[index])
+def gauge(text):
+    terms = []
+    for part in text.replace(',', ' ').split():
+        name, colon, weight = part.partition(':')
+        if name not in QUANTITIES: raise ValueError('unknown quantity: ' + part)
+        try: terms.append((name, float(weight) if colon else 1.0))
+        except ValueError: raise ValueError('a weight is a number: ' + part)
+    if len(terms) > 6: raise ValueError('a measure has at most six terms')
+    return terms
 def path(name): return os.path.join(HOME, name)
 def read(name, default=''):
     try:
@@ -55,10 +73,10 @@ def snap(x, y):
 def ray(index): return (math.cos(index * math.pi / 12), math.sin(index * math.pi / 12))
 
 if sys.argv[1] == 'write':
-    try: parse(sys.argv[2])
+    try: parse(sys.argv[2]); gauge(sys.argv[4])
     except ValueError as error:
         print(json.dumps({'ok': False, 'error': str(error)})); sys.exit(0)
-    write('rules.txt', sys.argv[2]); write('prefix.txt', sys.argv[3]); print(json.dumps({'ok': True}))
+    write('rules.txt', sys.argv[2]); write('prefix.txt', sys.argv[3]); write('gauge.txt', sys.argv[4]); print(json.dumps({'ok': True}))
 elif sys.argv[1] == 'stats':
     since = float(sys.argv[2]); rows = []
     for line in read('measure.jsonl').splitlines():
@@ -76,7 +94,8 @@ elif sys.argv[1] == 'stats':
     try: learned = json.loads(read('learned.json', '{}'))
     except ValueError: learned = {}
     print(json.dumps({'state': state, 'samples': len(rows), 'held': len(held), 'moving': sum(1 for row in held if row['v'] > 0.03),
-                      'first': held[0]['far'] if held else None, 'last': held[-1]['far'] if held else None, 'fired': fired, 'learned': learned,
+                      'first': held[0]['far'] if held else None, 'last': held[-1]['far'] if held else None,
+                      'gauge': [rows[0].get('p'), rows[-1].get('p')] if rows else None, 'fired': fired, 'learned': learned,
                       'true': {name: sum(1 for row in rows if name in row.get('c', '')) for name in 'HMSLWNA'},
                       'heard': [text for text, seen in heard.items() if state.get('t', 0) - seen < 60]}))
 else:
@@ -86,7 +105,7 @@ else:
     try: tables = json.loads(read('learned.json', '{}'))
     except ValueError: tables = {}
     tables = {key: tables[key] if isinstance(tables.get(key), list) and len(tables[key]) == 8 else [0.0] * 8 for key in ('holding', 'free')}
-    bent = {}; was = None
+    bent = {}; was = None; level = None; swing = 0.0; terms = None
     done = False
     while time.monotonic() < until:
         started = time.monotonic()
@@ -102,13 +121,28 @@ else:
             time.sleep(1); continue
         speed = math.hypot(*body['velocity']); holding = body['attached']
         stalled = stalled + 0.5 if holding and speed <= 0.03 else 0.0
-        state = 'holding' if holding else 'free'
-        if sent and was == state and sent[2] != (0, 0):
-            learn(tables[state], sent[2], body['velocity'])
-            write('learned.json', json.dumps({key: [round(worth, 3) for worth in table] for key, table in tables.items()}))
-        was = state
         walls = [(r['distance'], i) for i, r in enumerate(seen['rays']) if r['kind'] == 'wall']
         loads = [(r['distance'], i) for i, r in enumerate(seen['rays']) if r['kind'] == 'load']
+        state = 'holding' if holding else 'free'
+        sides = [sum(1 for _, i in walls if low <= i <= high) for low, high in ((3, 9), (15, 21))]
+        sizes = {'far': math.hypot(*body['odometry']), 'speed': speed, 'hold': 1.0 if holding else 0.0,
+                 'wall': min(walls)[0] if walls else 1.6, 'walls': len(walls), 'sides': min(sides),
+                 'ahead': sum(1 for _, i in walls if i <= 3 or i >= 21), 'behind': sum(1 for _, i in walls if 9 <= i <= 15),
+                 'load': min(loads)[0] if loads else 1.6, 'loads': len(loads), 'ants': len(near), 'lifters': sum(1 for ant in near if ant.get('lifting'))}
+        try: wanted = gauge(read('gauge.txt'))
+        except ValueError: wanted = []
+        if wanted != terms: terms = wanted; level = None; swing = 0.0
+        stands = sum(weight * sizes[name] for name, weight in terms) if terms else None
+        # A change in the measure counts against its usual size, so a measure in any units teaches alike.
+        change = None
+        if stands is not None and level is not None:
+            swing += 0.02 * (abs(stands - level) - swing)
+            change = math.tanh((stands - level) / (2 * swing)) if swing > 1e-6 else 0.0
+        level = stands
+        if sent and was == state and sent[2] != (0, 0) and (not terms or change is not None):
+            learn(tables[state], sent[2], body['velocity'], change)
+            write('learned.json', json.dumps({key: [round(worth, 3) for worth in table] for key, table in tables.items()}))
+        was = state
         tags = set()
         for ant in near:
             text = ant.get('advertisement')
@@ -159,7 +193,7 @@ else:
                 tool('advertise', json.dumps({'run_id': run, 'signal_seq': now['signal']['accepted_seq'] + 1, 'advertisement': show}))
             shown = show
         with open(path('measure.jsonl'), 'a') as log:
-            log.write(json.dumps({'t': t, 'h': int(holding), 'v': round(speed, 3), 'far': round(math.hypot(*body['odometry']), 3), 'r': chosen, 'c': ''.join(name for name in 'HMSLWNA' if facts[name])}) + '\\n')
+            log.write(json.dumps({'t': t, 'h': int(holding), 'v': round(speed, 3), 'far': round(math.hypot(*body['odometry']), 3), 'r': chosen, 'c': ''.join(name for name in 'HMSLWNA' if facts[name]), 'p': None if stands is None else round(stands, 3)}) + '\\n')
         time.sleep(max(0.05, 0.5 - (time.monotonic() - started)))
     print(json.dumps({'done': done}))
 `
@@ -175,11 +209,11 @@ function parsed(outcome) {
 /** Start a seat that writes, measures and shares its own rules. */
 export function culture(input) {
   return run({task: input.task, until: input.until, config: input.config, culture: input.culture,
-    rules: '', since: 0, windows: [], journal: [], trial: null, adopted: 0, revisions: 0, faults: 0, turn: Date.now() % 3})
+    rules: '', measure: '', since: 0, windows: [], journal: [], trial: null, adopted: 0, revisions: 0, faults: 0, turn: Date.now() % 3})
 }
 
 function finish(state) {
-  return {rules: state.rules, windows: state.windows, journal: state.journal, adopted: state.adopted, revisions: state.revisions}
+  return {rules: state.rules, measure: state.measure, windows: state.windows, journal: state.journal, adopted: state.adopted, revisions: state.revisions}
 }
 
 // The interpreter runs in slices, so that a slice that dies is replaced by the next.
@@ -190,7 +224,7 @@ function run(state) {
 export function running(step) {
   const state = {...step.state, slice: step.id}
   // An ant begins without rules, so its first act is to have some written.
-  if (!state.begun) return revise({...state, begun: true}, {heard: []}, {fired: {}, held: 0, samples: 0, moving: 0, ground: 0, learned: {}})
+  if (!state.begun) return revise({...state, begun: true}, {heard: []}, {fired: {}, held: 0, samples: 0, moving: 0, ground: 0, learned: {}, gauge: null})
   return state.timer ? attend(state) : clock(state)
 }
 
@@ -220,8 +254,9 @@ export function woke(step) {
     return {resume: measured, state: rest, wait: {operation: 'call', ...exec(['stats', String(rest.windowFrom ?? 0)])}}
   }
   const {revision, ...rest} = state, value = step.outcome.status === 'completed' ? step.outcome.value : null
-  if (!value || typeof value.rules !== 'string' || value.rules === rest.rules) return attend(note(rest, {kind: 'revision', verdict: 'none'}))
-  return put({...rest, proposal: {rules: value.rules.slice(0, 200), hypothesis: String(value.hypothesis ?? '').slice(0, 300)}})
+  const measure = typeof value?.measure === 'string' ? value.measure.trim().slice(0, 60) : rest.measure
+  if (!value || typeof value.rules !== 'string' || value.rules === rest.rules && measure === rest.measure) return attend(note(rest, {kind: 'revision', verdict: 'none'}))
+  return put({...rest, proposal: {rules: value.rules.slice(0, 180), measure, hypothesis: String(value.hypothesis ?? '').slice(0, 300)}})
 }
 
 function note(state, entry) {
@@ -238,27 +273,27 @@ function net(windows) {
   return windows.length ? Number(Math.abs(windows.reduce((sum, window) => sum + window.ground, 0) / windows.length).toFixed(3)) : null
 }
 
-function prefix(state, rules) {
-  const score = rules === state.rules ? earned(state) : null
-  return `${score ?? 'new'}|${rules}`
+function prefix(state, rules, measure) {
+  const score = rules === state.rules && measure === state.measure ? earned(state) : null
+  return `${score ?? 'new'}|${measure}|${rules}`
 }
 
 // Write a proposed or borrowed set of rules; the program refuses rules it cannot read.
 function put(state) {
-  return {resume: written, state, wait: {operation: 'call', ...exec(['write', state.proposal.rules, prefix(state, state.proposal.rules)])}}
+  return {resume: written, state, wait: {operation: 'call', ...exec(['write', state.proposal.rules, prefix(state, state.proposal.rules, state.proposal.measure), state.proposal.measure])}}
 }
 
 export function written(step) {
   const {proposal, ...state} = step.state, answer = parsed(step.outcome)
   if (!answer?.ok) {
-    const refused = note(state, {kind: proposal.from ? 'adoption' : 'revision', rules: proposal.rules, verdict: 'unreadable', error: answer?.error ?? null})
+    const refused = note(state, {kind: proposal.from ? 'adoption' : 'revision', rules: proposal.rules, measure: proposal.measure, verdict: 'unreadable', error: answer?.error ?? null})
     return refused.timer ? attend(refused) : clock(refused)
   }
-  const before = {rules: state.rules, ground: net(state.windows.slice(-2)) ?? 0, since: state.since}
-  const next = {...state, rules: proposal.rules, since: state.windows.length, changedAt: state.windows.length}
+  const before = {rules: state.rules, measure: state.measure, ground: net(state.windows.slice(-2)) ?? 0, since: state.since}
+  const next = {...state, rules: proposal.rules, measure: proposal.measure, since: state.windows.length, changedAt: state.windows.length}
   const later = proposal.from
-    ? note({...next, adopted: state.adopted + 1}, {kind: 'adoption', rules: proposal.rules, theirs: proposal.from})
-    : note({...next, revisions: state.revisions + 1, trial: before}, {kind: 'revision', rules: proposal.rules, hypothesis: proposal.hypothesis})
+    ? note({...next, adopted: state.adopted + 1}, {kind: 'adoption', rules: proposal.rules, measure: proposal.measure, theirs: proposal.from})
+    : note({...next, revisions: state.revisions + 1, trial: before}, {kind: 'revision', rules: proposal.rules, measure: proposal.measure, hypothesis: proposal.hypothesis})
   return later.timer ? attend(later) : clock(later)
 }
 
@@ -271,14 +306,14 @@ export function measured(step) {
   // by the end of the window, with its sign. Going back and forth earns nothing. Every ant on the load can
   // measure it, wherever it started and whichever way the load goes.
   const ground = stats.first === null ? 0 : (stats.last - stats.first) / minutes
-  const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired, learned: stats.learned, conditions: stats.true}
+  const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired, learned: stats.learned, conditions: stats.true, gauge: stats.gauge}
   state = {...state, windows: [...state.windows, window], windowFrom: stats.state.t}
   // A revision is judged by its first full window against the rules before it.
   if (state.trial && state.windows.length - state.changedAt >= 2) {
     const {trial, ...rest} = state
     if (Math.abs(window.ground) < trial.ground) {
-      return {resume: restored, state: note({...rest, rules: trial.rules, since: state.windows.length}, {kind: 'verdict', verdict: 'undone', ground: window.ground, before: trial.ground}),
-        wait: {operation: 'call', ...exec(['write', trial.rules, `new|${trial.rules}`])}}
+      return {resume: restored, state: note({...rest, rules: trial.rules, measure: trial.measure, since: state.windows.length}, {kind: 'verdict', verdict: 'undone', ground: window.ground, before: trial.ground}),
+        wait: {operation: 'call', ...exec(['write', trial.rules, `new|${trial.measure}|${trial.rules}`, trial.measure])}}
     }
     state = note(rest, {kind: 'verdict', verdict: 'kept', ground: window.ground, before: trial.ground})
   }
@@ -286,24 +321,24 @@ export function measured(step) {
   if (!state.trial && !state.revision) {
     const shown = new Map()
     for (const parts of stats.heard.map(text => text.split('|'))) {
-      if (parts.length < 2 || !parts[1]) continue
-      const offer = shown.get(parts[1]) ?? {rules: parts[1], score: null, ants: 0}
-      shown.set(parts[1], {...offer, ants: offer.ants + 1, score: Number.isFinite(Number(parts[0])) ? Math.max(Number(parts[0]), offer.score ?? 0) : offer.score})
+      if (parts.length < 3 || !parts[2]) continue
+      const offer = shown.get(parts[2]) ?? {rules: parts[2], measure: parts[1], score: null, ants: 0}
+      shown.set(parts[2], {...offer, ants: offer.ants + 1, score: Number.isFinite(Number(parts[0])) ? Math.max(Number(parts[0]), offer.score ?? 0) : offer.score})
     }
     const same = shown.get(state.rules)?.ants ?? 0, settled = state.rules === '' || state.windows.length - (state.changedAt ?? 0) >= 2
     const offers = [...shown.values()].filter(offer => offer.rules !== state.rules)
     // Rules a neighbour shows with a clearly better score are taken over as they are.
     const better = offers.filter(offer => offer.score !== null && offer.score > mine + state.culture.margin).sort((a, b) => b.score - a.score)[0]
-    if (better && settled) return put({...state, proposal: {rules: better.rules, from: better.score}})
+    if (better && settled) return put({...state, proposal: {rules: better.rules, measure: better.measure, from: better.score}})
     // Among rules that score no worse, an ant joins the larger group around it; between equals it joins every other time.
     const common = offers.filter(offer => (offer.score ?? 0) >= mine - state.culture.margin).sort((a, b) => b.ants - a.ants)[0]
     if (common && settled && (common.ants > same + 1 || common.ants === same + 1 && state.windows.length % 2 === state.turn % 2))
-      return put({...state, proposal: {rules: common.rules, from: common.score ?? 'unscored'}})
+      return put({...state, proposal: {rules: common.rules, measure: common.measure, from: common.score ?? 'unscored'}})
     // Without rules the model writes some. With the load getting nowhere it revises them, each ant on its own turn.
     const resting = net(state.windows.slice(-2)) <= state.culture.margin && state.windows.length - (state.changedAt ?? -9) >= 2
     if (state.rules === '' || resting && state.windows.length % 3 === state.turn) return revise(state, stats, window)
   }
-  return {resume: shown, state, wait: {operation: 'call', ...exec(['write', state.rules, prefix(state, state.rules)])}}
+  return {resume: shown, state, wait: {operation: 'call', ...exec(['write', state.rules, prefix(state, state.rules, state.measure), state.measure])}}
 }
 
 export function restored(step) {
@@ -321,12 +356,13 @@ function revise(state, stats, window) {
   const input = [
     'Task as the ant received it:', state.task, '',
     'Your rules now: ' + (state.rules || 'none yet'),
+    'Your measure now: ' + (state.measure || 'none yet') + (window.gauge ? `. Over the last window it went from ${window.gauge[0]} to ${window.gauge[1]}.` : ''),
     `Last window (${state.culture.windowMs / 1000} s): held the load in ${window.held} of ${window.samples} readings, the load moved in ${window.moving} of them, travel per minute ${window.ground}.`,
     ...fired,
     `Readings in which each condition held, of ${window.samples}: ` + JSON.stringify(window.conditions ?? {}),
     'What each body direction (f fl l bl b br r fr) is worth to the ant now, from -1 to 1: ' + JSON.stringify(window.learned ?? {}), '',
     'Your journal, oldest first:', ...(state.journal.slice(-12).map(entry => JSON.stringify(entry)).join('\n') || 'empty').split('\n'), '',
-    'Signals of nearby ants (score|rules|tag): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
+    'Signals of nearby ants (score|measure|rules|tag): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
   ].join('\n')
   return {resume: revising, state, wait: {operation: 'call.start', binding: 'revise', input, access: {calls: 3, timeout: state.culture.reviseMs, config: state.config}}}
 }

@@ -1,18 +1,21 @@
 ---
 name: revise
-description: Write or revise the rules one ant's reflexes follow, from what the rules earned.
+description: Write or revise the rules one ant's reflexes follow and the measure it learns by.
 kind: generation
 outputSchema:
   type: object
   additionalProperties: false
-  required: [hypothesis, rules]
+  required: [hypothesis, rules, measure]
   properties:
     hypothesis:
       type: string
       description: One sentence. What you change and what you expect it to do to the load.
     rules:
       type: string
-      description: The whole new set of rules in the rule language, at most 200 characters.
+      description: The whole new set of rules in the rule language, at most 180 characters.
+    measure:
+      type: string
+      description: The whole measure, terms of quantity:weight separated by spaces, at most 60 characters.
 ---
 You write the reflexes of one ant in a team. A small interpreter applies your rules twice a
 second to what the ant senses. You are called rarely: when the ant has no rules, or when the
@@ -36,21 +39,34 @@ way the ant is moving and `-m` the opposite. `+w` is towards the nearest wall a 
 `-w` away from it. `+L` and `-L` are towards and away from the nearest point of the load, `+a`
 and `-a` towards and away from the nearest ant. `?` is a random direction, held for five
 seconds. `k` keeps the command the ant already has. `~` is the direction the ant has learned
-pays best. The interpreter learns it at every reading, without you: a direction is worth the
-speed the ant had along it, the direction the ant pulled in without going that way loses worth,
-and the ant changes direction when another is clearly worth more. It learns one table for when
-it holds the load and one for when it does not, and forgets within about a minute. It learns
-what makes the ant move, not where the load must go: the way to the goal has to come from your
-rules. A direction that needs something the ant
-does not sense at that moment leaves the command as it is.
+pays best.
 
-Every ant's signal shows `score|rules|tag`: what its rules earned, the rules, and its tag. The
+The measure. The task tells you what the team must achieve. The ant cannot sense that, so you
+write a measure of how well things stand for the ant, from what it can sense, that rises as the
+team gets nearer to what the task asks. A measure is up to six terms `quantity:weight`, added
+up; a weight may be negative. Quantities: `far` the ant's distance from where it started.
+`speed` its speed. `hold` 1 while it holds the load. `wall` the distance to the nearest wall a
+ray meets, 1.6 when none. `walls` the number of its 24 rays that meet a wall. `sides` the
+smaller of the numbers of rays meeting a wall on its left and on its right. `ahead` and `behind`
+the rays meeting a wall in front of it and behind it. `load` the distance to the nearest point
+of the load a ray meets, 1.6 when none. `loads` the rays meeting the load. `ants` the ants in
+its view and `lifters` those of them lifting.
+
+The interpreter learns at every reading, without you. When the measure rose while the ant moved,
+the way it moved gains worth and the opposite way loses it; when the measure fell, the other way
+round. The direction the ant pulled in without going that way loses worth, and the ant changes
+direction when another is clearly worth more. It learns one table for when it holds the load and
+one for when it does not, and forgets within about a minute. A measure that rises whatever the
+team does teaches nothing.
+
+Every ant's signal shows `score|measure|rules|tag`: what its rules earned, its measure, the
+rules, and its tag. The
 score is the load's travel per minute while the ant held it: how much nearer to or farther from
 the ant's own start the load carried the ant, summed over the windows the rules have run. Going
-back and forth earns nothing. An ant takes over a neighbour's rules when they show
+back and forth earns nothing. An ant takes over a neighbour's rules and measure when they show
 a clearly better score, and otherwise joins the rules most of the ants around it follow, so
 rules you write can spread to the team. A revision
 that earns less than the rules before it is undone.
 
-Change one thing at a time and say what you expect. Your journal lists your earlier revisions
+Change one thing at a time, in the rules or in the measure, and say what you expect. Your journal lists your earlier revisions
 and what became of them; do not repeat one that was undone.
