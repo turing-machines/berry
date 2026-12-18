@@ -384,6 +384,50 @@ test('Shell reads existing session config from listSessionModels and persists co
   await run2
 })
 
+test('Shell falls back to chat and heals saved terminal routes when host suppresses a legacy workbench launcher', async t => {
+  const {createSurfaceFactory} = await import(new URL('../cli/shell/panes.mjs', import.meta.url).href)
+  const opened: string[] = []
+  const api = {
+    readSession: async () => ({status: 'waiting-for-input', agent: 'berry.shell', title: 'Legacy coding chat'}),
+    history: {readEntries: async () => ({session: 'sha256:legacy', revision: 1, entries: [], next: null})},
+    streamSessionEvents: async function* (_id: string, _opts: unknown, signal: AbortSignal) {
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once: true}))
+    },
+    listSessionModels: async () => ({
+      current: {provider: 'openai', model: 'gpt-6.2-astra'},
+      slots: {default: {slot: 'default', provider: 'openai', model: 'gpt-6.2-astra', source: 'runtime', pinned: false}},
+      models: [{provider: 'openai', model: 'gpt-6.2-astra', selected: true}],
+    }),
+  }
+  const factory = createSurfaceFactory(sdk, {
+    api,
+    defaultAgent: 'berry.code',
+    signal: t.signal,
+    host: {
+      available: true,
+      async openSession(sessionId: string) {
+        opened.push(sessionId)
+        return null
+      },
+    },
+  })
+  const surface = await factory.restore(['session', 'sha256:legacy', 'terminal'], t.signal)
+  assert.ok(surface)
+  assert.deepEqual(surface.route, ['session', 'sha256:legacy'])
+  const stop = new AbortController()
+  let lastDraw = ''
+  const running = surface.mount({
+    columns: 90, rows: 14, remember() {}, onResize: () => () => {},
+    draw(content: unknown, _cursor: unknown, footer: unknown) {lastDraw = JSON.stringify([content, footer])},
+    listen: () => () => {},
+  }, {setTitle() {}, notice() {}}, stop.signal)
+  await t.waitFor(() => assert.ok(lastDraw.includes('gpt-6.2-astra'), 'Expected chat surface draw: ' + lastDraw))
+  assert.deepEqual(opened, ['sha256:legacy'])
+  assert.deepEqual(surface.route, ['session', 'sha256:legacy'])
+  stop.abort()
+  await running
+})
+
 test('Shell reads history ahead of a touchpad fling and keeps its visible rows anchored', async t => {
   const {createChatController} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
   const stop = new AbortController()

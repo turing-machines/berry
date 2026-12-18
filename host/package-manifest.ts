@@ -35,6 +35,8 @@ export async function terminalLaunch(directory: string, root = dirname(directory
       throw error
     }
     const launch = JSON.parse(raw)
+    // Retired package-owned workbenches are not single-session terminal UIs.
+    if (launch?.workspace === true) return null
     if (!Array.isArray(launch?.command) || !launch.command.length || !launch.command.every((part: unknown) => typeof part === 'string'))
       throw new Error('Invalid terminal launch command')
     return {uiDir: directory, command: launch.command as string[]}

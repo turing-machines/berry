@@ -1836,3 +1836,35 @@ test('ModelDefaults persists default config across host restarts, inherits into 
     assert.equal(switchedHaiku.models[0]?.config, undefined)
   })
 })
+
+test('RuntimeHost suppresses legacy berry.shell and workspace terminal launchers while keeping single-session TUIs', {timeout: 15000}, async t => {
+  await withTempDir(async dir => {
+    const stateDir = join(dir, 'state')
+    const host = await RuntimeHost.open({id: 'terminal-launch', stateDir, database: join(stateDir, 'history.sqlite')}, t.signal)
+    t.after(() => host.close())
+    const deployPkg = async (folder: string, name: string, launch: Record<string, unknown>) => {
+      const root = join(dir, folder)
+      await mkdir(join(root, 'ui'), {recursive: true})
+      await writeFile(join(root, 'berry.json'), JSON.stringify({name, main: 'main.mjs#main', ui: 'ui'}))
+      await writeFile(join(root, 'main.mjs'), `export function main() {return {resume: done, state: null, wait: {operation: 'call', binding: 'io_read', input: {}}}}\nexport function done() {return 'ok'}\n`)
+      await writeFile(join(root, 'launch.json'), JSON.stringify(launch))
+      await writeFile(join(root, 'ui', 'app.mjs'), 'export {}\n')
+      await host.deploy(name, root, t.signal)
+    }
+    await deployPkg('legacy-shell', 'berry.shell', {command: ['node', 'app.mjs']})
+    await deployPkg('retired-workbench', 'acme/workbench', {workspace: true, command: ['node', 'app.mjs']})
+    await deployPkg('ordinary-tui', 'acme/tui', {command: ['node', 'app.mjs']})
+
+    const client = host.connect('operator', Number.MAX_SAFE_INTEGER)
+    t.after(() => client.dispose())
+    const legacyShell = await client.startSession({binding: 'berry.shell', input: null, persist: true, requestId: 'legacy-shell'}, t.signal)
+    const retiredWorkbench = await client.startSession({binding: 'acme/workbench', input: null, persist: true, requestId: 'retired-workbench'}, t.signal)
+    const ordinaryTui = await client.startSession({binding: 'acme/tui', input: null, persist: true, requestId: 'ordinary-tui'}, t.signal)
+
+    assert.equal(await host.sessionTerminalLaunch(legacyShell.sessionId, 'operator', t.signal), null)
+    assert.equal(await host.sessionTerminalLaunch(retiredWorkbench.sessionId, 'operator', t.signal), null)
+    const tuiLaunch = await host.sessionTerminalLaunch(ordinaryTui.sessionId, 'operator', t.signal)
+    assert.ok(tuiLaunch)
+    assert.deepEqual(tuiLaunch.command, ['node', 'app.mjs'])
+  })
+})

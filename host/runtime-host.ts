@@ -705,7 +705,10 @@ export class RuntimeHost {
   }
 
   async #packageTerminal(opened: OpenedPackage) {
-    if (!opened.manifest.ui || await hasWebInterface(join(opened.rootDir, opened.manifest.ui))) return null
+    // Historical berry.shell sessions predate the CLI workbench split, including
+    // archives written before launch.json marked workspace: true. Present them
+    // through the chat surface instead of spawning a nested legacy shell.
+    if (opened.manifest.name === 'berry.shell' || !opened.manifest.ui || await hasWebInterface(join(opened.rootDir, opened.manifest.ui))) return null
     return terminalLaunch(join(opened.rootDir, opened.manifest.ui), opened.rootDir)
   }
 
