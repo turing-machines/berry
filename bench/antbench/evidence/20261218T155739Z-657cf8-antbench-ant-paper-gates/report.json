@@ -1,0 +1,121 @@
+{
+ "validity": "degraded",
+ "success": false,
+ "gameSeconds": 3600,
+ "invalid": [],
+ "degraded": [
+  "Seat 1: its session ended 1949 s before the game did (Error)."
+ ],
+ "seats": [
+  {
+   "seat": 0,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 626,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 1,
+   "exit": null,
+   "outcome": "ended with Error",
+   "rounds": [],
+   "commandsApplied": 301,
+   "readiedAtDeadline": false,
+   "stoppedEarly": true,
+   "problems": [
+    "its session ended 1949 s before the game did (Error)"
+   ]
+  },
+  {
+   "seat": 2,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 762,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 3,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 576,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 4,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 626,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 5,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 566,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 6,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 752,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 7,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 601,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 8,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 688,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 9,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 722,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  }
+ ],
+ "notes": [],
+ "progress": {
+  "wayToGoal": 0.4271,
+  "gates": 0,
+  "gatesTotal": 2
+ },
+ "minimumSimSpeed": 0.993463,
+ "keyUsageUsd": 0.2194
+}

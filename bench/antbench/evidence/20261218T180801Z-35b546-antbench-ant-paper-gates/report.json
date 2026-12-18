@@ -1,0 +1,117 @@
+{
+ "validity": "valid",
+ "success": false,
+ "gameSeconds": 3600,
+ "invalid": [],
+ "degraded": [],
+ "seats": [
+  {
+   "seat": 0,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 764,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 1,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 657,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 2,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 668,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 3,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 896,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 4,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 884,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 5,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 488,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 6,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 817,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 7,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 871,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 8,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 956,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  },
+  {
+   "seat": 9,
+   "exit": 0,
+   "outcome": "completed",
+   "rounds": [],
+   "commandsApplied": 752,
+   "readiedAtDeadline": false,
+   "stoppedEarly": false,
+   "problems": []
+  }
+ ],
+ "notes": [],
+ "progress": {
+  "wayToGoal": 0.3345,
+  "gates": 0,
+  "gatesTotal": 2
+ },
+ "minimumSimSpeed": 0.992405,
+ "keyUsageUsd": 0.2061
+}

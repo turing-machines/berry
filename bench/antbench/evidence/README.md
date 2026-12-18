@@ -26,6 +26,9 @@ played before the launcher reported it, the same replay computed it afterwards.
 | `20261218T120143Z-712569` | text signals, shared rules, learning at every reading (exam 1) | `efac240` | degraded: one seat's session failed 1384 s before the end | 59.9%, 1 of 2 gates | $0.17 |
 | `20261218T130657Z-4a68c0` | text signals, shared rules, learning at every reading (exam 2) | `efac240` | valid | 42.4% | $0.12 |
 | `20261218T141216Z-d26b00` | text signals, shared rules, learning at every reading (exam 3) | `efac240` | valid | 43.3% | $0.10 |
+| `20261218T155739Z-657cf8` | text signals, shared rules, model-written measure (exam 1) | `ba6acc6` | degraded: one seat's session failed 1949 s before the end | 42.7% | $0.22 |
+| `20261218T170249Z-28da8d` | text signals, shared rules, model-written measure (exam 2) | `ba6acc6` | valid | 51.1% | $0.15 |
+| `20261218T180801Z-35b546` | text signals, shared rules, model-written measure (exam 3) | `ba6acc6` | valid | 33.5% | $0.21 |
 
 Not counted:
 
@@ -56,4 +59,8 @@ world counted a gate as cleared; it is also degraded, because seat 6's session f
 same `Runtime resource release is unconfirmed` and the team played its last 1384 s with nine
 ants. Three games per version do not separate the versions: 27.0%, 27.6% and 51.0% before,
 59.9%, 42.4% and 43.3% after.
+
+The three games of `ba6acc6` are the exam of the third round, unchanged between games: 42.7%,
+51.1% and 33.5%, no gate cleared. Letting the model write the learner's measure did not move the
+load farther than the fixed measure of `efac240` did.
 
