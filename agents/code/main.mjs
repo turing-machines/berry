@@ -24,12 +24,12 @@ async function watchOutput({sessionId, outcome}, ctx) {
 }
 
 /** One-shot request or continuing interactive coding session. */
-export async function main(input, ctx) {
+export async function main(input) {
   if (typeof input === 'string' && input.trim()) {
     const trimmed = input.trim()
     return {
       resume: singleDone, state: null,
-      wait: {operation: 'call', binding: 'assistant', input: {session: ctx.sessionId, message: trimmed}, io: {input: 'parent', output: 'parent'}},
+      wait: {operation: 'call', binding: 'assistant', input: trimmed, io: {input: 'parent', output: 'parent'}},
     }
   }
   return listen({lastCallId: null, messages: [], watches: {}})
