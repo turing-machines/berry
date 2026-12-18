@@ -28,7 +28,7 @@ const packages = {
   sdk: {description: 'Embed Berry execution or connect to your own runtime from Node.js.',
     sources: [sdkEntry.default + '.ts', sdkEntry.browser + '.ts', 'sdk/client/connection.ts', 'sdk/node/runtime.ts', 'adapters/http/problem-body.ts', 'server/routes.ts', 'adapters/audio/handshake.ts'],
     exports: {'.': sdkEntry, './connection': 'sdk/client/connection', './runtime': 'sdk/node/runtime', './problem': 'adapters/http/problem-body', './routes': 'server/routes', './audio': 'adapters/audio/handshake'}},
-  cli: {description: 'Run Berry agents locally.', sources: ['cli/main.ts', 'cli/local-server.ts', 'evals/worker.ts', 'adapters/storage/sqlite-worker.ts', 'adapters/computer/owner-worker.ts',
+  cli: {description: 'Run Berry agents locally.', sources: ['cli/main.ts', 'cli/local-server.ts', 'evals/worker.ts', 'adapters/storage/sqlite-worker.ts', 'adapters/workspace/search-worker.ts', 'adapters/computer/owner-worker.ts',
     'adapters/browser/server.mjs', 'adapters/pdf/worker.ts', 'adapters/models/gemini-live/worker.ts'], exports: {},
     runtime: {assets: ['mise.toml', 'cli/shell/ink.LICENSE', 'evals/agent', ...runnerBridges.map(file => 'adapters/runners/' + file)], bundledDependencies: []}},
 } as const

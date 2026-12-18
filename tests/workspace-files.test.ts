@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {Workspace} from '../adapters/workspace/workspace.ts'
+import {compileBytePrefilter, extractRequiredLiterals, matchesBytePrefilter} from '../adapters/workspace/search-literals.ts'
 import {formatPatch} from '../utils/workspace-patch.ts'
 
 test('file creation refuses an occupied destination before reading and preserves an intervening write', {timeout: 10000}, async t => {
@@ -460,4 +461,130 @@ test('a workspace publishes only edits to the observed version and refuses paths
   assert.ok(bigText.includes('\t\tgo(2);\n\t});\n\t// streamed beta\n'))
   assert.ok(!bigText.includes('\t\tgo(1);\n\t});\n\t// streamed'))
   assert.ok(!bigText.includes('\t\tgo(3);\n\t});\n\t// streamed'))
+})
+
+test('regex literal extraction and hybrid byte prefilter stay sound across escapes, quantifiers, modifiers and UTF-8', () => {
+  const literals = (pattern: string) => extractRequiredLiterals(pattern)?.map(buf => buf.toString('utf8'))
+  assert.deepEqual(literals('VarsWithSources|combine_vars\\('), ['VarsWithSources', 'combine_vars('])
+  assert.deepEqual(literals('uploads\\.(associate|dissociate|isOrphan|deleteFromDisk)'),
+    ['uploads.associate', 'uploads.dissociate', 'uploads.isOrphan', 'uploads.deleteFromDisk'])
+  assert.deepEqual(literals('removeCoverPicture\\(|file.delete =|upload_path.*files|relative_path.*assets/uploads'),
+    ['removeCoverPicture(', 'delete =', 'upload_path', 'assets/uploads'])
+  assert.deepEqual(literals('require\\([\'"\']\\.\\./api|User\\.exists'),
+    ["require('../api", 'require("../api', 'User.exists'])
+  assert.deepEqual(literals('(foo)?bar+'), ['bar'])
+  assert.deepEqual(literals('bar+baz'), ['bar'])
+  assert.deepEqual(literals('x(ab)+y'), ['xab'])
+  assert.deepEqual(literals('a{2}b'), ['aab'])
+  assert.deepEqual(literals('\\bdef\\s+validate_\\w+'), ['validate_'])
+  assert.equal(literals('(?i:foo)|bar'), undefined)
+  assert.equal(literals('foo|'), undefined)
+  assert.equal(literals('a?b*'), undefined)
+  assert.equal(literals('(?!secret).*'), undefined)
+  assert.equal(literals('a\\w+'), undefined)
+
+  // Both 1..3 needle SIMD Buffer.indexOf and >=4 needle latin1 Irregexp handle multibyte UTF-8 soundly.
+  const few = compileBytePrefilter('Résumé|🌊wave', true)
+  assert.equal(few?.kind, 'buffers')
+  assert.equal(matchesBytePrefilter(Buffer.from('hello Résumé world'), few!), true)
+  assert.equal(matchesBytePrefilter(Buffer.from('surf 🌊wave now'), few!), true)
+  assert.equal(matchesBytePrefilter(Buffer.from('plain ascii text'), few!), false)
+
+  const many = compileBytePrefilter('alphaOne|betaTwo|Résumé|🌊wave|gammaFive', true)
+  assert.equal(many?.kind, 'latin1')
+  assert.equal(matchesBytePrefilter(Buffer.from('prefix Résumé suffix'), many!), true)
+  assert.equal(matchesBytePrefilter(Buffer.from('go 🌊wave!'), many!), true)
+  assert.equal(matchesBytePrefilter(Buffer.from('nothing matches here'), many!), false)
+})
+
+test('parallel workspace search preserves deterministic cursors, skipped counts, live writes, cancellation and view lifetime', {timeout: 15000}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-fast-search-'))
+  const outside = await mkdtemp(join(tmpdir(), 'berry-fast-outside-'))
+  const workspace = new Workspace(root)
+  t.after(async () => {
+    await workspace.close()
+    await Promise.all([root, outside].map(dir => rm(dir, {recursive: true, force: true})))
+  })
+
+  // Create >32 directories and >160 files so Phase 2 parallel worker pool runs.
+  await writeFile(join(outside, 'secret.txt'), 'targetNeedle_99\n')
+  await symlink(outside, join(root, 'escaped-link'), 'junction')
+  await workspace.createDirectory('.git/objects', t.signal)
+  await workspace.write('.git/objects/decoy.txt', 'targetNeedle_99\n', undefined, t.signal)
+  await workspace.createDirectory('node_modules/dep', t.signal)
+  await workspace.write('node_modules/dep/decoy.js', 'targetNeedle_99\n', undefined, t.signal)
+
+  for (let g = 0; g < 20; g++) {
+    const dir = `g${String(g).padStart(2, '0')}`
+    await workspace.createDirectory(`${dir}/sub`, t.signal)
+    for (let f = 0; f < 8; f++) {
+      const lines = [`// file ${dir}/${f}`, `export const id = "${dir}_${f}"`]
+      if (g % 4 === 0 && f === 3) lines.push(`export function targetNeedle_${g}() { return upload_path + "/files" }`)
+      if (g % 5 === 0 && f === 5) lines.push(`// Résumé handler_${g}`)
+      await writeFile(join(root, dir, 'sub', `f${f}.ts`), lines.join('\n') + '\n')
+    }
+    if (g < 3) await writeFile(join(root, dir, 'sub', 'bin.dat'), Buffer.from([0x00, 0x01, 0x02]))
+    if (g >= 3 && g < 5) await writeFile(join(root, dir, 'sub', 'bad.utf8'), Buffer.from([0x61, 0xff, 0x62]))
+  }
+
+  // 4-branch regex with escapes + wildcards + multibyte UTF-8 hits latin1 Irregexp prefilter across parallel workers.
+  const regexQuery = 'targetNeedle_\\d+\\(|upload_path.*files|Résumé\\s+handler_\\d+|never_present_branch'
+  const full = await workspace.search('.', regexQuery, 'content', 100, t.signal, undefined, true)
+  assert.equal(full.matches.length, 9) // 5 targetNeedle/upload_path lines + 4 Résumé lines
+  assert.equal(full.skipped, 5) // 3 binary + 2 invalid UTF-8
+  assert.equal(full.next, null)
+  // Canonical sorted order across parallel workers
+  assert.deepEqual(full.matches.map(m => m.path), [...full.matches.map(m => m.path)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0))
+
+  // Multi-page pagination (limit=2) must reproduce identical matches and total skipped count.
+  const paged: typeof full.matches[number][] = []
+  let cursor: string | undefined
+  let pagedSkipped = 0
+  let pageCount = 0
+  for (;;) {
+    pageCount++
+    const page = await workspace.search('.', regexQuery, 'content', 2, t.signal, cursor, true)
+    paged.push(...page.matches)
+    pagedSkipped += page.skipped
+    cursor = page.next ?? undefined
+    if (!cursor) break
+    assert.ok(pageCount < 20)
+  }
+  assert.deepEqual(paged, full.matches)
+  assert.equal(pagedSkipped, full.skipped)
+
+  // Path mode over parallel tree + cursor pagination.
+  const pathFull = await workspace.search('.', 'f7\\.ts$', 'path', 100, t.signal, undefined, true)
+  assert.equal(pathFull.matches.length, 20)
+  const pathP1 = await workspace.search('.', 'f7\\.ts$', 'path', 7, t.signal, undefined, true)
+  assert.equal(pathP1.matches.length, 7)
+  assert.ok(pathP1.next)
+  const pathRest = await workspace.search('.', 'f7\\.ts$', 'path', 100, t.signal, pathP1.next, true)
+  assert.deepEqual([...pathP1.matches, ...pathRest.matches], pathFull.matches)
+
+  // Live writes are immediately visible with zero stale cache.
+  await workspace.write('g19/sub/live.ts', 'export const brand_new_live_token = 1\n', undefined, t.signal)
+  const live = await workspace.search('.', 'brand_new_live_token', 'content', 10, t.signal)
+  assert.deepEqual(live.matches.map(m => m.path), ['g19/sub/live.ts'])
+
+  // Concurrent searches + mid-flight cancellation do not interfere with sibling searches.
+  const aborted = new AbortController()
+  aborted.abort(new Error('cancelled'))
+  const [okA, okB, failed] = await Promise.allSettled([
+    workspace.search('.', 'brand_new_live_token', 'content', 10, t.signal),
+    workspace.search('.', regexQuery, 'content', 100, t.signal, undefined, true),
+    workspace.search('.', 'brand_new_live_token', 'content', 10, aborted.signal),
+  ])
+  assert.equal(okA.status, 'fulfilled')
+  assert.equal(okB.status, 'fulfilled')
+  assert.equal(failed.status, 'rejected')
+  assert.equal((okB as PromiseFulfilledResult<typeof full>).value.matches.length, 9)
+
+  // Closing a borrowed selected view leaves the owning Workspace's search pool usable.
+  const selected = await workspace.select('g00')
+  const sub = await selected.search('.', 'targetNeedle_0', 'content', 10, t.signal)
+  assert.equal(sub.matches.length, 1)
+  await selected.close()
+  const afterSelectedClose = await workspace.search('.', 'brand_new_live_token', 'content', 10, t.signal)
+  assert.equal(afterSelectedClose.matches.length, 1)
 })
