@@ -26,6 +26,7 @@ From a project directory, run `berry run .` to follow the agent. Add an option o
 | --- | --- |
 | Follow an ordinary session | `berry run .` |
 | Keep its result and history across restarts | `berry run . --persist` |
+| Save the session and record workspace deltas for isolated forks | `berry run . --record-workspace` |
 | Leave it running and get its ID immediately | `berry run . --background` |
 | Do both | `berry run . --persist --background` |
 | Get a receipt for an installed binding | `berry session start NAME --persist --input INPUT --json` |
@@ -49,7 +50,7 @@ Use the ID from the start command wherever you see `SESSION_ID`. Find it again w
 
 **Open the agent’s interface.** Use `berry session open SESSION_ID` to return to a running session. A web app opens in your browser. A live terminal
 interface opens in your current terminal, where you can press `Ctrl+]` to
-disconnect. A running terminal interface keeps its draft while detached. [Berry Shell](/shell#navigate-and-resume) also saves its workspace locally.
+disconnect. A running terminal interface keeps its draft while detached. [Berry Shell](/shell#navigate-and-resume) also persists its workbench layout locally in `shell.sqlite`, separate from individual sessions.
 
 **Text sessions.** When the agent has no terminal or web interface, the same
 command replays recorded output and follows new output as it arrives. In an interactive
@@ -92,13 +93,26 @@ search, read or export the session history. Use a position returned for that ses
 ```sh
 berry history search SESSION_ID "deadline"
 berry history entries SESSION_ID --from POSITION
+berry history entries SESSION_ID --ancestors
 berry session export SESSION_ID history.jsonseq
 ```
 
-An export writes an RFC 7464 JSON sequence at one history revision, with start
+Pass `--ancestors` to include shared ancestor history up to each fork with the original call and thread IDs. An export writes an RFC 7464 JSON sequence at one history revision, with start
 and end records, the original entry positions and file references.
 
 For a retained value, read `berry history entries SESSION_ID --json`. Find the entry with the value you want, then copy its `position` and the string in the value’s `$ref` field. Use `berry history value SESSION_ID POSITION REF` for JSON. For an attached file, copy its `$ref` and the position of the message that published it, then use `berry history file SESSION_ID POSITION REF saved.bin`. Choose a new file name. A reference is scoped to the session and the position that published it.
+
+## Fork a saved session
+
+Branch a persistent session at a committed history position without altering the original run. The new persistent session shares the immutable journal prefix up to that point, even if the parent session is later deleted.
+
+```sh
+berry session fork SESSION_ID --from POSITION --json
+```
+
+By default, a fork continues execution from that position (`mode: "continue"`). Add `--call-only` (`mode: "call"`) to repeat only the selected call with its recorded input and `State`. Use `--binding` (and optional `--export`) to supply a replacement entry, `--title` to name the branch, and `--request-id` to make the fork retryable. Re-executing bindings that may have external effects requires explicit `--allow-effects`.
+
+To give forks an isolated copy of the project files as they stood at the branch point, start the original session with `--record-workspace` (which implies `--persist` and records workspace changes, including hidden files). Inspect the full lineage of a forked session with `berry history entries FORK_SESSION_ID --ancestors`. [HTTP fork operation](/reference/http#session-lifecycle)
 
 ## Stop a session
 

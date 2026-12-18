@@ -1,32 +1,56 @@
 ---
+updated: "2026-12-17"
 title: Berry Shell
-description: Work with chats, documents, processes and packages in the two-pane terminal.
+description: Two-pane terminal workbench for chats, files, terminals, packages and runtime settings.
 ---
 
-In an interactive terminal, run `berry` in your project to open the coding agent. From the Berry repository root, `npm run cli` starts the same Shell. With no model configured, Shell opens **Providers** so you can [connect your own key](/quickstart#connect-your-model).
+In an interactive terminal, run `berry` in your project to open **Berry Shell**. From a Berry repository checkout, `npm run cli` starts the same Shell against an isolated per-checkout development profile. With no generation model configured on a local runtime, Shell opens **Providers** so you can [connect your own key or subscription](/quickstart#connect-your-model). An installed Shell also checks for updates and finishes any pending compatible update before opening.
 
-The left pane opens the chat. Use the other pane to inspect sessions, packages, workspace files or a live terminal while the conversation continues. Type `/` in the composer to browse the command menu. Type any part of a name to narrow that list. Select `/runtime` for runtime settings or `/help` for the available commands.
+Berry Shell (`cli/shell/`) is the CLI’s terminal workbench, separate from the coding agent. The CLI owns the two-pane layout and the operator connection, so browsing workspace files, managing runtime settings, providers, models, secrets and packages, inspecting or controlling sessions, and attaching live terminals work without starting an agent session.
+
+The default coding agent is **Berry Code** (`berry.code`, in `agents/code/`). Shell opens a **New chat** pane on the left and **Sessions** on the right. Sending a message deploys `berry.code` on the local runtime if needed and starts a persistent `berry.code` session. Each conversation runs on its own admitted package: launch any other installed package from **Packages** or reopen any run from **Sessions**. You can also run Berry Code outside Shell with `berry run berry.code` (interactive or one-shot with `--input "…"`) or through the [SDK](/sdk).
+
+Type `/` in the composer to browse the command menu, and type any part of a name to narrow it. Select `/runtime` for runtime settings or `/help` for a quick hint.
 
 ## Navigate and resume
 
-Use `/sessions`, `/files` or `/packages` to open a panel. In split view, an already visible panel receives focus. When the chat fills the terminal or the opposite pane holds a chat or a terminal, the new screen opens over the calling chat. Esc goes back within the selected screen. At its root, Esc opens a menu over the same pane. Enter selects a screen and Esc dismisses the menu. During an agent reply, the first Esc interrupts it. `/new` opens a persistent Shell session and `/quit` exits the workbench. The local Shell saves workspace state, including pane routes, chat drafts and scroll positions. Use `berry session open SESSION_ID` to reopen a retained session.
+Use `/sessions`, `/files`, `/packages`, `/chat` or `/terminal` to open a panel (`/files` and `/terminal` require a local host). Use `/stop SESSION` or `/stop all` to stop active sessions. In split view, opening an already visible panel focuses it. When the chat fills the terminal or the opposite pane holds a chat or terminal, the new panel opens over the calling chat.
 
-Ctrl+F1 shows or hides the left pane and Ctrl+F2 the right. Ctrl+P toggles the pane opposite the cursor. Tab or `/focus` switches focus when both panes are open. Use `/zoom` to toggle the opposite pane. Ctrl+O hides the panels and opens the workspace terminal when available. Press Ctrl+O again to return to the same layout. Hidden chats, file selections and terminal processes stay open.
+During an agent reply, the first `Esc` (or `Ctrl+C`) interrupts the active turn. Otherwise `Esc` dismisses menus, steps back within a screen and, at a pane’s root, opens **Choose panel** over that pane. `Enter` selects a screen and `Esc` dismisses the popup.
 
-Scroll up with a touchpad, wheel or Page Up. Shell shows recent messages first and reads older history in the background. Incoming output and earlier pages preserve your reading position. End or **Jump to latest** above the composer returns to the newest message. Send a clarification in the same conversation while the agent is working.
+`/new` opens a fresh chat pane and starts a persistent `berry.code` session immediately without restarting Shell. `/quit`, `Alt+Q` or `Ctrl+]` exits Shell. On a local runtime, Shell saves its workbench layout independently in `shell.sqlite` — including pane routes, focus, theme, `berry.code` model and effort preferences, chat drafts, expanded tool blocks and scroll positions — separate from individual agent sessions. Use `berry session open SESSION_ID` to reopen a retained session outside Shell.
+
+The bottom compositor bar is clickable and maps to keyboard shortcuts:
+
+- `Ctrl+F1` shows or hides the left pane, and `Ctrl+F2` the right.
+- `Ctrl+P`, `Alt+Z` or `/zoom` toggles the opposite pane.
+- `Tab`, `Alt+Left`, `Alt+Right` or `/focus` switches focus between open panes.
+- `Ctrl+O` hides the panels to open the workspace terminal behind them; press `Ctrl+O` again to restore the same layout.
+- `Alt+T` opens a terminal, `Alt+S` opens Sessions, and `Alt+Q` or `Ctrl+]` exits Shell.
+
+Hidden chats, file selections and terminal processes stay open. Inside list panels (**Files**, **Sessions**, **Packages**, **Runtime**), use `Ins` or `Space` to mark items for batch actions, `F3` to view or inspect, `F5` to send a file preview or session reference to the opposite chat (or open in the opposite pane), `F6` to stop selected session(s), `F7` for package deployment history, `F8` to delete or remove with confirmation, `Ctrl+Q` to toggle live quick-view preview in the opposite pane, and `Ctrl+R` to refresh.
+
+Scroll up with a touchpad, wheel or `Page Up` (and `Ctrl+Home` for the start). Shell shows recent messages first and reads older history in the background while preserving your reading position. Press `End`, `Ctrl+End` or click **Jump to latest** above the composer to return to the newest message. Send a clarification in the same conversation while the agent is working. Shell applies the viewing terminal’s color preference independently of whether the local runtime was launched with `NO_COLOR`.
 
 ## Documents and terminals
 
-Use `/view PATH` or open a file in the Files panel. In a Markdown document, click a link or press Enter to choose one by its address. Relative links start at the document’s directory. Files, directories linked with a trailing slash, and `#heading` links open in the same pane; Esc returns to your reading position. Activating an HTTP or HTTPS link copies its address rather than launching a browser on the runtime host. Drag to select and copy text without following a link.
+Use `/view PATH` or open a file in the **Files** panel. In a Markdown document, click a link or press `Enter` to choose one by its address. Relative links start at the document’s directory. Files, directories linked with a trailing slash, and `#heading` links open in the same pane; `Esc` returns to your reading position. Activating an HTTP or HTTPS link copies its address rather than launching a browser on the runtime host. Drag to select and copy text without following a link. Berry Code can also share a workspace document directly into the opposite pane with `show_document` and monitor background sessions with `watch_session`.
 
 For a PDF, the agent can read the document, render selected pages as images and edit a retained copy. Inspect the result before exporting it to a workspace path. [Host tools](/external-tools)
 
-`/terminal` opens a terminal. A terminal has its own ID, screen and process. A command that needs a visible interactive screen, such as a text editor, belongs in that terminal. A command run through `computer_exec` can instead return captured output and accept later stdin through `computer_write_stdin`.
+`/terminal` or `Alt+T` opens an interactive PTY terminal. Each terminal has its own ID, virtual screen and process, co-owned with the host so agents with terminal grants can inspect or drive it through `terminal_list`, `terminal_open`, `terminal_read`, `terminal_type` and `terminal_close`. While you hold input focus (`held: true`), the agent cannot type into that terminal. A command that needs a visible interactive screen, such as a text editor or dev server, belongs in a terminal. A command run through `computer_exec` instead captures stdout/stderr and can accept later stdin through `computer_write_stdin`.
 
 ## Models and packages
 
-Before you send anything, the chat footer shows the model, reasoning effort, token counts and local workspace path. An empty Chat panel previews the locally configured generation default without creating a session or testing the provider connection. If a provider publishes its own catalog and the model is not yet known, the footer shows **Runtime default**. The runtime can issue the session ID before the first message reaches a provider. The first message that needs the model reports any connection error. `/new` opens an editable chat while the runtime creates its persistent session. The footer then follows that session’s settings and usage.
+Before you send anything, the chat footer shows the effective model, reasoning effort, token counts and local workspace path. An empty **New chat** previews the locally configured generation default — overlaid with any saved Shell-level `berry.code` model or effort preference — without creating a session or testing the provider connection. If a connected provider publishes its own catalog and the default model is not yet known, the footer shows **Runtime default**. Sending the first message admits the session and reports any connection error. `/new` opens an editable chat while the runtime creates its persistent session, and the footer then follows that session’s live settings and usage.
 
-Use `/model` for the session’s model slots, `/model reset` to restore the baseline model, `/effort` for supported reasoning settings and `/theme` to preview a terminal theme.
+Use `/model` for the session’s model slots, `/model reset` to restore the baseline model, `/effort` for supported reasoning settings and `/theme` to preview and select a terminal color theme. On a `berry.code` chat, changing `/model` or `/effort` updates the active session and saves that preference in `shell.sqlite` for future new `berry.code` chats without mutating the runtime-wide default. Choosing a new runtime default generation model under `/runtime` clears a saved Shell model override so new chats follow the new runtime default.
 
-Open `/runtime` for a dialog centered over both panes. Under **Configuration**, edit values, use Space to toggle switches, then Tab to **Save** or **Cancel**. Esc discards the configuration draft. Under **Providers**, choose a provider to add a named API key, replace or remove it, or activate a saved connection. OpenAI also offers **Sign in with ChatGPT**. Choose a runtime default under **Model** for its kind. The picker shows the selected model with an asterisk and lists each model alongside its provider. Use the Packages panel to inspect or run a deployment. A package launch starts a separate session. Find it in `/sessions` to follow progress or reopen its interface. [Model settings](/models) · [Package management](/packages#manage-deployments)
+Open `/runtime` for a modal dialog centered over both panes:
+
+- **Configuration** — Edit runtime limits and compaction values, use `Space` to toggle switches, then `Tab` to **Save** or **Cancel** (`Esc` discards the draft).
+- **Providers** — Choose a provider to add a named API key, replace, rename or remove it, or activate a saved connection. OpenAI also offers **Sign in with ChatGPT**.
+- **Model** — Choose the runtime default for each model kind (`generation`, `classification`, `embedding`). The picker marks the active choice with an asterisk and lists each model alongside its provider.
+- **Set secret** and listed secrets — Add runtime environment secrets through a masked prompt that writes straight to the host vault, bypassing session history, or remove selected secrets with `F8`.
+
+Use the **Packages** panel to inspect (`F3`), launch in the current pane (`Enter`) or opposite pane (`F5`), view deployment history and roll back (`F7`), or remove (`F8`) a deployment. Each package launch starts a separate session that you can follow or reopen from `/sessions`. [Model settings](/models) · [Package management](/packages#manage-deployments)

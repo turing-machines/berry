@@ -2,7 +2,7 @@
 
 ## Check out the sources
 
-For the coding agent alone, follow [Run from source](README.md#run-from-source). Development, UI builds and documentation also use Berry UI. Clone Berry with `--recurse-submodules` or run the following at the Berry root to check out the pinned UI revision.
+To run Berry Shell and Berry Code from source alone, follow [Run from source](README.md#run-from-source). Development, UI builds and documentation also use Berry UI. Clone Berry with `--recurse-submodules` or run the following at the Berry root to check out the pinned UI revision.
 
 ```sh
 git submodule update --init --checkout berry-ui
@@ -26,7 +26,7 @@ The install command includes the runtime and prepares native dependencies. The e
 
 ## Run the source CLI
 
-Use a fresh profile to keep test data, runtime selection and provider settings separate from an installed Berry. In a POSIX shell at the root, run
+Running `npm run cli` from a checkout automatically isolates its runtime profile per checkout (separate from an installed Berry and other worktrees). Set `BERRY_CONFIG_DIR` explicitly when you want a blank disposable profile for a test. In a POSIX shell at the root, run
 
 ```sh
 export BERRY_CONFIG_DIR="$(mktemp -d)"
@@ -40,7 +40,7 @@ $env:BERRY_CONFIG_DIR = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().
 npm run cli
 ```
 
-Shell opens **Providers** on a fresh profile. [Connect a model](README.md#connect-your-model) or press Esc twice to explore files and terminals without sending a model request. Type `/quit` to exit. To stop the local test host, run `npm run cli -- runtime stop` in the same terminal.
+Shell opens **Providers** on a fresh profile. [Connect a model](README.md#connect-your-model) or press Esc twice to explore files, sessions, packages and terminals without starting an agent session or sending a model request. Type `/quit` or press `Alt+Q` to exit. To stop the local test host, run `npm run cli -- runtime stop` in the same terminal.
 
 To explore the [Berry UI components](berry-ui/), run `npm run ui:showcase` at the Berry root and open the URL it prints. The [documentation guide](docs/README.md) covers the site build and preview.
 

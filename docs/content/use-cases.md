@@ -17,8 +17,8 @@ description: Choose an execution pattern for the work your agent needs to do.
 
 The host supplies each model, external connection and execution environment. Declare the operations the agent needs and grant them on the runtime where the session will run. [Models and tools](/models#give-the-agent-a-tool)
 
-## Clodex coding agent
+## Berry Code coding agent
 
-[Clodex](https://github.com/turing-machines/berry/tree/main/agents/clodex) runs a coding session with a separate read-only reviewer. Follow the main routine in `session.mjs`, the coding instructions in `clodex.md` and the reviewer in `review.md`. The [Clodex engineering article](https://strawberry.ai/engineering/clodex/) describes the original implementation and the 1,000-session stress test.
+[Berry Code](https://github.com/turing-machines/berry/tree/main/agents/code) (`berry.code`) is the default coding agent shipped with Berry. Its coordinator in `main.mjs` handles both one-shot string prompts and continuing interactive sessions — forking the previous generation snapshot across turns, forwarding mid-turn clarifications through `call_send`, asynchronously naming tasks with `title.md`, sharing workspace documents with `show_document` and watching background sessions with `watch_session`. The streaming routine in `assistant.md` declares workspace file, `computer_exec`, PDF, web, interactive PTY terminal, package, session, runtime, `berry.skills` and `berry.mcp` tools. [Berry Shell](/shell) (`cli/shell/`) hosts `berry.code` in its Chat pane while keeping layout, files, terminals and runtime management outside the agent session.
 
 For other ways to coordinate agents, compare the [agent design patterns](/reference/patterns).

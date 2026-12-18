@@ -12,7 +12,7 @@ description: Find out what happened and when it is safe to retry.
 | The start reply was lost | Recover the receipt with the original `--request-id`, input, files and options. [Retry rules](/recovery) |
 | The CLI printed an ID but no result | Check `berry session read SESSION_ID --json`. Background launches and `session start` return on acceptance. Use `--persist` at launch to retain the result. |
 | A tool result is marked `partial` | Read the remaining pages with [`context_read`](/tools#call-context) using the call ID and byte offset. |
-| A search page has no matches | For `files_search`, pass `next` as `cursor` until it is `null` and check `skipped`. For history search, check [coverage](/tools#history). |
+| A search page has no matches | For `files_search`, keep `query`, `mode` and `regex` unchanged, pass `next` as `cursor` until it is `null` and check `skipped`. For history search, check [coverage](/tools#history). |
 | Wait timed out | Run `berry session read SESSION_ID`. Work can continue after the client stops waiting. |
 | Waiting for input | Run `berry session input write SESSION_ID --input Hello`. |
 | A call failed | Read the outcome with `berry session read SESSION_ID --json` and inspect `berry history entries SESSION_ID`. |

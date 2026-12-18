@@ -9,4 +9,4 @@ The `berry.skills` package discovers and reads [Agent Skills](https://agentskill
 | `skill_author` | Create a workspace skill with its name, description and body. |
 | `skill_check` | Validate a workspace `SKILL.md`. |
 
-Declare the package directory in `dependencies` and list the entries the calling routine needs under `tools`. [Berry Shell's manifest](../../agents/shell/berry.json) shows the relative path from the Shell package. Edit a built-in skill in its own directory. [Authoring packages](/packages)
+Declare the package directory in `dependencies` and list the entries the calling routine needs under `tools`. [Berry Code's manifest](../../agents/code/berry.json) shows the relative path from the Berry Code package. Edit a built-in skill in its own directory. [Authoring packages](/packages)

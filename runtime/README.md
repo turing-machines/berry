@@ -23,9 +23,9 @@ resource requires a grant. The same engine runs locally and on managed hosts.
 
 ## Find the code
 
-- [Control](control/) admits sessions and calls. [Linking](linking/) validates operation contracts and call bindings.
-- [History and State](history/) commit accepted transitions. [Memory](memory/) addresses immutable values. [Ports](io/) carry ordered messages.
-- [Routines](routines/) execute generation and classification in process using the kernel's executor contract. [Models](models/) define the shared turn, epoch and model exchange contracts; [Context](context/) owns paging and compaction. The kernel records and restores model exchanges without loading the routine executors.
+- [Control](control/) admits sessions and calls, branches durable sessions at committed history positions, enforces grants on pure observation and effectful executors, and admits atomic tool batches. [Linking](linking/) validates operation contracts and call bindings.
+- [History and State](history/) commit accepted transitions, coalesce disjoint intra-session journal writes, and share immutable journal prefixes across forked sessions. [Memory](memory/) addresses immutable values. [Ports](io/) carry ordered messages.
+- [Routines](routines/) execute generation and classification in process using the kernel's executor contract. [Models](models/) define the shared turn, epoch, model exchange and extended `TokenUsage` contracts; [Context](context/) owns paging and compaction. The kernel records and restores model exchanges without loading the routine executors.
 - The [Markdown runner](../adapters/runners/md-v1.ts) parses a package file into a routine specification. The other [runners](../adapters/runners/) launch JS/TS, Python and custom entrypoints over the process protocol.
 
 [Run a session](../docs/content/sessions.md) · [Recovery guarantees](../docs/content/recovery.md) · [Embed Berry in Node.js](../sdk/node/runtime.ts)

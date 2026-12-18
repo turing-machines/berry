@@ -36,7 +36,7 @@ Use the [native tool reference](/tools) for operations provided by the runtime. 
 
 ## Start here
 
-1. [Open Berry Shell](/quickstart). Run the coding agent from source and connect your own model provider.
+1. [Install Berry and open Shell](/quickstart). Connect your model provider and work in the terminal workbench with Berry Code, or run from source.
 2. [Build an agent](/routines). Give a model a structured task, call a helper or wait for a human reply.
 3. [Integrate with your application](/sdk). Start a session from TypeScript or Python, save the receipt and follow events. For a browser interface, use the [web chat project](/quickstart#try-the-web-chat).
 4. [Recover a session](/recovery) and [operate its host](/hosting). Choose a durable store, grant access and inspect uncertain external actions before retrying.

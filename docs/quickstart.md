@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Launch Berry Shell, connect your model and give the coding agent a project.
+description: Install Berry, open Berry Shell, connect your model and run Berry Code or another agent.
 ---
 
 ## Set up with your coding agent
@@ -20,13 +20,13 @@ In **Providers**, choose how to connect.
 - **Subscription** — Select **OpenAI** → **Sign in with ChatGPT** and complete sign-in in your browser.
 - **API key** — Choose your provider, select **Add API key**, name the connection and save your key.
 
-Pick a model if prompted. Press Esc until you see the chat.
+Pick a model if prompted. Press Esc until you see the chat. Send a message to start a persistent **Berry Code** (`berry.code`) session, or press `Esc` at the chat root to switch panels without starting a session.
 
-Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
+Type `/quit` or press `Alt+Q` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`. To run Berry Code directly on a one-shot prompt from the command line, run `berry run berry.code --input "Summarize this repository"`.
 
 ## Run from source
 
-To run Shell from a checkout, use Git and Node.js 26.13.0.
+To run Shell from a checkout, use Git and Node.js 26.13.0. Each source checkout automatically uses its own isolated development profile, separate from an installed Berry.
 
 ```sh
 git clone https://github.com/turing-machines/berry.git
@@ -59,7 +59,7 @@ In the browser, attach a text file containing “The release review begins on Th
 
 To try public web research, ask “How far ahead can NOAA forecast the northern lights?” The report can cite the sources the search and download providers make available.
 
-For a terminal workspace with chat, documents and live terminals, [open Berry Shell](/shell).
+For the two-pane terminal workbench with chats, workspace files, live terminals and runtime settings, [read the Berry Shell guide](/shell).
 
 Other ready-to-run projects live under `examples/` and `agents/` in the same repository.
 

@@ -33,7 +33,7 @@ The Echo starter declares `"main": "MAIN.mjs#echo"`. Calling `example.echo` runs
 
 ## Use a package by name
 
-The web chat declares `"berry.ui": "../../packages/ui"` under `dependencies`. A Markdown routine can list `berry.ui/gen_ui` in `tools` to offer that entry, or `berry.ui` to offer the dependency's named entries. Use a single qualified entry to restrict what the model sees. Each dependency resolves its own imports. Installing a package on the host does not make it an implicit dependency. [Web chat quickstart](/quickstart#try-the-web-chat)
+The web chat declares `"berry.ui": "../../packages/ui"` under `dependencies`. A Markdown routine can list `berry.ui/gen_ui` in `tools` to offer that entry, or `berry.ui` to offer the dependency's named entries. Use a single qualified entry to restrict what the model sees. Each dependency resolves its own imports. Installing a package on the host does not make it an implicit dependency. Reusable packages in the repository include `berry.ui`, `berry.mcp`, `berry.skills` and `berry.planning` (shared, revisable workspace plans). [Web chat quickstart](/quickstart#try-the-web-chat)
 
 ## Add a user interface
 
@@ -83,7 +83,7 @@ The host management API serves `GET /packages`, `POST /packages` (store an unnam
 
 An Agent Skill supplies instructions for a task. An MCP server exposes tools the agent can call. For example, a review skill can describe which release notes to check, while the [Berry documentation server](/agents#connect-through-mcp) lets the agent look up the current API.
 
-The [Berry Shell manifest](https://github.com/turing-machines/berry/blob/main/agents/shell/berry.json) declares both packages. From a project under `examples/` in a Berry checkout, use the same relative paths in `berry.json`.
+The [Berry Code manifest](https://github.com/turing-machines/berry/blob/main/agents/code/berry.json) declares both packages. From a project under `examples/` in a Berry checkout, use the same relative paths in `berry.json`.
 
 ```json
 {

@@ -13,7 +13,7 @@ Run `berry --version` to check for an existing installation. If Berry is missing
 
 <!-- installation -->
 
-For development from a Berry checkout, follow the [source setup](/quickstart#run-from-source). Use `git rev-parse HEAD` in the checkout to identify the source.
+For development from a Berry checkout, follow the [source setup](/quickstart#run-from-source). Running `npm run cli` isolates each checkout in its own development profile automatically. Use `git rev-parse HEAD` in the checkout to identify the source.
 
 Use `berry COMMAND --help` for available options. Find a page in the [documentation index](/llms.txt) or search through the [MCP endpoint](/api/mcp). Read the page as Markdown and check its [source revision](/publication.json) when comparing it with a checkout. [Read Berry docs from an agent](/markdown/agents)
 
@@ -33,7 +33,7 @@ Use `berry check .` to check the manifest and pack its directory. Run the packag
 
 ## Handle messages and restart
 
-Session ports let a terminal, browser or service send input while a routine works. In code, use `ctx.io.read()` and `ctx.io.write(value)`. For a continuing Markdown conversation, set `interactive: true`. Set `stream: true` to publish partial answers. [Port semantics](/markdown/ports) · [Berry Shell](/markdown/shell)
+Session ports let a terminal, browser or service send input while a routine works. In code, use `ctx.io.read()` and `ctx.io.write(value)`. For a continuing Markdown conversation, set `interactive: true`. Set `stream: true` to publish partial answers. [Port semantics](/markdown/ports) · [Berry Shell and Berry Code](/markdown/shell)
 
 A child thread has its own address within the session. Use `thread_spawn` for a declared routine, `thread_send` to deliver follow-up input and `thread_read` to observe completion. For a persistent JavaScript wait, return the continuation and the state the named resume function needs. [Threads](/markdown/threads) · [Restart walkthrough](/markdown/recovery)
 
@@ -43,7 +43,7 @@ Use a sandbox on a host that supplies and grants the required template and opera
 
 For a continuing agent, run `berry run . --persist --background --json` and keep the full `sessionId`. For an installed binding, `berry session start NAME --persist --json` also returns on acceptance. Check `berry session read SESSION_ID --json` for status and the root call outcome. For a conversation, `berry session open SESSION_ID` opens the agent interface or its text conversation. For scripts, use `berry session input write SESSION_ID --input Hello --json`. If the entry needs input at start, pass `--input`. Berry assigns an identity to each submission. If the CLI reports an uncertain submission, use its retry arguments with the original input. For an uncertain external effect, reconcile the original receipt with its destination before repeating the action.
 
-Use `berry session events SESSION_ID` to follow ordered output and `--after POSITION` to reconnect. Use `berry session input close SESSION_ID` when all senders are finished. It closes the session input for every client.
+Use `berry session events SESSION_ID` to follow ordered output and `--after POSITION` to reconnect. Use `berry session input close SESSION_ID` when all senders are finished. It closes the session input for every client. To branch a persistent session from a committed history position without altering the original run, use `berry session fork SESSION_ID --from POSITION` (start with `--record-workspace` when forks need isolated workspace copies, and pass `--ancestors` to `berry history entries` to read shared ancestor history). [Fork a saved session](/sessions#fork-a-saved-session)
 
 For manual verification, use one fresh private `BERRY_CONFIG_DIR` across all commands in a test, including host startup. Verify the user's success condition there with representative input. For a durable approval, observe `waiting-for-input`, restart your test host with the same store, submit the decision and inspect the final result. Repeating that input with the same request ID should leave exactly one `io.input` in History. For model decisions, exercise both the expected case and a boundary case on the selected model. Inspect the result, recorded calls and any actual external effects. Report the observed result, the exact cause of any refusal and which boundaries remain unverified.
 

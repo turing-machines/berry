@@ -47,13 +47,15 @@ In **Providers**, choose how to connect.
 - **Subscription** — Select **OpenAI** → **Sign in with ChatGPT** and complete sign-in in your browser.
 - **API key** — Choose your provider, select **Add API key**, name the connection and save your key.
 
-Pick a model if prompted. Press Esc until you see the chat.
+Pick a model if prompted. Press Esc until you see the chat. Send a message to start a persistent **Berry Code** (`berry.code`) session, or press `Esc` at the chat root to switch panels without starting a session.
 
-Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`.
+Type `/quit` or press `Alt+Q` to exit. To reopen Shell, run `berry` or, from source, `npm run cli`. To run Berry Code directly on a one-shot prompt from the command line, run `berry run berry.code --input "Summarize this repository"`.
 
 ## Berry Shell
 
-[Berry Shell](agents/shell/) is a coding agent built on Berry Runtime. From your terminal, you can build apps and libraries, create agents for the runtime, automate tasks, debug code, inspect and edit PDFs, and run tests and evals. Connect with your provider subscription or API key.
+[Berry Shell](cli/shell/) is the CLI’s two-pane terminal workbench. Browse workspace files, manage runtime providers, models, secrets and packages, inspect or switch sessions, and attach interactive PTY terminals without starting an agent session.
+
+Its default chat agent is [Berry Code](agents/code/) (`berry.code`), a standalone coding agent package built on Berry Runtime that also runs directly via the CLI (`berry run berry.code`) and SDK. From your terminal, you can build apps and libraries, create agents for the runtime, automate tasks, debug code, inspect and edit PDFs, and run tests and evals. Connect with your provider subscription or API key.
 
 <table>
   <tr>
@@ -66,7 +68,7 @@ Type `/quit` to exit. To reopen Shell, run `berry` or, from source, `npm run cli
 
 - **Model and provider independence.** Compose generation, classification, embeddings, live audio, media, MCP tools, and external coding agents (ACP) in one package. Switch between OpenAI (API key or Sign in with ChatGPT), Anthropic, Gemini, and OpenRouter without rewriting agent logic.
 - **Isolation by default.** JS/TS code runs in a child process under Node's read-only `--permission` sandbox; Python runs in isolated mode (`-I`); API keys live in an encrypted vault outside workspaces and session history.
-- **Safe pauses, restarts, and deploys.** Persistent sessions survive disconnects and restarts, and new deployments pin in-flight runs to their original package digest so updates never break waiting sessions.
+- **Safe pauses, restarts, forks, and deploys.** Persistent sessions survive disconnects and restarts, can be forked from any committed history position with `berry session fork`, and new deployments pin in-flight runs to their original package digest so updates never break waiting sessions.
 - **Private execution, clean user interfaces.** Sub-agents start private and publish filtered threads (`output` or `duplex`) without leaking system prompts or raw tool arguments — while letting users steer running work mid-flight.
 - **Built-in evaluations.** Test prompt and code changes against saved cases with hard spend ceilings via `berry eval --budget-usd` and diff outcomes with `berry eval compare`.
 
@@ -99,7 +101,7 @@ Return urgent if the customer reports an ongoing outage. Otherwise return routin
 
 ## Run from source
 
-To run Shell from a checkout, use Git and Node.js 26.13.0.
+To run Shell from a checkout, use Git and Node.js 26.13.0. Each source checkout automatically uses its own isolated development profile, separate from an installed Berry.
 
 ```sh
 git clone https://github.com/turing-machines/berry.git
@@ -116,7 +118,7 @@ Linux and WSL also need Python 3, Make and a C++ compiler. On macOS, install the
 
 Included agents and examples:
 
-- **Agents:** [Berry Shell](agents/shell/), [Clodex](agents/clodex/), [Deep Researcher](agents/deep-researcher/), [Autoresearch](agents/autoresearch/)
+- **Shell & agents:** [Berry Shell](cli/shell/), [Berry Code](agents/code/), [Deep Researcher](agents/deep-researcher/), [Autoresearch](agents/autoresearch/)
 - **Business workflows:** payment tracing, invoice reconciliation, contract review (510-contract CUAD corpus), freight audits, delivery claims, and fleet API migration in [examples/business/](examples/business/README.md)
 - **Apps & interfaces:** bundled web apps (React, Vue, Express, Hono, Flask, Ruby, Java) in [examples/web-apps/](examples/web-apps/README.md), plus [web chat](examples/web-chat/) and [TUI chat](examples/tui-chat/)
 

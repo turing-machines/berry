@@ -4,8 +4,8 @@ Berry's original code uses [Apache-2.0](LICENSE). Included third-party material
 retains its own notices and terms.
 
 - The A2UI adapter includes the [schema license](adapters/a2ui/schema/LICENSE).
-- The terminal interfaces include notices for [Ink](agents/shell/ui/ink.LICENSE),
-  [Yoga](agents/shell/.ink/yoga.LICENSE) and the [scroll bar](agents/shell/.ink/scroll-bar.LICENSE).
+- The terminal interfaces include notices for [Ink](cli/shell/ink.LICENSE),
+  [Yoga](cli/shell/.ink/yoga.LICENSE) and the [scroll bar](cli/shell/.ink/scroll-bar.LICENSE).
 - Berry UI ships its [license](berry-ui/LICENSE), [font notices](berry-ui/shared/assets/fonts/LICENSES.txt)
   and licenses for [icons](berry-ui/shared/assets/icons/LICENSE) and
   [Material icons](berry-ui/shared/assets/icons/MATERIAL-LICENSE).

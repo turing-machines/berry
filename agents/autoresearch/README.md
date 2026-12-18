@@ -16,9 +16,9 @@ The example creates a temporary Git repository and measures the size of a sum fu
 
 | Goal | File to change | What to measure |
 | --- | --- | --- |
-| Lower Clodex's running cost | [Coding instructions](../clodex/clodex.md) | Minimize the total billed USD for a fixed batch of tasks. Require working patches, passing tests, and independent review when requested. Record input and output tokens separately. |
-| Improve code review | [Reviewer instructions](../clodex/review.md) | Maximize the number of known defects correctly reported. Include clean changes and reject candidates that exceed your false-positive limit. |
-| Improve routing between routines | [Clodex session](../clodex/session.mjs) | Minimize model calls for a mix of inspection, edit, and review requests. Verify that inspection leaves files untouched and explicit review requests reach the reviewer. |
+| Lower Berry Code's running cost | [Coding instructions](../code/assistant.md) | Minimize the total billed USD for a fixed batch of tasks while requiring working patches, passing tests and read-only reviews when requested. Record input, cached, reasoning and output tokens separately. |
+| Improve task titling | [Title routine](../code/title.md) | Maximize concise, accurate titles on a fixed set of multi-turn transcripts while returning `null` for confirmations and minor follow-ups. |
+| Improve session orchestration | [Berry Code coordinator](../code/main.mjs) | Minimize round-trip latency and unnecessary model calls across one-shot prompts, mid-turn clarifications and background session watches. |
 | Classify support tickets more accurately | [Triage classifier](../../examples/business/support-triage/priority.md) | Maximize correct urgency labels on a fixed set of tickets. Include confirmed incidents, ambiguous reports, and scheduled changes. |
 
 ## Run an experiment with a model
