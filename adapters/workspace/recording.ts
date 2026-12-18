@@ -7,7 +7,7 @@ import {isDigest} from '../../runtime/memory/reference.ts'
 import {isObject} from '../../utils/object.ts'
 import {decodeUtf8} from '../../utils/utf8.ts'
 import {Refusal} from '../refusal.ts'
-import {fileVersion} from './file-version.ts'
+import {fileDigest} from './file-version.ts'
 import type {TreeEntry, Workspace} from './workspace.ts'
 
 // Each change set is one staged History file. Changed bytes come first,
@@ -127,7 +127,7 @@ export class WorkspaceRecording implements Recording {
               if (this.#stamps.get(path)?.stamp === item.stamp) continue
               // A new inode or a restored checkout can contain the same bytes.
               const reader = await workspace.file(path, signal)
-              try {if (await fileVersion(reader, signal) === prior.file.digest) continue}
+              try {if (await fileDigest(reader, signal) === prior.file.digest) continue}
               finally {await reader.close()}
             }
           }

@@ -4,6 +4,24 @@
 export const maxPatchFiles = 32
 export const maxPatchHunks = 64
 
+export const fileVersionHexLength = 12
+export const fileVersionPattern = /^v:[a-f0-9]{12}$/
+export const fileVersionSchema = {type: 'string', pattern: '^v:[a-f0-9]{12}$'} as const
+
+export function isFileVersion(value: unknown): value is string {
+  return typeof value === 'string' && fileVersionPattern.test(value)
+}
+
+export function fileVersionFromHex(hex: string): string {
+  if (!/^[a-f0-9]{12,}$/.test(hex)) throw new Error('Expected lowercase hexadecimal digest')
+  return 'v:' + hex.slice(0, fileVersionHexLength)
+}
+
+export function fileVersionFromDigest(digest: string): string {
+  if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('Expected canonical sha256 digest')
+  return 'v:' + digest.slice(7, 7 + fileVersionHexLength)
+}
+
 export type PatchRow = Readonly<{kind: 'context' | 'removed' | 'added'; text: string}>
 export type PatchHunk = Readonly<{
   anchor?: string
@@ -31,7 +49,7 @@ const beginMarker = '*** Begin Patch'
 const endMarker = '*** End Patch'
 const updatePrefix = '*** Update File:'
 const eofMarker = '*** End of File'
-const versionHeader = /^(.*\S)\s+(sha256:[a-f0-9]{64})$/
+const versionHeader = /^(.*\S)\s+(v:[a-f0-9]{12})$/
 
 function parseHunkHeader(line: string): string | undefined {
   if (line === '@@') return undefined
@@ -102,7 +120,7 @@ export function parsePatch(text: string): readonly FilePatch[] {
     }
     const header = versionHeader.exec(line.slice(updatePrefix.length).trim())
     if (!header) {
-      throw new PatchError(`Invalid '${updatePrefix}' header at line ${index + 1}: expected '${updatePrefix} <path> <sha256:64hex>' with the exact observed version from files_read_text or files_search.`)
+      throw new PatchError(`Invalid '${updatePrefix}' header at line ${index + 1}: expected '${updatePrefix} <path> <v:12hex>' with the exact observed version from files_read_text or files_search.`)
     }
     const path = header[1]!
     const version = header[2]!
@@ -174,7 +192,7 @@ export function patchPaths(text: unknown): readonly string[] {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
     if (!line.startsWith(updatePrefix)) continue
     const body = line.slice(updatePrefix.length).trim()
-    const match = /^(.*\S)\s+sha256:[a-f0-9….]*$/i.exec(body)
+    const match = /^(.*\S)\s+v:[a-f0-9….]*$/i.exec(body)
     const path = (match ? match[1]! : body).trim()
     if (path && !seen.has(path)) {seen.add(path); paths.push(path)}
   }
@@ -209,17 +227,32 @@ export function resolveHunkMatch(
   trimmedMatch: number | undefined,
   hunkIndex: number,
   path: string,
+  anchored = false,
 ): number {
   let candidates = matches
-  if (candidates.length > 1 && anchors.length === 1) {
-    const afterAnchor = candidates.filter(at => at >= anchors[0]!)
-    if (afterAnchor.length === 1) candidates = afterAnchor
+  let scoped = anchored
+  if (candidates.length > 1 && anchors.length > 0) {
+    let anchorAt: number | undefined
+    if (anchors.length === 1) anchorAt = anchors[0]!
+    else if (anchored) anchorAt = anchors.find(at => at >= cursor)
+    else if (cursor > 0) {
+      const afterCursor = anchors.filter(at => at >= cursor)
+      if (afterCursor.length === 1) anchorAt = afterCursor[0]!
+    }
+    if (anchorAt !== undefined) {
+      const afterAnchor = candidates.filter(at => at >= anchorAt)
+      if (afterAnchor.length) {
+        candidates = afterAnchor
+        scoped = true
+      }
+    }
   }
   if (candidates.length > 1 && cursor > 0) {
     const afterCursor = candidates.filter(at => at >= cursor)
-    if (afterCursor.length === 1) candidates = afterCursor
+    if (afterCursor.length === 1 || (scoped && afterCursor.length > 1)) candidates = afterCursor
   }
   if (candidates.length === 1) return candidates[0]!
+  if (candidates.length > 1 && scoped) return candidates[0]!
   if (!candidates.length) {
     if (trimmedMatch !== undefined) {
       throw new PatchError(`Hunk ${hunkIndex} in ${JSON.stringify(path)}: no exact match was found (similar lines at line ${trimmedMatch + 1} have different indentation or trailing whitespace — match spaces and tabs exactly). No changes were written.`)
@@ -282,9 +315,9 @@ export function applyFileHunks(source: string, hunks: readonly PatchHunk[], path
   for (const [hunkIndex, hunk] of hunks.entries()) {
     const {oldLines, newLines, anchor, seek, eof, rows} = hunk
     if (seek) {
-      for (const seekLines of seek) {
+      for (const [seekIndex, seekLines] of seek.entries()) {
         const found = findExactLines(lines, seekLines, cursor)
-        const at = resolveHunkMatch(found.matches, [], cursor, found.trimmedMatch, hunkIndex, path)
+        const at = resolveHunkMatch(found.matches, [], cursor, found.trimmedMatch, hunkIndex, path, seekIndex > 0)
         cursor = at + seekLines.length
       }
     }
@@ -312,13 +345,14 @@ export function applyFileHunks(source: string, hunks: readonly PatchHunk[], path
 
     let anchors: number[] = []
     if (matches.length > 1 && anchor) {
-      for (let i = 0; i < lines.length; i++) if (lines[i]!.text.trim() === anchor) anchors.push(i)
+      const anchorFrom = seek ? cursor : 0
+      for (let i = anchorFrom; i < lines.length; i++) if (lines[i]!.text.trim() === anchor) anchors.push(i)
       if (!anchors.length) {
-        for (let i = 0; i < lines.length; i++) if (lines[i]!.text.includes(anchor)) anchors.push(i)
+        for (let i = anchorFrom; i < lines.length; i++) if (lines[i]!.text.includes(anchor)) anchors.push(i)
       }
     }
 
-    const start = resolveHunkMatch(matches, anchors, cursor, trimmedMatch, hunkIndex, path)
+    const start = resolveHunkMatch(matches, anchors, cursor, trimmedMatch, hunkIndex, path, Boolean(seek))
     const oldLine = lines[start]!.origLine ?? (start + 1)
     const nextLine = start + 1
     const delta = newLines.length - oldLines.length

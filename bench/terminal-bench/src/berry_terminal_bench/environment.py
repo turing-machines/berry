@@ -3,6 +3,7 @@ import asyncio
 import os
 from pathlib import Path
 import shlex
+from weakref import WeakKeyDictionary
 
 from harbor.environments.base import BaseEnvironment, ExecResult
 from harbor.environments.capabilities import EnvironmentResourceCapabilities
@@ -41,31 +42,49 @@ class PrebuiltEnvironment(BaseEnvironment):
             raise RuntimeError(f"Docker {args[0]} failed: {result.stderr.strip()}")
         return result
 
+    _pull_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+
+    @classmethod
+    def _pull_lock(cls) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = cls._pull_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            cls._pull_locks[loop] = lock
+        return lock
+
     async def _ensure_image(self, image):
         inspect = ("image", "inspect", "--format", "{{.Id}}", image)
         if not (await self._docker(*inspect, check=False)).return_code:
             return
-        # The daemon can lose a lease or fail to unpack a layer during a pull.
-        # Reconcile the published image before retrying acquisition. Harbor's
-        # one startup deadline includes every pull and its cancellation.
-        for attempt in range(1, 4):
-            result = await self._docker("pull", image, timeout=None, check=False)
-            if not result.return_code:
+        # Serialize concurrent pulls in one process so parallel workers do not
+        # race on containerd's shared content-store ingest commits.
+        async with PrebuiltEnvironment._pull_lock():
+            if not (await self._docker(*inspect, check=False)).return_code:
                 return
-            detail = result.stderr.strip()
-            lost_content = ("lease does not exist" in detail
-                            or ("content digest sha256:" in detail and "not found" in detail)
-                            or ("failed commit on ref" in detail and "no such file or directory" in detail))
-            bad_layer = "failed to extract layer" in detail and any(reason in detail for reason in
-                ("no such file or directory", "invalid tar header", "crc32 mismatch"))
-            if lost_content or bad_layer:
-                if not (await self._docker(*inspect, check=False)).return_code:
+            # The daemon can lose a lease, drop a TCP stream or fail to unpack a
+            # layer during a pull. Reconcile the published image before retrying
+            # acquisition. Harbor's one startup deadline covers every attempt.
+            for attempt in range(1, 6):
+                result = await self._docker("pull", image, timeout=None, check=False)
+                if not result.return_code:
                     return
-                if attempt < 3:
-                    self.logger.warning("Retrying acquisition of %s after pull %s failed: %s", image, attempt, detail)
-                    await asyncio.sleep(attempt)
-                    continue
-            raise RuntimeError(f"Docker pull failed: {detail}")
+                detail = result.stderr.strip()
+                lost_content = ("lease does not exist" in detail
+                                or ("content digest sha256:" in detail and "not found" in detail)
+                                or ("failed commit on ref" in detail and "no such file or directory" in detail))
+                bad_layer = "failed to extract layer" in detail and any(reason in detail for reason in
+                    ("no such file or directory", "invalid tar header", "crc32 mismatch"))
+                transient_network = any(reason in detail for reason in
+                    ("connection reset by peer", "unexpected EOF", "TLS handshake timeout", "i/o timeout", "failed to copy"))
+                if lost_content or bad_layer or transient_network:
+                    if not (await self._docker(*inspect, check=False)).return_code:
+                        return
+                    if attempt < 5:
+                        self.logger.warning("Retrying acquisition of %s after pull %s failed: %s", image, attempt, detail)
+                        await asyncio.sleep(attempt)
+                        continue
+                raise RuntimeError(f"Docker pull failed: {detail}")
 
     async def start(self, force_build: bool):
         if force_build:

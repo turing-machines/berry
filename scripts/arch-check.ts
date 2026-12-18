@@ -295,7 +295,7 @@ function allowed(from: string, to: string): boolean {
   if (to === 'adapters/models/media-representation-error.ts') return from.startsWith('adapters/models/')
   if (to === 'adapters/models/generation-media.ts') return ['adapters/models/openrouter/generation.ts', 'adapters/models/anthropic/generation.ts', 'adapters/models/openai/generation.ts', 'adapters/models/gemini/generation.ts'].includes(from)
   if (from === 'adapters/models/generation-media.ts') return ['adapters/models/request-media.ts', 'runtime/models/generation.ts', 'runtime/models/tool-result.ts', 'runtime/memory/reference.ts', 'runtime/memory/value.ts',
-    'utils/media-type.ts', 'utils/object.ts', 'adapters/models/content.ts', 'adapters/models/text-input.ts'].includes(to)
+    'utils/media-type.ts', 'utils/object.ts', 'utils/workspace-patch.ts', 'adapters/models/content.ts', 'adapters/models/text-input.ts'].includes(to)
   if (from === 'adapters/models/request-media.ts') return ['runtime/memory/file.ts', 'runtime/memory/reference.ts', 'runtime/memory/value.ts', 'runtime/models/generation.ts', 'runtime/models/tool-result.ts',
     'adapters/models/content.ts', 'adapters/models/generation-contract.ts', 'utils/object.ts', 'utils/log.ts'].includes(to)
   if (from === 'adapters/models/content.ts') return ['runtime/control/executor.ts', 'runtime/memory/file.ts', 'runtime/memory/reference.ts',

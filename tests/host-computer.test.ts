@@ -20,6 +20,7 @@ import type {ProcessHandle} from '../adapters/process/contract.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import {Content} from '../runtime/memory/content.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
+import {fileVersionFromDigest} from '../adapters/workspace/file-version.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Processes} from '../adapters/computer/processes.ts'
 import {errorDiagnostic, errorText} from '../utils/error.ts'
@@ -620,7 +621,7 @@ test('host project workspaces retain their scope, file versions and verified tra
   const edited = Buffer.from([0, 255, 0, 128, 42]), changed = {bytes: edited.length, sha256: 'sha256:' + createHash('sha256').update(edited).digest('hex')}
   await writeFile(source, edited)
   const replacement = {...scope, action: 'restore-file', source, path: '.berry-attachments/original.txt', expected: changed}
-  await assert.rejects(bridge.request({...replacement, version: changed.sha256}, signal()), /Version conflict/)
+  await assert.rejects(bridge.request({...replacement, version: fileVersionFromDigest(changed.sha256)}, signal()), /Version conflict/)
   assert.equal(await readFile(join(project, replacement.path), 'utf8'), text)
   await bridge.request({...replacement, version: read.version}, signal())
   assert.deepEqual(await readFile(join(project, replacement.path)), edited)
@@ -646,9 +647,9 @@ test('selected host workspace publication carries the expected file version thro
     sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}
   const write = (version?: string) => workspace.restoreFile('document', (async function* () {yield bytes})(), expected, t.signal, version)
   await assert.rejects(write(), /absent destination/)
-  await assert.rejects(write(expected.sha256), /Version conflict/)
+  await assert.rejects(write(fileVersionFromDigest(expected.sha256)), /Version conflict/)
   assert.equal(await readFile(join(directory, 'document'), 'utf8'), 'Original')
-  assert.deepEqual(await write(previous.version), {path: 'document', bytes: bytes.length, version: expected.sha256})
+  assert.deepEqual(await write(previous.version), {path: 'document', bytes: bytes.length, version: fileVersionFromDigest(expected.sha256)})
   await assert.rejects(write(previous.version), /Version conflict/)
   await assert.rejects(workspace.writeText('document', 'Stale', previous.version, t.signal), /Version conflict/)
   await assert.rejects(workspace.readText('missing', 1, undefined, 4096, t.signal), /Path does not exist/)

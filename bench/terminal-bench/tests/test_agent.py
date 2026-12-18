@@ -27,13 +27,15 @@ class AgentTests(unittest.TestCase):
         missing = SimpleNamespace(return_code=1, stderr="No such image")
         lost = SimpleNamespace(return_code=1, stderr="lease does not exist: not found")
         bad_layer = SimpleNamespace(return_code=1, stderr="failed to extract layer: archive/tar: invalid tar header")
+        net_reset = SimpleNamespace(return_code=1, stderr="failed to copy: read: connection reset by peer")
         denied = SimpleNamespace(return_code=1, stderr="pull access denied")
         ready = SimpleNamespace(return_code=0)
         for responses, operations, failure in [
-            ([missing, lost, ready], ["image", "pull", "image"], None),
-            ([missing, bad_layer, missing, ready], ["image", "pull", "image", "pull"], None),
-            ([missing, denied], ["image", "pull"], "pull access denied"),
-            ([missing, lost, missing, lost, missing, lost, missing], ["image", "pull"] * 3 + ["image"], "lease does not exist"),
+            ([missing, missing, lost, ready], ["image", "image", "pull", "image"], None),
+            ([missing, missing, bad_layer, missing, ready], ["image", "image", "pull", "image", "pull"], None),
+            ([missing, missing, net_reset, missing, ready], ["image", "image", "pull", "image", "pull"], None),
+            ([missing, missing, denied], ["image", "image", "pull"], "pull access denied"),
+            ([missing, missing, *(lost, missing) * 5], ["image", "image", *("pull", "image") * 5], "lease does not exist"),
         ]:
             with self.subTest(operations=operations), patch("asyncio.sleep", new_callable=AsyncMock):
                 env = SimpleNamespace(_docker=AsyncMock(side_effect=responses), logger=Mock())
@@ -44,6 +46,32 @@ class AgentTests(unittest.TestCase):
                 else:
                     asyncio.run(work)
                 self.assertEqual([call.args[0] for call in env._docker.await_args_list], operations)
+
+    def test_prebuilt_image_serializes_concurrent_pulls(self):
+        active = 0
+        peak = 0
+        pulled = set()
+
+        async def run():
+            nonlocal active, peak
+
+            async def fake_docker(op, *args, **_kwargs):
+                nonlocal active, peak
+                if op == "image":
+                    return SimpleNamespace(return_code=0 if args[-1] in pulled else 1, stderr="")
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(0.02)
+                pulled.add(args[-1])
+                active -= 1
+                return SimpleNamespace(return_code=0, stderr="")
+
+            envs = [SimpleNamespace(_docker=fake_docker, logger=Mock()) for _ in range(3)]
+            await asyncio.gather(*(PrebuiltEnvironment._ensure_image(env, f"img:{i}") for i, env in enumerate(envs)))
+
+        asyncio.run(run())
+        self.assertEqual(peak, 1)
+        self.assertEqual(pulled, {"img:0", "img:1", "img:2"})
 
     def test_frozen_adapter_imports_without_the_build_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:

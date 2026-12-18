@@ -26,7 +26,7 @@ test('A long edit line wraps with its source indentation and no fold control', a
   const {patchDiff} = await import(new URL('../cli/shell/diff.mjs', import.meta.url).href)
   const {messageRows} = await import(new URL('../cli/shell/messages.mjs', import.meta.url).href)
   const old = 'const label = "🌲 green";', next = 'const label = "🌸 pink";'
-  const patch = ['*** Begin Patch', `*** Update File: a.ts sha256:${'0'.repeat(64)}`, '@@', '-' + old, '+' + next, '*** End Patch'].join('\n')
+  const patch = ['*** Begin Patch', `*** Update File: a.ts v:${'0'.repeat(12)}`, '@@', '-' + old, '+' + next, '*** End Patch'].join('\n')
   const message = {role: 'tool', call: 'edit', verb: 'Edited', target: 'a.ts', status: 'completed',
     ...patchDiff(patch)}
   const rows = messageRows(sdk, message, 20, new Set())
@@ -82,7 +82,7 @@ test('a background turn delivers only its primary output through the granted his
 
 test('Shell replays edit locations and actual read ranges while leaving unrelated tool results in History', async t => {
   const {readSessionTranscript} = await import(new URL('../cli/shell/chat.mjs', import.meta.url).href)
-  const patch = ['*** Begin Patch', `*** Update File: note.txt sha256:${'0'.repeat(64)}`, '@@', '-alpha', '+beta', '*** End Patch'].join('\n')
+  const patch = ['*** Begin Patch', `*** Update File: note.txt v:${'0'.repeat(12)}`, '@@', '-alpha', '+beta', '*** End Patch'].join('\n')
   const entries = [
     {type: 'tool.call', call: 'edit', binding: 'files.edit', input: patch},
     {type: 'tool.result', call: 'edit', position: '2:0', outcome: {status: 'completed', value: {$ref: 'receipt'}}},
@@ -104,7 +104,7 @@ test('Shell replays edit locations and actual read ranges while leaving unrelate
       reads.push(position + '/' + ref)
       if (ref === 'file') return {offset: 0, next: 144, total_lines: 225, content: 'large output'}
       if (ref === 'command') return {exitCode: 1, stdout: 'large output'}
-      return {files: [{path: 'note.txt', version: 'sha256:' + '1'.repeat(64), bytes: 4, hunks: [{old: 214, next: 214}]}]}
+      return {files: [{path: 'note.txt', version: 'v:' + '1'.repeat(12), bytes: 4, hunks: [{old: 214, next: 214}]}]}
     },
   }
   const [edit, read, tail, , command, timeout] = await readSessionTranscript(sdk, {history}, 'session', true, t.signal)

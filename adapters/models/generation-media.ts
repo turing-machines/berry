@@ -1,9 +1,10 @@
 import type {GenerationInput} from '../../runtime/models/generation.ts'
 import {toolMedia, type ToolCall, type ToolResult} from '../../runtime/models/tool-result.ts'
-import {isDigest, isReference} from '../../runtime/memory/reference.ts'
+import {isReference} from '../../runtime/memory/reference.ts'
 import {checkValueBytes, jsonBytes, ValueBytesExceeded, type Value} from '../../runtime/memory/value.ts'
 import {MediaType} from '../../utils/media-type.ts'
 import {isObject, sameValue} from '../../utils/object.ts'
+import {isFileVersion} from '../../utils/workspace-patch.ts'
 import {readPart} from '../content/parts.ts'
 import {RequestMedia} from './request-media.ts'
 import {contentParts, type ModelInputAccess, type Parts} from './content.ts'
@@ -34,7 +35,7 @@ export async function generationMedia<T extends Value>(input: GenerationInput, m
     const value = result.outcome.value
     if (!isObject(value) || value.pruned === true) return result
     const visible = {alreadyVisible: true, call: result.id}
-    if (typeof value.content !== 'string' || !isDigest(value.version)) {
+    if (typeof value.content !== 'string' || !isFileVersion(value.version)) {
       // Compare observations only after execution. Even identical commands
       // may still change state or return a different result.
       if (!call || !('input' in call)) return result

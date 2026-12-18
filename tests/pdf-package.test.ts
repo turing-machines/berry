@@ -46,7 +46,7 @@ test('PDF form edits round-trip through vendor serialization and versioned Files
   assert.equal(combinedFields.find(field => field.fieldName === 'Name')!.fieldValue, 'Saved before page selection')
   const root = owner.directory
   await writeFile(join(root, 'form.pdf'), original)
-  const version = (await owner.inspect('files.read', {file: source, length: 0}) as {sha256: string}).sha256
+  const version = (await owner.inspect('files.inspect', {path: 'form.pdf'}) as {version: string}).version
   const publish = () => owner.request('files.export', {path: 'form.pdf', file: edited.file, version})
   assert.deepEqual(await readBytes(join(root, 'form.pdf')), original)
   assert.equal((await publish()).status, 'completed')

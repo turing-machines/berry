@@ -249,7 +249,7 @@ test('a workspace publishes only edits to the observed version and refuses paths
     ' function one() {',
     '-  const a = 1',
     '+  const a = 10',
-    `*** Update File: panel note.md sha256:${'f'.repeat(64)}`,
+    `*** Update File: panel note.md v:${'f'.repeat(12)}`,
     '@@',
     '-keep',
     '+kept',
@@ -328,4 +328,136 @@ test('a workspace publishes only edits to the observed version and refuses paths
   ].join('\n'), t.signal)
   assert.deepEqual(cursorPatched.files[0]!.hunks, [{old: 3, next: 3}, {old: 4, next: 4}])
   assert.equal((await workspace.read('ordered.ts', t.signal)).content, 'a()\nconst k = 1\nb(2)\nconst k = 2\n')
+
+  // Short canonical file versions (v:<12hex>) replace 64-char sha256 strings and refuse malformed versions.
+  assert.match(ordered.version, /^v:[a-f0-9]{12}$/)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: ordered.ts sha256:${'0'.repeat(64)}`,
+    '@@',
+    '-a()',
+    '+a(1)',
+    '*** End Patch',
+  ].join('\n'), t.signal), /expected '\*\*\* Update File: <path> <v:12hex>'/)
+  await assert.rejects(workspace.write('ordered.ts', 'x', `sha256:${'0'.repeat(64)}`, t.signal), /Invalid file version/)
+
+  // Explicit @@ <anchor> and chained context-only @@ seek blocks resolve the first match
+  // inside the located scope even when identical lines recur in later blocks, while an
+  // ambiguous outer seek remains fail-closed.
+  const nested = await workspace.write('nested.js', [
+    "describe('first()', () => {",
+    '\tbefore((done) => {',
+    '\t\tinit(1);',
+    '\t});',
+    "\tit('one', () => {",
+    '\t\tok();',
+    '\t});',
+    '});',
+    "describe('second()', () => {",
+    '\tbefore((done) => {',
+    '\t\tinit(2);',
+    '\t});',
+    "\tit('two', () => {",
+    '\t\tok();',
+    '\t});',
+    '});',
+    "describe('third()', () => {",
+    '\tbefore((done) => {',
+    '\t\tinit(3);',
+    '\t});',
+    "\tit('three', () => {",
+    '\t\tok();',
+    '\t});',
+    '});',
+    '',
+  ].join('\n'), undefined, t.signal)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: nested.js ${nested.version}`,
+    '@@',
+    ' \tbefore((done) => {',
+    '@@',
+    ' \t});',
+    '+\t// ambiguous outer seek must not match',
+    '*** End Patch',
+  ].join('\n'), t.signal), /multiple matches were found/)
+  const chained = await workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: nested.js ${nested.version}`,
+    '@@',
+    " describe('second()', () => {",
+    '@@',
+    ' \tbefore((done) => {',
+    '@@',
+    ' \t});',
+    '+\t// after second before',
+    '@@',
+    " \tit('two', () => {",
+    '@@',
+    ' \t});',
+    '+\t// after two',
+    '*** End Patch',
+  ].join('\n'), t.signal)
+  assert.deepEqual(chained.files[0]!.hunks, [{old: 12, next: 12}, {old: 15, next: 16}])
+  const afterChained = await workspace.read('nested.js', t.signal)
+  assert.ok(afterChained.content.includes('\t\tinit(2);\n\t});\n\t// after second before\n'))
+  assert.ok(afterChained.content.includes("\tit('two', () => {\n\t\tok();\n\t});\n\t// after two\n"))
+  assert.ok(!afterChained.content.includes('\t\tinit(1);\n\t});\n\t// after'))
+  assert.ok(!afterChained.content.includes('\t\tinit(3);\n\t});\n\t// after'))
+
+  // Explicit @@ <anchor> narrows to the first match after that anchor even when later blocks also match.
+  const anchored = await workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: nested.js ${afterChained.version}`,
+    "@@ describe('second()', () => {",
+    '-\t\tok();',
+    '+\t\tok(2);',
+    '*** End Patch',
+  ].join('\n'), t.signal)
+  assert.deepEqual(anchored.files[0]!.hunks, [{old: 15, next: 15}])
+  const afterAnchored = await workspace.read('nested.js', t.signal)
+  assert.ok(afterAnchored.content.includes("\tit('one', () => {\n\t\tok();\n"))
+  assert.ok(afterAnchored.content.includes("\tit('two', () => {\n\t\tok(2);\n"))
+  assert.ok(afterAnchored.content.includes("\tit('three', () => {\n\t\tok();\n"))
+
+  // Streaming > maxBytes patch path applies the same chained-seek and anchor semantics.
+  const filler = '// ' + 'x'.repeat(100) + '\n'
+  const bigPrefix = filler.repeat(Math.ceil((workspace.maxBytes + 4096) / filler.length))
+  const bigContent = bigPrefix + [
+    "describe('alpha', () => {",
+    '\tbefore(() => {',
+    '\t\tgo(1);',
+    '\t});',
+    '});',
+    "describe('beta', () => {",
+    '\tbefore(() => {',
+    '\t\tgo(2);',
+    '\t});',
+    '});',
+    "describe('gamma', () => {",
+    '\tbefore(() => {',
+    '\t\tgo(3);',
+    '\t});',
+    '});',
+    '',
+  ].join('\n')
+  const big = await workspace.write('big.js', bigContent, undefined, t.signal)
+  assert.ok(big.bytes > workspace.maxBytes)
+  const bigPatched = await workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: big.js ${big.version}`,
+    '@@',
+    " describe('beta', () => {",
+    '@@',
+    ' \tbefore(() => {',
+    '@@',
+    ' \t});',
+    '+\t// streamed beta',
+    '*** End Patch',
+  ].join('\n'), t.signal)
+  assert.match(bigPatched.files[0]!.version, /^v:[a-f0-9]{12}$/)
+  const bigText = await readFile(join(root, 'big.js'), 'utf8')
+  assert.ok(bigText.includes('\t\tgo(2);\n\t});\n\t// streamed beta\n'))
+  assert.ok(!bigText.includes('\t\tgo(1);\n\t});\n\t// streamed'))
+  assert.ok(!bigText.includes('\t\tgo(3);\n\t});\n\t// streamed'))
 })

@@ -8,9 +8,10 @@ import type {BindingDefinition} from '../../runtime/linking/binding.ts'
 import {filePartFields} from '../../runtime/memory/file.ts'
 import {resultObject, type Schema} from '../../runtime/linking/contract.ts'
 import {Content} from '../../runtime/memory/content.ts'
-import {digestSchema as version, referenceSchema, type Reference} from '../../runtime/memory/reference.ts'
+import {referenceSchema, type Reference} from '../../runtime/memory/reference.ts'
 import type {Value} from '../../runtime/memory/value.ts'
 import {Refusal} from '../refusal.ts'
+import {fileVersionFromDigest, fileVersionSchema as version} from './file-version.ts'
 import {Workspace, type SessionWorkspace, workspacePath} from './workspace.ts'
 import type {Logger} from '../../utils/log.ts'
 
@@ -78,7 +79,7 @@ export function fileTransfers(base: Workspace, limits: ArchiveLimits, log?: Logg
       try {
         const part = await ctx.content.retain(source.read(0, source.size, ctx.signal), {filename, mediaType, bytes: source.size}, ctx.signal)
         const manifest = await ctx.content.open(part.file.$ref, ctx.signal)
-        return {...part, version: manifest.sha256}
+        return {...part, version: fileVersionFromDigest(manifest.sha256)}
       } finally {await source.close()}
     }, true)
   bind('read_media', 'Read workspace media for the selected model. Returns a retained file and its source version; a text-only model receives metadata.',
@@ -109,7 +110,7 @@ export function fileTransfers(base: Workspace, limits: ArchiveLimits, log?: Logg
     '-removed line',
     '+added line',
     '*** End Patch',
-    "Repeat '*** Update File:' for multiple files and '@@' for multiple hunks per file in top-to-bottom order. Each file requires its exact observed sha256 version from files_read_text or files_search. Match whole lines including indentation with 2-3 unique surrounding context lines per hunk (never edit a lone closing brace without context). Use files_write for new files and files_delete to delete files.",
+    "Repeat '*** Update File:' for multiple files and '@@' for multiple hunks per file in top-to-bottom order. Each file requires its exact observed version (v:<12hex>) from files_read_text or files_search. Match whole lines including indentation with 2-3 unique surrounding context lines per hunk, or use '@@ <anchor>' / a context-only '@@' seek block to enter an enclosing scope. Use files_write for new files and files_delete to delete files.",
   ].join('\n'),
     {type: 'string', minLength: 1},
     resultObject({files: {type: 'array', items: patchedFile}}),

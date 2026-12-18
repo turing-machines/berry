@@ -12,7 +12,7 @@ import {Content} from '../../runtime/memory/content.ts'
 import {Resource} from '../resource.ts'
 import {directoryName} from '../../utils/directory-name.ts'
 import type {FileReader} from '../../utils/file-reader.ts'
-import {fileVersion} from './file-version.ts'
+import {fileDigest, fileVersion, fileVersionFromDigest, fileVersionFromHex, fileVersionOf, isFileVersion} from './file-version.ts'
 
 import {WorkspaceDisk} from './disk.ts'
 import {syncDirectory} from '../files/directory-sync.ts'
@@ -489,14 +489,19 @@ export class Workspace extends Resource implements WorkspaceFiles {
           await handle.sync()
         } finally {await handle.close()}
         await this.#serialize(() => this.#publishFile(path, staged, target, version, signal), signal)
-        return {path, bytes, version: expected.sha256}
+        return {path, bytes, version: fileVersionFromDigest(expected.sha256)}
       } finally {await this.#serialize(() => this.#discardStage(staging))}
     })())
   }
 
   async copy(source: string, path: string, signal: AbortSignal): Promise<void> {
-    const observed = await this.#observe(source, signal)
-    await this.restoreFile(path, this.stream(source, fileByteLimit, signal), {bytes: observed.bytes, sha256: observed.version}, signal)
+    const file = await this.file(source, signal)
+    let bytes: number, sha256: string
+    try {
+      bytes = file.size
+      sha256 = await fileDigest(file, signal)
+    } finally {await file.close()}
+    await this.restoreFile(path, this.stream(source, fileByteLimit, signal), {bytes, sha256}, signal)
   }
 
   move(source: string, path: string, signal: AbortSignal): Promise<void> {
@@ -611,7 +616,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
     const after = await lstat(await this.path(path), {bigint: true})
     if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs)
       throw new Refusal('Directory changed during inspection')
-    return {path, kind: 'directory', version: 'sha256:' + hash.digest('hex'), bytes, entries}
+    return {path, kind: 'directory', version: fileVersionFromHex(hash.digest('hex')), bytes, entries}
   }
 
   // Compare under the same writer as replacements. Missing or changed bytes
@@ -678,7 +683,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
           await handle.sync()
         } finally {await handle.close()}
         await this.#publishFile(path, staged, target, version, signal)
-        return {path, version: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, bytes: bytes.length}
+        return {path, version: fileVersionOf(bytes), bytes: bytes.length}
       } finally {await this.#discardStage(staging)}
     }, signal)
   }
@@ -734,7 +739,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
           prepared.push({
             path: filePatch.path, target, expectedVersion: filePatch.version, mode: prior.mode,
             hunks: filePatch.hunks, content, applied: changed.hunks,
-            version: `sha256:${createHash('sha256').update(content).digest('hex')}`, bytes: content.length,
+            version: fileVersionOf(content), bytes: content.length,
           })
         } else {
           prepared.push({
@@ -858,7 +863,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
           const raw = parts.length === 1 ? parts[0]! : Buffer.concat(parts, lineLen)
           const text = decodeUtf8(ending === '\r\n' ? raw.subarray(0, raw.length - 1) : raw)
           entry = {text, ending}
-          if (anchorText) {
+          if (anchorText && lineIndex >= fromLine) {
             if (text.trim() === anchorText) exactAnchors.push(lineIndex)
             else if (text.includes(anchorText)) subAnchors.push(lineIndex)
           }
@@ -916,10 +921,10 @@ export class Workspace extends Resource implements WorkspaceFiles {
     let searchCursor = cursor
     let validated = false
     if (seek) {
-      for (const seekLines of seek) {
+      for (const [seekIndex, seekLines] of seek.entries()) {
         const scanned = await scanStream(seekLines, undefined, searchCursor, checkUtf8 && !validated)
         validated = true
-        try {searchCursor = resolveHunkMatch(scanned.exactMatches, [], searchCursor, scanned.trimmedMatch, index, path) + seekLines.length}
+        try {searchCursor = resolveHunkMatch(scanned.exactMatches, [], searchCursor, scanned.trimmedMatch, index, path, seekIndex > 0) + seekLines.length}
         catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
       }
     }
@@ -930,7 +935,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
     const anchors = exactAnchors.length ? exactAnchors : subAnchors
     const trimmed = eof && trimmedMatch !== undefined && trimmedMatch + oldLines.length !== totalLines ? undefined : trimmedMatch
     let start: number
-    try {start = resolveHunkMatch(matches, anchors, searchCursor, trimmed, index, path)}
+    try {start = resolveHunkMatch(matches, anchors, searchCursor, trimmed, index, path, Boolean(seek))}
     catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
 
     const endings = matchedEndings.get(start)!
@@ -986,7 +991,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
       await flush()
       if (sync) await handle.sync()
     } finally {await handle.close()}
-    return {bytes, version: `sha256:${hash.digest('hex')}`, line: start + 1}
+    return {bytes, version: fileVersionFromHex(hash.digest('hex')), line: start + 1}
   }
 
   // Reads join earlier writes. A single file is fenced by its open descriptor.
@@ -1160,12 +1165,12 @@ export class Workspace extends Resource implements WorkspaceFiles {
   }
 
   #checkVersion(expected: string, actual: string): void {
-    if (expected !== actual) throw new Refusal(`Version conflict; expected=${expected}, current=${actual}. The requested write or edit was not applied. Read the current file, reconcile your intended change with its actual contents, and pass that read version unchanged, including the "sha256:" prefix. The current hash alone is not a substitute for rereading changed content. Do not delete and recreate the file to bypass this check.`)
+    if (expected !== actual) throw new Refusal(`Version conflict; expected=${expected}, current=${actual}. The requested write or edit was not applied. Read the current file, reconcile your intended change with its actual contents, and pass that read version unchanged, including the "v:" prefix. The current version alone is not a substitute for rereading changed content. Do not delete and recreate the file to bypass this check.`)
   }
 
   #validateVersion(version: string): void {
-    if (!/^sha256:[a-f0-9]{64}$/.test(version)) {
-      throw new Refusal('Invalid file version: expected sha256: followed by exactly 64 lowercase hexadecimal characters. Copy the complete version from the latest file observation unchanged; do not reconstruct it. Omit version to create a new file only.')
+    if (!isFileVersion(version)) {
+      throw new Refusal('Invalid file version: expected v: followed by exactly 12 lowercase hexadecimal characters (e.g. v:a1b2c3d4e5f6). Copy the version from the latest file observation unchanged; do not reconstruct it. Omit version to create a new file only.')
     }
   }
 

@@ -197,7 +197,7 @@ test('archive Tools use only retained operands and publish through the existing 
   assert.deepEqual(await owner.bytes(source), original)
   const root = owner.directory
   await writeFile(join(root, 'files.7z'), original)
-  const version = (await owner.inspect('files.read', {file: source, length: 0}) as {sha256: string}).sha256
+  const version = (await owner.inspect('files.inspect', {path: 'files.7z'}) as {version: string}).version
   const publish = () => owner.request('files.export', {path: 'files.7z', file: edited.file, version})
   assert.deepEqual(await readBytes(join(root, 'files.7z')), original)
   assert.equal((await publish()).status, 'completed')
