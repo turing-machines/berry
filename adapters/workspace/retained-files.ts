@@ -109,7 +109,7 @@ export function fileTransfers(base: Workspace, limits: ArchiveLimits, log?: Logg
     '-removed line',
     '+added line',
     '*** End Patch',
-    "Repeat '*** Update File:' for multiple files and '@@' for multiple hunks per file. Each file requires its exact observed sha256 version from files_read_text or files_search. Match whole lines including indentation with enough surrounding context to be unique. Use files_write for new files and files_delete to delete files.",
+    "Repeat '*** Update File:' for multiple files and '@@' for multiple hunks per file in top-to-bottom order. Each file requires its exact observed sha256 version from files_read_text or files_search. Match whole lines including indentation with 2-3 unique surrounding context lines per hunk (never edit a lone closing brace without context). Use files_write for new files and files_delete to delete files.",
   ].join('\n'),
     {type: 'string', minLength: 1},
     resultObject({files: {type: 'array', items: patchedFile}}),

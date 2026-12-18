@@ -283,4 +283,49 @@ test('a workspace publishes only edits to the observed version and refuses paths
   assert.equal((await workspace.read('dup.ts', t.signal)).content,
     'function one() {\n  const a = 10\n  const b = 11\n}\nfunction two() {\n  const a = 2\n}\n')
   assert.equal((await workspace.read('panel note.md', t.signal)).content, 'title\r\nkeep\r\nend\r\n')
+
+  // Greedy regex search on a minified line keeps each match excerpt bounded.
+  await workspace.write('minified.js', 'prefix ' + 'x'.repeat(50_000) + ' suffix\n', undefined, t.signal)
+  const bounded = await workspace.search('minified.js', 'prefix.*suffix', 'content', 10, t.signal, undefined, true)
+  assert.equal(bounded.matches.length, 1)
+  assert.ok(bounded.matches[0]!.text!.length <= 400)
+
+  // Context-only @@ seek blocks and sequential hunk cursors narrow unambiguous later matches,
+  // while trailing context-only files and still-ambiguous hunks remain fail-closed.
+  const seq = await workspace.write('seq.ts', 'function first() {\n  const x = 1\n  return x\n}\nfunction second() {\n  const y = 2\n  return x\n}\n', undefined, t.signal)
+  await assert.rejects(workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: seq.ts ${seq.version}`,
+    '@@',
+    ' function first() {',
+    '*** End Patch',
+  ].join('\n'), t.signal), /makes no change/)
+  const sought = await workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: seq.ts ${seq.version}`,
+    '@@',
+    ' function second() {',
+    '@@',
+    '-  return x',
+    '+  return y',
+    '*** End Patch',
+  ].join('\n'), t.signal)
+  assert.deepEqual(sought.files[0]!.hunks, [{old: 7, next: 7}])
+  assert.equal((await workspace.read('seq.ts', t.signal)).content,
+    'function first() {\n  const x = 1\n  return x\n}\nfunction second() {\n  const y = 2\n  return y\n}\n')
+
+  const ordered = await workspace.write('ordered.ts', 'a()\nconst k = 1\nb()\nconst k = 1\n', undefined, t.signal)
+  const cursorPatched = await workspace.patch([
+    '*** Begin Patch',
+    `*** Update File: ordered.ts ${ordered.version}`,
+    '@@',
+    '-b()',
+    '+b(2)',
+    '@@',
+    '-const k = 1',
+    '+const k = 2',
+    '*** End Patch',
+  ].join('\n'), t.signal)
+  assert.deepEqual(cursorPatched.files[0]!.hunks, [{old: 3, next: 3}, {old: 4, next: 4}])
+  assert.equal((await workspace.read('ordered.ts', t.signal)).content, 'a()\nconst k = 1\nb(2)\nconst k = 2\n')
 })

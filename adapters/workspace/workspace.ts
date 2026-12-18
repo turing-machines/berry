@@ -354,7 +354,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
           }
           if (found >= 0) {
             if (matches.length === limit) return [at, index - 1]
-            matches.push({path: child, line: index, text: value.slice(Math.max(0, found - 80), found + length + 80)})
+            matches.push({path: child, line: index, text: value.slice(Math.max(0, found - 80), found + Math.min(length, 240) + 80)})
           }
           if (end < 0) break
           start = end + 1
@@ -768,11 +768,11 @@ export class Workspace extends Resource implements WorkspaceFiles {
           } else {
             const applied: {old: number; next: number}[] = []
             const history: {at: number; oldLen: number; newLen: number; origMap: number[]}[] = []
-            let source = item.target, result = {bytes: 0, version: item.expectedVersion}
+            let source = item.target, result = {bytes: 0, version: item.expectedVersion}, cursor = 0
             for (const [index, hunk] of item.hunks.entries()) {
               const output = join(staging, String(index))
               const change = await this.#patchStream(source, output, hunk, index, item.path, item.mode,
-                index === 0, index === item.hunks.length - 1, signal)
+                cursor, index === 0, index === item.hunks.length - 1, signal)
               const start = change.line - 1
               let orig = start
               for (let k = history.length - 1; k >= 0; k--) {
@@ -792,6 +792,7 @@ export class Workspace extends Resource implements WorkspaceFiles {
                 origMap.push(row.kind === 'context' ? start + oldCursor++ : start)
               }
               history.push({at: start, oldLen: hunk.oldLines.length, newLen: hunk.newLines.length, origMap})
+              cursor = start + hunk.newLines.length
               result = {bytes: change.bytes, version: change.version}
               source = output
             }
@@ -820,10 +821,8 @@ export class Workspace extends Resource implements WorkspaceFiles {
   // Stream a single whole-line hunk across a file larger than maxBytes without
   // buffering the file or any oversized line in memory.
   async #patchStream(source: string, output: string, hunk: PatchHunk, index: number, path: string, mode: number,
-    checkUtf8: boolean, sync: boolean, signal: AbortSignal): Promise<{bytes: number; version: string; line: number}> {
-    const {oldLines, anchor, eof, rows} = hunk
-    const maxKeyBytes = Math.max(4096, ...oldLines.map(line => Buffer.byteLength(line) * 2),
-      anchor ? Buffer.byteLength(anchor) * 2 : 0)
+    cursor: number, checkUtf8: boolean, sync: boolean, signal: AbortSignal): Promise<{bytes: number; version: string; line: number}> {
+    const {oldLines, anchor, seek, eof, rows} = hunk
     const readChunks = async function* () {
       const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
@@ -837,82 +836,101 @@ export class Workspace extends Resource implements WorkspaceFiles {
       } finally {await handle.close()}
     }
 
-    const decoder = checkUtf8 ? createUtf8Decoder() : undefined
-    const window: ({text: string; ending: '\n' | '\r\n' | ''} | null)[] = []
-    const exactMatches: number[] = []
-    const exactAnchors: number[] = []
-    const subAnchors: number[] = []
-    const matchedEndings = new Map<number, ('\n' | '\r\n' | '')[]>()
-    let trimmedMatch: number | undefined
-    let lf = 0, crlf = 0, totalLines = 0
-    let parts: Buffer[] = [], lineLen = 0, oversized = false, lastByte = -1
+    const scanStream = async (targetLines: readonly string[], anchorText: string | undefined, fromLine: number, validateUtf8: boolean) => {
+      const maxKeyBytes = Math.max(4096, ...targetLines.map(line => Buffer.byteLength(line) * 2),
+        anchorText ? Buffer.byteLength(anchorText) * 2 : 0)
+      const decoder = validateUtf8 ? createUtf8Decoder() : undefined
+      const window: ({text: string; ending: '\n' | '\r\n' | ''} | null)[] = []
+      const exactMatches: number[] = []
+      const exactAnchors: number[] = []
+      const subAnchors: number[] = []
+      const matchedEndings = new Map<number, ('\n' | '\r\n' | '')[]>()
+      let trimmedMatch: number | undefined
+      let lf = 0, crlf = 0, totalLines = 0
+      let parts: Buffer[] = [], lineLen = 0, oversized = false, lastByte = -1
 
-    const onLine = (ending: '\n' | '\r\n' | '') => {
-      const lineIndex = totalLines++
-      if (ending === '\r\n') crlf++
-      else if (ending === '\n') lf++
-      let entry: {text: string; ending: '\n' | '\r\n' | ''} | null = null
-      if (!oversized) {
-        const raw = parts.length === 1 ? parts[0]! : Buffer.concat(parts, lineLen)
-        const text = decodeUtf8(ending === '\r\n' ? raw.subarray(0, raw.length - 1) : raw)
-        entry = {text, ending}
-        if (anchor) {
-          if (text.trim() === anchor) exactAnchors.push(lineIndex)
-          else if (text.includes(anchor)) subAnchors.push(lineIndex)
-        }
-      }
-      parts = []; lineLen = 0; oversized = false; lastByte = -1
-      window.push(entry)
-      if (window.length > oldLines.length) window.shift()
-      if (window.length === oldLines.length && window.every(item => item !== null)) {
-        const start = lineIndex - oldLines.length + 1
-        let exact = true
-        for (let k = 0; k < oldLines.length; k++) {
-          if (window[k]!.text !== oldLines[k]) {exact = false; break}
-        }
-        if (exact) {
-          exactMatches.push(start)
-          matchedEndings.set(start, window.map(item => item!.ending))
-        } else if (trimmedMatch === undefined) {
-          let trimmed = true
-          for (let k = 0; k < oldLines.length; k++) {
-            if (window[k]!.text.trim() !== oldLines[k]!.trim()) {trimmed = false; break}
+      const onLine = (ending: '\n' | '\r\n' | '') => {
+        const lineIndex = totalLines++
+        if (ending === '\r\n') crlf++
+        else if (ending === '\n') lf++
+        let entry: {text: string; ending: '\n' | '\r\n' | ''} | null = null
+        if (!oversized) {
+          const raw = parts.length === 1 ? parts[0]! : Buffer.concat(parts, lineLen)
+          const text = decodeUtf8(ending === '\r\n' ? raw.subarray(0, raw.length - 1) : raw)
+          entry = {text, ending}
+          if (anchorText) {
+            if (text.trim() === anchorText) exactAnchors.push(lineIndex)
+            else if (text.includes(anchorText)) subAnchors.push(lineIndex)
           }
-          if (trimmed) trimmedMatch = start
+        }
+        parts = []; lineLen = 0; oversized = false; lastByte = -1
+        window.push(entry)
+        if (window.length > targetLines.length) window.shift()
+        if (window.length === targetLines.length && window.every(item => item !== null)) {
+          const start = lineIndex - targetLines.length + 1
+          if (start < fromLine) return
+          let exact = true
+          for (let k = 0; k < targetLines.length; k++) {
+            if (window[k]!.text !== targetLines[k]) {exact = false; break}
+          }
+          if (exact) {
+            exactMatches.push(start)
+            matchedEndings.set(start, window.map(item => item!.ending))
+          } else if (trimmedMatch === undefined) {
+            let trimmed = true
+            for (let k = 0; k < targetLines.length; k++) {
+              if (window[k]!.text.trim() !== targetLines[k]!.trim()) {trimmed = false; break}
+            }
+            if (trimmed) trimmedMatch = start
+          }
         }
       }
+
+      for await (const chunk of readChunks()) {
+        if (decoder) workspaceText(chunk, decoder)
+        let from = 0
+        for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, from)) {
+          const piece = chunk.subarray(from, at)
+          const cr = piece.length > 0 ? piece[piece.length - 1] === 13 : lastByte === 13
+          if (!oversized) {
+            if (lineLen + piece.length > maxKeyBytes) {oversized = true; parts = []}
+            else if (piece.length) {parts.push(Buffer.from(piece)); lineLen += piece.length}
+          }
+          onLine(cr ? '\r\n' : '\n')
+          from = at + 1
+        }
+        if (from < chunk.length) {
+          const tail = chunk.subarray(from)
+          lastByte = tail[tail.length - 1]!
+          if (!oversized) {
+            if (lineLen + tail.length > maxKeyBytes) {oversized = true; parts = []}
+            else {parts.push(Buffer.from(tail)); lineLen += tail.length}
+          }
+        }
+      }
+      if (decoder) workspaceText(undefined, decoder)
+      if (oversized || lineLen > 0) onLine('')
+      return {exactMatches, exactAnchors, subAnchors, matchedEndings, trimmedMatch, lf, crlf, totalLines}
     }
 
-    for await (const chunk of readChunks()) {
-      if (decoder) workspaceText(chunk, decoder)
-      let from = 0
-      for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, from)) {
-        const piece = chunk.subarray(from, at)
-        const cr = piece.length > 0 ? piece[piece.length - 1] === 13 : lastByte === 13
-        if (!oversized) {
-          if (lineLen + piece.length > maxKeyBytes) {oversized = true; parts = []}
-          else if (piece.length) {parts.push(Buffer.from(piece)); lineLen += piece.length}
-        }
-        onLine(cr ? '\r\n' : '\n')
-        from = at + 1
-      }
-      if (from < chunk.length) {
-        const tail = chunk.subarray(from)
-        lastByte = tail[tail.length - 1]!
-        if (!oversized) {
-          if (lineLen + tail.length > maxKeyBytes) {oversized = true; parts = []}
-          else {parts.push(Buffer.from(tail)); lineLen += tail.length}
-        }
+    let searchCursor = cursor
+    let validated = false
+    if (seek) {
+      for (const seekLines of seek) {
+        const scanned = await scanStream(seekLines, undefined, searchCursor, checkUtf8 && !validated)
+        validated = true
+        try {searchCursor = resolveHunkMatch(scanned.exactMatches, [], searchCursor, scanned.trimmedMatch, index, path) + seekLines.length}
+        catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
       }
     }
-    if (decoder) workspaceText(undefined, decoder)
-    if (oversized || lineLen > 0) onLine('')
+    const scanned = await scanStream(oldLines, anchor, seek ? searchCursor : 0, checkUtf8 && !validated)
+    const {exactMatches, exactAnchors, subAnchors, matchedEndings, trimmedMatch, lf, crlf, totalLines} = scanned
 
     const matches = eof ? exactMatches.filter(start => start + oldLines.length === totalLines) : exactMatches
     const anchors = exactAnchors.length ? exactAnchors : subAnchors
     const trimmed = eof && trimmedMatch !== undefined && trimmedMatch + oldLines.length !== totalLines ? undefined : trimmedMatch
     let start: number
-    try {start = resolveHunkMatch(matches, anchors, trimmed, index, path)}
+    try {start = resolveHunkMatch(matches, anchors, searchCursor, trimmed, index, path)}
     catch (error) {if (error instanceof PatchError) throw new Refusal(error.message); throw error}
 
     const endings = matchedEndings.get(start)!

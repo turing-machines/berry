@@ -7,6 +7,7 @@ export const maxPatchHunks = 64
 export type PatchRow = Readonly<{kind: 'context' | 'removed' | 'added'; text: string}>
 export type PatchHunk = Readonly<{
   anchor?: string
+  seek?: readonly (readonly string[])[]
   eof?: true
   rows: readonly PatchRow[]
   oldLines: readonly string[]
@@ -42,7 +43,7 @@ function parseHunkHeader(line: string): string | undefined {
 }
 
 function finalizeHunk(raw: readonly {kind: PatchRow['kind']; text: string; explicit: boolean}[],
-  anchor: string | undefined, eof: boolean, hunkIndex: number, path: string): PatchHunk {
+  anchor: string | undefined, eof: boolean, hunkIndex: number, path: string): PatchHunk | {seekOnly: readonly string[]} {
   let end = raw.length
   while (end > 0 && !raw[end - 1]!.explicit) end--
   const rows: PatchRow[] = []
@@ -59,8 +60,9 @@ function finalizeHunk(raw: readonly {kind: PatchRow['kind']; text: string; expli
   if (!oldLines.length) {
     throw new PatchError(`Hunk ${hunkIndex} in ${JSON.stringify(path)} must include at least one context (' ') or removed ('-') line to locate the change.`)
   }
+  if (!changes) return {seekOnly: oldLines}
   const identical = oldLines.length === newLines.length && oldLines.every((line, i) => line === newLines[i])
-  if (!changes || identical) {
+  if (identical) {
     throw new PatchError(`Hunk ${hunkIndex} in ${JSON.stringify(path)} makes no change.`)
   }
   return {
@@ -110,6 +112,7 @@ export function parsePatch(text: string): readonly FilePatch[] {
     index++
 
     const hunks: PatchHunk[] = []
+    let pendingSeek: (readonly string[])[] = []
     while (index < lines.length) {
       const next = lines[index]!
       if (next === '') {index++; continue}
@@ -141,8 +144,16 @@ export function parsePatch(text: string): readonly FilePatch[] {
         else throw new PatchError(`Invalid patch line ${index + 1} in ${JSON.stringify(path)}: hunk lines must start with ' ', '-', or '+'.`)
         index++
       }
-      hunks.push(finalizeHunk(raw, anchor, eof, hunks.length, path))
+      const finalized = finalizeHunk(raw, anchor, eof, hunks.length, path)
+      if ('seekOnly' in finalized) {
+        if (eof) throw new PatchError(`Hunk ${hunks.length} in ${JSON.stringify(path)} makes no change.`)
+        pendingSeek.push(finalized.seekOnly)
+      } else {
+        hunks.push(pendingSeek.length ? {...finalized, seek: pendingSeek} : finalized)
+        pendingSeek = []
+      }
     }
+    if (pendingSeek.length) throw new PatchError(`Hunk ${hunks.length} in ${JSON.stringify(path)} makes no change.`)
     if (!hunks.length) throw new PatchError(`File ${JSON.stringify(path)} must contain at least one '@@' hunk.`)
     files.push({path, version, hunks})
   }
@@ -194,14 +205,19 @@ export function formatPatch(files: readonly Readonly<{
 export function resolveHunkMatch(
   matches: readonly number[],
   anchors: readonly number[],
+  cursor: number,
   trimmedMatch: number | undefined,
   hunkIndex: number,
   path: string,
 ): number {
   let candidates = matches
   if (candidates.length > 1 && anchors.length === 1) {
-    const after = candidates.filter(at => at >= anchors[0]!)
-    if (after.length === 1) candidates = after
+    const afterAnchor = candidates.filter(at => at >= anchors[0]!)
+    if (afterAnchor.length === 1) candidates = afterAnchor
+  }
+  if (candidates.length > 1 && cursor > 0) {
+    const afterCursor = candidates.filter(at => at >= cursor)
+    if (afterCursor.length === 1) candidates = afterCursor
   }
   if (candidates.length === 1) return candidates[0]!
   if (!candidates.length) {
@@ -237,15 +253,46 @@ function splitSourceLines(source: string): {lines: SourceLine[]; defaultEol: '\n
   return {lines, defaultEol: crlf > lf ? '\r\n' : '\n'}
 }
 
+function findExactLines(lines: readonly SourceLine[], target: readonly string[], from: number): {matches: number[]; trimmedMatch: number | undefined} {
+  const matches: number[] = []
+  let trimmedMatch: number | undefined
+  const maxStart = lines.length - target.length
+  for (let start = from; start <= maxStart; start++) {
+    let exact = true
+    for (let k = 0; k < target.length; k++) {
+      if (lines[start + k]!.text !== target[k]) {exact = false; break}
+    }
+    if (exact) {
+      matches.push(start)
+    } else if (trimmedMatch === undefined) {
+      let trimmed = true
+      for (let k = 0; k < target.length; k++) {
+        if (lines[start + k]!.text.trim() !== target[k]!.trim()) {trimmed = false; break}
+      }
+      if (trimmed) trimmedMatch = start
+    }
+  }
+  return {matches, trimmedMatch}
+}
+
 export function applyFileHunks(source: string, hunks: readonly PatchHunk[], path: string): {content: string; hunks: HunkLocation[]} {
   const {lines, defaultEol} = splitSourceLines(source)
   const applied: {old: number; next: number}[] = []
+  let cursor = 0
   for (const [hunkIndex, hunk] of hunks.entries()) {
-    const {oldLines, newLines, anchor, eof, rows} = hunk
+    const {oldLines, newLines, anchor, seek, eof, rows} = hunk
+    if (seek) {
+      for (const seekLines of seek) {
+        const found = findExactLines(lines, seekLines, cursor)
+        const at = resolveHunkMatch(found.matches, [], cursor, found.trimmedMatch, hunkIndex, path)
+        cursor = at + seekLines.length
+      }
+    }
     const matches: number[] = []
     let trimmedMatch: number | undefined
     const maxStart = lines.length - oldLines.length
-    const firstStart = eof ? Math.max(0, maxStart) : 0
+    const minStart = seek ? cursor : 0
+    const firstStart = eof ? Math.max(minStart, maxStart) : minStart
     for (let start = firstStart; start <= maxStart; start++) {
       if (eof && start + oldLines.length !== lines.length) continue
       let exact = true
@@ -271,7 +318,7 @@ export function applyFileHunks(source: string, hunks: readonly PatchHunk[], path
       }
     }
 
-    const start = resolveHunkMatch(matches, anchors, trimmedMatch, hunkIndex, path)
+    const start = resolveHunkMatch(matches, anchors, cursor, trimmedMatch, hunkIndex, path)
     const oldLine = lines[start]!.origLine ?? (start + 1)
     const nextLine = start + 1
     const delta = newLines.length - oldLines.length
@@ -299,6 +346,7 @@ export function applyFileHunks(source: string, hunks: readonly PatchHunk[], path
     }
     if (replacement.length) replacement[replacement.length - 1]!.ending = lastEnding
     lines.splice(start, oldLines.length, ...replacement)
+    cursor = start + replacement.length
   }
 
   let content = ''
