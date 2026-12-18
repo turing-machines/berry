@@ -74,7 +74,10 @@ the condition, and the manifest and report name them. Compare games only within 
   every quantity the ant senses, how wrong its guesses were, and how seldom the ant has been
   where a move took it. The model writes a measure from those quantities, which only weighs the
   outcomes learned; rules can act on the direction worth most, and the measure spreads and is
-  undone with the rules. Every 90 s the seat
+  undone with the rules. While it holds the load an ant also shows the way it pulls, whether it
+  is going that way, and the way of a wall it has met; its neighbours turn those into their own
+  axes by the heading they see, count the ways towards their own choice and pass the wall on.
+  Every 90 s the seat
   measures the load's travel while the ant held it: how much nearer to or farther from the ant's
   own start the load carried the ant, with its sign, so going back and forth earns nothing. An
   ant shows its rules and their score in its signal, takes over a neighbour's rules when they

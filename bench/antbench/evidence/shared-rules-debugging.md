@@ -71,3 +71,22 @@ Across the four rounds the tunnel games gave 10–18% of the way whatever the le
 moved a load in these games was ants pulling the way the load already went; each ant choosing
 its own direction, by any rule, leaves fewer than the required lifters pulling one way.
 
+## Fifth round: agreeing on a way, and what a replay showed
+
+Debugged on tunnel only; not played on paper Gates.
+
+| Game | Task | Commit | What it showed | Change |
+| --- | --- | --- | --- | --- |
+| `20261218T214534Z-acf963` | tunnel, 20 min | `c5ca4c2` | Ants showed the way they pulled and what it was worth to them. That worth was below zero whenever the load stood, so neighbours were pushed off one another's ways. 7.0% of the way. | An ant shows its way as a vote and whether it is going that way. |
+| `20261218T221148Z-78ddf0` | tunnel, 20 min | `a656095` | The votes ants heard settled on one way each, and the load still moved in about 8% of held readings. 15.1% of the way. A replay of the world showed why: the load was carried in every tick, by nine or ten ants, and touched a wall in 73–100% of them, in a corner away from the tunnel. | An ant that holds the load and meets a wall shows which way it lies, and that is passed along the load. |
+| `20261218T223845Z-5bbea7` | tunnel, 20 min | `de0df13` | Carried in every tick and touching a wall in 80–97% of them; the load went round the near end of the arena along its walls and never beyond a third of the way to the tunnel. 15.0% of the way. | none |
+
+What the replays establish. In the tunnel games the team never lacked lifters or agreement: the
+load was carried all the time. It lacked a way that stays the same. An attached ant's body turns
+with the load (`ant_env.py`: its heading follows the load's angle), so a direction an ant has
+learned, or a neighbour's vote, is a direction on the load, not in the arena, and the load turned
+more than two full turns in these games. Nothing in this seat gives an ant a direction that holds
+still while the load turns, or a memory of where it saw walls. The measurements in the earlier
+rounds counted "held and not moving" as a failure to pull together; the replay shows it was the
+load held against a wall.
+
