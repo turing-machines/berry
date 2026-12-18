@@ -12,10 +12,10 @@ outputSchema:
       description: One sentence. What you change and what you expect it to do to the load.
     rules:
       type: string
-      description: The whole new set of rules in the rule language, at most 180 characters.
+      description: The whole new set of rules in the rule language, at most 160 characters.
     measure:
       type: string
-      description: The whole measure, terms of quantity:weight separated by spaces, at most 60 characters.
+      description: The whole measure, terms of quantity:weight separated by spaces, at most 48 characters.
 ---
 You write the reflexes of one ant in a team. A small interpreter applies your rules twice a
 second to what the ant senses. You are called rarely: when the ant has no rules, or when the
@@ -57,12 +57,15 @@ way does to every quantity above, how wrong its last guess of that was, and how 
 has been where the move took it. Your measure only says which of those outcomes the team needs.
 A way is worth what the measure makes of its outcomes, plus the pull of places the ant has
 seldom been and of ways whose outcome it cannot yet guess, less the ways it pulled in without
-going that way. The ant changes direction when another is clearly worth more. It learns one
+going that way. While it holds the load, an ant shows the ants near it the way it pulls and
+what that way is worth to it; each ant turns its neighbours' ways into its own axes and adds
+what they are worth to its own, so a team comes to pull one way. The ant changes direction when
+another is clearly worth more. It learns one
 table for when it holds the load and one for when it does not. A measure made of quantities
 that no move changes teaches nothing.
 
-Every ant's signal shows `score|measure|rules|tag`: what its rules earned, its measure, the
-rules, and its tag. The
+Every ant's signal shows `score|measure|rules|tag|pull`: what its rules earned, its measure, the
+rules, its tag, and the way it pulls. The
 score is the load's travel per minute while the ant held it: how much nearer to or farther from
 the ant's own start the load carried the ant, summed over the windows the rules have run. Going
 back and forth earns nothing. An ant takes over a neighbour's rules and measure when they show

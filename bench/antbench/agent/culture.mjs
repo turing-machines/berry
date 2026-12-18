@@ -33,10 +33,11 @@ def learn(part, aim, velocity, changes, fresh):
             row[-1] += 0.1 * (fresh - row[-1])
         for at, change in enumerate(changes): row[at] += (0.1 if sign == 1 else 0.05) * (sign * change - row[at])
 # What each way is worth: the outcomes the measure asks for, the pull of the new and of the
-# not yet understood, less the ways that did not give.
-def worths(part, weights):
+# not yet understood, less the ways that did not give, and what the ants near it hold their
+# own ways to be worth, turned into this ant's axes.
+def worths(part, weights, told=None):
     return [sum(weight * guess for weight, guess in zip(weights, row)) + 0.5 * row[-1] + 0.3 * part['miss'][index] - 0.5 * part['drag'][index]
-            for index, row in enumerate(part['out'])]
+            + (told[index] if told else 0.0) for index, row in enumerate(part['out'])]
 def gauge(text):
     terms = []
     for part in text.replace(',', ' ').split():
@@ -114,6 +115,7 @@ else:
     except ValueError: model = {}
     if not all(isinstance(model.get(key), dict) and len(model[key].get('out', [])) == 8 for key in ('holding', 'free')):
         model = {'holding': blank(), 'free': blank(), 'seen': {}, 'swing': {}}
+    if len(model.get('told', [])) != 8: model['told'] = [0.0] * 8
     bent = {}; was = None; before = None; weights = [0.0] * len(QUANTITIES)
     done = False
     while time.monotonic() < until:
@@ -155,15 +157,24 @@ else:
                 changes.append(math.tanh(step / (2 * usual)) if usual > 1e-6 else 0.0)
             learn(model[state], sent[2], body['velocity'], changes, fresh)
             write('model.json', json.dumps(model))
-            write('learned.json', json.dumps({key: [round(worth, 3) for worth in worths(model[key], weights)] for key in ('holding', 'free')}))
+            write('learned.json', json.dumps({'holding': [round(worth, 3) for worth in worths(model['holding'], weights, model['told'])],
+                                               'free': [round(worth, 3) for worth in worths(model['free'], weights)], 'told': [round(worth, 3) for worth in model['told']]}))
         before = sizes
         was = state
-        tags = set()
+        tags = set(); said = [0.0] * 8; tellers = 0
         for ant in near:
             text = ant.get('advertisement')
-            if text:
-                heard[text] = t
-                tags.add(text.rsplit('|', 1)[-1])
+            if not text: continue
+            parts = text.split('|')
+            heard['|'.join(parts[:3])] = t
+            if len(parts) > 3: tags.add(parts[3])
+            if len(parts) > 4 and holding:
+                # A neighbour's way is in its own axes; its heading as this ant sees it turns it into this ant's.
+                way, _, worth = parts[4].partition(':')
+                try: x, y = WAYS[int(way)]; turn = float(ant.get('heading', 0.0)); worth = max(-1.0, min(1.0, float(worth)))
+                except (ValueError, IndexError, TypeError): continue
+                said[WAYS.index(snap(x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn)))] += worth; tellers += 1
+        for index in range(8): model['told'][index] += 0.2 * ((said[index] / tellers if tellers else 0.0) - model['told'][index])
         heard = {text: at for text, at in heard.items() if t - at < 120}
         write('heard.json', json.dumps(heard))
         need = now['settings']['required_lifters'] - (1 if holding else 0)
@@ -185,7 +196,7 @@ else:
             if way in BODY: aim = BODY[way]
             elif way == 'k': aim = None
             elif way == '~':
-                table = worths(model[state], weights); best = max(table)
+                table = worths(model[state], weights, model['told'] if holding else None); best = max(table)
                 if bent.get(state) is None or table[bent[state]] < best - 0.2 or random.random() < 0.02:
                     bent[state] = random.choice([index for index, worth in enumerate(table) if worth >= best - 0.05])
                 aim = WAYS[bent[state]]
@@ -203,7 +214,9 @@ else:
                 tool('action', json.dumps({'run_id': run, 'action_seq': now['command']['accepted_seq'] + 1, 'direction': list(aim), 'mode': mode}))
                 sent = (chosen, mode, aim)
         if 'signal' in now:
-            show = (read('prefix.txt') + '|' + tag)[:250]
+            # While it holds the load the ant shows the way it pulls and what that way is worth to it alone.
+            pull = '%d:%.1f' % (WAYS.index(sent[2]), worths(model['holding'], weights)[WAYS.index(sent[2])]) if holding and sent and sent[2] in WAYS else ''
+            show = (read('prefix.txt') + '|' + tag + '|' + pull)[:250]
             if show != shown and show != now['signal'].get('value'):
                 tool('advertise', json.dumps({'run_id': run, 'signal_seq': now['signal']['accepted_seq'] + 1, 'advertisement': show}))
             shown = show
@@ -269,9 +282,9 @@ export function woke(step) {
     return {resume: measured, state: rest, wait: {operation: 'call', ...exec(['stats', String(rest.windowFrom ?? 0)])}}
   }
   const {revision, ...rest} = state, value = step.outcome.status === 'completed' ? step.outcome.value : null
-  const measure = typeof value?.measure === 'string' ? value.measure.trim().slice(0, 60) : rest.measure
+  const measure = typeof value?.measure === 'string' ? value.measure.trim().slice(0, 48) : rest.measure
   if (!value || typeof value.rules !== 'string' || value.rules === rest.rules && measure === rest.measure) return attend(note(rest, {kind: 'revision', verdict: 'none'}))
-  return put({...rest, proposal: {rules: value.rules.slice(0, 180), measure, hypothesis: String(value.hypothesis ?? '').slice(0, 300)}})
+  return put({...rest, proposal: {rules: value.rules.slice(0, 160), measure, hypothesis: String(value.hypothesis ?? '').slice(0, 300)}})
 }
 
 function note(state, entry) {
@@ -377,7 +390,7 @@ function revise(state, stats, window) {
     `Readings in which each condition held, of ${window.samples}: ` + JSON.stringify(window.conditions ?? {}),
     'What each body direction (f fl l bl b br r fr) is worth to the ant now, from -1 to 1: ' + JSON.stringify(window.learned ?? {}), '',
     'Your journal, oldest first:', ...(state.journal.slice(-12).map(entry => JSON.stringify(entry)).join('\n') || 'empty').split('\n'), '',
-    'Signals of nearby ants (score|measure|rules|tag): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
+    'Signals of nearby ants (score|measure|rules): ' + (stats.heard.map(text => JSON.stringify(text)).join(', ') || 'none'),
   ].join('\n')
   return {resume: revising, state, wait: {operation: 'call.start', binding: 'revise', input, access: {calls: 3, timeout: state.culture.reviseMs, config: state.config}}}
 }
