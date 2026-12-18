@@ -958,10 +958,12 @@ export function createSurfaceFactory(sdk, env) {
     async mount(viewport, control, signal) {
       let notice
       const runtimeMarked = new Set()
+      const fieldTags = {'compaction.background': 'experimental'}
       const configure = async ({config, revision}, stop) => {
         let submitted = false
         const fields = flattenConfig(config).map(({path, value}) => ({
           label: path, value: String(value), toggle: typeof value === 'boolean',
+          ...(fieldTags[path] && {tag: fieldTags[path]}),
         }))
         await control.confirm({
           title: 'Configuration',

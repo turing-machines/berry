@@ -1074,6 +1074,88 @@ test('new calls use the current host schema while earlier calls retain their inp
   assert.deepEqual(prefixes, [0, 2, 4, 4], 'Only a change of contract invalidates the signed prefix')
 })
 
+test('background compaction survives restart and session fork cleanly across exact-fork handoff', {timeout: 15000}, async t => {
+  const {createGenerationExecutor} = await import('./routines/generation.ts')
+  const {compactionConfig} = await import('./config.ts')
+  const {branchPosition} = await import('./models/turn-refs.ts')
+  const {interrupted} = await import('../utils/promise.ts')
+  const capacity = {...options, entries: 128, valueBytes: 262144}
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'berry-bg-compact-recovery-'))
+  await using resources = new AsyncDisposableStack()
+  const store = resources.adopt(await SQLiteStore.open(join(directory.path, 'state.db'), capacity), db => db.close())
+  const history = new History('bg-compact-recovery', store, capacity)
+
+  // Verify branchPosition rewrites every Call ID in background compaction & fragment cursors.
+  const moved = branchPosition({
+    position: 'idle',
+    state: {
+      turns: [{id: 'src/call/2', response: {content: 'ok', calls: [], state: null, usage: null}, results: [], notifications: []}],
+      notifications: [],
+      background: {call: 'src/call/3', through: 'src/call/2', cursor: {count: 1, fragment: {offset: 4, limit: 8,
+        previous: {source: 'src/call/4', handoff: {goal: 'g', decisions: [], open: [], rejected: [], next: 'n'}}}}},
+    },
+  }, id => id.replace(/^src\//, 'dst/'), false) as {state: {background: {call: string; through: string; cursor: {fragment: {previous: {source: string}}}}}}
+  assert.equal(moved.state.background.call, 'dst/call/3')
+  assert.equal(moved.state.background.through, 'dst/call/2')
+  assert.equal(moved.state.background.cursor.fragment.previous.source, 'dst/call/4')
+
+  // Durable crash/detach during in-flight background compaction: first host detaches while bg is running,
+  // second host restores the session cleanly (marking the lost native compaction unknown without failing the agent)
+  // and continues working on the next user message!
+  const bgStarted = Promise.withResolvers<void>()
+  const releaseBg = Promise.withResolvers<void>()
+  let modelTurns = 0
+  const entry = createGenerationExecutor({instructions: 'Chat', stream: false, interactive: true})
+  const makeRuntime = (compactMode: 'block' | 'complete') => assembleControl({
+    id: history.runtimeId, identify: randomUUID, history, clock: new SystemClock(),
+    limits: {
+      receipts: 16, sessions: 2, calls: 16, dispatches: 8, cleanupMs: 500, valueBytes: 32768, io: {messages: 4, bytes: 8192},
+      compaction: compactionConfig({enabled: true, background: true, pruneFraction: 0.65, compactFraction: 0.8, tailFraction: 0.25, maxTokens: 10_000}),
+    },
+    bindings: [
+      {id: 'chat', body: {tools: []}, executor: entry, imports: {__model__: 'model'}},
+      {id: 'model', body: null, ...generation, executor: {async execute(ctx) {
+        const input = ctx.input as GenerationInput
+        const base = {calls: [], state: null, inputCapacity: 10_000}
+        if (input.instructions.includes('Merge the supplied completed exchanges')) {
+          if (compactMode === 'block') {
+            bgStarted.resolve()
+            await interrupted(releaseBg.promise, ctx.signal)
+          }
+          return {status: 'completed', value: {...base, usage: {inputTokens: 400, totalTokens: 450},
+            content: {goal: 'recovered', decisions: [], open: [], rejected: [], next: 'continue'}}}
+        }
+        modelTurns++
+        return {status: 'completed', value: {...base, content: 'ok-' + modelTurns + '-e' + (input.epoch?.epoch ?? 0),
+          usage: {inputTokens: modelTurns === 1 ? 8600 : 8700, totalTokens: 8900}}}
+      }}},
+    ],
+  })
+
+  const first = makeRuntime('block')
+  const started = await first.start('chat', 'hi', {id: 'bg-rec', persist: true, permissions: ['chat', 'model'], deadline: Date.now() + 60_000})
+  assert.deepEqual(await started.attachment!.read(t.signal), {done: false, value: 'ok-1-e0'})
+  await bgStarted.promise
+  await first.close()
+
+  const second = makeRuntime('complete')
+  t.after(() => second.close())
+  const resumed = await second.resume(started.sessionId)
+  // Lost in-flight background compaction resolved cleanly without crashing the interactive session!
+  await t.waitFor(async () => assert.equal((await second.read(started.sessionId)).status, 'waiting-for-input'))
+  await resumed.send('next', randomUUID())
+  assert.deepEqual(await resumed.read(t.signal), {done: false, value: 'ok-2-e0'})
+  // Turn 2's fresh background compaction finishes cleanly during idle on the restored host!
+  await t.waitFor(async () => {
+    const view = resumed.readCall(started.sessionId + '/call/1')
+    assert.equal((view.suspension?.continuation.state as {epoch?: {epoch: number}} | undefined)?.epoch?.epoch, 1)
+  })
+  await resumed.send('final', randomUUID())
+  assert.deepEqual(await resumed.read(t.signal), {done: false, value: 'ok-3-e1'})
+  await resumed.endInput()
+  await resumed.done
+})
+
 test('recovery pins admitted contracts, bodies and import identities before acquiring execution ownership', {timeout: 15000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-contract-recovery-'))
   t.after(() => rm(directory, {recursive: true, force: true}))

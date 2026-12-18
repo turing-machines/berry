@@ -11,7 +11,7 @@ import type {Executor, CallHandle, InvocationContext} from './control/executor.t
 import type {Value} from './memory/value.ts'
 import {isReference} from './memory/reference.ts'
 import type {Outcome} from './control/outcome.ts'
-import type {GenerationInput} from './models/generation.ts'
+import {generation, type GenerationInput} from './models/generation.ts'
 import {Logger, parseLog, type LogRecord} from '../utils/log.ts'
 import {LogQueue} from '../adapters/log/queue.ts'
 
@@ -2613,4 +2613,337 @@ test('Executor.observation skips running barrier with definite failure, and call
   const commits = records.filter(r => r.name === 'history.commit')
   assert.ok(commits.length <= 10, `Expected <= 10 commits with observation + coalescing + batch join, got ${commits.length}`)
 })
+
+test('background compaction overlaps active turns/tools, preserves delayed notifications and directives, joins on overflow, and isolates failures', {timeout: 15000}, async t => {
+  const {createGenerationExecutor} = await import('./routines/generation.ts')
+  const {compactionConfig} = await import('./config.ts')
+  const {interrupted} = await import('../utils/promise.ts')
+  const slowStarted = Promise.withResolvers<void>()
+  const releaseSlow = Promise.withResolvers<void>()
+  const bg1Started = Promise.withResolvers<void>()
+  const releaseBg1 = Promise.withResolvers<void>()
+  const bg1Done = Promise.withResolvers<void>()
+  const bg2Started = Promise.withResolvers<void>()
+  const releaseBg2 = Promise.withResolvers<void>()
+  let workTurn = 0
+  let compactAttempt = 0
+  let overflowRetried = false
+  const observedWork: {turn: number; epoch: number | undefined; turnCount: number; directives: readonly Value[]; notifications: number; lastTool: Value}[] = []
+  const clock = manualClock()
+  const runtime = assembleControl({
+    id: 'bg-compact-work', identify: randomUUID, clock,
+    limits: {
+      sessions: 2, calls: 64, dispatches: 16, receipts: 16, cleanupMs: 1000, valueBytes: 65536,
+      io: {messages: 8, bytes: 16384},
+      compaction: compactionConfig({enabled: true, background: true, pruneFraction: 0.65, compactFraction: 0.8, tailFraction: 0, maxTokens: 10_000}),
+    },
+    bindings: [
+      {id: 'agent', body: {tools: ['fast', 'slow']}, imports: {fast: 'fast', slow: 'slow', __model__: 'model'},
+        executor: createGenerationExecutor({instructions: 'Work steadily', interactive: false, stream: false})},
+      {id: 'fast', body: null, executor: {observation: true, async execute(ctx) {
+        if (ctx.input === 7) {
+          releaseBg1.resolve()
+          await interrupted(bg1Done.promise, ctx.signal)
+          // Allow the background Call to commit its outcome before Turn 8 drains it.
+          await nextTurn(undefined, {signal: ctx.signal})
+          await nextTurn(undefined, {signal: ctx.signal})
+        }
+        return {status: 'completed', value: {fast: ctx.input}}
+      }}},
+      {id: 'slow', body: null, executor: {observation: true, async execute(ctx) {
+        slowStarted.resolve()
+        await interrupted(releaseSlow.promise, ctx.signal)
+        return {status: 'completed', value: 'slow-done'}
+      }}},
+      {id: 'model', body: null, ...generation, executor: {async execute(ctx) {
+        const input = ctx.input as GenerationInput
+        const base = {calls: [], state: null, inputCapacity: 10_000}
+        if (!input.tools.length) {
+          compactAttempt++
+          const payload = input.input as {exchanges?: unknown[]}
+          // Attempt 1: simulate input overflow on a 2-turn prefix so background halves count (2 -> 1) without blocking.
+          if (compactAttempt === 1) {
+            assert.equal(payload.exchanges?.length, 2)
+            return {status: 'failed', value: {error: 'context_length_exceeded', message: 'prefix too big'}}
+          }
+          // Attempt 2: halved 1-turn Epoch 1 background compaction, gated by controlled promise so turns 5 & 6 run concurrently.
+          if (compactAttempt === 2) {
+            assert.equal(payload.exchanges?.length, 1)
+            bg1Started.resolve()
+            await interrupted(releaseBg1.promise, ctx.signal)
+            bg1Done.resolve()
+            return {status: 'completed', value: {...base, usage: {inputTokens: 1000, totalTokens: 1100},
+              content: {goal: 'complete long work', decisions: [{decision: 'keep bg', rationale: 'zero stalls'}], open: ['finish'], rejected: [], next: 'continue'}}}
+          }
+          // Attempt 3: Epoch 2 background compaction, joined when a subsequent generation hits hard overflow.
+          if (compactAttempt === 3) {
+            bg2Started.resolve()
+            await interrupted(releaseBg2.promise, ctx.signal)
+            return {status: 'completed', value: {...base, usage: {inputTokens: 900, totalTokens: 1000},
+              content: {goal: 'complete long work', decisions: [], open: [], rejected: [], next: 'after-overflow'}}}
+          }
+          // Attempt 4: provider failure — must never crash the running agent.
+          if (compactAttempt === 4) {
+            return {status: 'failed', value: {error: 'provider_error', message: 'transient 502'}}
+          }
+          // Attempt 5: malformed output — must never crash the running agent, and hits the 2-failure epoch cap.
+          return {status: 'completed', value: {...base, usage: {inputTokens: 500, totalTokens: 550}, content: 'not-valid-handoff'}}
+        }
+        // Work turns
+        workTurn++
+        observedWork.push({
+          turn: workTurn,
+          epoch: input.epoch?.epoch,
+          turnCount: input.turns.length,
+          directives: input.epoch?.directives ?? [],
+          notifications: input.notifications.length,
+          lastTool: input.turns.at(-1)?.results[0]?.outcome?.value ?? null,
+        })
+        if (workTurn === 1) {
+          // Open slow_tool so it stays pending across later turns and across the compaction cut.
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 's1', binding: 'slow', input: 'bg-op'}],
+            usage: {inputTokens: 2000, totalTokens: 2100}}}
+        }
+        if (workTurn === 2) {
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f2', binding: 'fast', input: 2}],
+            usage: {inputTokens: 4000, totalTokens: 4100}}}
+        }
+        if (workTurn === 3) {
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f3', binding: 'fast', input: 3}],
+            usage: {inputTokens: 6000, totalTokens: 6100}}}
+        }
+        if (workTurn === 4) {
+          // Crosses 80% of 10K with 4 turns -> cut = 2 -> attempt 1 overflows & halves to attempt 2 (cut = 1).
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f4', binding: 'fast', input: 4}],
+            usage: {inputTokens: 8600, totalTokens: 8700}}}
+        }
+        if (workTurn === 5) {
+          // Must run BEFORE releaseBg1 resolves (proving zero blocking while background compaction is in flight!).
+          await interrupted(bg1Started.promise, ctx.signal)
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f5', binding: 'fast', input: 5}],
+            usage: {inputTokens: 8800, totalTokens: 8900}}}
+        }
+        if (workTurn === 6) {
+          // Complete the delayed slow_tool opened in Turn 1 while background compaction is STILL running!
+          releaseSlow.resolve()
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f6', binding: 'fast', input: 6}],
+            usage: {inputTokens: 9000, totalTokens: 9100}}}
+        }
+        if (workTurn === 7) {
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f7', binding: 'fast', input: 7}],
+            usage: {inputTokens: 9100, totalTokens: 9200}}}
+        }
+        if (workTurn === 8) {
+          // Observes Epoch 1! Now cross 80% again to start bg2 (attempt 3).
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f8', binding: 'fast', input: 8}],
+            usage: {inputTokens: 8700, totalTokens: 8800}}}
+        }
+        if (workTurn === 9 && !overflowRetried) {
+          // Wait until bg2 is in flight, then refuse with hard context_length_exceeded!
+          await interrupted(bg2Started.promise, ctx.signal)
+          overflowRetried = true
+          queueMicrotask(() => releaseBg2.resolve())
+          return {status: 'failed', value: {error: 'context_length_exceeded', message: 'window full'}}
+        }
+        if (workTurn === 10) {
+          // Retried Turn 9 after joining bg2 (Epoch 2)! Cross 80% to exercise bg failure #1 (attempt 4).
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f10', binding: 'fast', input: 10}],
+            usage: {inputTokens: 8600, totalTokens: 8700}}}
+        }
+        if (workTurn === 11) {
+          // Still >80% -> exercises bg failure #2 (attempt 5, hits 2-failure cap).
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f11', binding: 'fast', input: 11}],
+            usage: {inputTokens: 8700, totalTokens: 8800}}}
+        }
+        if (workTurn === 12) {
+          // Past 2-failure cap -> must NOT fire a 6th speculative compaction call.
+          return {status: 'completed', value: {...base, content: '', calls: [{id: 'f12', binding: 'fast', input: 12}],
+            usage: {inputTokens: 8800, totalTokens: 8900}}}
+        }
+        return {status: 'completed', value: {...base, content: 'all-phases-ok', usage: {inputTokens: 8900, totalTokens: 9000}}}
+      }}},
+    ],
+  })
+  t.after(() => runtime.close())
+  const client = runtime.connect({scope: 'op', entries: ['agent'], permissions: ['agent', 'fast', 'slow', 'model'], deadline: 100_000})
+  const started = await client.startSession({binding: 'agent', input: 'start', requestId: 'bg-work-1'}, t.signal, {attach: true})
+  await slowStarted.promise
+  // Interrupt the slow tool wait with a steering directive so slow_tool remains pending across turns 2..6.
+  await client.writeSessionInput(started.sessionId, {value: 'Keep constraint X', requestId: 'steer-1'}, t.signal)
+  const done = await started.attachment!.done
+  assert.equal(done.thread.call.outcome?.status, 'completed', JSON.stringify(done.thread.call.outcome))
+  assert.equal(done.thread.call.outcome?.value, 'all-phases-ok')
+
+  // Turns 5, 6, 7 ran while background compaction #1 was still pending (epoch undefined -> non-blocking).
+  assert.equal(observedWork.find(w => w.turn === 5)?.epoch, undefined)
+  assert.equal(observedWork.find(w => w.turn === 6)?.epoch, undefined)
+  // Turn 8 observed Epoch 1 spliced without losing Turns 5..7 or the delayed slow_tool notification!
+  const turn8 = observedWork.find(w => w.turn === 8)!
+  assert.equal(turn8.epoch, 1)
+  assert.ok(turn8.turnCount >= 4, 'Turns appended while background compaction ran must survive splice')
+  assert.deepEqual(turn8.lastTool, {fast: 7})
+  // Turn 10 (the retry of overflowed Turn 9) observed Epoch 2 by joining bg2 instead of starting a duplicate call!
+  const turn10 = observedWork.find(w => w.turn === 10)!
+  assert.equal(turn10.epoch, 2)
+  assert.deepEqual(turn10.directives, ['Keep constraint X'], 'User steering directive must survive across epochs')
+  // Exact compaction count: 1 (overflow halve 2->1) + 1 (Epoch 1) + 1 (Epoch 2 joined on overflow) + 2 (capped failures) = 5!
+  assert.equal(compactAttempt, 5, 'Must join in-flight bg on overflow and bound speculative background failures to 2 per epoch')
+})
+
+test('background compaction runs while idle on interactive sessions and hands off across exact forked turns without blocking', {timeout: 15000}, async t => {
+  const {createGenerationExecutor} = await import('./routines/generation.ts')
+  const {compactionConfig} = await import('./config.ts')
+
+  // Part 1: interactive: true idle compaction + WFI status + immediate user wakeup mid-compaction.
+  const idleBg1Started = Promise.withResolvers<void>()
+  const releaseIdleBg1 = Promise.withResolvers<void>()
+  const idleBg2Started = Promise.withResolvers<void>()
+  const releaseIdleBg2 = Promise.withResolvers<void>()
+  let interactiveCompact = 0
+  const interactiveEpochs: (number | undefined)[] = []
+  const runtime1 = assembleControl({
+    id: 'bg-compact-idle', identify: randomUUID, clock: manualClock(),
+    limits: {
+      sessions: 2, calls: 32, dispatches: 16, receipts: 16, cleanupMs: 1000, valueBytes: 65536,
+      io: {messages: 8, bytes: 16384},
+      compaction: compactionConfig({enabled: true, background: true, pruneFraction: 0.65, compactFraction: 0.8, tailFraction: 0.25, maxTokens: 10_000}),
+    },
+    bindings: [
+      {id: 'chat', body: {tools: []}, imports: {__model__: 'model'},
+        executor: createGenerationExecutor({instructions: 'Chat', interactive: true, stream: false})},
+      {id: 'model', body: null, ...generation, executor: {async execute(ctx) {
+        const input = ctx.input as GenerationInput
+        const base = {calls: [], state: null, inputCapacity: 10_000}
+        if (input.instructions.includes('Merge the supplied completed exchanges')) {
+          interactiveCompact++
+          if (interactiveCompact === 1) {
+            idleBg1Started.resolve()
+            await releaseIdleBg1.promise
+          } else {
+            idleBg2Started.resolve()
+            await releaseIdleBg2.promise
+          }
+          return {status: 'completed', value: {...base, usage: {inputTokens: 500, totalTokens: 600},
+            content: {goal: 'chat', decisions: [], open: [], rejected: [], next: 'listen'}}}
+        }
+        interactiveEpochs.push(input.epoch?.epoch)
+        const n = interactiveEpochs.length
+        const tokens = n === 1 ? 4000 : n === 2 ? 8600 : n === 3 ? 4000 : n === 4 ? 8700 : 4000
+        return {status: 'completed', value: {...base, content: 'reply-' + n, usage: {inputTokens: tokens, totalTokens: tokens + 50}}}
+      }}},
+    ],
+  })
+  t.after(() => runtime1.close())
+  const client1 = runtime1.connect({scope: 'op', entries: ['chat'], permissions: ['chat', 'model'], deadline: Date.now() + 60_000})
+  const s1 = await client1.startSession({binding: 'chat', input: 'msg-1', requestId: 'i1'}, t.signal, {attach: true})
+  assert.deepEqual(await s1.attachment!.read(t.signal), {done: false, value: 'reply-1'})
+  await client1.writeSessionInput(s1.sessionId, {value: 'msg-2', requestId: 'i2'}, t.signal)
+  assert.deepEqual(await s1.attachment!.read(t.signal), {done: false, value: 'reply-2'})
+  await idleBg1Started.promise
+  // Even while background compaction #1 is running during idle, the session is ready for user input (WFI)!
+  await t.waitFor(async () => assert.equal((await runtime1.read(s1.sessionId)).status, 'waiting-for-input'))
+  const settledNow = await runtime1.waitSession('op', s1.sessionId, undefined, t.signal, 'settled')
+  assert.equal(settledNow.status, 'waiting-for-input')
+  // Release compaction #1 while completely idle; wait until Epoch 1 is committed before sending msg-3.
+  releaseIdleBg1.resolve()
+  await t.waitFor(async () => {
+    const view = s1.attachment!.readCall(s1.sessionId + '/call/1')
+    assert.equal((view.suspension?.continuation.state as {epoch?: {epoch: number}} | undefined)?.epoch?.epoch, 1)
+  })
+  await client1.writeSessionInput(s1.sessionId, {value: 'msg-3', requestId: 'i3'}, t.signal)
+  assert.deepEqual(await s1.attachment!.read(t.signal), {done: false, value: 'reply-3'})
+  assert.equal(interactiveEpochs[2], 1, 'Turn 3 must immediately observe the idle-committed Epoch 1')
+  assert.equal(interactiveCompact, 1)
+
+  // Now cross 80% again on Turn 4 and send msg-5 BEFORE compaction #2 finishes -> must wake and reply immediately!
+  await client1.writeSessionInput(s1.sessionId, {value: 'msg-4', requestId: 'i4'}, t.signal)
+  assert.deepEqual(await s1.attachment!.read(t.signal), {done: false, value: 'reply-4'})
+  await idleBg2Started.promise
+  await client1.writeSessionInput(s1.sessionId, {value: 'msg-5', requestId: 'i5'}, t.signal)
+  assert.deepEqual(await s1.attachment!.read(t.signal), {done: false, value: 'reply-5'})
+  assert.equal(interactiveEpochs[4], 1, 'Turn 5 must execute without waiting for in-flight compaction #2')
+  releaseIdleBg2.resolve()
+  await t.waitFor(async () => {
+    const view = s1.attachment!.readCall(s1.sessionId + '/call/1')
+    assert.equal((view.suspension?.continuation.state as {epoch?: {epoch: number}} | undefined)?.epoch?.epoch, 2)
+  })
+  await client1.writeSessionInput(s1.sessionId, {value: 'msg-6', requestId: 'i6'}, t.signal)
+  assert.deepEqual(await s1.attachment!.read(t.signal), {done: false, value: 'reply-6'})
+  assert.equal(interactiveEpochs[5], 2)
+  assert.equal(interactiveCompact, 2)
+  await s1.attachment!.endInput()
+  await s1.attachment!.done
+
+  // Part 2: Cross-turn exact-fork handoff (agents/code pattern) — survives turn exit, Esc interrupt, and chained turns.
+  const forkBgStarted = Promise.withResolvers<void>()
+  const releaseForkBg = Promise.withResolvers<void>()
+  let forkCompacts = 0
+  const forkEpochs: (number | undefined)[] = []
+  const runtime2 = assembleControl({
+    id: 'bg-compact-fork', identify: randomUUID, clock: manualClock(),
+    limits: {
+      sessions: 2, calls: 32, dispatches: 16, receipts: 16, cleanupMs: 1000, valueBytes: 65536,
+      io: {messages: 8, bytes: 16384},
+      compaction: compactionConfig({enabled: true, background: true, pruneFraction: 0.65, compactFraction: 0.8, tailFraction: 0.25, maxTokens: 10_000}),
+    },
+    bindings: [
+      {id: 'orch', body: null, imports: {assistant: 'assistant'}, executor: {async execute(ctx) {
+        let last: string | undefined
+        const replies: Value[] = []
+        for (;;) {
+          const msg = await ctx.io.read()
+          if (msg.done) return {status: 'completed', value: replies}
+          const child = await ctx.call('assistant', msg.value, last ? {fork: {call: last}} : {})
+          const out = await child.wait()
+          if (out.status !== 'completed') return out
+          last = child.id
+          replies.push(out.value)
+          await ctx.io.write(out.value)
+        }
+      }}},
+      {id: 'assistant', body: {tools: []}, imports: {__model__: 'model'},
+        executor: createGenerationExecutor({instructions: 'Assist', interactive: false, stream: false})},
+      {id: 'model', body: null, ...generation, executor: {async execute(ctx) {
+        const input = ctx.input as GenerationInput
+        const base = {calls: [], state: null, inputCapacity: 10_000}
+        if (input.instructions.includes('Merge the supplied completed exchanges')) {
+          forkCompacts++
+          forkBgStarted.resolve()
+          await releaseForkBg.promise
+          return {status: 'completed', value: {...base, usage: {inputTokens: 400, totalTokens: 450},
+            content: {goal: 'assist', decisions: [], open: [], rejected: [], next: 'continue'}}}
+        }
+        forkEpochs.push(input.epoch?.epoch)
+        const n = forkEpochs.length
+        return {status: 'completed', value: {...base, content: 'turn-' + n,
+          usage: {inputTokens: n === 3 ? 3000 : 8600, totalTokens: n === 3 ? 3100 : 8800}}}
+      }}},
+    ],
+  })
+  t.after(() => runtime2.close())
+  const client2 = runtime2.connect({scope: 'op', entries: ['orch'], permissions: ['orch', 'assistant', 'model'], deadline: Date.now() + 60_000})
+  const s2 = await client2.startSession({binding: 'orch', input: null, requestId: 'f1'}, t.signal, {attach: true})
+  // Turn 1 crosses 80% on its final reply -> starts bg compaction and completes immediately without blocking!
+  await client2.writeSessionInput(s2.sessionId, {value: 'one', requestId: 'm1'}, t.signal)
+  assert.deepEqual(await s2.attachment!.read(t.signal), {done: false, value: 'turn-1'})
+  await forkBgStarted.promise
+  await t.waitFor(async () => assert.equal((await runtime2.read(s2.sessionId)).status, 'waiting-for-input'))
+  // Pressing Esc (interrupt) while idle must NOT cancel the silent background compaction.
+  await s2.attachment!.interrupt()
+  // Rapid Turn 2 (fork of Turn 1) runs AND completes while bg compaction is STILL in flight — zero duplicates!
+  await client2.writeSessionInput(s2.sessionId, {value: 'two', requestId: 'm2'}, t.signal)
+  assert.deepEqual(await s2.attachment!.read(t.signal), {done: false, value: 'turn-2'})
+  assert.equal(forkEpochs[1], undefined)
+  assert.equal(forkCompacts, 1)
+  // Release bg compaction while idle, then Turn 3 (2nd-hop exact fork) splices Epoch 1 in 0ms!
+  releaseForkBg.resolve()
+  await t.waitFor(async () => assert.equal(s2.attachment!.readCall(s2.sessionId + '/call/4').outcome?.status, 'completed'))
+  await client2.writeSessionInput(s2.sessionId, {value: 'three', requestId: 'm3'}, t.signal)
+  assert.deepEqual(await s2.attachment!.read(t.signal), {done: false, value: 'turn-3'})
+  assert.equal(forkEpochs[2], 1, 'Chained exact fork must inherit and splice the completed background compaction')
+  assert.equal(forkCompacts, 1)
+  await s2.attachment!.endInput()
+  await s2.attachment!.done
+})
+
 

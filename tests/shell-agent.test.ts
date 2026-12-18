@@ -1791,6 +1791,7 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await key('\r')
   const form = await see(/Runtime → Configuration/)
   assert.match(form.join('\n'), /\[ Save \]\s+\[ Cancel \]/)
+  assert.match(form.join('\n'), /compaction\.background\s+\[ \]\s+\(experimental\)/)
   assert.deepEqual(form.filter(line => line.includes('╔')), [runtimeMenu[modalTop]])
   dialogSections(form, 'Runtime → Configuration', /^› /, /Type to edit/, true)
   const initial = await controlRequest('/config')
@@ -1816,11 +1817,14 @@ test('two-pane shell manages sessions, agents, files, documents and terminal lif
   await see(/Configuration\s+rev 2/)
   await key('\r')
   await see(/Runtime → Configuration/)
-  await key(down(fields.indexOf('callsPerInput')) + '\x15256' + down(fields.indexOf('compaction.enabled') - fields.indexOf('callsPerInput')) + ' ' + '\t\r')
+  await key(down(fields.indexOf('callsPerInput')) + '\x15256'
+    + down(fields.indexOf('compaction.enabled') - fields.indexOf('callsPerInput')) + ' '
+    + down(fields.indexOf('compaction.background') - fields.indexOf('compaction.enabled')) + ' ' + '\t\r')
   await see(/Configuration\s+rev 3/)
   const liveCfg = await controlRequest('/config')
   assert.equal(liveCfg.revision, 3)
   assert.equal(liveCfg.config.compaction.enabled, false)
+  assert.equal(liveCfg.config.compaction.background, true)
   assert.equal(liveCfg.config.callsPerInput, 256)
   const revAfterChatEdit = await readChatRevision()
   assert.equal(revAfterChatEdit, revBefore)

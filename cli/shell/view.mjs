@@ -194,7 +194,7 @@ export function fieldRow(sdk, field, focused, width, labelWidth) {
   }
   const value = field.toggle ? (field.editor.draft === 'true' ? '[x]' : '[ ]') : sdk.clipPlain(chars.slice(start).join(''), inputWidth)
   return {col: focused && !field.toggle ? labelWidth + before + 1 : undefined,
-    node: h(FieldRow, {key: field.label, label: field.label, focused, labelWidth, value, toggle: field.toggle})}
+    node: h(FieldRow, {key: field.label, label: field.label, focused, labelWidth, value, toggle: field.toggle, tag: field.tag})}
 }
 
 export function drawFieldPage(viewport, title, description, fields, hint) {
@@ -208,12 +208,13 @@ export function drawFieldPage(viewport, title, description, fields, hint) {
     h(Line, {dimColor: true}, hint))
 }
 
-function FieldRow({label, focused, labelWidth, value, toggle}) {
+function FieldRow({label, focused, labelWidth, value, toggle, tag}) {
   const {preset, policy} = useTheme()
   const rowFill = focused && policy.color ? preset.menu.cursor.background : undefined
   return h(Box, {height: 1, flexShrink: 0},
     h(Box, {width: labelWidth, backgroundColor: rowFill}, h(Line, {tone: focused ? 'onMenu' : 'onSelection'}, (focused ? '› ' : '  ') + label)),
-    h(Surface, {tone: toggle ? 'selection' : 'input', flexGrow: 1}, h(Line, {tone: 'onSelection'}, value)))
+    h(Surface, {tone: toggle ? 'selection' : 'input', flexGrow: 1},
+      h(Line, {tone: 'onSelection'}, value, tag && h(Text, {tone: 'onSurfaceMuted'}, ' (' + tag + ')'))))
 }
 
 function Modal({frame, title, children, footer, danger}) {

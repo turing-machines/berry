@@ -143,6 +143,8 @@ export class Session {
         return callActivity(f.id, f.status ?? 'ready', {
           parent: (body.parent as string | null) ?? null,
           binding: String(body.binding),
+          ...(body.background === true && {background: true}),
+          ...(body.internal === true && {internal: true}),
           ...(body.retry !== undefined && {retry: body.retry}),
           ...(body.suspension !== undefined && {suspension: body.suspension as {wait: {operation: string; id?: string; io?: {input?: unknown}}} | null}),
         })
@@ -472,7 +474,8 @@ export class Session {
         const terminal = new Set<string>()
         const changes: Transition<void>[] = []
         for (const {record} of calls.values()) {
-          const change = session.#calls.get(record.id)!.prepareRecovery(record.parent !== null && terminal.has(record.parent))
+          const owner = Call.lifetimeOwner(record, record.parent, id => calls.get(id)?.record.parent ?? null)
+          const change = session.#calls.get(record.id)!.prepareRecovery(owner !== null && terminal.has(owner))
           if (change) changes.push(change)
           if (record.outcome || change) terminal.add(record.id)
         }

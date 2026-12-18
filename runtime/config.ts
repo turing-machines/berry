@@ -3,6 +3,7 @@ import {valuePageBytes, type Value} from './memory/value.ts'
 
 export type CompactionConfig = Readonly<{
   enabled: boolean
+  background: boolean
   pruneFraction: number
   compactFraction: number
   tailFraction: number
@@ -16,12 +17,13 @@ export type ConfigSnapshot = Readonly<{revision: number; config: RuntimeConfig}>
 export type ConfigSource = Readonly<{current: ConfigSnapshot; changed: AbortSignal}>
 
 export const runtimeDefaults: RuntimeConfig = Object.freeze({dispatches: 64, wakeIntervalMs: 1000, callsPerInput: 32768, portMessages: 64,
-  compaction: Object.freeze({enabled: true, pruneFraction: 0.65, compactFraction: 0.85, tailFraction: 0.25, maxTokens: null, resultBytes: valuePageBytes})})
+  compaction: Object.freeze({enabled: true, background: false, pruneFraction: 0.65, compactFraction: 0.85, tailFraction: 0.25, maxTokens: null, resultBytes: valuePageBytes})})
 
 const positive = {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER} as const
 const fraction = {type: 'number', exclusiveMinimum: 0, maximum: 1} as const
 const windowSchema = {type: 'object', additionalProperties: false, properties: {
   enabled: {type: 'boolean'},
+  background: {type: 'boolean'},
   pruneFraction: fraction,
   compactFraction: fraction,
   tailFraction: {type: 'number', minimum: 0, exclusiveMaximum: 1},

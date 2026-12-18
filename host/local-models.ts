@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto'
+import {shareEgress} from '../adapters/http/egress.ts'
 import {revisionKey, secretRevision} from '../adapters/secrets/revision.ts'
 import {modelCatalog, readModelCatalog} from './model-catalog.ts'
 import type {ModelFunding} from '../adapters/models/funding.ts'
@@ -79,6 +80,7 @@ export class LocalModels {
 
   constructor(preference?: ModelPreference, log?: Logger, custody?: string,
     source: CredentialSource = process.env, direct?: DirectFunding, directProviders = modelAdapters) {
+    shareEgress()
     this.#directProviders = directProviders
     this.#direct = direct && Object.freeze({...direct})
     this.#source = source

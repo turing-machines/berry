@@ -53,7 +53,7 @@ export type CallSuspension = Readonly<{continuation: Content; wait:
     internal?: string}>
   // Admission resumes with the accepted identity while the child progresses.
   // A later call.wait observes this same child, never a new invocation.
-  | Readonly<{operation: 'call.start'; binding: string; input: Value; access?: ChildAccess}>}>
+  | Readonly<{operation: 'call.start'; binding: string; input: Value; access?: ChildAccess; internal?: string}>}>
 export type CallBatchWait = Readonly<{operation: 'call.batch'; calls: readonly StartSpec[]; wait?: 'all'; interruptible?: true}>
 export type BatchWaitOptions = Pick<CallBatchWait, 'wait' | 'interruptible'>
 // Readiness observes a port or child without consuming its value.
@@ -168,7 +168,7 @@ export function captureSuspension(input: unknown, byteLimit: number): Suspension
     return {continuation, wait: wait as CallBatchWait}
   }
   if ((wait.operation === 'call' || wait.operation === 'call.start') && typeof wait.binding === 'string' && wait.binding && 'input' in wait
-    && keys.every(key => ['operation', 'binding', 'input', 'access'].includes(key) || (key === 'io' || key === 'internal' || key === 'interruptible') && wait.operation === 'call')) {
+    && keys.every(key => ['operation', 'binding', 'input', 'access', 'internal'].includes(key) || (key === 'io' || key === 'interruptible') && wait.operation === 'call')) {
     // Access validation and narrowing remain at Session admission. Shape checks
     // prevent malformed values from becoming omitted/default authority.
     if (wait.access !== undefined) readChildAccess(wait.access)

@@ -1,9 +1,9 @@
-import {Compaction, cursorSchema, type Cursor} from '../context/compaction.ts'
+import {Compaction, backgroundCompactionSchema, canCompactBackground, cursorSchema, matchesBackgroundPrefix, type BackgroundCompaction, type Cursor} from '../context/compaction.ts'
 import {Context} from '../context/context.ts'
 import {contextOperation} from '../context/read.ts'
 import {observeContext, projectResult} from '../context/page.ts'
 import type {Executor, InvocationContext} from '../control/executor.ts'
-import {failure} from '../control/outcome.ts'
+import {failure, type Outcome} from '../control/outcome.ts'
 import {messageSchema} from '../io/message.ts'
 import {Contract} from '../linking/contract.ts'
 import {InvalidCallInput} from '../linking/invalid-call-input.ts'
@@ -19,15 +19,18 @@ import {detectLoop, portableTurn, publicTurn, toolProgress, turnSchema, type Tur
 import {isObject, sameValue} from '../../utils/object.ts'
 import type {RoutineSpec} from './spec.ts'
 
+const maxBackgroundFailures = 2
+
 type Prefix = Readonly<{
   turns: readonly Turn[]
   epoch?: EpochState
   portable?: number
   lastConfig?: Readonly<Record<string, Value>>
+  background?: BackgroundCompaction
 }>
 
 type Recovery = Readonly<{pressure: Pressure; summary: boolean; bytes?: number; limit?: number}>
-type State = Prefix & TurnObservation & Readonly<{cursor?: Cursor; rootInput?: Value; recovery?: Recovery}>
+type State = Prefix & TurnObservation & Readonly<{cursor?: Cursor; backgroundFailures?: number; rootInput?: Value; recovery?: Recovery}>
 type Snapshot = Prefix & Pick<TurnObservation, 'userInput'> & Readonly<{input: Value}>
 
 const prefixProperties = {
@@ -35,11 +38,13 @@ const prefixProperties = {
   epoch: epochStateSchema,
   portable: {type: 'integer', minimum: 0},
   lastConfig: {type: 'object'},
+  background: backgroundCompactionSchema,
 } as const
 
 const stateContract = new Contract({input: {
   type: 'object', additionalProperties: false, required: ['turns', 'notifications'],
-  properties: {...prefixProperties, ...turnObservationProperties, cursor: cursorSchema, rootInput: {},
+  not: {required: ['cursor', 'background']},
+  properties: {...prefixProperties, ...turnObservationProperties, cursor: cursorSchema, backgroundFailures: {type: 'integer', minimum: 1}, rootInput: {},
     recovery: {type: 'object', additionalProperties: false, required: ['pressure', 'summary'], properties: {
       pressure: {enum: ['bytes', 'tokens']}, summary: {type: 'boolean'}, bytes: {type: 'integer', minimum: 0}, limit: {type: 'integer', minimum: 1},
     }}},
@@ -76,12 +81,14 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
       if (count < snap.turns.length && toolProgress(turns, [], snap.epoch?.pending).settled !== count)
         throw new Error('Fork prefix contains unfinished tool calls')
       const portable = snap.portable ?? 0
+      const keepBackground = snap.background && matchesBackgroundPrefix(turns, snap.background) ? snap.background : undefined
       if (source.exact && portable <= count) {
-        if (count === snap.turns.length) return source
-        const {userInput: _, ...selected} = snap
-        return {exact: true, snapshot: {...selected, turns}}
+        if (count === snap.turns.length && keepBackground === snap.background) return source
+        const {userInput: _, background: _bg, ...selected} = snap
+        return {exact: true, snapshot: {...selected, turns, ...(keepBackground && {background: keepBackground})}}
       }
       // Changing provider state never moves the original input or an update.
+      // Only an exact fork inherits access to an in-flight background compaction.
       return {exact: false, snapshot: {input: snap.input, turns: turns.map(portableTurn), portable: count,
         ...(count === snap.turns.length && snap.userInput && {userInput: snap.userInput}), ...(snap.epoch && {epoch: snap.epoch})}}
     },
@@ -102,6 +109,7 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
       if (!settled && (!state.epoch || state.epoch.pending.length)) return null
       const turns = settled === state.turns.length ? state.turns : state.turns.slice(0, settled)
       const portable = Math.min(state.portable ?? 0, settled)
+      const background = state.background && matchesBackgroundPrefix(turns, state.background) ? state.background : undefined
       // Input delivered after the settled prefix still belongs to this task.
       // It has no accepted model turn yet and must survive an interruption.
       const userInput = state.turns.slice(settled).flatMap(turn => turn.userInput ?? []).concat(state.userInput ?? [], pendingInput)
@@ -112,6 +120,7 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
         ...(state.epoch && {epoch: state.epoch}),
         ...(portable > 0 && {portable}),
         ...(state.lastConfig && {lastConfig: state.lastConfig}),
+        ...(background && {background}),
       }
     },
 
@@ -120,12 +129,13 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
       const tools = publicToolsFromBody(body)
       const context = new Context(state.turns, state.epoch, state.portable ?? 0)
       const current = context.turns.at(-1)
+      const internalCompaction = continuation.position === 'compact' || continuation.position === 'compact.start' || continuation.position === 'compact.idle'
       const pending = wait.operation === 'call.batch' && current
         ? wait.ids.flatMap((id, index) => {
           const call = current.response.calls[current.results.length + index]
           return call ? [{id, binding: call.binding}] : []
         })
-        : (wait.operation === 'call' || wait.operation === 'call.start') && context.pending
+        : !internalCompaction && (wait.operation === 'call' || wait.operation === 'call.start') && context.pending
           ? [{id: wait.id, binding: context.pending.binding}] : []
       return context.interruption(id => outcome(id, tools, hidden), pending)
     },
@@ -147,6 +157,8 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
         let context = new Context(state.turns, state.epoch, state.portable ?? 0)
         let rootInput: Value | undefined = state.rootInput
         let lastConfig: Readonly<Record<string, Value>> | undefined = state.lastConfig
+        let background = state.background
+        let backgroundFailures = state.backgroundFailures
         let batchComplete = false
         let notifications: readonly CompletedToolResult[] = []
         let cursor = state.cursor
@@ -154,6 +166,8 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
         let overflow: Pressure | undefined
         let recovery = state.recovery
         let correction: TurnObservation['correction']
+        let compacted = false
+        let backgroundFailed = false
 
         // Initialize from an owned Call snapshot when ChildAccess.fork was admitted.
         if (!ctx.continuation && ctx.fork) {
@@ -161,6 +175,7 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
           context = new Context(snap.turns, snap.epoch, snap.portable)
           rootInput = snap.input
           lastConfig = snap.lastConfig
+          background = snap.background
           userInput = ctx.input === null ? snap.userInput : [...snap.userInput ?? [], ctx.input]
         }
 
@@ -170,6 +185,8 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
           ...(context.epoch && {epoch: context.epoch}),
           ...(context.portable > 0 && {portable: context.portable}),
           ...(cursor && {cursor}),
+          ...(background && {background}),
+          ...(backgroundFailures && {backgroundFailures}),
           ...(recovery && {recovery}),
           ...(rootInput !== undefined && {rootInput}),
           ...(lastConfig && {lastConfig}),
@@ -180,12 +197,150 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
         const canCompact = ctx.remainingCalls > 1 && ctx.remainingTimeMs > 0
         const polling = position === 'exchange' || position === 'finish'
         const completed = () => ({status: 'completed' as const, value: context.turns.at(-1)!.response.content})
+        const effectiveInput = rootInput !== undefined ? rootInput : ctx.input
+
+        const resolveConfig = () => {
+          const pin = isObject(ctx.body.value) ? ctx.body.value : undefined
+          const slotConfig = isObject(pin?.modelConfig) ? pin.modelConfig as Readonly<Record<string, Value>> : undefined
+          // Pure lexical override chain: package slot < live session slot < routine config < call-site override.
+          const resolved: Record<string, Value> = {}
+          for (const layer of [slotConfig, ctx.sessionConfig, routine.config, ctx.config]) {
+            if (!layer) continue
+            for (const [key, value] of Object.entries(layer)) {
+              if (value === null) delete resolved[key]
+              else resolved[key] = value
+            }
+          }
+          return resolved
+        }
+
+        const startBackground = (
+          nextCursor: Cursor,
+          nextPosition: 'compact.start' | 'compact.idle',
+          observation: TurnObservation,
+          config = resolveConfig(),
+        ) => {
+          const summary = new Compaction(context, routine.instructions, effectiveInput).request(nextCursor, config)
+          const action = nextCursor.fragment
+            ? `compacting from byte ${nextCursor.fragment.offset} in background`
+            : `compacting ${nextCursor.count} of ${context.turns.length} turns in background`
+          ctx.progress?.({phase: 'running', detail: `Context window · ${action}`})
+          cursor = nextCursor
+          ctx.log?.emit('debug', 'compaction.background.start', {
+            count: nextCursor.count, generation: context.turns.length,
+            ...(nextCursor.fragment && {bytes: nextCursor.fragment.offset}),
+          })
+          return {
+            continuation: {position: nextPosition, state: checkpoint(observation)},
+            wait: {
+              operation: 'call.start' as const,
+              binding: modelBindingSlot,
+              input: summary,
+              access: {permissions: [modelBindingSlot], calls: 1},
+              internal: 'compaction',
+            },
+          }
+        }
+
+        const drainBackground = (forced?: Outcome): Cursor | undefined => {
+          if (!background) return undefined
+          if (!matchesBackgroundPrefix(context.turns, background)) {
+            ctx.log?.emit('debug', 'compaction.background.discarded', {sourceId: background.call, reason: 'prefix_changed'})
+            background = undefined
+            return undefined
+          }
+          let outcome: Outcome | null
+          if (forced) {
+            outcome = forced
+          } else {
+            try {
+              outcome = ctx.completed(background.call, 'settled')
+            } catch {
+              background = undefined
+              return undefined
+            }
+          }
+          if (!outcome) return undefined
+          const active = background
+          background = undefined
+          const result = new Compaction(context, routine.instructions, effectiveInput).resume(active.cursor, active.call, outcome)
+          if (result instanceof Context) {
+            if (result !== context) {
+              context = result
+              compacted = true
+              backgroundFailures = undefined
+              ctx.log?.emit('debug', 'compaction.background.applied', {
+                sourceId: active.call, generation: result.epoch?.epoch, count: active.cursor.count, pending: result.turns.length,
+              })
+            } else {
+              backgroundFailed = true
+              backgroundFailures = (backgroundFailures ?? 0) + 1
+              ctx.log?.emit('warn', 'compaction.background.failed', {
+                sourceId: active.call, outcome: outcome.status, reason: 'rejected', failures: backgroundFailures,
+              })
+            }
+            return undefined
+          }
+          if ('status' in result) {
+            backgroundFailed = true
+            backgroundFailures = (backgroundFailures ?? 0) + 1
+            ctx.log?.emit('warn', 'compaction.background.failed', {
+              sourceId: active.call, outcome: result.status, failures: backgroundFailures,
+            })
+            return undefined
+          }
+          return result
+        }
+
+        const maybeBackground = (
+          nextPosition: 'compact.start' | 'compact.idle',
+          observation: TurnObservation,
+          config?: Record<string, Value>,
+        ) => {
+          const nextBg = drainBackground()
+          if (nextBg) {
+            if (canCompact && ctx.compaction.enabled && canCompactBackground(context, nextBg.count)) {
+              return startBackground(nextBg, nextPosition, observation, config)
+            }
+            return undefined
+          }
+          if (!background && !compacted && !backgroundFailed && ctx.compaction.enabled && ctx.compaction.background
+            && canCompact && (backgroundFailures ?? 0) < maxBackgroundFailures) {
+            const plan = Compaction.plan(context, ctx.compaction, undefined, true)
+            context = plan.context
+            if (plan.cursor && canCompactBackground(context, plan.cursor.count)) {
+              return startBackground(plan.cursor, nextPosition, observation, config)
+            }
+          }
+          return undefined
+        }
+
+        const enterIdle = () => {
+          const canIdleCompact = routine.interactive || ctx.parentId !== undefined
+          const started = canIdleCompact ? maybeBackground('compact.idle', {notifications: []}) : (drainBackground(), undefined)
+          if (started) return started
+          if (routine.interactive) {
+            return {
+              continuation: {position: 'idle', state: checkpoint()},
+              wait: background
+                ? {operation: 'ready' as const, choices: [{operation: 'io.read' as const}, {operation: 'call.wait' as const, id: background.call}]}
+                : {operation: 'io.read' as const},
+            }
+          }
+          return {continuation: {position: 'finish', state: checkpoint()},
+            wait: {operation: 'io.poll' as const, sealIfEmpty: true as const}}
+        }
 
         if (position === 'published') {
           if (ctx.resumption?.operation !== 'io.write') throw new Error('Interactive output boundary is unavailable')
-          if (!context.pending && !context.outstanding.length)
-            return {continuation: {position: 'idle', state: checkpoint()}, wait: {operation: 'io.read'}}
+          if (!context.pending && !context.outstanding.length) return enterIdle()
         } else if (position === 'idle') {
+          if (ctx.resumption?.operation === 'ready') {
+            if (ctx.resumption.selected === 0) {
+              return {continuation: {position: 'idle', state: checkpoint()}, wait: {operation: 'io.read'}}
+            }
+            return enterIdle()
+          }
           if (ctx.resumption?.operation !== 'io.read') throw new Error('Interactive input boundary is unavailable')
           if (ctx.resumption.message.done) return completed()
           userInput = [ctx.resumption.message.value]
@@ -197,13 +352,38 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
           userInput = state.userInput && values.length ? [...state.userInput, ...values] : state.userInput ?? (values.length ? values : undefined)
           notifications = state.notifications
           correction = state.correction
+        } else if (position === 'compact.start' || position === 'compact.idle') {
+          if (!cursor || ctx.resumption?.operation !== 'call.start') throw new Error('Invalid background summary continuation')
+          const through = context.turns[cursor.count - 1]?.id
+          if (through) background = {call: ctx.resumption.id, through, cursor}
+          cursor = undefined
+          if (position === 'compact.idle') return enterIdle()
+          notifications = state.notifications
+          userInput = state.userInput
+          correction = state.correction
+        } else if (position === 'compact.wait') {
+          if (!background || ctx.resumption?.operation !== 'call.wait') throw new Error('Invalid background summary wait')
+          notifications = state.notifications
+          userInput = state.userInput
+          correction = state.correction
+          const nextBg = drainBackground(ctx.resumption.outcome)
+          if (nextBg) {
+            if (!canCompact) {
+              return {status: 'failed', value: {error: 'context_length_exceeded', message: 'Insufficient budget to finish the context summary and resume generation.'}}
+            }
+            cursor = {...nextBg, required: true}
+            if (recovery) recovery = {...recovery, summary: true}
+          } else if (!compacted) {
+            overflow = recovery?.pressure
+          }
         } else if (position === 'compact') {
           if (!cursor || ctx.resumption?.operation !== 'call') throw new Error('Invalid summary continuation')
           const {id, outcome} = ctx.resumption
-          const result = new Compaction(context, routine.instructions, rootInput !== undefined ? rootInput : ctx.input).resume(cursor, id, outcome)
+          const result = new Compaction(context, routine.instructions, effectiveInput).resume(cursor, id, outcome)
           if (result instanceof Context) {
             context = result
             cursor = undefined
+            backgroundFailures = undefined
           } else if ('status' in result) return result
           else if (canCompact) cursor = result
           else if (cursor.required) return outcome.status === 'completed'
@@ -268,14 +448,15 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
             if (!routine.stream && (working ? content !== '' && content !== null : routine.interactive)) {
               return {continuation: {position: 'published', state: checkpoint()}, wait: {operation: 'io.write', value: content}}
             }
-            if (!working) {
-              if (routine.interactive) {
-                return {continuation: {position: 'idle', state: checkpoint()}, wait: {operation: 'io.read'}}
-              }
-              return {continuation: {position: 'finish', state: checkpoint()},
-                wait: {operation: 'io.poll', sealIfEmpty: true}}
-            }
+            if (!working) return enterIdle()
           } else notifications = state.notifications
+        }
+
+        // Overlap background compaction with tool execution whenever a new turn
+        // crosses the watermark and proposes tools.
+        if (context.pending && !overflow && !correction) {
+          const started = maybeBackground('compact.start', {notifications: []})
+          if (started) return started
         }
 
         const current = context.turns.at(-1)
@@ -337,37 +518,64 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
             } else notifications = [...notifications, receipt]
           }
           if (calls.length && !batchComplete && !userInput && !ctx.pendingInput && !correction && !overflow) {
+            const started = maybeBackground('compact.start', {notifications})
+            if (started) return started
             const all = calls.length > 1 && calls.every(call => current?.results.some(entry => entry.id === call.id))
             return {continuation: {position: 'batch', state: checkpoint()},
               wait: {operation: 'call.wait', calls, interruptible: true, ...(all && {all: true})}}
           }
         }
 
-        const pin = isObject(ctx.body.value) ? ctx.body.value : undefined
-        const slotConfig = isObject(pin?.modelConfig) ? pin.modelConfig as Readonly<Record<string, Value>> : undefined
-        // Pure lexical override chain: package slot < live session slot < routine config < call-site override.
-        const config: Record<string, Value> = {}
-        for (const layer of [slotConfig, ctx.sessionConfig, routine.config, ctx.config]) {
-          if (!layer) continue
-          for (const [key, value] of Object.entries(layer)) {
-            if (value === null) delete config[key]
-            else config[key] = value
-          }
-        }
+        const config = resolveConfig()
         // Signed turns depend on the selected model and tools as well as settings.
         const selection = {linkage: ctx.operation.linkage, config}
         if (lastConfig && !sameValue(lastConfig, selection)) {
           context = context.makePortable()
           recovery = undefined
+          backgroundFailures = undefined
         }
         lastConfig = selection
-        const effectiveInput = rootInput !== undefined ? rootInput : ctx.input
-        if (!cursor && (overflow || !correction && position !== 'compact' && position !== 'exchange')) {
+
+        const observation: TurnObservation = {notifications, ...(userInput && {userInput}), ...(correction && {correction})}
+        const nextBg = !cursor ? drainBackground() : undefined
+        if (overflow && compacted) {
+          overflow = undefined
+        } else if (overflow && background) {
+          // Join the already-running background compaction instead of issuing a duplicate call.
+          return {
+            continuation: {position: 'compact.wait', state: checkpoint(observation)},
+            wait: {operation: 'call.wait', calls: [{id: background.call}]},
+          }
+        } else if (overflow && nextBg) {
+          if (!canCompact) {
+            return {status: 'failed', value: {error: 'context_length_exceeded', message: 'Insufficient budget to finish the context summary and resume generation.'}}
+          }
+          cursor = {...nextBg, required: true}
+          if (recovery) recovery = {...recovery, summary: true}
+        } else if (!overflow && nextBg) {
+          if (canCompact && ctx.compaction.enabled && canCompactBackground(context, nextBg.count)) {
+            return startBackground(nextBg, 'compact.start', observation, config)
+          }
+        } else if (!cursor && !background && (overflow || !correction && position !== 'compact' && position !== 'exchange' && !compacted && !backgroundFailed)) {
           const plan = Compaction.plan(context, ctx.compaction, overflow, canCompact)
-          if (overflow && !plan.cursor && context === plan.context && ctx.resumption?.operation === 'call') return ctx.resumption.outcome
+          if (overflow && !plan.cursor && context === plan.context) {
+            if (ctx.resumption?.operation === 'call') return ctx.resumption.outcome
+            return {status: 'failed', value: {
+              error: overflow === 'bytes' ? 'request_bytes_exceeded' : 'context_length_exceeded',
+              message: overflow === 'bytes' ? 'The provider refused the request size.' : 'The model context window is full.',
+            }}
+          }
           context = plan.context
-          cursor = plan.cursor
-          if (overflow && recovery && cursor) recovery = {...recovery, summary: true}
+          if (plan.cursor) {
+            if (!overflow && ctx.compaction.background) {
+              if ((backgroundFailures ?? 0) < maxBackgroundFailures && canCompactBackground(context, plan.cursor.count)) {
+                return startBackground(plan.cursor, 'compact.start', observation, config)
+              }
+            } else {
+              cursor = plan.cursor
+              if (overflow && recovery && cursor) recovery = {...recovery, summary: true}
+            }
+          }
         }
         const summary = cursor && new Compaction(context, routine.instructions, effectiveInput).request(cursor, config)
         if (summary || overflow) {
@@ -379,10 +587,9 @@ export function createGenerationExecutor(routine: Pick<RoutineSpec, 'instruction
           ctx.progress?.({phase: 'running', detail: `${reason} · ${action}`})
         }
 
-        const observation: TurnObservation = {notifications, ...(userInput && {userInput}), ...(correction && {correction})}
         // Commit the new epoch before the next model admission can fail.
         // The same poll also takes input that arrived during the summary.
-        if (!summary && (position === 'compact' || ctx.pendingInput)) {
+        if (!summary && (position === 'compact' || compacted || ctx.pendingInput)) {
           return {continuation: {position: 'exchange', state: checkpoint(observation)}, wait: {operation: 'io.poll'}}
         }
 

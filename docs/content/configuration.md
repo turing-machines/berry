@@ -31,6 +31,7 @@ Run `berry runtime config --json` to see effective values on the selected runtim
 | Field | What it controls |
 | --- | --- |
 | `compaction.enabled` | Allow automatic reduction of context for generation. |
+| `compaction.background` | **Experimental.** Run epoch summarization asynchronously in the background without blocking active turns, tool waits, or idle sessions. Only a provider input overflow waits for compaction before retrying. |
 | `compaction.pruneFraction` | Share of the window at which Berry can replace older large tool results with references. |
 | `compaction.compactFraction` | Share of the window at which Berry can summarize earlier turns if the remaining context is still too large. |
 | `compaction.tailFraction` | Fraction of the effective input window reserved for recent turns kept verbatim. |

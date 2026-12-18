@@ -1,10 +1,20 @@
 import {borrowsInput} from '../../io/connection.ts'
 export const activeSessionStatuses = ['ready', 'running', 'waiting', 'waiting-for-input'] as const
 
+// Background internal maintenance (such as asynchronous context compaction)
+// runs outside userland foreground work: it does not turn an idle session
+// busy, is skipped by Esc turn interrupts, and outlives a completed child turn
+// under its enclosing caller's lifetime so the next forked turn can adopt it.
+export function isBackgroundMaintenance(state: Readonly<{background?: boolean; internal?: true}>): boolean {
+  return Boolean(state.background && state.internal)
+}
+
 export function callActivity(id: string, status: string, state: {parent: string | null; binding: string;
+  background?: boolean; internal?: true;
   retry?: unknown; suspension?: {wait: {operation: string; id?: string; io?: {input?: unknown}}} | null}) {
   const wait = state.suspension?.wait
   return {id, status, parent: state.parent, binding: state.binding, retrying: !!state.retry,
+    maintenance: isBackgroundMaintenance(state),
     lendsInputTo: wait?.operation === 'call' && wait.io?.input ? wait.id : undefined}
 }
 
@@ -18,6 +28,7 @@ export function sessionStatus(primary: Activity, calls: Iterable<Activity>): str
   const children = new Map<string, Activity[]>()
   let ready = false
   for (const call of calls) {
+    if (call.maintenance) continue
     if (call.status === 'running') return 'running'
     if (call.status === 'ready' && !call.retrying) ready = true
     if (call.parent !== null && (call.status === 'waiting' || call.status === 'waiting-for-input')) {

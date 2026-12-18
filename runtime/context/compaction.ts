@@ -23,6 +23,10 @@ const maxLedgerEntries = 48
 type PreviousHandoff = Readonly<{source: string; handoff: EpochHandoff}>
 type Fragment = Readonly<{offset: number; limit: number; previous: PreviousHandoff | null}>
 export type Cursor = Readonly<{count: number; required?: true; fragment?: Fragment}> & Pick<TurnObservation, 'correction'>
+// An admitted asynchronous compaction pinned to `turns[0..cursor.count-1]`
+// ending at `through`. Because turn IDs are unique per session, matching
+// `turns[cursor.count - 1].id === through` proves both prefix and epoch identity.
+export type BackgroundCompaction = Readonly<{call: string; through: string; cursor: Cursor}>
 
 export const cursorSchema = {type: 'object', additionalProperties: false, required: ['count'], properties: {
   count: positive,
@@ -35,6 +39,31 @@ export const cursorSchema = {type: 'object', additionalProperties: false, requir
       properties: {source: {type: 'string', minLength: 1}, handoff: epochHandoffSchema}}]},
   }},
 }} as const
+
+export const backgroundCompactionSchema = {
+  type: 'object', additionalProperties: false, required: ['call', 'through', 'cursor'],
+  properties: {
+    call: {type: 'string', minLength: 1},
+    through: {type: 'string', minLength: 1},
+    cursor: cursorSchema,
+  },
+} as const
+
+// Background compaction must only read turns whose tool-receipt slots cannot
+// mutate in place while it runs. Every turn before `turns.at(-1)` is immutable;
+// the final turn is immutable only once all of its tool calls have settled.
+export function canCompactBackground(context: Context, count: number): boolean {
+  if (count < 1 || count > context.turns.length) return false
+  for (let i = 0; i < count; i++) {
+    const turn = context.turns[i]!
+    if (turn.results.length !== turn.response.calls.length) return false
+  }
+  return count < context.turns.length || context.turns[count - 1]!.results.every(result => result.outcome !== null)
+}
+
+export function matchesBackgroundPrefix(turns: readonly Turn[], {cursor, through}: BackgroundCompaction): boolean {
+  return cursor.count >= 1 && cursor.count <= turns.length && turns[cursor.count - 1]!.id === through
+}
 
 const handoffContract = new Contract({input: epochHandoffSchema}, 65536)
 

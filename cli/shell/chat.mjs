@@ -138,7 +138,7 @@ function createTranscript(sdk, {turnManaged = false, activeStatus = true} = {}) 
     get busy() {return this.activeStatus && this.turnStartedAt !== null},
     get activity() {
       if (!this.activeStatus) return
-      if (compactions.size) return progress.get(compactions.values().next().value) || 'Compacting context'
+      if (compactions.size && (!this.turnManaged || this.busy)) return progress.get(compactions.values().next().value) || 'Compacting context'
       if (this.pending.length || this.busy || this.progressing || !this.turnManaged && this.pendingTools.size) return 'Working'
     },
   }

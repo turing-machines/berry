@@ -1,5 +1,5 @@
 import {sameValue} from '../../../utils/object.ts'
-import {callActivity} from '../session/activity.ts'
+import {callActivity, isBackgroundMaintenance} from '../session/activity.ts'
 import {callId, sequenceOf} from './id.ts'
 import type {CompactionConfig, ConfigSource} from '../../config.ts'
 import type {Binding} from '../../linking/binding.ts'
@@ -131,6 +131,39 @@ export class Call implements RetainedUse {
     if (outcome?.status === 'completed') contract.output(outcome.value)
   }
 
+  // Single owner of background-maintenance lifetime attachment: a background
+  // internal maintenance call started by a child turn attaches to that turn's
+  // enclosing caller so it survives turn completion while remaining bound to
+  // the session/orchestrator lifetime.
+  static lifetimeOwner<T>(
+    state: Readonly<{background?: boolean; internal?: true}>,
+    parent: T | null,
+    parentOf: (owner: T) => T | null,
+  ): T | null {
+    return isBackgroundMaintenance(state) && parent !== null ? parentOf(parent) ?? parent : parent
+  }
+
+  // Single owner of background-child observation/wait authorization: a caller
+  // owns its own background children, and an unbroken chain of exact forks
+  // inherits background internal maintenance calls started by its origin.
+  static ownsBackground(
+    ownerId: string,
+    child: Readonly<{parent: string | null; background: boolean; internal?: true}>,
+    forkOrigin: (id: string) => Readonly<{exact: boolean; call: string}> | undefined,
+  ): boolean {
+    if (!child.background) return false
+    if (child.parent === ownerId) return true
+    if (!child.internal) return false
+    const seen = new Set<string>([ownerId])
+    for (let current = ownerId; ;) {
+      const origin = forkOrigin(current)
+      if (!origin?.exact || seen.has(origin.call)) return false
+      if (child.parent === origin.call) return true
+      seen.add(origin.call)
+      current = origin.call
+    }
+  }
+
   constructor(options: Readonly<{scope?: string; id: string; threadId: string; binding: Binding; input: CallArgument;
     parent: Call | null; permissions: Permissions; budget: Budget; tokenBudget: TokenBudget; stateCapability: StateCapability; renewInput: boolean; deadline: number; clock: Clock; limits: Required<CallLimits>; log: Logger | undefined;
     scheduler: Scheduler; queue: RunQueue; journal: Journal; access: ChildAccess; state?: CallState; background: boolean;
@@ -205,8 +238,9 @@ export class Call implements RetainedUse {
       for (const item of this.#output.state.values) this.#window.append('output', item)
       if (this.#output.state.ended) this.#window.end()
     } else if (options.state?.background && (!options.state.outcome || options.state.release === 'pending')) {
-      // Restore independent children before their parent resumes. Fresh admissions start them directly.
-      (parent.#restoredChildren ??= []).push(this)
+      // Restore independent children before their lifetime owner resumes. Fresh admissions start them directly.
+      const owner = this.#lifetimeOwner
+      if (owner) (owner.#restoredChildren ??= []).push(this)
     }
   }
 
@@ -253,6 +287,10 @@ export class Call implements RetainedUse {
   get linkage(): Linkage {return this.#linkage}
   get threadId(): string {return this.#threadId}
   get observation(): CallObservation {return Call.observe(this.#state)}
+  get #lifetimeOwner(): Call | null {
+    return Call.lifetimeOwner(this.#state, this.#parent, owner => owner.#parent)
+  }
+
   get caller(): Call {
     if (!this.#parent) throw new Error('Operation requires a calling routine')
     return this.#parent
@@ -538,7 +576,7 @@ export class Call implements RetainedUse {
       try {const child = this.#child(wait.id); if (!child.#state.outcome) targets.add(child)} catch {}
     }
     for (const child of this.#children) {
-      if (child.#state.background && !child.#state.outcome && child.binding !== readInputId) targets.add(child)
+      if (child.#state.background && !isBackgroundMaintenance(child.#state) && !child.#state.outcome && child.binding !== readInputId) targets.add(child)
     }
     if (targets.size) await Promise.all([...targets].map(child => child.cancel()))
   }
@@ -576,7 +614,7 @@ export class Call implements RetainedUse {
   }
 
   checkOpen(): void {
-    for (let call: Call | null = this; call; call = call.#parent) {
+    for (let call: Call | null = this; call; call = call.#lifetimeOwner) {
       call.#signal.throwIfAborted()
       // Closing an owned timer may synchronously reenter through its supplied
       // clock before AbortSignal listeners run. The accepted fence already wins.
@@ -587,21 +625,21 @@ export class Call implements RetainedUse {
 
   run(released?: () => void): Promise<void> {
     if (!this.#running) {
-      const parent = this.#parent
+      const owner = this.#lifetimeOwner
       // Calls and spawned thread roots join the same ownership tree. Attach
       // before dispatch so an immediate return/cancel cannot orphan either.
-      if (parent) {
-        if (!parent.#children.size) parent.#childrenDone = Promise.withResolvers<void>()
-        parent.#children.add(this)
+      if (owner) {
+        if (!owner.#children.size) owner.#childrenDone = Promise.withResolvers<void>()
+        owner.#children.add(this)
       }
       const finish = () => {
         if (this.#state.outcome && !this.#journal.closed) this.#onEnd?.()
         released?.()
-        if (parent) {
-          parent.#children.delete(this)
-          if (!parent.#children.size) {
-            parent.#childrenDone?.resolve()
-            parent.#childrenDone = undefined
+        if (owner) {
+          owner.#children.delete(this)
+          if (!owner.#children.size) {
+            owner.#childrenDone?.resolve()
+            owner.#childrenDone = undefined
           }
         }
       }
@@ -656,7 +694,7 @@ export class Call implements RetainedUse {
         return
       }
       const wait = this.#state.suspension?.wait
-      if (wait?.operation === 'call') {
+      if (wait?.operation === 'call' || wait?.operation === 'call.start') {
         const waiting = this.#child(wait.id)
         if (!waiting.#state.outcome || waiting.#state.release === 'pending') void waiting.run().catch(() => {})
       }
@@ -1182,7 +1220,7 @@ export class Call implements RetainedUse {
       if (execution) check()
       const ownedState = this.#ownedState(effect)
       const sessionConfig = this.#selection().slotConfigs.get(bindingSlotMeta(this.#binding)?.slot ?? defaultModelSlot)
-      return await this.#binding.executor.execute(Object.freeze({id: this.#state.id, ...this.#identity(), remainingCalls: this.budget.remaining,
+      return await this.#binding.executor.execute(Object.freeze({id: this.#state.id, ...(this.#parent && {parentId: this.#parent.id}), ...this.#identity(), remainingCalls: this.budget.remaining,
         now: now(this.#clock), deadline: this.deadline, remainingTimeMs: Math.max(0, Math.floor(this.deadline - now(this.#clock))),
         ...(this.#log && {log: this.#log}),
         ...(sessionConfig && {sessionConfig}),
@@ -1398,7 +1436,11 @@ export class Call implements RetainedUse {
   #ownedBackground(id: string): Call {
     const child = this.#child(id)
     // A known identity is not a capability to join another flow's work.
-    if (child.#parent !== this || !child.#state.background) throw new Error('Call is not an independently started child')
+    if (!Call.ownsBackground(this.id, child.#state, current => {
+      const call = this.#child(current)
+      const fork = call.#state.fork?.value as ForkState | undefined
+      return fork && call.#access.fork ? {exact: fork.exact, call: call.#access.fork.call} : undefined
+    })) throw new Error('Call is not an independently started child')
     return child
   }
 
@@ -1604,7 +1646,7 @@ export class Call implements RetainedUse {
         }
         const autoRelease = !this.#binding.executor.release && !this.#childrenDone && accepted.status !== 'unknown'
         const change = this.#prepare({outcome: accepted, ...(autoRelease && {release: 'released'}), ...(endedAt !== undefined && {endedAt}), ...(snapshot && {snapshot}), suspension: accepted.status === 'unknown' ? this.#state.suspension : null})
-        const grant = this.#parent && this.#parent.#acceptOperands(delegated(accepted.value, this.#state.operands))
+        const grant = this.#parent && !this.#parent.#state.outcome ? this.#parent.#acceptOperands(delegated(accepted.value, this.#state.operands)) : undefined
         const events = this.#outcomeEvents(accepted, endedAt)
         return {frames: [...change.frames, ...grant?.frames ?? []], events, apply: () => {change.apply(); grant?.apply(); return true}}
       }
@@ -1733,7 +1775,7 @@ export class Call implements RetainedUse {
     const wait = suspension && 'wait' in suspension ? suspension.wait : undefined
     const isTool = Boolean(name && parent && parent.#binding.declaredTools?.includes(name))
     const toolName = isTool && name && name !== this.#binding.id ? name : undefined
-    const internal = wait?.operation === 'call' ? wait.internal : undefined
+    const internal = wait?.operation === 'call' || wait?.operation === 'call.start' ? wait.internal : undefined
     const admittedOperands = files.length ? extendOperands(this.#state.operands, fileOperands(files)) : this.#state.operands
     const {events, inputRef, inputEncoding, content} = buildAdmissionEvents(this.#eventContext(isTool, !!internal, admittedOperands, internal ?? toolName), this.input)
     const initial = this.#prepare({input: inputRef, ...(inputEncoding && {inputEncoding}), ...(issuer && {issuer: issuer.id}), ...(isTool && {tool: true}),

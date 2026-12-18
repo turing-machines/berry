@@ -49,7 +49,7 @@ export type Refusal = Readonly<{retryAt: number; failure: Value; reason?: string
 export type ForkState = Readonly<{snapshot: Value; exact: boolean}>
 
 // Capabilities and operands of one admitted execution, scoped to its lifetime.
-export type InvocationContext = CallIdentity & Readonly<{scope?: string; id: string; remainingCalls: number; now: number; deadline: number; remainingTimeMs: number;
+export type InvocationContext = CallIdentity & Readonly<{scope?: string; id: string; parentId?: string; remainingCalls: number; now: number; deadline: number; remainingTimeMs: number;
   log?: Pick<Logger, 'emit'>;
   sessionConfig?: Readonly<Record<string, Value>>;
   config?: Readonly<Record<string, Value>>;

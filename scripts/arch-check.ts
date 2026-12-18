@@ -475,7 +475,7 @@ function allowed(from: string, to: string): boolean {
     'runtime/control/session/session.ts', 'utils/log.ts'].includes(to)
   if (from === 'host/local-code.ts') return to.startsWith('node:') || ['adapters/runners/python.ts', 'adapters/sandbox/resource.ts',
     'adapters/sandbox/contract.ts', 'smol-toml', 'adapters/process/executable.ts', 'adapters/secrets/environment.ts'].includes(to)
-  if (from === 'host/local-models.ts') return to.startsWith('node:') || ['host/model-catalog.ts', 'host/models.ts', 'host/operator-credentials.ts', 'host/credential-access.ts', 'adapters/extension.ts', 'host/extension-scope.ts', 'runtime/models/requirement.ts',
+  if (from === 'host/local-models.ts') return to.startsWith('node:') || ['host/model-catalog.ts', 'host/models.ts', 'host/operator-credentials.ts', 'host/credential-access.ts', 'adapters/extension.ts', 'adapters/http/egress.ts', 'host/extension-scope.ts', 'runtime/models/requirement.ts',
     'host/model-credential.ts', 'runtime/linking/binding.ts', 'runtime/models/transcription.ts', 'adapters/secrets/revision.ts', 'adapters/models/gemini-live/resource.ts', 'adapters/models/gemini-live/catalog.ts',
     'adapters/models/gemini-media/catalog.ts', 'adapters/models/gemini-media/binding.ts',
     'adapters/models/model-server/selection.ts', 'adapters/models/model-server/client.ts', 'adapters/models/model-server/transcription.ts',

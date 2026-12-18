@@ -10,7 +10,7 @@ import {Linkage, type RetainedLinkage} from '../../linking/linkage.ts'
 import type {Linker} from '../../linking/linker.ts'
 import type {RetainedUse} from './resources.ts'
 import {SessionRefused} from '../session-refused.ts'
-import type {Executor} from '../executor.ts'
+import type {Executor, ForkState} from '../executor.ts'
 import {Contract} from '../../linking/contract.ts'
 import {Content} from '../../memory/content.ts'
 import type {Outcome} from '../outcome.ts'
@@ -445,7 +445,14 @@ export async function readSessionCheckpoint(id: string, checkpoint: Checkpoint, 
         : wait.operation === 'call.batch' ? wait.ids.map(id => ({id}))
         : [wait]) {
         const child = calls.get(item.id)?.record
-        if (child?.parent !== record.id || ((wait.operation !== 'call' || item.id !== wait.id) && !child.background)) throw new Error('Retained child intent is unavailable')
+        const owned = child && (child.parent === record.id
+          || (wait.operation === 'call.wait' || wait.operation === 'ready')
+            && Call.ownsBackground(record.id, child, current => {
+              const entry = calls.get(current)?.record
+              const fork = entry?.fork?.value as ForkState | undefined
+              return fork && entry?.access.fork ? {exact: fork.exact, call: entry.access.fork.call} : undefined
+            }))
+        if (!owned || ((wait.operation !== 'call' || item.id !== wait.id) && !child.background)) throw new Error('Retained child intent is unavailable')
       }
     }
   }

@@ -72,8 +72,10 @@ export function callCheckpointBytes(valueBytes: number): number {return valueByt
 
 export function callStatus(state: Pick<CallObservation, 'outcome' | 'phase' | 'suspension' | 'cancellation'>): string {
   const wait = state.suspension?.wait
-  return state.outcome?.status ?? (state.phase === 'waiting' && !state.cancellation && wait?.operation === 'io.read' && !wait.message
-    ? 'waiting-for-input' : state.phase)
+  return state.outcome?.status ?? (state.phase === 'waiting' && !state.cancellation && (
+    wait?.operation === 'io.read' && !wait.message
+    || wait?.operation === 'ready' && wait.selected === null && wait.choices.some(choice => choice.operation === 'io.read')
+  ) ? 'waiting-for-input' : state.phase)
 }
 
 // A change writes only this Call's next version.

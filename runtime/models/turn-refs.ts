@@ -130,14 +130,26 @@ function mapPosition(value: Value, map: (state: Record<string, Value>) => Value)
 // and arbitrary user values can contain identical strings and stay verbatim.
 export function branchPosition(value: Value, call: (id: string) => string, portable: boolean): Value {
   const result = <T extends {id: string | null}>(item: T) => item.id === null ? item : {...item, id: call(item.id)}
+  const branchCursor = (raw: Value): Value => {
+    if (!isObject(raw) || !isObject(raw.fragment) || !isObject(raw.fragment.previous) || typeof raw.fragment.previous.source !== 'string') return raw
+    return {...raw, fragment: {...raw.fragment, previous: {...raw.fragment.previous, source: call(raw.fragment.previous.source)}}}
+  }
   return mapPosition(value, state => {
     const turns = (state.turns as readonly Turn[]).map(turn => ({
       ...(portable ? portableTurn(turn) : turn), id: call(turn.id), results: turn.results.map(result), notifications: turn.notifications.map(result),
     }))
     const epoch = state.epoch
+    const background = state.background
     return {...state, turns,
       ...(portable && {portable: turns.length}),
       ...(Array.isArray(state.notifications) && {notifications: (state.notifications as readonly CompletedToolResult[]).map(result)}),
+      ...(isObject(state.cursor) && {cursor: branchCursor(state.cursor)}),
+      ...(isObject(background) && typeof background.call === 'string' && typeof background.through === 'string' && {background: {
+        ...background,
+        call: call(background.call),
+        through: call(background.through),
+        ...(isObject(background.cursor) && {cursor: branchCursor(background.cursor)}),
+      }}),
       ...(isObject(epoch) && Array.isArray(epoch.pending) && {epoch: {...epoch,
         ...(typeof epoch.source === 'string' && {source: call(epoch.source)}),
         ...(typeof epoch.through === 'string' && {through: call(epoch.through)}),
