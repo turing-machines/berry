@@ -32,13 +32,13 @@ async function subjectIdentity(subject: Subject, sandboxed: boolean): Promise<Su
 
 // This executable owns one OS resource. Losing the runtime backend's IPC does
 // not stop that resource once admitted. Before admission, a standby exits
-// promptly on parent disconnect or idle timeout without touching storage.
+// promptly on parent disconnect without touching storage. The parent
+// disconnects a standby it has left idle; this process keeps no idle clock
+// of its own, which could fire while a start message was on its way.
 let admitted = false
-const timer = setTimeout(() => process.exit(0), 30000)
 process.once('disconnect', () => {if (!admitted) process.exit(0)})
 process.once('message', (message: OwnerStart) => {
   admitted = true
-  clearTimeout(timer)
   void run(message).catch(error => {
     // Initialization can fail before a journal exists. The startup channel
     // must carry that cause before this owner exits.

@@ -38,7 +38,7 @@ export class ProcessOwners {
   readonly #log: Logger
   readonly #finishedCache = new Map<string, {directory: string; identity: OwnerIdentity; time: number; dev: number; ino: number}>()
   #boot: Promise<ProcessBoot | undefined> | undefined
-  #standby: {child: ReturnType<typeof fork>; listening: boolean; diagnostics: string; closed: boolean; onListening: (() => void) | undefined} | undefined
+  #standby: {child: ReturnType<typeof fork>; listening: boolean; diagnostics: string; closed: boolean; onListening: (() => void) | undefined; idle: NodeJS.Timeout} | undefined
   #closed = false
   constructor(directory: string, configuration: Omit<OwnerConfiguration, 'sandbox'>, clock: Clock, log = Logger.silent()) {
     this.#directory = directory; this.#configuration = configuration; this.#clock = clock
@@ -58,7 +58,17 @@ export class ProcessOwners {
     const worker = import.meta.url.endsWith('.ts') ? new URL('./owner-worker.ts', import.meta.url) : new URL('./owner-worker.js', import.meta.url)
     const child = fork(fileURLToPath(worker), [],
       {env: environment, execArgv: modulePreloads(process.execArgv), detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc']})
-    const slot = {child, listening: false, diagnostics: '', closed: false, onListening: undefined as (() => void) | undefined}
+    // This process alone ends an idle standby, on the same event loop that
+    // claims one. A standby that timed itself out could exit while a claim's
+    // start message was on its way: the command was then reported as possibly
+    // run although no subject existed.
+    const idle = setTimeout(() => {
+      slot.closed = true
+      if (this.#standby === slot) this.#standby = undefined
+      if (child.connected) child.disconnect()
+    }, 30000)
+    idle.unref()
+    const slot = {child, listening: false, diagnostics: '', closed: false, onListening: undefined as (() => void) | undefined, idle}
     child.stderr!.setEncoding('utf8').on('data', (text: string) => {if (!slot.listening) slot.diagnostics = (slot.diagnostics + text).slice(-8192)})
     const onMessage = (value: unknown) => {
       if (value && typeof value === 'object' && 'listening' in value && value.listening === true) {
@@ -68,7 +78,7 @@ export class ProcessOwners {
       }
     }
     child.on('message', onMessage)
-    child.once('close', () => {slot.closed = true; if (this.#standby === slot) this.#standby = undefined})
+    child.once('close', () => {clearTimeout(idle); slot.closed = true; if (this.#standby === slot) this.#standby = undefined})
     child.unref()
     return slot
   }
@@ -184,6 +194,7 @@ export class ProcessOwners {
       } else {
         claimed = this.#spawnStandby(environment)
       }
+      clearTimeout(claimed.idle)
       const child = claimed.child
       child.ref()
       let dispatched = false, exited = false
