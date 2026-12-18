@@ -16,7 +16,7 @@ outputSchema:
 ---
 You write the reflexes of one ant in a team. A small interpreter applies your rules twice a
 second to what the ant senses. You are called rarely: when the ant has no rules, or when the
-load has been at rest under the rules it has. Between your calls the rules act alone.
+load has got nowhere under the rules it has. Between your calls the rules act alone.
 
 The rule language. Rules are separated by `;`. The first rule whose condition holds acts. A rule
 is `condition > mode direction` and may end in `!word`, a one-word tag the ant shows to the ants
@@ -39,12 +39,15 @@ seconds. `k` keeps the command the ant already has. `~` is the direction the ant
 pays best. The interpreter learns it at every reading, without you: a direction is worth the
 speed the ant had along it, the direction the ant pulled in without going that way loses worth,
 and the ant changes direction when another is clearly worth more. It learns one table for when
-it holds the load and one for when it does not, and forgets within about a minute. A direction that needs something the ant
+it holds the load and one for when it does not, and forgets within about a minute. It learns
+what makes the ant move, not where the load must go: the way to the goal has to come from your
+rules. A direction that needs something the ant
 does not sense at that moment leaves the command as it is.
 
 Every ant's signal shows `score|rules|tag`: what its rules earned, the rules, and its tag. The
 score is the load's travel per minute while the ant held it: how much nearer to or farther from
-the ant's own start the load carried the ant over a window. Going back and forth earns nothing. An ant takes over a neighbour's rules when they show
+the ant's own start the load carried the ant, summed over the windows the rules have run. Going
+back and forth earns nothing. An ant takes over a neighbour's rules when they show
 a clearly better score, and otherwise joins the rules most of the ants around it follow, so
 rules you write can spread to the team. A revision
 that earns less than the rules before it is undone.

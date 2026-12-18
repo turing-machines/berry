@@ -228,10 +228,14 @@ function note(state, entry) {
   return {...state, journal: [...state.journal, {window: state.windows.length, ...entry}].slice(-40)}
 }
 
-// What a set of rules earned: the load's travel per minute, over the windows since the ant took them up.
+// What a set of rules earned: the load's travel per minute over the windows since the ant took
+// them up. Travel has a sign, so windows that undo each other earn nothing together.
 function earned(state) {
-  const own = state.windows.slice(state.since)
-  return own.length ? Number((own.reduce((sum, window) => sum + window.ground, 0) / own.length).toFixed(3)) : null
+  return net(state.windows.slice(state.since))
+}
+
+function net(windows) {
+  return windows.length ? Number(Math.abs(windows.reduce((sum, window) => sum + window.ground, 0) / windows.length).toFixed(3)) : null
 }
 
 function prefix(state, rules) {
@@ -250,7 +254,7 @@ export function written(step) {
     const refused = note(state, {kind: proposal.from ? 'adoption' : 'revision', rules: proposal.rules, verdict: 'unreadable', error: answer?.error ?? null})
     return refused.timer ? attend(refused) : clock(refused)
   }
-  const before = {rules: state.rules, ground: state.windows.at(-1)?.ground ?? 0, since: state.since}
+  const before = {rules: state.rules, ground: net(state.windows.slice(-2)) ?? 0, since: state.since}
   const next = {...state, rules: proposal.rules, since: state.windows.length, changedAt: state.windows.length}
   const later = proposal.from
     ? note({...next, adopted: state.adopted + 1}, {kind: 'adoption', rules: proposal.rules, theirs: proposal.from})
@@ -264,15 +268,15 @@ export function measured(step) {
   if (!stats || stats.state.done || stats.state.phase !== 'running') return state.slice ? clock(state) : finish(state)
   const minutes = state.culture.windowMs / 60000
   // Travel: how much nearer to or farther from the ant's own start the load had carried the ant
-  // by the end of the window. Going back and forth earns nothing. Every ant on the load can
+  // by the end of the window, with its sign. Going back and forth earns nothing. Every ant on the load can
   // measure it, wherever it started and whichever way the load goes.
-  const ground = stats.first === null ? 0 : Math.abs(stats.last - stats.first) / minutes
+  const ground = stats.first === null ? 0 : (stats.last - stats.first) / minutes
   const window = {time: stats.state.t, rules: state.rules, ground: Number(ground.toFixed(3)), held: stats.held, moving: stats.moving, samples: stats.samples, fired: stats.fired, learned: stats.learned, conditions: stats.true}
   state = {...state, windows: [...state.windows, window], windowFrom: stats.state.t}
-  // A revision is judged by its first full window against the window before it.
+  // A revision is judged by its first full window against the rules before it.
   if (state.trial && state.windows.length - state.changedAt >= 2) {
     const {trial, ...rest} = state
-    if (window.ground < trial.ground) {
+    if (Math.abs(window.ground) < trial.ground) {
       return {resume: restored, state: note({...rest, rules: trial.rules, since: state.windows.length}, {kind: 'verdict', verdict: 'undone', ground: window.ground, before: trial.ground}),
         wait: {operation: 'call', ...exec(['write', trial.rules, `new|${trial.rules}`])}}
     }
@@ -295,8 +299,8 @@ export function measured(step) {
     const common = offers.filter(offer => (offer.score ?? 0) >= mine - state.culture.margin).sort((a, b) => b.ants - a.ants)[0]
     if (common && settled && (common.ants > same + 1 || common.ants === same + 1 && state.windows.length % 2 === state.turn % 2))
       return put({...state, proposal: {rules: common.rules, from: common.score ?? 'unscored'}})
-    // Without rules the model writes some. With the load at rest it revises them, each ant on its own turn.
-    const resting = state.windows.slice(-2).every(past => past.ground <= state.culture.margin) && state.windows.length - (state.changedAt ?? -9) >= 2
+    // Without rules the model writes some. With the load getting nowhere it revises them, each ant on its own turn.
+    const resting = net(state.windows.slice(-2)) <= state.culture.margin && state.windows.length - (state.changedAt ?? -9) >= 2
     if (state.rules === '' || resting && state.windows.length % 3 === state.turn) return revise(state, stats, window)
   }
   return {resume: shown, state, wait: {operation: 'call', ...exec(['write', state.rules, prefix(state, state.rules)])}}

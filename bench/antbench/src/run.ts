@@ -179,7 +179,7 @@ async function main() {
   const reflex = values.reflex ? {periodMoves: 150, rewriteMs: 120_000} : undefined
   if (values.culture && (values.watch || values.reflex)) throw new Error('--culture is a condition of its own')
   // Rules are measured in windows of 90 s; the interpreter runs in slices of four minutes.
-  const culture = values.culture ? {windowMs: 90_000, sliceMs: 240_000, reviseMs: 180_000, margin: 0.05} : undefined
+  const culture = values.culture ? {windowMs: 90_000, sliceMs: 240_000, reviseMs: 180_000, margin: 0.3} : undefined
   const input = {routine, task: first, until: loopUntil, ...rounds, config, ...(watch && {watch}), ...(reflex && {reflex}), ...(culture && {culture})}
   const egressHosts = values['model-host'] ?? modelHosts[values.provider]
   if (!egressHosts?.length) throw new Error('Name the model hosts of this provider with --model-host')
