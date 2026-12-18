@@ -13,22 +13,30 @@ BODY = {'f': (1, 0), 'fl': (1, 1), 'l': (0, 1), 'bl': (-1, 1), 'b': (-1, 0), 'br
 SENSED = ('+m', '-m', '+w', '-w', '+L', '-L', '+a', '-a', '?', 'k', '~')
 WAYS = list(BODY.values())[:8]
 QUANTITIES = ('far', 'speed', 'hold', 'wall', 'walls', 'sides', 'ahead', 'behind', 'load', 'loads', 'ants', 'lifters')
-# What every direction is worth to this ant, learned from every reading. The ant's model writes
-# a measure of how well things stand; a reading in which the measure rose while the ant moved
-# makes the way it moved worth more and the opposite way worth less, and the other way round
-# when it fell. Without a measure a direction is worth the speed the ant had along it. The
-# direction the ant pulled in without going that way is worth less than nothing. What paid is
-# learned fast and forgotten slowly.
-def learn(table, aim, velocity, change):
+KNOWN = QUANTITIES + ('new',)
+# What the ant learns, without anyone telling it what is good: what moving each way does to
+# every quantity it senses, how wrong its last guesses of that were, and how often it pulled a
+# way without going that way. Places are told apart by a coarse signature of the readings, and
+# 'new' is how seldom the ant has been where a move took it.
+def blank(): return {'out': [[0.0] * len(KNOWN) for _ in WAYS], 'miss': [1.0] * 8, 'drag': [0.0] * 8}
+def learn(part, aim, velocity, changes, fresh):
     moved = snap(*velocity) if math.hypot(*velocity) > 0.03 else None
     for index, way in enumerate(WAYS):
         along = (velocity[0] * way[0] + velocity[1] * way[1]) / math.hypot(*way)
-        if way == aim and along < 0.03: worth = -0.5
-        elif change is None: worth = math.tanh(along / 0.05)
-        elif moved == way: worth = change
-        elif moved == (-way[0], -way[1]): worth = -change
-        else: worth = 0.0
-        table[index] += (0.1 if way == aim or abs(worth) > abs(table[index]) else 0.02) * (worth - table[index])
+        if way == aim: part['drag'][index] += 0.1 * ((1.0 if along < 0.03 else 0.0) - part['drag'][index])
+        else: part['drag'][index] *= 0.98
+        sign = 1 if moved == way else -1 if moved == (-way[0], -way[1]) else 0
+        row = part['out'][index]
+        if not sign: continue
+        if sign == 1:
+            part['miss'][index] += 0.1 * (sum(abs(change - guess) for change, guess in zip(changes, row)) / len(changes) - part['miss'][index])
+            row[-1] += 0.1 * (fresh - row[-1])
+        for at, change in enumerate(changes): row[at] += (0.1 if sign == 1 else 0.05) * (sign * change - row[at])
+# What each way is worth: the outcomes the measure asks for, the pull of the new and of the
+# not yet understood, less the ways that did not give.
+def worths(part, weights):
+    return [sum(weight * guess for weight, guess in zip(weights, row)) + 0.5 * row[-1] + 0.3 * part['miss'][index] - 0.5 * part['drag'][index]
+            for index, row in enumerate(part['out'])]
 def gauge(text):
     terms = []
     for part in text.replace(',', ' ').split():
@@ -102,10 +110,11 @@ else:
     until = time.monotonic() + float(sys.argv[2]); sent = None; shown = None; stalled = 0.0; pick = None; picked = -1e9; heard = {}
     try: heard = json.loads(read('heard.json', '{}'))
     except ValueError: pass
-    try: tables = json.loads(read('learned.json', '{}'))
-    except ValueError: tables = {}
-    tables = {key: tables[key] if isinstance(tables.get(key), list) and len(tables[key]) == 8 else [0.0] * 8 for key in ('holding', 'free')}
-    bent = {}; was = None; level = None; swing = 0.0; terms = None
+    try: model = json.loads(read('model.json', '{}'))
+    except ValueError: model = {}
+    if not all(isinstance(model.get(key), dict) and len(model[key].get('out', [])) == 8 for key in ('holding', 'free')):
+        model = {'holding': blank(), 'free': blank(), 'seen': {}, 'swing': {}}
+    bent = {}; was = None; before = None; weights = [0.0] * len(QUANTITIES)
     done = False
     while time.monotonic() < until:
         started = time.monotonic()
@@ -129,19 +138,25 @@ else:
                  'wall': min(walls)[0] if walls else 1.6, 'walls': len(walls), 'sides': min(sides),
                  'ahead': sum(1 for _, i in walls if i <= 3 or i >= 21), 'behind': sum(1 for _, i in walls if 9 <= i <= 15),
                  'load': min(loads)[0] if loads else 1.6, 'loads': len(loads), 'ants': len(near), 'lifters': sum(1 for ant in near if ant.get('lifting'))}
-        try: wanted = gauge(read('gauge.txt'))
-        except ValueError: wanted = []
-        if wanted != terms: terms = wanted; level = None; swing = 0.0
+        try: terms = gauge(read('gauge.txt'))
+        except ValueError: terms = []
+        total = sum(abs(weight) for _, weight in terms) or 1.0
+        weights = [sum(weight for name, weight in terms if name == known) / total for known in QUANTITIES]
         stands = sum(weight * sizes[name] for name, weight in terms) if terms else None
-        # A change in the measure counts against its usual size, so a measure in any units teaches alike.
-        change = None
-        if stands is not None and level is not None:
-            swing += 0.02 * (abs(stands - level) - swing)
-            change = math.tanh((stands - level) / (2 * swing)) if swing > 1e-6 else 0.0
-        level = stands
-        if sent and was == state and sent[2] != (0, 0) and (not terms or change is not None):
-            learn(tables[state], sent[2], body['velocity'], change)
-            write('learned.json', json.dumps({key: [round(worth, 3) for worth in table] for key, table in tables.items()}))
+        place = '%d.%d.%d.%d.%d' % (sizes['far'] / 0.5, len(walls) // 4, min(sides) // 2, holding, len(loads) // 4)
+        model['seen'][place] = model['seen'].get(place, 0) + 1
+        fresh = model['seen'][place] ** -0.5
+        if sent and was == state and before is not None and sent[2] != (0, 0):
+            # A change counts against its usual size, so quantities in any units teach alike.
+            changes = []
+            for name in QUANTITIES:
+                step = sizes[name] - before[name]
+                usual = model['swing'][name] = model['swing'].get(name, 0.0) + 0.02 * (abs(step) - model['swing'].get(name, 0.0))
+                changes.append(math.tanh(step / (2 * usual)) if usual > 1e-6 else 0.0)
+            learn(model[state], sent[2], body['velocity'], changes, fresh)
+            write('model.json', json.dumps(model))
+            write('learned.json', json.dumps({key: [round(worth, 3) for worth in worths(model[key], weights)] for key in ('holding', 'free')}))
+        before = sizes
         was = state
         tags = set()
         for ant in near:
@@ -170,7 +185,7 @@ else:
             if way in BODY: aim = BODY[way]
             elif way == 'k': aim = None
             elif way == '~':
-                table = tables[state]; best = max(table)
+                table = worths(model[state], weights); best = max(table)
                 if bent.get(state) is None or table[bent[state]] < best - 0.2 or random.random() < 0.02:
                     bent[state] = random.choice([index for index, worth in enumerate(table) if worth >= best - 0.05])
                 aim = WAYS[bent[state]]

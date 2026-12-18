@@ -52,12 +52,14 @@ the rays meeting a wall in front of it and behind it. `load` the distance to the
 of the load a ray meets, 1.6 when none. `loads` the rays meeting the load. `ants` the ants in
 its view and `lifters` those of them lifting.
 
-The interpreter learns at every reading, without you. When the measure rose while the ant moved,
-the way it moved gains worth and the opposite way loses it; when the measure fell, the other way
-round. The direction the ant pulled in without going that way loses worth, and the ant changes
-direction when another is clearly worth more. It learns one table for when it holds the load and
-one for when it does not, and forgets within about a minute. A measure that rises whatever the
-team does teaches nothing.
+The interpreter learns at every reading, without you and without the measure: what moving each
+way does to every quantity above, how wrong its last guess of that was, and how seldom the ant
+has been where the move took it. Your measure only says which of those outcomes the team needs.
+A way is worth what the measure makes of its outcomes, plus the pull of places the ant has
+seldom been and of ways whose outcome it cannot yet guess, less the ways it pulled in without
+going that way. The ant changes direction when another is clearly worth more. It learns one
+table for when it holds the load and one for when it does not. A measure made of quantities
+that no move changes teaches nothing.
 
 Every ant's signal shows `score|measure|rules|tag`: what its rules earned, its measure, the
 rules, and its tag. The
