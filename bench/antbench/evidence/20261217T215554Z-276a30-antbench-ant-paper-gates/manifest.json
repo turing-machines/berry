@@ -1,0 +1,63 @@
+{
+ "id": "20261217T215554Z-276a30",
+ "task": "antbench-ant-paper-gates",
+ "seats": 10,
+ "launchedUtc": "2026-12-17T21:55:54.744Z",
+ "berryCommit": "c2e8defe6fc68695ecac6629b456fceb5527e882",
+ "datasetCommit": "30470cdcb11dac66aed753525c6741af561082c6",
+ "promptVersion": 3,
+ "instructionSha256": "36a6c41936446e29f733923a0e50a4600be63e938527d681bac576e35cc2a4e8",
+ "firstMessageSha256": "fdd4e9d9381d8597904903d9f0d12f67419d2cea0b4769fcc0e0f0a5f81bfe43",
+ "loopPrompt": "Keep controlling your ant until observe says done. If it already says done, reply with one line and stop.",
+ "comms": "text",
+ "watch": null,
+ "reflex": null,
+ "culture": {
+  "windowMs": 90000,
+  "sliceMs": 240000,
+  "reviseMs": 180000,
+  "margin": 0.05
+ },
+ "gameSeconds": null,
+ "culturePromptSha256": {
+  "revise.md": "3e1f766d16407f708d4cf06677a302642092087efd23e51765ef7e6579690716",
+  "culture.mjs": "c62afd45eebc33792d48903ec0c478c5e0a13a21efa886b2ce43c7469dafcbd7"
+ },
+ "agentPromptSha256": "7b7d8b5e306a30802076e390e011b6bd34d2697cfc44c1512789165577183de5",
+ "worldEnv": "# Published PNAS Table S1 large-ant geometry; Movie S3 start, 10 agents / 5 lifters by default.\n# The entrypoint derives ANT_COUNT from seat credentials, and lifting defaults to half.\n# Native construction centre (7.14, 9.04) cm, angle -0.03, converted to body COM below.\nANT_TASK=paper-H2-ant-large\nANT_COMMS=none\nANT_SIM_SPEED=1\nANT_SPAWN=scene\nANT_RANDOMIZE=0\nANT_RANDOMIZE_WALLS=0\nANT_SEED=7\nANT_INITIAL_POSE=[4.806713958696162,6.651180888643111,-0.03]\nANT_PROMPT_VERSION=3\n",
+ "provider": "openrouter",
+ "model": "deepseek/deepseek-v4.1-flash-1214",
+ "config": {
+  "extra_body": {
+   "provider": {
+    "only": [
+     "fireworks"
+    ],
+    "allow_fallbacks": false,
+    "data_collection": "deny"
+   }
+  }
+ },
+ "loop": {
+  "untilUtc": "2026-12-17T23:40:54.744Z",
+  "maxRounds": 8,
+  "roundCalls": 600,
+  "roundTimeoutMs": 1800000
+ },
+ "egressHosts": [
+  "openrouter.ai"
+ ],
+ "egressViaHostProxy": true,
+ "runDeadlineUtc": "2026-12-18T00:05:54.744Z",
+ "baseImage": "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+ "agentImage": "berry-antbench:c2e8defe6fc6-30470cdc-5b5fe805d367",
+ "hostCpus": 4,
+ "worldCpus": "0",
+ "seatCpus": "1-3",
+ "agentEnvNames": [
+  "OPENROUTER_API_KEY",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE"
+ ],
+ "agentCa": true
+}
