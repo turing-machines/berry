@@ -10,7 +10,7 @@ on:
       platforms:
         description: Native CLI release platforms
         type: choice
-        options: [all, linux-windows, linux, macos]
+        options: [all, linux-windows, linux, windows, macos]
         default: all
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
     steps:
       - id: select
         env:
-          TARGETS: ${{ inputs.platforms == 'all' && '["linux-x64","win32-x64","darwin-arm64"]' || inputs.platforms == 'macos' && '["darwin-arm64"]' || inputs.platforms == 'linux' && '["linux-x64"]' || '["linux-x64","win32-x64"]' }}
+          TARGETS: ${{ inputs.platforms == 'all' && '["linux-x64","win32-x64","darwin-arm64"]' || inputs.platforms == 'macos' && '["darwin-arm64"]' || inputs.platforms == 'linux' && '["linux-x64"]' || inputs.platforms == 'windows' && '["win32-x64"]' || '["linux-x64","win32-x64"]' }}
         run: echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
   qualify:
     needs: platforms
