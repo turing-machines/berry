@@ -1,0 +1,29 @@
+{
+  "name": "bench.compound-ai",
+  "description": "Compound AI Systems benchmark: System 1 semantic control (Jev 1.14) + System 2 OpenAI model cascade (GPT-6 Luna -> GPT-6.2 Sol).",
+  "main": "main.mjs#run",
+  "entries": {
+    "fast": "fast.md",
+    "frontier": "frontier.md",
+    "decide": "decide.md"
+  },
+  "models": {
+    "fast": {
+      "kind": "generation",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "config": {"effort": "low", "max_output_tokens": 2048}
+    },
+    "frontier": {
+      "kind": "generation",
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "config": {"effort": "medium", "max_output_tokens": 4096}
+    },
+    "classification": {
+      "kind": "classification",
+      "provider": "openrouter",
+      "model": "typesafe/jev-1.14"
+    }
+  }
+}
